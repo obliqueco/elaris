@@ -1,0 +1,60 @@
+//! Pointer, keyboard, focus, modal, touch, gesture, drag, popup, dialog, IME and hit-test
+//! runtime subsystems.
+use super::*;
+
+pub(crate) mod action;
+pub(super) mod api;
+pub(super) mod app_drag;
+pub(super) mod app_ime;
+pub(super) mod autoscroll;
+pub(super) mod capture;
+pub(super) mod directional_focus;
+pub(super) mod drop;
+pub(super) mod edge_drag;
+pub(crate) mod field_menu;
+pub(super) mod file_dialog;
+pub(super) mod focus;
+pub(super) mod focus_machine;
+pub(super) mod gesture;
+pub(super) mod help;
+pub(super) mod help_look;
+pub(super) mod hit;
+pub(super) mod hover;
+pub(super) mod hover_delay;
+pub(super) mod key_releases;
+pub(super) mod keys;
+pub(super) mod modal_focus;
+pub(super) mod modifier_keys;
+pub(super) mod physical;
+pub(super) mod pointer;
+pub(super) mod pointer_lock;
+pub(super) mod popup;
+pub(super) mod popup_fallback;
+pub(super) mod press_repeat;
+pub(super) mod press_run;
+#[cfg(any(target_os = "linux", test))]
+pub(super) mod primary_selection;
+pub(super) mod secondary;
+pub(super) mod titlebar;
+pub(super) mod touch;
+pub(super) mod touch_machine;
+
+/// Result of routing a logical key press through handlers and built-in fallbacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::runtime) enum KeyOutcome {
+    /// Nothing took the key.
+    Ignored,
+    /// Built-in keyboard scrolling took the key without running an app handler or changing
+    /// view state: the key is consumed, and no view commit is needed.
+    Scrolled,
+    /// A handler or state-changing action took the key.
+    Handled,
+}
+
+impl KeyOutcome {
+    #[inline]
+    pub(in crate::runtime) fn consumed(self) -> bool { self != Self::Ignored }
+
+    #[inline]
+    pub(in crate::runtime) fn commits(self) -> bool { self == Self::Handled }
+}

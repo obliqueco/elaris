@@ -1,0 +1,159 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -261,3 +261,14 @@ accesskit_windows = { path = "vendor/accesskit_windows" }
+ accesskit_atspi_common = { path = "vendor/accesskit_atspi_common" }
+ accesskit_unix = { path = "vendor/accesskit_unix" }
+ accesskit_macos = { path = "vendor/accesskit_macos" }
++
++# Disposable benchmark builds: optimised like a release but inheriting dev, the only kind the probe library may link into.
++[profile.bench-session]
++inherits = "dev"
++opt-level = 3
++debug = false
++debug-assertions = false
++overflow-checks = false
++
++[profile.bench-session.package."*"]
++opt-level = 3
+--- a/src/engine/runtime.rs
++++ b/src/engine/runtime.rs
+@@ -60,8 +60,16 @@ struct View {
+     hosted: bool,
+ }
+ 
++/// Benchmark builds only: a second profile's sessions, opened through the real `bind` path.
++struct Bench {
++    services: Arc<crate::profiles::ProfileServices>,
++    tabs: Vec<TabId>,
++    start: Instant,
++}
++
+ pub(super) struct Runtime {
+     /// Declared before `ladybird`, so views are destroyed before the application.
++    bench: Option<Bench>,
+     views: HashMap<TabId, View>,
+     ladybird: Ladybird,
+     /// The context each tab was told to open its view in, or why it cannot. A tab with no entry
+@@ -180,6 +188,7 @@ impl Backend for Runtime {
+             configure_download_directory(&mut ladybird, download_directory.as_deref()).err();
+         Ok((
+             Self {
++                bench: None,
+                 views: HashMap::new(),
+                 ladybird,
+                 bindings: HashMap::new(),
+@@ -737,10 +746,63 @@ impl Runtime {
+         if matches!(key, ContextKey::Private(_)) != private {
+             return Err("view does not match its context".into());
+         }
++        let key = if private { key } else { self.bench_key(tab)? };
+         let view = self.ladybird.create_view_in(tab.raw(), display, key)?;
+         self.insert_view(tab, view, surface, preview_revision)
+     }
+ 
++    /// Where the benchmark opens this tab: the default session for the first, then the second
++    /// profile (`BENCH_SECOND`), more containers of it (`BENCH_CONTAINERS`) or nowhere but a
++    /// dormant session (`BENCH_DORMANT`).
++    fn bench_key(&mut self, tab: TabId) -> Result<ContextKey, String> {
++        use elaris_core::context::ContainerId;
++        let set = |name| std::env::var_os(name).is_some();
++        let (second, containers, dormant) = (
++            set("BENCH_SECOND"),
++            set("BENCH_CONTAINERS"),
++            set("BENCH_DORMANT"),
++        );
++        if !(second || containers || dormant) {
++            return Ok(ContextKey::DEFAULT);
++        }
++        let first = self.views.is_empty();
++        if self.bench.is_none() && (dormant || !first) {
++            let profiles = crate::profiles::loaded().ok_or("no profiles")?;
++            let id = profiles
++                .registry()
++                .create("bench")
++                .map_err(|e| e.to_string())?;
++            let services = profiles.services(id).map_err(|e| e.to_string())?;
++            self.bench = Some(Bench {
++                services,
++                tabs: Vec::new(),
++                start: Instant::now(),
++            });
++        }
++        let Some(bench) = &self.bench else {
++            return Ok(ContextKey::DEFAULT);
++        };
++        let container = if containers {
++            bench.tabs.len() as u64 + 1
++        } else {
++            1
++        };
++        let key = ContextKey::Persistent(
++            bench.services.id(),
++            ContainerId::from_raw(container).unwrap(),
++        );
++        let lease = bench.services.lease();
++        let start = Instant::now();
++        let key = self.bind(key, Some(lease))?;
++        eprintln!("sample init {}", start.elapsed().as_micros());
++        let bench = self.bench.as_mut().unwrap();
++        if dormant {
++            return Ok(ContextKey::DEFAULT);
++        }
++        bench.tabs.push(tab);
++        Ok(key)
++    }
++
+     /// Makes sure the native session of a context the engine does not serve by default is open,
+     /// holding the profile's lease for as long as it stays open.
+     fn bind(
+@@ -957,6 +1019,20 @@ impl Runtime {
+     /// Turns the events Ladybird raised into updates, showing each tab's new frame if it has
+     /// one. Events from views that have closed since are dropped.
+     fn collect_updates(&mut self) -> Vec<Update> {
++        if self
++            .bench
++            .as_ref()
++            .is_some_and(|b| b.start.elapsed().as_secs() >= 4)
++        {
++            let tabs = std::mem::take(&mut self.bench.as_mut().unwrap().tabs);
++            self.bench.as_mut().unwrap().start = Instant::now() + Duration::from_secs(3600);
++            let now = Instant::now();
++            for tab in tabs {
++                self.close_view(tab);
++            }
++            self.retire_idle();
++            eprintln!("sample close {}", now.elapsed().as_micros());
++        }
+         #[cfg(any(target_os = "macos", target_os = "linux"))]
+         let mut updates = self.release_gpu_frames();
+         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -182,6 +182,13 @@ fn configure_app(app: App<app::AppState>) -> App<app::AppState> {
+     app.modifier_keys()
+         .on_frame_drawn(|_| {
+             perf::frame_drawn();
++            eprintln!(
++                "sample frame {}",
++                std::time::SystemTime::now()
++                    .duration_since(std::time::UNIX_EPOCH)
++                    .unwrap()
++                    .as_micros()
++            );
+             if !FIRST_UI_FRAME_DRAWN.swap(true, Ordering::Relaxed) {
+                 startup_perf::mark_once("first_ui_frame_drawn");
+             }
+--- a/src/profiles.rs
++++ b/src/profiles.rs
+@@ -120,6 +120,11 @@ impl Profiles {
+ 
+ static HOST: OnceLock<Result<Profiles, String>> = OnceLock::new();
+ 
++/// The host if the application has already opened it. Benchmark builds only.
++pub(crate) fn loaded() -> Option<&'static Profiles> {
++    HOST.get().and_then(|host| host.as_ref().ok())
++}
++
+ /// The process's profiles, opened beside the default profile's paths on first use. This holds every
+ /// profile. It does not say which one is current, and nothing may ask it that.
+ #[cfg_attr(test, allow(dead_code))]

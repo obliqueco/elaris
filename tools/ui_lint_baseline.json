@@ -1,0 +1,51 @@
+{
+  "elaris-ui": {
+    "expect_used": 86,
+    "unwrap_used": 293
+  },
+  "elaris-ui-core": {
+    "expect_used": 3,
+    "unwrap_used": 2
+  },
+  "elaris-ui-edit": {
+    "expect_used": 1,
+    "unwrap_used": 3
+  },
+  "elaris-ui-gpu": {
+    "expect_used": 46,
+    "unwrap_used": 9
+  },
+  "elaris-ui-highlights": {},
+  "elaris-ui-image": {
+    "expect_used": 3,
+    "unwrap_used": 9
+  },
+  "elaris-ui-kit": {
+    "expect_used": 6,
+    "unwrap_used": 20
+  },
+  "elaris-ui-media": {
+    "expect_used": 3,
+    "unwrap_used": 13
+  },
+  "elaris-ui-mermaid": {
+    "expect_used": 6,
+    "unwrap_used": 1
+  },
+  "elaris-ui-motion": {
+    "expect_used": 3,
+    "unwrap_used": 9
+  },
+  "elaris-ui-spell": {},
+  "elaris-ui-staging": {
+    "expect_used": 2
+  },
+  "elaris-ui-taffy": {},
+  "elaris-ui-text": {
+    "expect_used": 2,
+    "unwrap_used": 14
+  },
+  "elaris-ui-theme-opencode": {
+    "expect_used": 1
+  }
+}

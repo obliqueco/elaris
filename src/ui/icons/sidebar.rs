@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::icon;
+use elaris_ui::Icon;
+
+pub(crate) static SIDEBAR: Icon = icon(
+    "sidebar",
+    r#"<g transform="scale(0.6666667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4V20"/></g>"#,
+);

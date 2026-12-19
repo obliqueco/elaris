@@ -1,0 +1,57 @@
+name: Refresh public downloads website
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  notify-landing:
+    if: >
+      github.repository == 'elarisbrowser/elaris' &&
+      !github.event.release.draft &&
+      !contains(github.event.release.tag_name, '-alpha.') &&
+      !contains(github.event.release.tag_name, 'canary')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify the published release
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          number='(0|[1-9][0-9]*)'
+          version="${number}\.${number}\.${number}"
+          if [[ "$RELEASE_TAG" =~ ^v${version}-beta\.${number}$ ]]; then
+            prerelease=true
+          elif [[ "$RELEASE_TAG" =~ ^v${version}$ ]]; then
+            prerelease=false
+          else
+            exit 0
+          fi
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" |
+            jq -e --arg tag "$RELEASE_TAG" --argjson prerelease "$prerelease" '
+              .tag_name == $tag and
+              .draft == false and .published_at != null and .immutable == true and
+              .prerelease == $prerelease
+            ' > /dev/null
+          echo 'eligible=true' >> "$GITHUB_OUTPUT"
+
+      - name: Request a landing site rebuild
+        if: steps.verify.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.LANDING_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::notice::LANDING_DISPATCH_TOKEN is not configured; use the landing repository's scheduled or manual rebuild."
+            exit 0
+          fi
+          gh api --method POST repos/elarisbrowser/landing/dispatches \
+            -f event_type=release-published

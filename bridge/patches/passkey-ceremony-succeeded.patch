@@ -1,0 +1,49 @@
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -846,6 +846,9 @@
+     // Takes away what the user is being shown or asked for a WebAuthn ceremony, when it went on or ended without the
+     // user. A question that is open then has no answer. A message stays.
+     Function<void()> on_dismiss_passkey_prompt;
++    // Tells the user that a WebAuthn ceremony they were asked about gave the site its credential. It comes just before
++    // the ceremony ends, and can come after the prompt was dismissed for the authenticator that answered.
++    Function<void()> on_passkey_ceremony_succeeded;
+     // Asks the user for the PIN that the reason names, of their security key or of the passkeys that the browser
+     // keeps. The answer is nothing when the user gives none.
+     Function<void(PinPromptReason, String const& rp_id, Function<void(Optional<String>)> on_pin)> on_request_pin;
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -3060,6 +3060,16 @@
+         return;
+     if (view->on_dismiss_passkey_prompt)
+         view->on_dismiss_passkey_prompt();
++}
++
++// Tells the user of the view that the ceremony they were asked about gave the site its credential, then takes its
++// prompt away. NB: This is before the request ends, while the ceremony still asks the user of the view.
++static void finish_passkey_prompt(WebContentPage& page, AuthenticatorManager::CeremonyCancellation const& cancellation, bool succeeded)
++{
++    if (auto* view = view_to_ask_user_in(page, cancellation); succeeded && view && view->on_passkey_ceremony_succeeded
++        && AuthenticatorManager::the().is_ceremony_with_user(view->view_id(), cancellation))
++        view->on_passkey_ceremony_succeeded();
++    dismiss_passkey_prompt(page, cancellation);
+ }
+ 
+ // What the browser process itself knows about a document that asks for a WebAuthn ceremony. A renderer is not asked:
+@@ -3147,7 +3157,7 @@
+         // NB: A request that was taken back has its answer, and its ID can be that of another request by now.
+         if (cancellation->is_cancelled())
+             return;
+-        dismiss_passkey_prompt(*page, *cancellation);
++        finish_passkey_prompt(*page, *cancellation, !result.template has<Web::WebAuthentication::AuthenticatorError>());
+         page->end_web_authentication_request(request_id);
+         page->async_make_credential_completed(request_id, move(result));
+     });
+@@ -3221,7 +3231,7 @@
+         // NB: A request that was taken back has its answer, and its ID can be that of another request by now.
+         if (cancellation->is_cancelled())
+             return;
+-        dismiss_passkey_prompt(*page, *cancellation);
++        finish_passkey_prompt(*page, *cancellation, !result.has<Web::WebAuthentication::AuthenticatorError>());
+         auto& pending_requests = page->m_conditional_get_assertion_requests;
+         auto index_of_pending_request = pending_requests.find_first_index_if([&](auto const& pending) { return pending.request_id == request_id; });
+         if (is_conditional && index_of_pending_request.has_value()) {

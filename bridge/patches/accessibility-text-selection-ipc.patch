@@ -1,0 +1,10 @@
+--- a/Services/WebContent/WebContentServer.ipc
++++ b/Services/WebContent/WebContentServer.ipc
+@@ -216,6 +216,7 @@
+     inspect_accessibility_tree(Web::PageId page_id) =|
+     request_accessibility_tree(Web::PageId page_id) =|
+     perform_accessibility_action(Web::PageId page_id, i64 node_id, String action, Optional<double> value) =|
++    perform_accessibility_text_action(Web::PageId page_id, i64 node_id, String action, i32 offset_start, i32 offset_end) =|
+     get_node_id_at_position(Web::PageId page_id, u64 request_id, Web::DevicePixelPoint position) =|
+ 
+     js_console_input(Web::PageId page_id, String js_source) =|

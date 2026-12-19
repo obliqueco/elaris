@@ -1,0 +1,24 @@
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -1863,7 +1863,8 @@
+     if (action == ExternalURLAction::Block)
+         return;
+ 
+-    auto const headless_mode = Application::browser_options().headless_mode.has_value();
++    // An embedding host that answers confirmations can open external URLs even in manual headless mode.
++    auto const headless_mode = Application::browser_options().headless_mode.has_value() && !on_request_external_url_confirmation;
+     if (!headless_mode && action == ExternalURLAction::Prompt && !on_request_external_url_confirmation)
+         return;
+ 
+@@ -2686,6 +2687,11 @@
+ void ViewImplementation::perform_accessibility_action(i64 node_id, String action, Optional<double> value)
+ {
+     page().async_perform_accessibility_action(node_id, move(action), value);
++}
++
++void ViewImplementation::perform_accessibility_text_action(i64 node_id, String action, i32 offset_start, i32 offset_end)
++{
++    page().async_perform_accessibility_text_action(node_id, move(action), offset_start, offset_end);
+ }
+ 
+ void ViewImplementation::start_node_picker(DevTools::DevToolsDelegate::OnNodePickerEvent on_node_picker_event)

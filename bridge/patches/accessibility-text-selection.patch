@@ -1,0 +1,59 @@
+--- a/Services/WebContent/ConnectionFromClient.h
++++ b/Services/WebContent/ConnectionFromClient.h
+@@ -231,6 +231,8 @@
+     virtual void inspect_accessibility_tree(Web::PageId page_id) override;
+     virtual void request_accessibility_tree(Web::PageId page_id) override;
+     virtual void perform_accessibility_action(Web::PageId page_id, i64 node_id, String action, Optional<double> value) override;
++    virtual void perform_accessibility_text_action(Web::PageId page_id, i64 node_id, String action, i32 offset_start,
++        i32 offset_end) override;
+     virtual void get_node_id_at_position(Web::PageId page_id, u64 request_id, Web::DevicePixelPoint position) override;
+ 
+     virtual void list_style_sheets(Web::PageId page_id) override;
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -2343,7 +2343,45 @@
+         // Push a fresh tree after the action — what it moved (the focus, a scroll position) isn't a DOM mutation, so no
+         // other path would push it.
+         page->schedule_accessibility_tree_update(PageClient::AccessibilityUpdateDelay::Minimum);
++    }
++}
++
++void ConnectionFromClient::perform_accessibility_text_action(Web::PageId page_id, i64 node_id, String action,
++    i32 offset_start, i32 offset_end)
++{
++    if (action != "set_caret_offset"sv && action != "set_selection"sv)
++        return;
++    auto page = this->page(page_id);
++    if (!page.has_value())
++        return;
++
++    auto* node = Web::DOM::Node::from_unique_id(Web::UniqueNodeID(node_id));
++    if (!node)
++        return;
++
++    auto selection = node->document().get_selection();
++    if (!selection)
++        return;
++    Web::DOM::Node* text_target = node;
++    if (!text_target->is_text()) {
++        for (auto* child = text_target->first_child(); child; child = child->next_sibling()) {
++            if (child->is_text()) {
++                text_target = child;
++                break;
++            }
++        }
+     }
++    auto convert_to_code_units = [text_target](i32 character_offset) -> u32 {
++        if (!text_target->is_text())
++            return static_cast<u32>(max(0, character_offset));
++        auto view = static_cast<Web::DOM::Text const&>(*text_target).data().utf16_view();
++        auto clamped = clamp(character_offset, 0, static_cast<i32>(view.length_in_code_points()));
++        return static_cast<u32>(view.code_unit_offset_of(static_cast<size_t>(clamped)));
++    };
++    auto start = convert_to_code_units(offset_start);
++    auto end = convert_to_code_units(action == "set_caret_offset"sv ? offset_start : offset_end);
++    (void)selection->set_base_and_extent(*text_target, start, *text_target, end);
++    page->schedule_accessibility_tree_update(PageClient::AccessibilityUpdateDelay::Minimum);
+ }
+ 
+ void ConnectionFromClient::get_node_id_at_position(Web::PageId page_id, u64 request_id, Web::DevicePixelPoint position)

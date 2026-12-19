@@ -1,0 +1,235 @@
+//! Media playback: a cheap, cloneable [`Player`] handle for video drawn into a
+//! [`NativeSurface`], or for audio with no element at all.
+//!
+//! The handle only records intent (play, pause, seek, rate, looping, muted).
+//!
+//! Video: each frame that draws the element reconciles that intent with the platform player on
+//! the UI thread and pulls the frame for the frame's presentation time, so a paused or hidden
+//! video costs nothing per frame. On macOS, AVPlayer + AVPlayerItemVideoOutput pull
+//! IOSurface-backed `CVPixelBuffer`s for the display link's target time, zero-copy. Until a
+//! video first plays, and after its player is parked, it shows a poster frame decoded on a
+//! worker thread, with no player or decoder session held.
+//!
+//! Audio ([`Player::audio`]): no surface and no frames. In a window, edits apply on the main
+//! thread at once, and a 20 Hz main-queue tick runs only while some clip plays, loads to play
+//! or seeks, to notice the end, loop and loading. Nothing redraws for it: apps read
+//! [`Player::time`] on their own frames (see [`Player::set_waker`]).
+//!
+//! Headless runs (virtual clock) never create a player and never make sound. Video decodes the
+//! frame at its virtual time synchronously, so `--snap` and `--frames` are deterministic: time
+//! starts on the first frame that draws the element after `play`, and advances by the runtime
+//! clock times `rate`. Audio opens synchronously on the first read of its state, duration or
+//! time (or on a frame once it plays), and its time follows the clock of the runtime stepping
+//! on the thread that made it, from the first frame or edit after `play`: pausing, seeking,
+//! rate, looping and the end (which wakes the app's waker) all as in a window, silently.
+//!
+//! On Windows, Media Foundation decodes on a thread per clip, on the GPU where it can, into
+//! shared NV12 textures Rune samples in place; WASAPI plays the sound (`windows`).
+//!
+//! On the web, with `web-video`, the browser handles decoding and audio output, and a detached
+//! `<video>` feeds decoded pictures to the GPU. Same-origin or CORS-enabled URLs are supported;
+//! custom headers are not, and audible playback typically needs a user gesture.
+//!
+//! Other platforms report [`PlayerState::Failed`] and draw a neutral placeholder for video.
+
+mod control;
+#[cfg(all(target_os = "macos", feature = "ogg-audio"))]
+mod foreign;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as backend;
+#[cfg(any(target_os = "windows", test))]
+mod nv12;
+#[cfg(any(target_os = "windows", test))]
+mod pcm;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod phases;
+mod player;
+mod source;
+mod thumbnails;
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod turn;
+#[cfg(not(any(target_os = "macos", target_os = "windows", all(target_arch = "wasm32", feature = "web-video"))))]
+mod unsupported;
+#[cfg(not(any(target_os = "macos", target_os = "windows", all(target_arch = "wasm32", feature = "web-video"))))]
+use unsupported as backend;
+mod waker;
+#[cfg(any(all(target_arch = "wasm32", feature = "web-video"), test))]
+#[cfg_attr(not(all(target_arch = "wasm32", feature = "web-video")), allow(dead_code))]
+mod web;
+#[cfg(all(target_arch = "wasm32", feature = "web-video"))]
+use self::web as backend;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+use self::windows as backend;
+
+#[cfg(target_os = "windows")]
+pub(crate) use self::windows::release_removed_device;
+#[cfg(target_os = "windows")]
+#[doc(hidden)]
+pub use self::windows::{LayerStatus, LayerSurface};
+pub(crate) use control::Control;
+pub(crate) use control::Meta;
+pub(crate) use control::Pending;
+pub use control::Pulled;
+pub(crate) use control::Seek;
+pub use control::Shared;
+pub use control::Snapshot;
+pub use control::fold;
+pub use control::fold_unpulled;
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use macos::test_frames;
+pub use player::Clock;
+pub use player::Kind;
+pub use player::Player;
+pub use player::PlayerState;
+pub use player::Video;
+pub use source::MediaRequest;
+pub use source::MediaSource;
+pub use thumbnails::Thumbnail;
+pub use thumbnails::ThumbnailPrecision;
+pub use thumbnails::ThumbnailRequest;
+pub use thumbnails::Thumbnails;
+pub(crate) use waker::WakerSlot;
+
+use crate::native_surface::{ByteFrame, NativeSurface};
+use elaris_ui_core::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
+
+/// Fallback seconds per frame for internal snapping when a stream reports no positive rate.
+pub(crate) const DEFAULT_FRAME: f64 = 1.0 / 30.0;
+
+/// A playing clip whose next picture is due sooner than this (seconds) draws every refresh;
+/// later, the window sleeps until then.
+#[doc(hidden)]
+pub const WAKE_MIN: f64 = 0.002;
+
+/// Opens a source into the facts a player needs, or says why it can't.
+type Probe = fn(&mut backend::Native, &MediaSource, &[(String, String)], Kind) -> Result<Meta, String>;
+
+/// Decodes the picture at a time, with its media presentation timestamp.
+type Decode = fn(&mut backend::Native, &MediaSource, &[(String, String)], f64) -> Result<(ByteFrame, f64), String>;
+
+/// Windows: shows a clip's video in a compositor layer, or (None) asks for none.
+#[cfg(target_os = "windows")]
+type LayerFn = fn(&Arc<Shared>, Option<(u32, u32)>) -> LayerStatus;
+
+/// The platform player's entry points that a window reaches through a clip it draws, called through
+/// the clip so that only an app that makes a [Player] links them (the decoder, the audio
+/// stream, Media Foundation): a window links this module's code whether or not it ever draws video.
+pub(crate) struct Backend {
+    probe: Probe,
+    decode: Decode,
+    drive: fn(&Arc<Shared>),
+    pull: fn(&Arc<Shared>, &NativeSurface, Instant) -> bool,
+    due: fn(&Shared) -> Option<Instant>,
+    #[cfg(target_os = "windows")]
+    layer: LayerFn,
+    #[cfg(target_os = "windows")]
+    layer_showing: fn(&Arc<Shared>, (u32, u32)) -> bool,
+    #[cfg(target_os = "windows")]
+    unlayer: fn(&Arc<Shared>, &NativeSurface),
+}
+
+static BACKEND: Backend = Backend {
+    probe: backend::probe,
+    decode: backend::decode,
+    drive: backend::drive,
+    pull: backend::pull,
+    due: backend::due,
+    #[cfg(target_os = "windows")]
+    layer: backend::layer,
+    #[cfg(target_os = "windows")]
+    layer_showing: backend::layer_showing,
+    #[cfg(target_os = "windows")]
+    unlayer: backend::unlayer,
+};
+
+/// Windows: shows shared's video in a compositor layer, or (None) asks for none.
+#[cfg(target_os = "windows")]
+#[doc(hidden)]
+pub fn layer(shared: &Arc<Shared>, ask: Option<(u32, u32)>) -> LayerStatus {
+    (shared.backend.layer)(shared, ask)
+}
+
+/// Windows: read-only check of whether shared's video is still running and showing on its
+/// compositor layer at `size`, without changing the decoder's ask or layer state.
+#[cfg(target_os = "windows")]
+#[doc(hidden)]
+pub fn layer_showing(shared: &Arc<Shared>, size: (u32, u32)) -> bool {
+    (shared.backend.layer_showing)(shared, size)
+}
+
+/// Windows: takes shared's video out of its compositor layer, back to surface.
+#[cfg(target_os = "windows")]
+#[doc(hidden)]
+pub fn unlayer(shared: &Arc<Shared>, surface: &NativeSurface) {
+    (shared.backend.unlayer)(shared, surface)
+}
+
+/// Set once a window event loop runs. Until then (headless runs, tests) no player is created.
+static PLAYBACK: AtomicBool = AtomicBool::new(false);
+
+/// Called by the windowed shell before its event loop starts.
+#[doc(hidden)]
+pub fn enable_playback() {
+    if !PLAYBACK.swap(true, Ordering::AcqRel) {
+        backend::enable();
+    }
+}
+
+pub(crate) fn playback_enabled() -> bool {
+    PLAYBACK.load(Ordering::Acquire)
+}
+
+/// Headless: the clock of the runtime stepping on this thread, and the audio clips made here.
+#[derive(Default)]
+struct Headless {
+    clock: Option<f64>,
+    audio: Vec<Weak<Shared>>,
+}
+
+thread_local! {
+    static HEADLESS: std::cell::RefCell<Headless> = std::cell::RefCell::default();
+}
+
+/// A headless runtime starts a frame at `clock`: audio clips made on this thread follow it,
+/// and the app's waker hears one end.
+#[doc(hidden)]
+pub fn headless_frame(clock: f64) {
+    let clips: Vec<Arc<Shared>> = HEADLESS.with_borrow_mut(|h| {
+        h.clock = Some(clock);
+        h.audio.retain(|w| w.strong_count() > 0);
+        h.audio.iter().filter_map(Weak::upgrade).collect()
+    });
+    for clip in clips {
+        clip.follow_clock();
+    }
+}
+
+/// A new runtime on this thread starts its clock at 0, replacing an earlier runtime's.
+#[doc(hidden)]
+pub fn headless_reset() {
+    HEADLESS.with_borrow_mut(|h| h.clock = Some(0.0));
+}
+
+/// Never panics, so destructors can ask (`None` while the thread's storage is torn down).
+pub(crate) fn headless_clock() -> Option<f64> {
+    HEADLESS.try_with(|h| h.try_borrow().ok().and_then(|h| h.clock)).ok().flatten()
+}
+
+#[cfg(test)]
+mod clock_tests;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod thumbnails_tests;
+#[cfg(test)]
+#[cfg(not(target_os = "windows"))]
+#[path = "windows/machine.rs"]
+#[allow(dead_code)]
+mod win_machine;

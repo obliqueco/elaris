@@ -1,0 +1,302 @@
+name: Linux release bundles
+
+on:
+  workflow_call:
+    inputs:
+      arch:
+        description: Native Linux architecture (x86_64 or aarch64)
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      channel:
+        type: string
+        default: stable
+    outputs:
+      artifact-ids:
+        value: ${{ jobs.linux.outputs.artifact-ids }}
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    uses: ./.github/workflows/release-engine.yml
+    with:
+      target: linux-${{ inputs.arch }}
+
+  linux:
+    needs: engine
+    name: Linux bundle (${{ inputs.arch || 'aarch64' }})
+    runs-on: ${{ inputs.arch == 'x86_64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 300
+    outputs:
+      artifact-ids: >-
+        ${{ steps.linux-appimage.outputs.artifact-id }},
+        ${{ steps.linux-appimage-checksum.outputs.artifact-id }},
+        ${{ steps.linux-tarball.outputs.artifact-id }},
+        ${{ steps.linux-tarball-checksum.outputs.artifact-id }},
+        ${{ steps.linux-build-info.outputs.artifact-id }}
+    env:
+      ELARIS_VERSION: ${{ inputs.version || format('pr-{0}', github.event.pull_request.number) }}
+      ELARIS_LINUX_ARCH: ${{ inputs.arch || 'aarch64' }}
+      ELARIS_BASELINE_CPU: "1"
+    steps:
+      - name: Verify the native runner architecture
+        run: |
+          case "$ELARIS_LINUX_ARCH" in
+            x86_64|aarch64) test "$(uname -m)" = "$ELARIS_LINUX_ARCH" ;;
+            *) echo "Unsupported Linux release architecture: $ELARIS_LINUX_ARCH" >&2; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash .github/fetch-engine.sh ladybird
+
+      - uses: ./.github/actions/release-setup-linux
+      - uses: ./.github/actions/release-engine-input
+        with:
+          artifact-id: ${{ needs.engine.outputs.artifact-id }}
+          sha256: ${{ needs.engine.outputs.sha256 }}
+
+      - name: Identify exact Elaris executable inputs
+        id: app-key
+        if: ${{ needs.engine.outputs.key != '' }}
+        shell: bash
+        env:
+          ENGINE_KEY: ${{ needs.engine.outputs.key }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          channel_args=()
+          if [ "$CHANNEL" = canary ]; then
+            channel_args+=(--canary)
+          fi
+          key="$("${ELARIS_PYTHON:-python3}" -m tools.elaris_cli.release_app "$ENGINE_KEY" "${channel_args[@]}")"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore exact Elaris executable
+        id: app-cache
+        if: ${{ steps.app-key.outputs.key != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: build/release-app-cache
+          key: ${{ steps.app-key.outputs.key }}
+
+      - uses: Swatinem/rust-cache@v2
+        # Cargo dependencies and build output are only rebuilt when the exact executable cache missed.
+        if: ${{ steps.app-cache.outputs.cache-hit != 'true' }}
+        with:
+          key: release-linux-${{ env.ELARIS_LINUX_ARCH }}
+          cache-on-failure: true
+
+      - name: Configure Linux public update trust
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.channel != 'canary' && vars.ELARIS_ENABLE_PUBLIC_UPDATES == 'approved' && !contains(github.ref_name, '-alpha.')
+        env:
+          TAG: ${{ github.ref_name }}
+          BETA_X86_64_ROOT: ${{ vars.ELARIS_TUF_X86_64_BETA_ROOT }}
+          STABLE_X86_64_ROOT: ${{ vars.ELARIS_TUF_X86_64_STABLE_ROOT }}
+          BETA_AARCH64_ROOT: ${{ vars.ELARIS_TUF_AARCH64_BETA_ROOT }}
+          STABLE_AARCH64_ROOT: ${{ vars.ELARIS_TUF_AARCH64_STABLE_ROOT }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if [[ "$version" == *-beta.* ]]; then
+            [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.[1-9][0-9]*$ ]]
+            channel=beta
+          else
+            [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+            channel=stable
+          fi
+          root_var="${channel^^}_${ELARIS_LINUX_ARCH^^}_ROOT"
+          TUF_ROOT="${!root_var}"
+          case "$ELARIS_LINUX_ARCH/$channel" in
+            x86_64/beta) repository="https://obliqueco.github.io/elaris/updates/linux/beta/x86_64/" ;;
+            x86_64/stable) repository="https://obliqueco.github.io/elaris/updates/linux/stable/x86_64/" ;;
+            aarch64/beta) repository="https://obliqueco.github.io/elaris/updates/linux/beta/aarch64/" ;;
+            aarch64/stable) repository="https://obliqueco.github.io/elaris/updates/linux/stable/aarch64/" ;;
+            *) exit 1 ;;
+          esac
+          if [ -z "$TUF_ROOT" ]; then
+            echo "Missing embedded TUF trust root for $ELARIS_LINUX_ARCH/$channel" >&2
+            exit 1
+          fi
+          printf '%s' "$TUF_ROOT" > "$RUNNER_TEMP/elaris-tuf-root.json"
+          python3 -m json.tool "$RUNNER_TEMP/elaris-tuf-root.json" >/dev/null
+          printf 'ELARIS_LINUX_TUF_ROOT=%s\nELARIS_LINUX_TUF_REPOSITORY=%s\n' \
+            "$RUNNER_TEMP/elaris-tuf-root.json" "$repository" >> "$GITHUB_ENV"
+
+      - name: Build and bundle Elaris
+        id: bundle
+        shell: bash
+        env:
+          ENGINE_KEY: ${{ needs.engine.outputs.key }}
+          APP_KEY: ${{ steps.app-key.outputs.key }}
+          APP_CACHE_HIT: ${{ steps.app-cache.outputs.cache-hit }}
+        run: |
+          cache_args=(--release-engine-artifact "$ENGINE_KEY")
+          if [ -n "$APP_KEY" ]; then
+            cache_args+=(--release-app-cache-key "$APP_KEY")
+          fi
+          if [ "$APP_CACHE_HIT" = true ]; then
+            cache_args+=(--release-app-cache-hit)
+          fi
+          ELARIS_JOBS=4 ./elaris bundle "${cache_args[@]}" ${{ inputs.channel == 'canary' && '--canary' || '' }}
+          # Save only outputs exported by this build, not stale or rejected restores.
+          if grep -Fxq 'Elaris executable: built with Cargo' build/release-app-info.txt 2>/dev/null &&
+              grep -Fxq "Elaris executable cache key: $APP_KEY" build/release-app-info.txt; then
+            echo "app-cache-ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Smoke test the packaged browser
+        run: |
+          prefix=build/linux/Elaris
+          # A copy outside the build tree proves the bundle does not depend on it.
+          relocated="$RUNNER_TEMP/relocated"
+          rm -rf "$relocated" && mkdir -p "$relocated" && cp -a "$prefix" "$relocated/Elaris"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run --auto-servernum "$relocated/Elaris/bin/elaris" "file://$GITHUB_WORKSPACE/bridge/tests/smoke.html" -- --snap "$RUNNER_TEMP/smoke.png"
+          test -s "$RUNNER_TEMP/smoke.png"
+
+      - name: Check the Linux glibc baseline
+        run: python3 packaging/linux/check-glibc-baseline.py build/linux/Elaris 2.39
+
+      - name: Save the engine after packaged-browser checks
+        if: github.ref == 'refs/heads/main' && needs.engine.outputs.save-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: build/release-engine-cache
+          key: ${{ needs.engine.outputs.save-key }}
+
+      - name: Save verified Elaris executable
+        if: ${{ steps.bundle.outputs.app-cache-ready == 'true' && steps.app-cache.outputs.cache-hit != 'true' && hashFiles('build/release-app-cache/manifest.json') != '' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: build/release-app-cache
+          key: ${{ steps.app-key.outputs.key }}
+
+      - name: Package Linux archives and checksums
+        run: |
+          version="$ELARIS_VERSION"
+          mkdir -p dist
+          archive="dist/Elaris-${version}-linux-${ELARIS_LINUX_ARCH}.tar.gz"
+          image="dist/Elaris-${version}-linux-${ELARIS_LINUX_ARCH}.AppImage"
+          # Fixed owners, names and times, and no gzip name or time, so the same build always gives the same archive.
+          epoch="$(git log -1 --format=%ct)"
+          ladybird_revision="$(git rev-parse HEAD:vendor/ladybird)"
+          tar -C build/linux --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${epoch}" -cf - Elaris | gzip -n > "$archive"
+          cat > dist/BUILD-INFO.txt <<EOF
+          Elaris ${version} (Linux ${ELARIS_LINUX_ARCH})
+          Elaris commit: ${GITHUB_SHA}
+          Ladybird commit: ${ladybird_revision}
+          Elaris UI: built from this commit (derived from Rune; see third_party/rune/PROVENANCE.md)
+          Build host: $(. /etc/os-release; printf '%s' "$PRETTY_NAME")
+          Build libc: $(getconf GNU_LIBC_VERSION)
+          EOF
+          if [ -f build/release-engine-info.txt ]; then
+            cat build/release-engine-info.txt >> dist/BUILD-INFO.txt
+          else
+            echo "Native engine: built natively (exact cache unavailable)" >> dist/BUILD-INFO.txt
+          fi
+          if [ -f build/release-app-info.txt ]; then
+            cat build/release-app-info.txt >> dist/BUILD-INFO.txt
+          else
+            echo "Elaris executable: built with Cargo (exact cache unavailable)" >> dist/BUILD-INFO.txt
+          fi
+          cp dist/BUILD-INFO.txt "dist/Elaris-${version}-linux-${ELARIS_LINUX_ARCH}.BUILD-INFO.txt"
+          (cd dist && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
+
+          tool="$RUNNER_TEMP/appimagetool-${ELARIS_LINUX_ARCH}.AppImage"
+          curl --fail --location --retry 3 --output "$tool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ELARIS_LINUX_ARCH}.AppImage
+          packaging/linux/make-appimage.sh build/linux/Elaris "$image" "$tool"
+          (cd dist && sha256sum "$(basename "$image")" > "$(basename "$image").sha256")
+
+          LIBGL_ALWAYS_SOFTWARE=1 APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run --auto-servernum "$image" \
+            "file://$GITHUB_WORKSPACE/bridge/tests/smoke.html" -- \
+            --snap "$RUNNER_TEMP/appimage-smoke.png"
+          test -s "$RUNNER_TEMP/appimage-smoke.png"
+
+      - name: Check genuine AppImage mounting
+        run: |
+          if [ ! -c /dev/fuse ] || [ ! -r /dev/fuse ] || [ ! -w /dev/fuse ]; then
+            echo 'Genuine AppImage smoke skipped: the runner has no usable /dev/fuse.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          image="dist/Elaris-${ELARIS_VERSION}-linux-${ELARIS_LINUX_ARCH}.AppImage"
+          env -u APPIMAGE_EXTRACT_AND_RUN LIBGL_ALWAYS_SOFTWARE=1 xvfb-run --auto-servernum "$image" \
+            "file://$GITHUB_WORKSPACE/bridge/tests/smoke.html" -- --snap "$RUNNER_TEMP/fuse-smoke.png"
+          test -s "$RUNNER_TEMP/fuse-smoke.png"
+
+      - name: Keep the install prefix even if packaging failed
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: elaris-linux-${{ env.ELARIS_LINUX_ARCH }}-build
+          path: build/linux/Elaris
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Linux AppImage
+        id: linux-appimage
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.AppImage
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.AppImage
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Linux AppImage checksum
+        id: linux-appimage-checksum
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.AppImage.sha256
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.AppImage.sha256
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Linux tarball
+        id: linux-tarball
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.tar.gz
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.tar.gz
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Linux tarball checksum
+        id: linux-tarball-checksum
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.tar.gz.sha256
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.tar.gz.sha256
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Linux build info
+        id: linux-build-info
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.BUILD-INFO.txt
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.BUILD-INFO.txt
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+

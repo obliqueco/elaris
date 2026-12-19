@@ -1,0 +1,221 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { putCpuRect } from './cpu_canvas.js';
+
+function makeImageData(width, height, fill = 0) {
+    const data = new Uint8ClampedArray(width * height * 4);
+    data.fill(fill);
+    return { width, height, data };
+}
+
+function makeCtx() {
+    const calls = [];
+    return {
+        calls,
+        putImageData(imageData, dx, dy, dirtyX, dirtyY, dirtyW, dirtyH) {
+            calls.push({ imageData, dx, dy, dirtyX, dirtyY, dirtyW, dirtyH });
+        },
+    };
+}
+
+test('putCpuRect swizzles a full-canvas BGRA buffer into RGBA in one putImageData call', () => {
+    const w = 4;
+    const h = 3;
+    const bgra = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            const p = (y * w + x) * 4;
+            bgra[p] = 10 + x;       // B
+            bgra[p + 1] = 20 + y;   // G
+            bgra[p + 2] = 200 + x;  // R
+            bgra[p + 3] = 0xff;     // A (high bit set to verify unsigned shift)
+        }
+    }
+    const image = makeImageData(w, h, 0xaa);
+    const ctx = makeCtx();
+
+    putCpuRect(ctx, image, bgra, w, 0, 0, w, h, false);
+
+    assert.equal(ctx.calls.length, 1);
+    assert.deepEqual(ctx.calls[0], {
+        imageData: image,
+        dx: 0,
+        dy: 0,
+        dirtyX: 0,
+        dirtyY: 0,
+        dirtyW: w,
+        dirtyH: h,
+    });
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            const p = (y * w + x) * 4;
+            assert.deepEqual(
+                [image.data[p], image.data[p + 1], image.data[p + 2], image.data[p + 3]],
+                [200 + x, 20 + y, 10 + x, 0xff],
+            );
+        }
+    }
+});
+
+test('putCpuRect swizzles only the dirty sub-rectangle and leaves surrounding ImageData pixels untouched', () => {
+    const w = 6;
+    const h = 5;
+    const x0 = 2;
+    const y0 = 1;
+    const rw = 3;
+    const rh = 2;
+    const fullBgra = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            const p = (y * w + x) * 4;
+            fullBgra[p] = x * 10;       // B
+            fullBgra[p + 1] = y * 20;   // G
+            fullBgra[p + 2] = 100 + x;  // R
+            fullBgra[p + 3] = 250;      // A
+        }
+    }
+    // Pass only the row slice covering [y0, y0 + rh), matching Rust's &self.buffer[byte_start..byte_end].
+    const bgraRows = fullBgra.subarray(y0 * w * 4, (y0 + rh) * w * 4);
+    const image = makeImageData(w, h, 0x55);
+    const ctx = makeCtx();
+
+    putCpuRect(ctx, image, bgraRows, w, x0, y0, rw, rh, true);
+
+    assert.equal(ctx.calls.length, 1);
+    assert.deepEqual(ctx.calls[0], {
+        imageData: image,
+        dx: 0,
+        dy: 0,
+        dirtyX: x0,
+        dirtyY: y0,
+        dirtyW: rw,
+        dirtyH: rh,
+    });
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            const p = (y * w + x) * 4;
+            const inside = x >= x0 && x < x0 + rw && y >= y0 && y < y0 + rh;
+            const got = [image.data[p], image.data[p + 1], image.data[p + 2], image.data[p + 3]];
+            if (inside) {
+                assert.deepEqual(got, [100 + x, y * 20, x * 10, 250], `pixel (${x},${y})`);
+            } else {
+                assert.deepEqual(got, [0x55, 0x55, 0x55, 0x55], `untouched pixel (${x},${y})`);
+            }
+        }
+    }
+});
+
+test('putCpuRect handles unaligned Uint8Array byteOffset via the byte-loop fallback', () => {
+    const w = 3;
+    const h = 2;
+    const backing = new ArrayBuffer(w * h * 4 + 3);
+    const fullBgra = new Uint8Array(backing, 1, w * h * 4);
+    // Pixel (1, 1): B=0x12, G=0x34, R=0x56, A=0xfe
+    const srcAt = (1 * w + 1) * 4;
+    fullBgra[srcAt] = 0x12;
+    fullBgra[srcAt + 1] = 0x34;
+    fullBgra[srcAt + 2] = 0x56;
+    fullBgra[srcAt + 3] = 0xfe;
+    const bgraRows = fullBgra.subarray(1 * w * 4, 2 * w * 4);
+
+    const image = makeImageData(w, h, 0);
+    const ctx = makeCtx();
+
+    putCpuRect(ctx, image, bgraRows, w, 1, 1, 1, 1, false);
+
+    assert.equal(ctx.calls.length, 1);
+    const dstAt = (1 * w + 1) * 4;
+    assert.deepEqual(
+        [image.data[dstAt], image.data[dstAt + 1], image.data[dstAt + 2], image.data[dstAt + 3]],
+        [0x56, 0x34, 0x12, 0xfe],
+    );
+});
+
+test('putCpuRect ignores empty or out-of-bounds rectangles without calling putImageData', () => {
+    const image = makeImageData(4, 4, 0);
+    const bgra = new Uint8Array(4 * 4 * 4);
+    const ctx = makeCtx();
+
+    assert.equal(putCpuRect(ctx, image, bgra, 4, 0, 0, 0, 2), 0);
+    assert.equal(putCpuRect(ctx, image, bgra, 4, 0, 0, 2, 0), 0);
+    assert.equal(putCpuRect(ctx, image, bgra, 4, 3, 0, 2, 2), 0);
+    assert.equal(putCpuRect(ctx, image, bgra.subarray(0, 4), 4, 0, 0, 4, 2), 0);
+    assert.equal(ctx.calls.length, 0);
+});
+
+test('putCpuRect with transparent=true unpremultiplies translucent pixels across aligned and unaligned paths', () => {
+    // Pixels:
+    // (0,0): fully transparent with non-zero RGB junk -> [0, 0, 0, 0]
+    // (1,0): 50% premultiplied red (B=0, G=0, R=128, A=128) -> straight [255, 0, 0, 128]
+    // (2,0): premultiplied mid-tone (B=32, G=64, R=96, A=128) -> straight [191, 128, 64, 128]
+    // (3,0): opaque (B=10, G=20, R=200, A=255) -> straight [200, 20, 10, 255]
+    // (0,1): over-clamped premul (B=200, G=200, R=200, A=100) -> clamped [255, 255, 255, 100]
+    const w = 4;
+    const h = 2;
+    const pixels = [
+        [10, 20, 30, 0],
+        [0, 0, 128, 128],
+        [32, 64, 96, 128],
+        [10, 20, 200, 255],
+        [200, 200, 200, 100],
+        [0, 0, 0, 0],
+        [50, 100, 150, 255],
+        [64, 0, 64, 128],
+    ];
+    const expected = [
+        [0, 0, 0, 0],
+        [255, 0, 0, 128],
+        [191, 128, 64, 128],
+        [200, 20, 10, 255],
+        [255, 255, 255, 100],
+        [0, 0, 0, 0],
+        [150, 100, 50, 255],
+        [128, 0, 128, 128],
+    ];
+
+    const bgra = new Uint8Array(w * h * 4);
+    for (let i = 0; i < pixels.length; i++) {
+        bgra.set(pixels[i], i * 4);
+    }
+
+    // 1. Aligned full-canvas upload
+    const fullImg = makeImageData(w, h, 0x77);
+    const fullCtx = makeCtx();
+    putCpuRect(fullCtx, fullImg, bgra, w, 0, 0, w, h, false, true);
+    assert.equal(fullCtx.calls.length, 1);
+    for (let i = 0; i < expected.length; i++) {
+        const p = i * 4;
+        assert.deepEqual(
+            [fullImg.data[p], fullImg.data[p + 1], fullImg.data[p + 2], fullImg.data[p + 3]],
+            expected[i],
+            `aligned full pixel ${i}`,
+        );
+    }
+
+    // 2. Aligned dirty sub-rectangle upload ([1..3) x [0..1))
+    const subImg = makeImageData(w, h, 0x55);
+    const subCtx = makeCtx();
+    putCpuRect(subCtx, subImg, bgra.subarray(0, w * 4), w, 1, 0, 2, 1, false, true);
+    assert.equal(subCtx.calls.length, 1);
+    assert.deepEqual([...subImg.data.slice(0, 4)], [0x55, 0x55, 0x55, 0x55]);
+    assert.deepEqual([...subImg.data.slice(4, 8)], expected[1]);
+    assert.deepEqual([...subImg.data.slice(8, 12)], expected[2]);
+    assert.deepEqual([...subImg.data.slice(12, 16)], [0x55, 0x55, 0x55, 0x55]);
+
+    // 3. Unaligned byteOffset fallback
+    const backing = new ArrayBuffer(w * h * 4 + 3);
+    const unaligned = new Uint8Array(backing, 1, w * h * 4);
+    unaligned.set(bgra);
+    const unalignedImg = makeImageData(w, h, 0x77);
+    const unalignedCtx = makeCtx();
+    putCpuRect(unalignedCtx, unalignedImg, unaligned, w, 0, 0, w, h, false, true);
+    assert.equal(unalignedCtx.calls.length, 1);
+    for (let i = 0; i < expected.length; i++) {
+        const p = i * 4;
+        assert.deepEqual(
+            [unalignedImg.data[p], unalignedImg.data[p + 1], unalignedImg.data[p + 2], unalignedImg.data[p + 3]],
+            expected[i],
+            `unaligned pixel ${i}`,
+        );
+    }
+});

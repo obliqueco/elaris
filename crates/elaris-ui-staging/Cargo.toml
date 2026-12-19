@@ -1,0 +1,41 @@
+[package]
+name = "elaris-ui-staging"
+version = "0.0.1"
+edition.workspace = true
+license = "MIT"
+publish = false
+description = "Per-frame GPU uploads through reused staging memory, shared by Elaris UI's renderers."
+
+[dependencies]
+wgpu = { workspace = true, features = ["std", "parking_lot", "wgsl"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["webgpu"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { workspace = true, features = ["metal", "custom"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+wgpu = { workspace = true, features = ["dx12"] }
+# `health::removed` asks D3D12 (`GetDeviceRemovedReason`).
+windows = { workspace = true, features = ["Win32_Graphics_Direct3D12"] }
+
+[target.'cfg(all(not(target_vendor = "apple"), not(target_arch = "wasm32"), not(target_os = "windows")))'.dependencies]
+wgpu = { workspace = true, features = ["vulkan"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unsafe_code = "deny" # pure-Rust crates use #![forbid(unsafe_code)]; FFI/SIMD leaf modules opt in locally
+
+[lints.clippy]
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+expect_used = "allow" # Rune warns here; allowed until Elaris UI is clean under -D warnings
+let_underscore_must_use = "deny"
+todo = "allow"
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "allow"

@@ -1,0 +1,79 @@
+--- a/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
++++ b/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
+@@ -543,6 +543,7 @@
+     case EventResult::Accepted:
+         return InputRoutingDecision::FinishedAccepted;
+     case EventResult::Handled:
++    case EventResult::HandledScrolledHorizontally:
+         return InputRoutingDecision::FinishedHandled;
+     case EventResult::Dropped:
+         return InputRoutingDecision::FinishedDropped;
+@@ -678,6 +679,16 @@
+                     return page.handle_pinch_event(*root, pinch_event, &remote_target);
+                 });
+ 
++            // The compositor scrolls ahead of the page, so a wheel event that found sideways scrolling already done
++            // is told from one that did not by what the compositor's scrolling has moved since the last wheel event.
++            if (auto const* mouse_event = event.event.get_pointer<Web::MouseEvent>(); mouse_event && mouse_event->type == Web::MouseEvent::Type::MouseWheel) {
++                static u64 horizontal_scrolls_seen = 0;
++                auto horizontal_scrolls = LocalNavigable::horizontal_async_scroll_count();
++                if (result == EventResult::Handled && horizontal_scrolls != horizontal_scrolls_seen)
++                    result = EventResult::HandledScrolledHorizontally;
++                horizontal_scrolls_seen = horizontal_scrolls;
++            }
++
+             finish_handling_coalesced_input_events(event);
+ 
+             // The pointer is over content another process hosts: that process handles the event, at the position in
+--- a/Libraries/LibWeb/HTML/LocalNavigable.cpp
++++ b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+@@ -4200,7 +4200,14 @@
+             local_navigable->active_document()->decode_images_at_sizes_drawn();
+     }
+ }
++
++static u64 s_horizontal_async_scroll_count = 0;
+ 
++u64 LocalNavigable::horizontal_async_scroll_count()
++{
++    return s_horizontal_async_scroll_count;
++}
++
+ void LocalNavigable::adopt_pending_async_scroll_offsets(Compositing::AsyncScrollUpdateFreshness freshness)
+ {
+     if (!has_compositor_context())
+@@ -4313,6 +4320,8 @@
+         auto scroll_offset_before_scroll = scroll_offset_for(async_scroll_offset.stable_node_id);
+         bool adopted_visual_viewport_scale = async_scroll_offset.stable_node_id.kind == Web::AsyncScrollNodeKind::VisualViewport && adopt_compositor_visual_viewport_scale(async_scroll_offset.visual_viewport_scale);
+         bool moved_the_box = store_scroll_offset(async_scroll_offset.stable_node_id, css_scroll_offset, Painting::CompositorScrollRequest::None);
++        if (moved_the_box && css_scroll_offset.x() != scroll_offset_before_scroll.value_or({}).x())
++            ++s_horizontal_async_scroll_count;
+         if (moved_the_box || adopted_visual_viewport_scale) {
+             adopted_any_scroll_offset = true;
+             dbgln_if(COMPOSITOR_DEBUG, "[Compositor] Main thread adopting async scroll offset {},{}",
+--- a/Libraries/LibWeb/HTML/LocalNavigable.h
++++ b/Libraries/LibWeb/HTML/LocalNavigable.h
+@@ -258,6 +258,10 @@
+     bool store_scroll_offset(Web::AsyncScrollNodeStableID, CSSPixelPoint, Painting::CompositorScrollRequest);
+     bool zoom_visual_viewport(CSSPixelPoint position, double scale_delta);
+     u64 compositor_user_input_scroll_count() const { return m_compositor_context_user_input_scroll_count; }
++
++    // How many times the compositor's scrolling has moved a scrolling box along the x axis, across all navigables. The
++    // UI process learns from it whether a wheel event scrolled sideways.
++    static u64 horizontal_async_scroll_count();
+     void adopt_pending_async_scroll_offsets(Compositing::AsyncScrollUpdateFreshness = Compositing::AsyncScrollUpdateFreshness::Pushed);
+     void adopt_started_user_scroll(DOM::Document&, Compositing::StartedUserScroll const&);
+     void process_main_thread_smooth_scrolls();
+--- a/Libraries/LibWebCommon/Page/EventResult.h
++++ b/Libraries/LibWebCommon/Page/EventResult.h
+@@ -17,6 +17,10 @@
+     // process the event.
+     Handled,
+ 
++    // As Handled, for a wheel event whose scrolling moved a scroller along the x axis. Elastic overscroll does not
++    // count.
++    HandledScrolledHorizontally,
++
+     // The event was not accepted by the WebContent process (e.g. because the document is no longer active, or a
+     // drag-and-drop is active).
+     Dropped,

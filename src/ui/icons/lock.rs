@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::icon;
+use elaris_ui::Icon;
+
+pub(crate) static LOCK: Icon = icon(
+    "lock",
+    r#"<g transform="scale(0.6666667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V8a5 5 0 0 1 10 0V9"/><rect x="4" y="9" width="16" height="12" rx="4"/><circle cx="12" cy="14" r="1"/><path d="M12 14V17"/></g>"#,
+);

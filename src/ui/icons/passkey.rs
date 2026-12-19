@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::icon;
+use elaris_ui::Icon;
+
+pub(crate) static PASSKEY: Icon = icon(
+    "passkey",
+    r#"<g transform="scale(0.6666667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.41 14.41L10.26 16.57A.8.8 0 0 0 10.26 17.7L10.9 18.33A.8.8 0 0 1 10.9 19.47L10.26 20.1A.8.8 0 0 1 9.13 20.1L8.49 19.47A.8.8 0 0 0 7.36 19.47L6.3 20.53A1.2 1.2 0 0 1 4.61 20.53L3.47 19.39A1.2 1.2 0 0 1 3.47 17.7L9.59 11.59A6 6 0 1 1 12.41 14.41Z"/><circle cx="15" cy="9" r="2"/></g>"#,
+);

@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Passkey benchmark</title>
+<!-- Times WebAuthn create() and get() end to end. Needs a secure context: serve over
+     http://localhost, because file:// pages cannot use passkeys. Nothing leaves the page. -->
+<style>
+  :root {
+    --bg: Canvas;
+    --fg: CanvasText;
+    --muted: color-mix(in srgb, CanvasText 60%, Canvas);
+    --line: color-mix(in srgb, CanvasText 15%, Canvas);
+    --panel: color-mix(in srgb, CanvasText 5%, Canvas);
+    --accent: AccentColor;
+    --accent-fg: AccentColorText;
+    --ok: #2e9d57;
+    --bad: #d6453d;
+    --radius: 8px;
+    --gap: 16px;
+    font: 14px/1.5 system-ui, sans-serif;
+  }
+  body { max-width: 760px; margin: 32px auto; padding: 0 var(--gap); background: var(--bg); color: var(--fg); }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 13px; margin: 28px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  p { margin: 0; color: var(--muted); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--gap); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px var(--gap); }
+  label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  select, input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: var(--gap); }
+  button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+  button:disabled { opacity: .5; cursor: default; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { font-weight: 500; color: var(--muted); font-size: 12px; }
+  td.num, th.num { text-align: right; }
+  .ok { color: var(--ok); }
+  .bad { color: var(--bad); }
+  .muted { color: var(--muted); }
+  code { font: 12px ui-monospace, monospace; }
+</style>
+
+<h1>Passkey benchmark</h1>
+<p>Times <code>navigator.credentials.create()</code> and <code>get()</code> from call to resolve. Each includes the
+time you take to answer the prompt, so use it to compare runs, not as a pure engine number.</p>
+
+<h2>Support</h2>
+<section><table id="support"></table></section>
+
+<h2>Options</h2>
+<section>
+  <div class="grid">
+    <label>Authenticator
+      <select id="attachment">
+        <option value="">Any</option>
+        <option value="platform">Platform (built in)</option>
+        <option value="cross-platform">Cross-platform (security key / phone)</option>
+      </select>
+    </label>
+    <label>User verification
+      <select id="uv">
+        <option>preferred</option>
+        <option>required</option>
+        <option>discouraged</option>
+      </select>
+    </label>
+    <label>Resident key
+      <select id="rk">
+        <option>required</option>
+        <option>preferred</option>
+        <option>discouraged</option>
+      </select>
+    </label>
+    <label>Runs
+      <input id="runs" type="number" min="1" max="100" value="5">
+    </label>
+  </div>
+  <div class="row">
+    <button id="register" class="primary">Register (create)</button>
+    <button id="login">Sign in (get)</button>
+    <button id="cycle">Run cycle × N</button>
+    <button id="stop" disabled>Stop</button>
+    <button id="clear">Clear</button>
+  </div>
+</section>
+
+<h2>Summary</h2>
+<section><table id="summary"></table></section>
+
+<h2>Runs</h2>
+<section><table id="log"></table></section>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const te = new TextEncoder();
+  const ms = (n) => `${n.toFixed(0)} ms`;
+  const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
+
+  const state = { ids: [], runs: [], abort: null };
+
+  function row(cells, tag = "td") {
+    const tr = document.createElement("tr");
+    cells.forEach(([text, cls]) => {
+      const c = document.createElement(tag);
+      c.textContent = text;
+      if (cls) c.className = cls;
+      tr.append(c);
+    });
+    return tr;
+  }
+
+  async function showSupport() {
+    const p = window.PublicKeyCredential;
+    const check = async (fn) => {
+      try { return p && p[fn] ? String(await p[fn]()) : "n/a"; } catch (e) { return `error: ${e.name}`; }
+    };
+    const rows = [
+      ["Origin", location.origin],
+      ["Secure context", String(isSecureContext)],
+      ["PublicKeyCredential", String(!!p)],
+      ["Platform authenticator", await check("isUserVerifyingPlatformAuthenticatorAvailable")],
+      ["Conditional mediation", await check("isConditionalMediationAvailable")],
+    ];
+    if (p && p.getClientCapabilities) {
+      const caps = await p.getClientCapabilities();
+      rows.push(["Client capabilities", Object.entries(caps).filter(([, v]) => v).map(([k]) => k).join(", ") || "none"]);
+    }
+    $("support").replaceChildren(...rows.map(([k, v]) => {
+      const bad = v === "false" || v.startsWith("error") || v === "n/a";
+      return row([[k, "muted"], [v, bad ? "bad" : ""]]);
+    }));
+  }
+
+  const options = () => ({
+    attachment: $("attachment").value,
+    uv: $("uv").value,
+    rk: $("rk").value,
+  });
+
+  async function register(signal) {
+    const o = options();
+    const user = rand(16);
+    const publicKey = {
+      challenge: rand(32),
+      rp: { id: location.hostname, name: "Elaris passkey benchmark" },
+      user: { id: user, name: `bench-${Date.now()}`, displayName: "Benchmark user" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { userVerification: o.uv, residentKey: o.rk, requireResidentKey: o.rk === "required",
+        ...(o.attachment && { authenticatorAttachment: o.attachment }) },
+      timeout: 120000,
+      attestation: "none",
+    };
+    const t0 = performance.now();
+    const cred = await navigator.credentials.create({ publicKey, signal });
+    const dt = performance.now() - t0;
+    state.ids.push(cred.rawId);
+    return { dt, detail: cred.authenticatorAttachment || "unknown attachment" };
+  }
+
+  async function login(signal) {
+    const o = options();
+    const publicKey = {
+      challenge: rand(32),
+      rpId: location.hostname,
+      userVerification: o.uv,
+      timeout: 120000,
+      // Empty list asks for a discoverable credential; otherwise offer what we just registered.
+      allowCredentials: o.rk === "required" ? [] : state.ids.map((id) => ({ type: "public-key", id })),
+    };
+    const t0 = performance.now();
+    const cred = await navigator.credentials.get({ publicKey, signal });
+    const dt = performance.now() - t0;
+    return { dt, detail: cred.authenticatorAttachment || "unknown attachment" };
+  }
+
+  function record(kind, result, error) {
+    state.runs.push({ kind, dt: result?.dt, error });
+    render();
+  }
+
+  async function exec(kind, signal) {
+    try {
+      record(kind, await (kind === "create" ? register(signal) : login(signal)));
+      return true;
+    } catch (e) {
+      record(kind, null, e.name === "AbortError" ? "aborted" : `${e.name}: ${e.message}`);
+      return false;
+    }
+  }
+
+  function busy(on) {
+    ["register", "login", "cycle"].forEach((id) => ($(id).disabled = on));
+    $("stop").disabled = !on;
+  }
+
+  async function single(kind) {
+    busy(true);
+    state.abort = new AbortController();
+    await exec(kind, state.abort.signal);
+    busy(false);
+  }
+
+  async function cycle() {
+    busy(true);
+    state.abort = new AbortController();
+    const n = Math.max(1, Math.min(100, +$("runs").value || 1));
+    for (let i = 0; i < n && !state.abort.signal.aborted; i++) {
+      if (!(await exec("create", state.abort.signal))) break;
+      if (!(await exec("get", state.abort.signal))) break;
+    }
+    busy(false);
+  }
+
+  const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+  function render() {
+    const head = row([["Operation"], ["OK", "num"], ["Failed", "num"], ["Min", "num"], ["Median", "num"], ["Max", "num"]], "th");
+    const rows = ["create", "get"].map((kind) => {
+      const all = state.runs.filter((r) => r.kind === kind);
+      const times = all.filter((r) => !r.error).map((r) => r.dt);
+      const stat = (f) => (times.length ? ms(f(times)) : "–");
+      return row([[kind === "create" ? "create()" : "get()"], [times.length, "num"], [all.length - times.length, "num"],
+        [stat((t) => Math.min(...t)), "num"], [stat(median), "num"], [stat((t) => Math.max(...t)), "num"]]);
+    });
+    $("summary").replaceChildren(head, ...rows);
+
+    const logHead = row([["#"], ["Operation"], ["Time", "num"], ["Result"]], "th");
+    const logRows = state.runs.map((r, i) =>
+      row([[i + 1, "muted"], [r.kind === "create" ? "create()" : "get()"], [r.error ? "–" : ms(r.dt), "num"],
+        [r.error || "ok", r.error ? "bad" : "ok"]]));
+    $("log").replaceChildren(logHead, ...logRows.reverse());
+  }
+
+  $("register").onclick = () => single("create");
+  $("login").onclick = () => single("get");
+  $("cycle").onclick = cycle;
+  $("stop").onclick = () => state.abort?.abort();
+  $("clear").onclick = () => { state.runs = []; state.ids = []; render(); };
+
+  showSupport();
+  render();
+</script>
+</html>

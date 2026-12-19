@@ -1,0 +1,180 @@
+name: Ladybird bridge (macOS)
+
+# Builds the engine and the Elaris bridge on macOS and runs the tests that need a real engine: the C++ smoke and
+# engine, because the engine build is long.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "bridge/**"
+      - "src/ladybird/**"
+      - "examples/**"
+      - "vendor/ladybird"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "tools/elaris_cli/**"
+      - ".github/workflows/ladybird-bridge-macos.yml"
+      - ".github/fetch-engine.sh"
+  push:
+    branches: [main]
+    paths:
+      - "bridge/**"
+      - "src/ladybird/**"
+      - "examples/**"
+      - "vendor/ladybird"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "tools/elaris_cli/**"
+      - ".github/workflows/ladybird-bridge-macos.yml"
+      - ".github/fetch-engine.sh"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ladybird-bridge-macos-${{ github.head_ref || github.ref }}
+  # Only a pull request's superseded run is cancelled. A build on main finishes so that it saves the compiler and
+  # vcpkg caches every pull request restores from; cancelling it for the next merge leaves them cold (a 2 hour build).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  macos-bridge:
+    name: macOS bridge integration
+    # The runner the release build uses, which has the Xcode 26 the engine needs.
+    runs-on: macos-26
+    timeout-minutes: 300
+    env:
+      CCACHE_COMPILERCHECK: content
+      # Hash preprocessed inputs: new or removed headers must invalidate previous results too.
+      CCACHE_NODIRECT: "true"
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: native-source
+        run: bash .github/fetch-engine.sh ladybird
+
+      - name: Require Xcode 26 or newer
+        run: |
+          version="$(xcodebuild -version | awk '/^Xcode/ {print $2}')"
+          echo "Xcode ${version}"
+          test "$(printf '%s\n26\n' "${version%%.*}" | sort -n | head -1)" = "26" || {
+            echo "Xcode 26 or newer is required" >&2
+            exit 1
+          }
+
+      - name: Set up Elaris and Ladybird
+        run: ./elaris setup
+
+      - name: Identify the native cache toolchain
+        id: cache-key
+        run: |
+          toolchain="$({
+            set -e
+            xcodebuild -version
+            xcrun --sdk macosx --show-sdk-build-version
+            sw_vers -buildVersion
+            ccache --version
+          } | shasum -a 256 | cut -d ' ' -f 1)"
+          inputs="${{ hashFiles('vendor/ladybird/vcpkg.json', 'vendor/ladybird/vcpkg-configuration.json', 'vendor/ladybird/Meta/CMake/vcpkg/**') }}"
+          echo "toolchain-prefix=bridge-macos-v2-${RUNNER_ARCH}-${toolchain}" >> "$GITHUB_OUTPUT"
+          echo "prefix=bridge-macos-v2-${RUNNER_ARCH}-${toolchain}-${inputs}" >> "$GITHUB_OUTPUT"
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/.bridge-ccache" >> "$GITHUB_ENV"
+          # Resolve Rust tools the same way as ./elaris for every subsequent step.
+          cargo_home="${CARGO_HOME:-${HOME:+$HOME/.cargo}}"
+          if [ -n "$cargo_home" ] && [ -d "$cargo_home/bin" ]; then
+            echo "$cargo_home/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Restore Ladybird compiler and vcpkg archives
+        id: native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .bridge-ccache
+            .git/modules/Build/caches/vcpkg-binary-cache
+          key: ${{ steps.cache-key.outputs.prefix }}-${{ steps.native-source.outputs.trees }}
+          # Reuse individually matching packages and compiler outputs when a pin changes the manifest.
+          restore-keys: |
+            ${{ steps.cache-key.outputs.prefix }}-
+            ${{ steps.cache-key.outputs.toolchain-prefix }}-
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bridge-macos
+          cache-on-failure: true
+          save-if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+
+      - name: Build Ladybird, the bridge and Elaris
+        id: build
+        env:
+          # Rust crates otherwise compile for the runner's own CPU, which ring (WebRTC) refuses when a runner's
+          # virtualised CPU lacks features the baseline Apple CPU has. Releases are built this way too.
+          ELARIS_BASELINE_CPU: "1"
+        run: |
+          ccache --zero-stats
+          # Leave memory headroom on the standard Apple Silicon runner.
+          ./elaris build --jobs 2
+          ccache --show-stats
+
+      - name: Save Ladybird compiler and vcpkg archives
+        if: >-
+          always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+          (steps.build.outcome == 'success' || steps.build.outcome == 'failure') && steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .bridge-ccache
+            .git/modules/Build/caches/vcpkg-binary-cache
+          # Partial builds can seed a retry without occupying the complete key.
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}${{ steps.build.outcome == 'failure' && '-partial' || '' }}
+
+      - name: Run C++ bridge integration tests
+        timeout-minutes: 15
+        run: |
+          cmake --build build/cpp-ladybird --parallel 2 --target \
+            elaris_ladybird_smoke elaris_ladybird_download_smoke elaris_ladybird_engine_features
+          ctest --test-dir build/cpp-ladybird --output-on-failure --timeout 180 --no-tests=error -R '^elaris_ladybird_(admission|smoke|session_tls|download_smoke|engine_features)$'
+
+      - name: Test Rust persistent session leases
+        timeout-minutes: 10
+        env:
+          ELARIS_SESSION_PROBES: '1'
+          ELARIS_LADYBIRD_LIB_DIR: ${{ github.workspace }}/build/cpp-ladybird/lib
+        run: cargo test --locked --lib -p elaris --features ladybird-bridge native_session_leases
+
+      - name: Test two profiles in native sessions
+        timeout-minutes: 10
+        env:
+          ELARIS_SESSION_PROBES: '1'
+          ELARIS_LADYBIRD_LIB_DIR: ${{ github.workspace }}/build/cpp-ladybird/lib
+        run: cargo test --locked --lib -p elaris --features ladybird-bridge two_profiles_keep
+
+      - name: Test two profiles through the host runtime
+        timeout-minutes: 10
+        env:
+          ELARIS_SESSION_PROBES: '1'
+          ELARIS_LADYBIRD_LIB_DIR: ${{ github.workspace }}/build/cpp-ladybird/lib
+        run: cargo test --locked --bin elaris --features ladybird-bridge -- two_profiles --include-ignored
+
+
+      - name: Check the tests left no Ladybird helpers
+        run: |
+          sleep 1
+          # Only processes started from this build tree: macOS runs WebKit processes of its own.
+          if ps -axo pid=,ppid=,command= | grep -F "$PWD/build/cpp-ladybird/" | grep -v grep; then
+            echo "A Ladybird helper process remained after the tests" >&2
+            exit 1
+          fi
+
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ladybird-bridge-macos-diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            build/cpp-ladybird/CMakeFiles/CMakeConfigureLog.yaml
+            build/cpp-ladybird/Testing/Temporary/LastTest.log

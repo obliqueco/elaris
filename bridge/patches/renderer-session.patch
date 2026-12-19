@@ -1,0 +1,75 @@
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -355,14 +355,14 @@
+ 
+     TabProcesses tab_processes() const;
+     bool tabs_may_share_processes() const;
+-    ErrorOr<NonnullRefPtr<WebContentPage>> open_page_for_new_tab(IsPrivate);
++    ErrorOr<NonnullRefPtr<WebContentPage>> open_page_for_new_tab(BrowsingSession&);
+     struct ChildFrameWebContentProcess {
+         NonnullRefPtr<WebContentClient> client;
+         Web::PageId page_id { 0 };
+     };
+     // For what may share a process with no page. It ends once nothing keeps it.
+     ErrorOr<NonnullRefPtr<WebContentClient>> launch_web_content_process_without_page(BrowsingSession&);
+-    ErrorOr<ChildFrameWebContentProcess> launch_child_frame_web_content_process(IsPrivate, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Web::HTML::CrossProcessId root_navigable_id, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::VisibilityState system_visibility_state);
++    ErrorOr<ChildFrameWebContentProcess> launch_child_frame_web_content_process(BrowsingSession&, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Web::HTML::CrossProcessId root_navigable_id, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::VisibilityState system_visibility_state);
+ 
+     MediaSessionCoordinator& media_session_coordinator() { return m_media_session_coordinator; }
+     virtual OwnPtr<MediaSessionPlatformBackend> create_media_session_platform_backend();
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -2531,14 +2531,14 @@
+         && tab_processes() != TabProcesses::PerTab;
+ }
+ 
+-ErrorOr<NonnullRefPtr<WebContentPage>> Application::open_page_for_new_tab(IsPrivate is_private)
++ErrorOr<NonnullRefPtr<WebContentPage>> Application::open_page_for_new_tab(BrowsingSession& session)
+ {
+     if (m_spare_web_content_process && !m_spare_web_content_process->is_open())
+         m_spare_web_content_process = nullptr;
+ 
+     RefPtr<WebContentClient> web_content_client;
+-    if (is_private == IsPrivate::Yes) {
+-        web_content_client = TRY(create_web_content_client(session_for_new_view(IsPrivate::Yes), allocate_page_id()));
++    if (&session != &default_session()) {
++        web_content_client = TRY(create_web_content_client(session, allocate_page_id()));
+     } else if (m_spare_web_content_process) {
+         web_content_client = m_spare_web_content_process.release_nonnull();
+         launch_spare_web_content_process();
+@@ -2554,11 +2554,11 @@
+     return create_web_content_client(session, allocate_page_id());
+ }
+ 
+-ErrorOr<Application::ChildFrameWebContentProcess> Application::launch_child_frame_web_content_process(IsPrivate is_private, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Web::HTML::CrossProcessId root_navigable_id, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::VisibilityState system_visibility_state)
++ErrorOr<Application::ChildFrameWebContentProcess> Application::launch_child_frame_web_content_process(BrowsingSession& session, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Web::HTML::CrossProcessId root_navigable_id, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::VisibilityState system_visibility_state)
+ {
+     auto page_id = allocate_page_id();
+     auto initial_document_state_id = initial_history_entry.document_state.id;
+-    auto client = TRY(create_web_content_client(session_for_new_view(is_private), page_id, root_navigable_id, initial_document_state_id, move(remote_navigables), move(initial_history_entry), system_visibility_state));
++    auto client = TRY(create_web_content_client(session, page_id, root_navigable_id, initial_document_state_id, move(remote_navigables), move(initial_history_entry), system_visibility_state));
+     return ChildFrameWebContentProcess {
+         .client = move(client),
+         .page_id = page_id,
+--- a/Libraries/LibWebView/CanonicalNavigable.cpp
++++ b/Libraries/LibWebView/CanonicalNavigable.cpp
+@@ -1315,7 +1315,7 @@
+         host->register_embedded_page(page_id, traversable);
+         traversable.represent_group_in(*host);
+     } else {
+-        auto process = TRY(Application::the().launch_child_frame_web_content_process(reporting_page()->client().is_private(), traversable.remote_navigable_graph(), id(), current_entry_descriptor(), traversable.system_visibility_state()));
++        auto process = TRY(Application::the().launch_child_frame_web_content_process(reporting_page()->client().session(), traversable.remote_navigable_graph(), id(), current_entry_descriptor(), traversable.system_visibility_state()));
+         host = move(process.client);
+         page_id = process.page_id;
+         host->register_embedded_page(page_id, traversable);
+--- a/Libraries/LibWebView/CanonicalTraversable.cpp
++++ b/Libraries/LibWebView/CanonicalTraversable.cpp
+@@ -502,7 +502,7 @@
+         host->register_embedded_page(page_id, *this);
+         represent_group_in(*host);
+     } else {
+-        auto process = TRY(Application::the().launch_child_frame_web_content_process(view->is_private(), remote_navigable_graph(), id(), current_entry_descriptor, system_visibility_state()));
++        auto process = TRY(Application::the().launch_child_frame_web_content_process(view->session(), remote_navigable_graph(), id(), current_entry_descriptor, system_visibility_state()));
+         host = move(process.client);
+         page_id = process.page_id;
+         host->register_embedded_page(page_id, *this);

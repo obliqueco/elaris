@@ -1,0 +1,289 @@
+--- a/Libraries/LibWebView/BrowsingSession.h
++++ b/Libraries/LibWebView/BrowsingSession.h
+@@ -7,6 +7,7 @@
+ #pragma once
+ 
+ #include <AK/ByteString.h>
++#include <AK/Function.h>
+ #include <AK/HashMap.h>
+ #include <AK/NonnullOwnPtr.h>
+ #include <AK/OwnPtr.h>
+@@ -28,6 +29,8 @@
+ 
+ namespace WebView {
+ 
++class FileDownloader;
++
+ enum class IsPrivate : u8 {
+     No,
+     Yes,
+@@ -40,8 +43,18 @@
+     , public Weakable<BrowsingSession> {
+ public:
+     static NonnullRefPtr<BrowsingSession> create(IsPrivate);
++    static ErrorOr<NonnullRefPtr<BrowsingSession>> create_persistent(ByteString const& data, ByteString const& cache);
+     ~BrowsingSession();
+ 
++    ByteString const& cache_root() const { return m_cache_root; }
++    FileDownloader& file_downloader();
++    bool retired() const { return m_retired; }
++    void retire() { m_retired = true; }
++    void clear_site_data_since(UnixDateTime);
++    // Reports whether the host still owns this session's storage directories. Child processes
++    // reopen them by path, so they must not start once the host has lost them.
++    Function<bool()> storage_guard;
++
+     IsPrivate is_private() const { return m_is_private; }
+ 
+     // No two sessions of the application share an ID.
+@@ -89,6 +102,10 @@
+ 
+     u64 m_id { 0 };
+     IsPrivate m_is_private { IsPrivate::No };
++    ByteString m_cache_root;
++    bool m_retired { false };
++    OwnPtr<DownloadStore> m_download_store;
++    OwnPtr<FileDownloader> m_file_downloader;
+ };
+ 
+ }
+--- a/Libraries/LibWebView/BrowsingSession.cpp
++++ b/Libraries/LibWebView/BrowsingSession.cpp
+@@ -4,12 +4,16 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <AK/LexicalPath.h>
++#include <LibDatabase/Database.h>
+ #include <LibFetch/Fetch/Engine/FetchExecutor.h>
+ #include <LibWebView/Application.h>
+ #include <LibWebView/BlobURLStore.h>
+ #include <LibWebView/BrowsingSession.h>
+ #include <LibWebView/CookieJar.h>
++#include <LibWebView/DownloadStore.h>
+ #include <LibWebView/FetchController.h>
++#include <LibWebView/FileDownloader.h>
+ #include <LibWebView/FileSystemStore.h>
+ #include <LibWebView/HSTSStore.h>
+ #include <LibWebView/IndexedDBRegistry.h>
+@@ -41,6 +45,58 @@
+     IndexedDBRegistry::the().remove_session(m_id);
+ }
+ 
++ErrorOr<NonnullRefPtr<BrowsingSession>> BrowsingSession::create_persistent(ByteString const& data, ByteString const& cache)
++{
++    auto session = create(IsPrivate::No);
++    // The OPFS store holds an exclusive lock for the lifetime of this session.
++    session->file_system_store = TRY(FileSystemStore::create(LexicalPath::join(data, "FileSystem"sv).string()));
++    auto database = TRY(Database::Database::create(data, "Ladybird"sv));
++    TRY(database->set_busy_timeout(250));
++    for (auto mode : { Database::MigrationMode::CheckOnly, Database::MigrationMode::Apply }) {
++        if (TRY(CookieJar::migrate_schema(database, mode)) != Database::MigrationOutcome::Success
++            || TRY(HSTSStore::migrate_schema(database, mode)) != Database::MigrationOutcome::Success
++            || TRY(StorageJar::migrate_schema(database, mode)) != Database::MigrationOutcome::Success
++            || TRY(DownloadStore::migrate_schema(database, mode)) != Database::MigrationOutcome::Success
++            || TRY(IndexedDBStore::migrate_schema(database, mode)) != Database::MigrationOutcome::Success
++            || TRY(ServiceWorkerStore::migrate_schema(database, mode)) != Database::MigrationOutcome::Success)
++            return Error::from_string_literal("Incompatible session database");
++    }
++    session->cookie_jar = TRY(CookieJar::create(database));
++    session->hsts_store = TRY(HSTSStore::create(database));
++    session->storage_jar = TRY(StorageJar::create(database));
++    session->indexed_db_store = TRY(IndexedDBStore::create(database));
++    auto service_worker_directory = LexicalPath::join(data, "ServiceWorkers"sv).string();
++    session->service_worker_store = TRY(ServiceWorkerStore::create(database, service_worker_directory));
++    session->service_worker_cache_store = TRY(ServiceWorkerCacheStore::create(database, service_worker_directory));
++    session->service_worker_registry->load_stored_registrations();
++    session->service_worker_registry->load_stored_caches();
++    session->blob_url_store = make<BlobURLStore>();
++    session->permission_manager = PermissionManager::create_for_ordinary_session(LexicalPath::join(data, "Permissions.json"sv).string());
++    session->m_cache_root = cache;
++    session->m_download_store = TRY(DownloadStore::create(database));
++    session->m_file_downloader = make<FileDownloader>(*session, *session->m_download_store);
++    return session;
++}
++
++FileDownloader& BrowsingSession::file_downloader()
++{
++    if (m_file_downloader)
++        return *m_file_downloader;
++    VERIFY(is_private() == IsPrivate::Yes || this == &Application::default_session());
++    return Application::the().file_downloader();
++}
++
++void BrowsingSession::clear_site_data_since(UnixDateTime since)
++{
++    cookie_jar->expire_cookies_accessed_since(since);
++    storage_jar->remove_items_accessed_since(since);
++    hsts_store->remove_policies_observed_since(since);
++    if (file_system_store)
++        file_system_store->remove_storage_keys_modified_since(since);
++    IndexedDBRegistry::the().clear_site_data_since(*this, since);
++    service_worker_registry->clear_site_data_since(since);
++}
++
+ NonnullRefPtr<BrowsingSession> BrowsingSession::create(IsPrivate is_private)
+ {
+     auto session = adopt_ref(*new BrowsingSession(is_private));
+--- a/Libraries/LibWebView/RequestServerManager.h
++++ b/Libraries/LibWebView/RequestServerManager.h
+@@ -140,7 +140,8 @@
+     void web_request_interception_changed();
+ 
+     NonnullRefPtr<Core::Promise<Requests::CacheSizes>> estimate_cache_size_accessed_since(UnixDateTime since);
+-    NonnullRefPtr<Core::Promise<Empty>> clear_cache(UnixDateTime since);
++    // Clears the cache of one session's RequestServers; the engine's own session when none is named.
++    NonnullRefPtr<Core::Promise<Empty>> clear_cache(UnixDateTime since, BrowsingSession* session = nullptr);
+     // Clears what the disk cache keeps of the documents whose top-level site is the one given.
+     void clear_cache_of_site(Utf16String const& site);
+ 
+--- a/Libraries/LibWebView/RequestServerManager.cpp
++++ b/Libraries/LibWebView/RequestServerManager.cpp
+@@ -143,6 +143,15 @@
+ ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::launch(NonnullRefPtr<BrowsingSession> session, Optional<Utf16String> site)
+ {
+     auto cache_path = site.has_value() ? cache_path_for_site(*site) : Application::request_server_options().cache_path;
++    if (session->retired())
++        return Error::from_string_literal("Session retired");
++    if (session->storage_guard && !session->storage_guard())
++        return Error::from_string_literal("Session storage is no longer owned");
++    if (!session->cache_root().is_empty()) {
++        cache_path = site.has_value()
++            ? LexicalPath::join(session->cache_root(), "Sites"sv, LexicalPath(cache_path).basename()).string()
++            : session->cache_root();
++    }
+     auto instance = adopt_ref(*new RequestServerInstance(session, move(site), move(cache_path)));
+     TRY(launch_process(*instance));
+     m_instances.append(instance);
+@@ -203,6 +212,8 @@
+ 
+ ErrorOr<RequestServerClientConnection> RequestServerManager::connect_new_client(RequestServerInstance& instance, BrowsingSession& session, RequestServer::SiteBinding site_binding)
+ {
++    if (&instance.session() != &session || session.retired() || instance.is_retired())
++        return Error::from_string_literal("Invalid RequestServer session");
+     auto is_private = session.is_private() == IsPrivate::Yes ? RequestServer::IsPrivate::Yes : RequestServer::IsPrivate::No;
+ 
+     // Random client IDs can collide across RequestServers. The UI identifies clients by ID alone, so retry collisions.
+@@ -312,7 +323,7 @@
+     // The process exits once its last client is gone; dropping the control connection and the UI client sees to that.
+     m_instances.remove_first_matching([&](auto const& candidate) { return candidate.ptr() == &instance; });
+ 
+-    if (m_dormant_site_caches.has_value() && instance.site().has_value() && instance.session().is_private() == IsPrivate::No && !is_live_cache_path(instance.cache_path()))
++    if (m_dormant_site_caches.has_value() && instance.site().has_value() && instance.session().cache_root().is_empty() && instance.session().is_private() == IsPrivate::No && !is_live_cache_path(instance.cache_path()))
+         m_dormant_site_caches->set(instance.cache_path(), { .last_use = UnixDateTime::now(), .size = instance.m_disk_cache_size });
+ }
+ 
+@@ -568,20 +579,24 @@
+     return estimation->promise;
+ }
+ 
+-NonnullRefPtr<Core::Promise<Empty>> RequestServerManager::clear_cache(UnixDateTime since)
++NonnullRefPtr<Core::Promise<Empty>> RequestServerManager::clear_cache(UnixDateTime since, BrowsingSession* session)
+ {
++    auto& target = session ? *session : Application::default_session();
+     struct Clearing : public RefCounted<Clearing> {
+         size_t pending { 0 };
+         NonnullRefPtr<Core::Promise<Empty>> promise { Core::Promise<Empty>::construct() };
+     };
+     auto clearing = adopt_ref(*new Clearing);
+ 
+-    // Dormant sites lose their whole cache if any file was used since the cutoff.
+-    for (auto const& path : dormant_site_cache_paths()) {
+-        if (last_use_of_site_cache(path) >= since)
+-            (void)FileSystem::remove(path, FileSystem::RecursionMode::Allowed);
++    // Dormant caches belong to the engine's own session; another session's caches are never listed there.
++    if (&target == &Application::default_session()) {
++        // Dormant sites lose their whole cache if any file was used since the cutoff.
++        for (auto const& path : dormant_site_cache_paths()) {
++            if (last_use_of_site_cache(path) >= since)
++                (void)FileSystem::remove(path, FileSystem::RecursionMode::Allowed);
++        }
++        m_dormant_site_caches.clear();
+     }
+-    m_dormant_site_caches.clear();
+ 
+     auto settle = [clearing] {
+         if (--clearing->pending == 0)
+@@ -590,6 +605,10 @@
+ 
+     clearing->pending = m_instances.size() + 1;
+     for (auto& instance : m_instances) {
++        if (&instance->session() != &target) {
++            settle();
++            continue;
++        }
+         instance->control_client().clear_cache(since)->when_resolved([settle](Empty) { settle(); }).when_rejected([settle](Error&) { settle(); });
+     }
+     settle();
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -509,6 +509,8 @@
+         Delete delete_history { Delete::No };
+         Delete delete_download_history { Delete::No };
+         Delete delete_site_data { Delete::No };
++        // The session to clear, or the engine's own when null. Never more than one.
++        RefPtr<BrowsingSession> session;
+     };
+     NonnullRefPtr<Core::Promise<Empty>> clear_browsing_data(ClearBrowsingDataOptions const&);
+ 
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -3926,20 +3926,24 @@
+ {
+     RefPtr<Core::Promise<Empty>> promise;
+     bool did_change_history = false;
++    auto& target = options.session ? *options.session : *m_default_session;
+ 
+     if (options.delete_cached_files == ClearBrowsingDataOptions::Delete::Yes) {
+-        promise = m_request_server_manager->clear_cache(options.since);
++        promise = m_request_server_manager->clear_cache(options.since, &target);
+ 
+         // FIXME: Maybe we should forward the "since" parameter to the WebContent process, but the in-memory cache is
+         //        transient anyways, so just assuming they were all accessed in the last hour is fine for now.
+-        ViewImplementation::for_each_view([](ViewImplementation& view) {
++        ViewImplementation::for_each_view([&target](ViewImplementation& view) {
++            if (&view.session() != &target)
++                return IterationDecision::Continue;
+             // FIXME: This should be promoted from a debug request to a proper endpoint.
+             view.debug_request("clear-cache"sv);
+             return IterationDecision::Continue;
+         });
+     }
+ 
+-    if (options.delete_history == ClearBrowsingDataOptions::Delete::Yes) {
++    // Crash reports and history belong to the application, not to any one session.
++    if (options.delete_history == ClearBrowsingDataOptions::Delete::Yes && !options.session) {
+         if (auto result = CrashReportStore::the().remove_websites_saved_since(options.since); result.is_error())
+             dbgln("Unable to remove the websites of crash reports: {}", result.error());
+         CrashReportOutbox::the().reports_changed();
+@@ -3947,27 +3951,10 @@
+     }
+ 
+     if (options.delete_download_history == ClearBrowsingDataOptions::Delete::Yes)
+-        m_file_downloader.remove_inactive_downloads_created_since(options.since);
++        target.file_downloader().remove_inactive_downloads_created_since(options.since);
+ 
+-    if (options.delete_site_data == ClearBrowsingDataOptions::Delete::Yes) {
+-        m_default_session->cookie_jar->expire_cookies_accessed_since(options.since);
+-        m_default_session->storage_jar->remove_items_accessed_since(options.since);
+-        m_default_session->hsts_store->remove_policies_observed_since(options.since);
+-        if (auto& store = m_default_session->file_system_store)
+-            store->remove_storage_keys_modified_since(options.since);
+-        IndexedDBRegistry::the().clear_site_data_since(*m_default_session, options.since);
+-        m_default_session->service_worker_registry->clear_site_data_since(options.since);
+-
+-        if (auto private_session = m_private_session.strong_ref()) {
+-            private_session->cookie_jar->expire_cookies_accessed_since(options.since);
+-            private_session->storage_jar->remove_items_accessed_since(options.since);
+-            private_session->hsts_store->remove_policies_observed_since(options.since);
+-            if (auto& store = private_session->file_system_store)
+-                store->remove_storage_keys_modified_since(options.since);
+-            IndexedDBRegistry::the().clear_site_data_since(*private_session, options.since);
+-            private_session->service_worker_registry->clear_site_data_since(options.since);
+-        }
+-    }
++    if (options.delete_site_data == ClearBrowsingDataOptions::Delete::Yes)
++        target.clear_site_data_since(options.since);
+ 
+     if (did_change_history)
+         did_clear_history_since(options.since);

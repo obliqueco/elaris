@@ -1,0 +1,323 @@
+//! The outline store: every glyph outline the GPU draws, in one texture of `[u32; 4]` texels
+//! the renderer uploads by rows (`Renderer::prepare`), with CoreGraphics' hint transforms
+//! beside them. It only grows within a frame; past its budget it empties at the next frame.
+
+use std::collections::HashMap;
+
+use super::build::Built;
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod store_tests;
+
+/// Texels per row of the store's texture.
+#[doc(hidden)]
+pub const WIDTH: u32 = 1024;
+/// Rows the store may fill (64 MB of texels) before it starts again.
+const MAX_ROWS: u32 = 4096;
+/// Hard cap on entries in `OutlineStore::glyphs` (both outlined glyphs and cached `None` misses).
+const MAX_GLYPHS: usize = 65_536;
+/// Cap on cached `None` (empty/failed) entries before pruning them in place without invalidating
+/// live GPU outline records.
+const MAX_EMPTY_GLYPHS: usize = 16_384;
+
+/// A glyph outline: font, face index, glyph, variation coordinates, synthetic oblique, and the
+/// ppem its TrueType hints ran at (f32 bits; 0 for the design outline).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Key {
+    pub font: u64,
+    pub index: u32,
+    pub glyph: u32,
+    pub coords: u64,
+    pub skew: u8,
+    pub hinted: u64,
+}
+
+/// Where a glyph's record starts, its ink box in font units (x0, y0, x1, y1, y up) and the
+/// font's units per em.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Glyph {
+    pub record: u32,
+    pub bbox: [f32; 4],
+    pub upem: f32,
+}
+
+/// What the renderer can do with outlines: its shader machine (render/variant.rs) as text sees
+/// it, set at each upload.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Support {
+    /// No renderer has said: its shader may still become one that draws outlines.
+    #[default]
+    Untried,
+    /// The renderer draws outline glyphs.
+    Drawn,
+    /// It can't: text draws from the atlas alone.
+    Unavailable,
+}
+
+/// What [`OutlineStore::glyph`] found.
+pub(crate) enum Found {
+    Outline(Glyph),
+    /// The glyph draws nothing (a space).
+    Empty,
+    /// No room this frame: draw it another way.
+    Full,
+}
+
+#[doc(hidden)]
+pub struct OutlineStore {
+    /// Whole rows of texels; `used` of them hold records. Texel 0 stays unused, so record 0
+    /// means none.
+    texels: Vec<[u32; 4]>,
+    used: usize,
+    glyphs: HashMap<Key, Option<Glyph>, std::hash::BuildHasherDefault<elaris_ui_motion::Fx>>,
+    /// Number of `None` entries currently cached in `glyphs`.
+    empty_glyphs: usize,
+    hints: HashMap<[u32; 11], u32>,
+    /// Rows `[y0, y1)` changed since the last upload.
+    dirty: Option<(u32, u32)>,
+    /// A record didn't fit: start again at the next frame.
+    full: bool,
+    support: Support,
+    /// Rows the device's texture can hold: `MAX_ROWS` or its largest texture side, if smaller.
+    max_rows: u32,
+}
+
+impl Default for OutlineStore {
+    fn default() -> Self {
+        OutlineStore {
+            texels: vec![[0; 4]; WIDTH as usize],
+            used: 1,
+            glyphs: Default::default(),
+            empty_glyphs: 0,
+            hints: Default::default(),
+            dirty: None,
+            full: false,
+            support: Support::Untried,
+            max_rows: MAX_ROWS,
+        }
+    }
+}
+
+impl OutlineStore {
+    /// An unallocated placeholder store, for [`crate::TextSystem::empty`].
+    pub(crate) fn empty() -> Self {
+        OutlineStore {
+            texels: Vec::new(),
+            used: 0,
+            glyphs: Default::default(),
+            empty_glyphs: 0,
+            hints: Default::default(),
+            dirty: None,
+            full: false,
+            support: Support::Untried,
+            max_rows: MAX_ROWS,
+        }
+    }
+
+    fn prune_empty_glyphs(&mut self) {
+        if self.empty_glyphs > 0 {
+            self.glyphs.retain(|_, v| v.is_some());
+            self.empty_glyphs = 0;
+        }
+    }
+
+    /// The record of `key`, built by `build` the first time it's asked for.
+    pub(crate) fn glyph(&mut self, key: Key, build: impl FnOnce() -> Option<Built>) -> Found {
+        if let Some(g) = self.glyphs.get(&key) {
+            return g.map_or(Found::Empty, Found::Outline);
+        }
+        let Some(built) = build() else {
+            if self.empty_glyphs >= MAX_EMPTY_GLYPHS || self.glyphs.len() >= MAX_GLYPHS {
+                self.prune_empty_glyphs();
+            }
+            if self.glyphs.len() < MAX_GLYPHS {
+                self.glyphs.insert(key, None);
+                self.empty_glyphs += 1;
+            }
+            return Found::Empty;
+        };
+        if self.glyphs.len() >= MAX_GLYPHS {
+            self.prune_empty_glyphs();
+            if self.glyphs.len() >= MAX_GLYPHS {
+                self.full = true;
+                return Found::Full;
+            }
+        }
+        let Some(record) = self.push(&built.texels, true) else { return Found::Full };
+        let g = Glyph { record, bbox: built.bbox, upem: built.upem };
+        self.glyphs.insert(key, Some(g));
+        Found::Outline(g)
+    }
+
+    /// The record of a CoreGraphics hint transform (`HintTransform::values`), or 0 without room.
+    pub(crate) fn hint(&mut self, values: [f64; 11]) -> u32 {
+        let bits = values.map(|v| (v as f32).to_bits());
+        if let Some(&at) = self.hints.get(&bits) {
+            return at;
+        }
+        let texels = [
+            [bits[0], bits[1], bits[2], bits[3]],
+            [bits[4], bits[5], bits[6], bits[7]],
+            [bits[8], bits[9], bits[10], 0],
+        ];
+        let Some(at) = self.push(&texels, false) else { return 0 };
+        self.hints.insert(bits, at);
+        at
+    }
+
+    /// Appends `texels`, moving a glyph record's offsets (`relative`) to where it lands.
+    fn push(&mut self, texels: &[[u32; 4]], relative: bool) -> Option<u32> {
+        let at = self.used;
+        let end = at + texels.len();
+        if end > (self.max_rows * WIDTH) as usize {
+            self.full = true;
+            return None;
+        }
+        if end > self.texels.len() {
+            self.texels.resize(end.next_multiple_of(WIDTH as usize), [0; 4]);
+        }
+        self.texels[at..end].copy_from_slice(texels);
+        if relative {
+            let bands = texels[0][1] as usize;
+            for t in &mut self.texels[at..at + 1 + bands] {
+                t[0] += at as u32;
+            }
+        }
+        self.used = end;
+        let rows = (at as u32 / WIDTH, (end as u32).div_ceil(WIDTH));
+        let d = self.dirty.get_or_insert(rows);
+        *d = (d.0.min(rows.0), d.1.max(rows.1));
+        Some(at as u32)
+    }
+
+    /// Starts again when a record didn't fit last frame, unless glyphs drawn earlier must stay
+    /// (`pinned`); whether it did. Records are valid until then.
+    pub(crate) fn begin_frame(&mut self, pinned: bool) -> bool {
+        if !self.full || pinned {
+            return false;
+        }
+        self.full = false;
+        self.used = 1;
+        self.texels.truncate((self.max_rows * WIDTH) as usize);
+        self.clamp_dirty_to_rows();
+        self.glyphs.clear();
+        self.empty_glyphs = 0;
+        self.hints.clear();
+        true
+    }
+
+    fn clamp_dirty_to_rows(&mut self) {
+        let rows = self.rows();
+        self.dirty = self.dirty.and_then(|(start, end)| {
+            let end = end.min(rows);
+            (start < end).then_some((start, end))
+        });
+    }
+
+    pub(crate) fn has_cached_entries(&self) -> bool {
+        self.used > 1 || !self.glyphs.is_empty() || self.dirty.is_some() || self.full
+    }
+
+    /// Keeps renderer support and texture limits, but drops records of the old scale.
+    pub(crate) fn purge_scale_records(&mut self) {
+        if !self.has_cached_entries() {
+            return;
+        }
+        self.texels = vec![[0; 4]; WIDTH as usize];
+        self.used = 1;
+        self.glyphs = HashMap::default();
+        self.empty_glyphs = 0;
+        self.hints = HashMap::new();
+        self.dirty = None;
+        self.full = false;
+    }
+
+    /// Releases spare CPU backing at idle without evicting records or pending upload rows.
+    pub(crate) fn trim_unused(&mut self) {
+        let width = WIDTH as usize;
+        let pending_rows = self.dirty.map_or(0, |(_, end)| end as usize);
+        let live_rows = self.used.div_ceil(width).max(pending_rows);
+        let retained_texels = live_rows * width;
+        let capacity_budget = retained_texels.saturating_mul(2).max(32 * width);
+        if self.texels.capacity() > capacity_budget {
+            self.texels.truncate(retained_texels);
+            self.texels.shrink_to(capacity_budget);
+        }
+
+        let glyphs_budget = self.glyphs.len().saturating_mul(2).max(64);
+        if self.glyphs.capacity() > glyphs_budget {
+            self.glyphs.shrink_to(glyphs_budget);
+        }
+        let hints_budget = self.hints.len().saturating_mul(2).max(16);
+        if self.hints.capacity() > hints_budget {
+            self.hints.shrink_to(hints_budget);
+        }
+    }
+
+    /// The texels records fill so far (texel 0 included), as a recording keeps them.
+    #[doc(hidden)]
+    pub fn used_texels(&self) -> &[[u32; 4]] {
+        &self.texels[..self.used]
+    }
+
+    /// A store holding `texels` (a recording's `used_texels`) and nothing else.
+    #[doc(hidden)]
+    pub fn from_texels(texels: Vec<[u32; 4]>) -> OutlineStore {
+        OutlineStore { used: texels.len(), texels, ..OutlineStore::default() }
+    }
+
+    /// Texel `i`, zero past the end.
+    #[doc(hidden)]
+    pub fn texel(&self, i: u32) -> [u32; 4] {
+        self.texels.get(i as usize).copied().unwrap_or_default()
+    }
+
+    /// Whether any glyph has been drawn from its outline.
+    #[doc(hidden)]
+    pub fn has_records(&self) -> bool {
+        self.used > 1
+    }
+
+    #[doc(hidden)]
+    pub fn support(&self) -> Support {
+        self.support
+    }
+
+    #[doc(hidden)]
+    pub fn set_support(&mut self, support: Support) {
+        self.support = support;
+        crate::raster::support::note_outlines(support);
+    }
+
+    /// Holds the store to `rows` rows (a device's largest texture side). Records past it already
+    /// made start again at the next frame.
+    #[doc(hidden)]
+    pub fn limit_rows(&mut self, rows: u32) {
+        self.max_rows = rows.clamp(1, MAX_ROWS);
+        if self.used > (self.max_rows * WIDTH) as usize {
+            self.full = true;
+        }
+    }
+
+    /// Rows the texture needs.
+    #[doc(hidden)]
+    pub fn rows(&self) -> u32 {
+        (self.texels.len() / WIDTH as usize) as u32
+    }
+
+    /// The changed rows and their texels, as bytes, since the last call.
+    #[doc(hidden)]
+    pub fn take_dirty(&mut self) -> Option<(u32, &[u8])> {
+        let (y0, y1) = self.dirty.take()?;
+        let rows = &self.texels[(y0 * WIDTH) as usize..(y1 * WIDTH) as usize];
+        Some((y0, bytemuck::cast_slice(rows)))
+    }
+
+    /// Marks every row for upload (a new texture).
+    #[doc(hidden)]
+    pub fn invalidate(&mut self) {
+        self.dirty = Some((0, self.rows()));
+    }
+}

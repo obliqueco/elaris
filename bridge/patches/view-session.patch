@@ -1,0 +1,77 @@
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -129,8 +129,13 @@
+ }
+ 
+ ViewImplementation::ViewImplementation(IsPrivate is_private)
+-    : m_is_private(is_private)
+-    , m_session(Application::session_for_new_view(is_private))
++    : ViewImplementation(*Application::session_for_new_view(is_private))
++{
++}
++
++ViewImplementation::ViewImplementation(BrowsingSession& session)
++    : m_is_private(session.is_private())
++    , m_session(session)
+     , m_document_cookie_version_buffer(Core::create_shared_version_buffer())
+     , m_view_id(s_view_count++)
+ {
+@@ -4270,13 +4275,13 @@
+ ErrorOr<void> ViewImplementation::initialize_tab(Web::HTML::VisibilityState system_visibility_state, Optional<CanonicalTraversable&> traversable)
+ {
+     if (!traversable.has_value()) {
+-        auto page = TRY(Application::the().open_page_for_new_tab(m_is_private));
++        auto page = TRY(Application::the().open_page_for_new_tab(session()));
+         traversable = page->traversable();
+     }
+     display_traversable(*traversable, system_visibility_state);
+     // The launched process's initial page, or the page the opener's process opened for the tab, displays it.
+     VERIFY(page().is_open());
+-    VERIFY(page().client().is_private() == m_is_private);
++    VERIFY(&page().client().session() == &session());
+ 
+     if (m_window_handle.is_empty()) {
+         m_window_handle = generate_random_uuid();
+--- a/Libraries/LibWebView/HeadlessWebView.h
++++ b/Libraries/LibWebView/HeadlessWebView.h
+@@ -53,6 +53,7 @@
+     }
+ 
+ protected:
++    HeadlessWebView(Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size, BrowsingSession&);
+     HeadlessWebView(Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size, IsPrivate = IsPrivate::No);
+ 
+     void propagate_web_content_crash(WebContentCrashReason);
+--- a/Libraries/LibWebView/HeadlessWebView.cpp
++++ b/Libraries/LibWebView/HeadlessWebView.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <LibCore/EventLoop.h>
++#include <LibWebView/Application.h>
+ #include <LibWebView/HeadlessWebView.h>
+ #include <LibWebView/PictureInPictureWindow.h>
+ 
+@@ -69,7 +70,7 @@
+ 
+ NonnullOwnPtr<HeadlessWebView> HeadlessWebView::create_child(HeadlessWebView& parent, CanonicalTraversable& traversable, IsOwnedByParent is_owned_by_parent)
+ {
+-    auto view = adopt_own(*new HeadlessWebView(parent.m_theme, parent.m_viewport_size, parent.is_private()));
++    auto view = adopt_own(*new HeadlessWebView(parent.m_theme, parent.m_viewport_size, parent.session()));
+     if (is_owned_by_parent == IsOwnedByParent::Yes)
+         view->set_owner_view(parent);
+ 
+@@ -79,7 +80,12 @@
+ }
+ 
+ HeadlessWebView::HeadlessWebView(Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size, IsPrivate is_private)
+-    : ViewImplementation(is_private)
++    : HeadlessWebView(move(theme), viewport_size, *Application::session_for_new_view(is_private))
++{
++}
++
++HeadlessWebView::HeadlessWebView(Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size, BrowsingSession& session)
++    : ViewImplementation(session)
+     , m_theme(move(theme))
+     , m_viewport_size(viewport_size)
+ {

@@ -1,0 +1,133 @@
+--- a/Libraries/LibWebView/BrowsingSession.h
++++ b/Libraries/LibWebView/BrowsingSession.h
+@@ -8,15 +8,18 @@
+ 
+ #include <AK/ByteString.h>
+ #include <AK/HashMap.h>
++#include <AK/HashTable.h>
+ #include <AK/NonnullOwnPtr.h>
+ #include <AK/OwnPtr.h>
+ #include <AK/RefCounted.h>
+ #include <AK/RefPtr.h>
++#include <AK/String.h>
+ #include <AK/Time.h>
+ #include <AK/Types.h>
+ #include <AK/Vector.h>
+ #include <AK/Weakable.h>
+ #include <LibRequests/CertificateError.h>
++#include <LibWebCommon/HTML/AutoplayPolicy.h>
+ #include <LibWebView/Export.h>
+ #include <LibWebView/Forward.h>
+ 
+@@ -80,6 +83,19 @@
+     };
+     HashMap<ByteString, Vector<RejectedCertificate>> rejected_certificates;
+ 
++    // What this session's pages follow in place of the application's settings, once the host has chosen. The filter
++    // lists are not part of it: they are immutable rules every session shares, and only these decide whether they apply.
++    struct ContentBlockingPolicy {
++        bool enabled { false };
++        HashTable<String> disabled_sites;
++    };
++    struct AutoplaySettings {
++        Web::HTML::AutoplayPolicy policy { Web::HTML::AutoplayPolicy::BlockAudio };
++        OrderedHashMap<String, Web::HTML::AutoplayPolicy> site_policies;
++    };
++    Optional<ContentBlockingPolicy> content_blocking_policy;
++    Optional<AutoplaySettings> autoplay_settings;
++
+     // Every RequestServer of the session accepts these, including those launched after the user trusted them.
+     Vector<CertificateException> trusted_certificates;
+     NonnullOwnPtr<ServiceWorkerRegistry> service_worker_registry;
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -305,6 +305,10 @@
+     void permissions_changed(Badge<ApplicationPermissionManagerObserver>, PermissionManager const&);
+ 
+     bool content_blocking_enabled() const;
++    bool content_blocking_enabled_for(BrowsingSession const&) const;
++    HashTable<String> sites_without_content_blocking_for(BrowsingSession const&) const;
++    // Sends a session's own content blocking and autoplay choices to every page that runs in it.
++    void apply_session_policies(BrowsingSession&);
+     // The canonical hosts of the sites the user turned content blocking off for.
+     HashTable<String> sites_without_content_blocking() const;
+     bool has_content_blocking_rules() const;
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -4373,14 +4373,56 @@
+ bool Application::has_content_blocking_rules() const
+ {
+     return m_content_blocker_list_buffer.has_value() && m_content_blocker_list_buffer->size() > 0;
++}
++
++bool Application::content_blocking_enabled_for(BrowsingSession const& session) const
++{
++    if (!session.content_blocking_policy.has_value())
++        return content_blocking_enabled();
++    return m_browser_options.enable_content_blocker == EnableContentBlocker::Yes && session.content_blocking_policy->enabled;
++}
++
++HashTable<String> Application::sites_without_content_blocking_for(BrowsingSession const& session) const
++{
++    if (!session.content_blocking_policy.has_value())
++        return sites_without_content_blocking();
++    HashTable<String> sites;
++    for (auto const& site : session.content_blocking_policy->disabled_sites) {
++        if (auto host = Web::canonical_content_blocking_host(site); host.has_value())
++            sites.set(host.release_value());
++    }
++    return sites;
+ }
+ 
+ void Application::apply_content_blocking_policy(WebContentPage& page)
+ {
+-    auto disabled_sites = m_settings->content_blocker_disabled_sites().values();
+-    page.async_set_content_blocking_policy(content_blocking_enabled(), disabled_sites);
++    auto const& session = page.client().session();
++    auto disabled_sites = session.content_blocking_policy.has_value()
++        ? session.content_blocking_policy->disabled_sites.values()
++        : m_settings->content_blocker_disabled_sites().values();
++    page.async_set_content_blocking_policy(content_blocking_enabled_for(session), disabled_sites);
+ }
+ 
++void Application::apply_session_policies(BrowsingSession& session)
++{
++    WebContentClient::for_each_client([&](WebContentClient& client) {
++        if (&client.session() != &session)
++            return IterationDecision::Continue;
++        client.for_each_page([&](WebContentPage& page) {
++            apply_content_blocking_policy(page);
++            if (session.autoplay_settings.has_value())
++                page.async_set_autoplay_settings(session.autoplay_settings->policy, session.autoplay_settings->site_policies);
++            return IterationDecision::Continue;
++        });
++        return IterationDecision::Continue;
++    });
++    ViewImplementation::for_each_view([&](ViewImplementation& view) {
++        if (&view.session() == &session)
++            view.notify_content_blocking_changed();
++        return IterationDecision::Continue;
++    });
++}
++
+ void Application::content_blocker_settings_changed(Badge<ApplicationSettingsObserver>)
+ {
+     apply_content_blocker_settings();
+@@ -4400,10 +4442,13 @@
+     auto disabled_sites = m_settings->content_blocker_disabled_sites().values();
+ 
+     WebContentClient::for_each_client([&](WebContentClient& client) {
+-        client.for_each_page([&](WebContentPage& page) {
+-            client.async_set_content_blocking_policy(page.id(), enabled, disabled_sites);
+-            return IterationDecision::Continue;
+-        });
++        // A session that chose its own policy keeps it; only the rules, which every session shares, follow the lists.
++        if (!client.session().content_blocking_policy.has_value()) {
++            client.for_each_page([&](WebContentPage& page) {
++                client.async_set_content_blocking_policy(page.id(), enabled, disabled_sites);
++                return IterationDecision::Continue;
++            });
++        }
+         if (rules_changed)
+             client.async_set_content_blockers(*m_content_blocker_list_buffer);
+         return IterationDecision::Continue;

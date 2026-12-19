@@ -1,0 +1,31 @@
+[package]
+name = "elaris-updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+semver = "1"
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+async-trait = { version = "0.1", optional = true }
+aws-lc-rs = { version = "1", optional = true }
+futures-util = { version = "0.3", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"], optional = true }
+tempfile = { version = "3", optional = true }
+tokio = { version = "1", features = ["rt", "time", "net"], optional = true }
+tough = { version = "0.24", default-features = false, optional = true }
+url = { version = "2", optional = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile = "3"
+
+[features]
+sparkle = []
+sparkle-test-feed = ["sparkle"]
+linux-updates = ["dep:async-trait", "dep:aws-lc-rs", "dep:futures-util", "dep:reqwest", "dep:tempfile", "dep:tokio", "dep:tough", "dep:url"]
+linux-updates-test-feed = ["linux-updates"]

@@ -1,0 +1,10 @@
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -967,6 +967,7 @@
+     virtual Optional<ScreenRects> screen_rects() const { return {}; }
+     void update_compositor_display_metadata(WebContentPage&);
+ 
++    explicit ViewImplementation(BrowsingSession&);
+     explicit ViewImplementation(IsPrivate = IsPrivate::No);
+ 
+     void set_owner_view(ViewImplementation& owner_view);

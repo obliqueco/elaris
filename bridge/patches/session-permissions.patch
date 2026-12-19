@@ -1,0 +1,70 @@
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -318,6 +318,7 @@
+     void remove_content_blocker_list(Badge<SettingsUI>, StringView identifier);
+     Optional<UnixDateTime> content_blocker_list_last_updated_at(StringView identifier) const;
+ 
++    void observe_session_permissions(BrowsingSession&);
+     static BrowsingSession& default_session() { return *the().m_default_session; }
+ 
+     static NonnullRefPtr<BrowsingSession> session_for_new_view(IsPrivate);
+@@ -976,6 +977,7 @@
+     OwnPtr<DevTools::FirefoxClient> m_devtools_client;
+ 
+     mutable HashMap<u64, u64> m_navigation_listener_ids;
++    Vector<WeakPtr<BrowsingSession>> m_additional_sessions;
+ };
+ 
+ }
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -4163,6 +4163,16 @@
+     schedule_permission_expiry();
+ }
+ 
++void Application::observe_session_permissions(BrowsingSession& session)
++{
++    m_additional_sessions.remove_all_matching([](auto const& weak) { return !weak; });
++    m_additional_sessions.append(session.make_weak_ptr());
++    session.permission_manager->register_observer(*m_permission_manager_observer);
++    session.permission_manager->on_deadlines_changed = [this] { schedule_permission_expiry(); };
++    update_os_location_authorization();
++    schedule_permission_expiry();
++}
++
+ void Application::schedule_permission_expiry()
+ {
+     Optional<UnixDateTime> deadline;
+@@ -4171,6 +4181,10 @@
+             deadline = next;
+     };
+     consider(*m_default_session->permission_manager);
++    for (auto const& weak : m_additional_sessions) {
++        if (auto session = weak.strong_ref())
++            consider(*session->permission_manager);
++    }
+     if (auto private_session = m_private_session.strong_ref())
+         consider(*private_session->permission_manager);
+ 
+@@ -4184,6 +4198,10 @@
+     if (!m_permission_expiry_timer) {
+         m_permission_expiry_timer = Core::Timer::create_single_shot(AK::Duration::zero(), [this] {
+             m_default_session->permission_manager->run_expiry();
++            for (auto const& weak : m_additional_sessions) {
++                if (auto session = weak.strong_ref())
++                    session->permission_manager->run_expiry();
++            }
+             if (auto private_session = m_private_session.strong_ref())
+                 private_session->permission_manager->run_expiry();
+             schedule_permission_expiry();
+@@ -4202,6 +4220,10 @@
+ {
+     auto denied = m_geolocation_provider && m_geolocation_provider->authorization() == Core::GeolocationAuthorization::Denied;
+     m_default_session->permission_manager->set_os_denies_geolocation(denied);
++    for (auto const& weak : m_additional_sessions) {
++        if (auto session = weak.strong_ref())
++            session->permission_manager->set_os_denies_geolocation(denied);
++    }
+ }
+ 
+ Core::GeolocationAuthorization Application::geolocation_authorization()

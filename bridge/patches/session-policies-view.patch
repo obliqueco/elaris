@@ -1,0 +1,24 @@
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -2300,6 +2300,8 @@
+ 
+     if (web_content_options.enable_autoplay == EnableAutoplay::Yes) {
+         page.async_set_autoplay_settings(Web::HTML::AutoplayPolicy::AllowAudioAndVideo, {});
++    } else if (auto const& chosen = page.client().session().autoplay_settings; chosen.has_value()) {
++        page.async_set_autoplay_settings(chosen->policy, chosen->site_policies);
+     } else {
+         auto const& autoplay_settings = Application::settings().autoplay_settings();
+         page.async_set_autoplay_settings(autoplay_settings.policy, autoplay_settings.site_filters);
+@@ -3593,9 +3595,10 @@
+     if (!snapshot.site.has_value())
+         return snapshot;
+ 
+-    if (!Application::the().content_blocking_enabled())
++    auto const& policy = session().content_blocking_policy;
++    if (!Application::the().content_blocking_enabled_for(session()))
+         snapshot.state = ContentBlockingState::Disabled;
+-    else if (!Application::settings().content_blocker_enabled_for_site(*snapshot.site))
++    else if (policy.has_value() ? policy->disabled_sites.contains(*snapshot.site) : !Application::settings().content_blocker_enabled_for_site(*snapshot.site))
+         snapshot.state = ContentBlockingState::SiteDisabled;
+     else
+         snapshot.state = Application::the().has_content_blocking_rules() ? ContentBlockingState::Enabled : ContentBlockingState::NoRules;

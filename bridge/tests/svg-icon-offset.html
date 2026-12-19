@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SVG icon positioning</title>
+<style>
+  body {
+    font: 16px sans-serif;
+    margin: 2rem;
+  }
+
+  .frame {
+    align-items: center;
+    border: 1px solid #888;
+    display: inline-flex;
+    height: 48px;
+    justify-content: center;
+    width: 48px;
+  }
+
+  svg {
+    display: block;
+    height: 24px;
+    width: 24px;
+  }
+</style>
+
+<p>24 px SVG, 2 px stroke, centered in a 48 px frame:</p>
+<div class="frame">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+       stroke="#171717" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-8h-4v8H4a1 1 0 0 1-1-1z"/>
+  </svg>
+</div>

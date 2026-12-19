@@ -1,0 +1,12 @@
+# Elaris UI clippy policy. Kept identical in every Elaris UI crate (clippy reads the file beside
+# the crate's Cargo.toml, so a copy lives in each) and enforced by tools/check_ui_source.py; see
+# "Quality policy" in docs/ElarisUI.md. Elaris's own crates are not covered.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+disallowed-methods = [
+  { path = "std::env::var", reason = "use elaris_ui_core::env::var (or elaris_ui::env::var)" },
+  { path = "std::time::SystemTime::now", reason = "use elaris_ui_core::time::system_now (or elaris_ui::time::system_now)" },
+  { path = "std::time::Instant::now", reason = "use elaris_ui_core::time::now (or elaris_ui::time::now) for wasm/headless clocks" },
+]

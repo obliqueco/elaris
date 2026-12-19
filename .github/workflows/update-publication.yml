@@ -1,0 +1,349 @@
+name: Publish signed update metadata
+
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: "17 */8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Release publication and expiry refresh share one queue so a refresh cannot race a release.
+concurrency:
+  group: elaris-public-update-metadata
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  linux:
+    if: >-
+      vars.ELARIS_ENABLE_PUBLIC_UPDATES == 'approved' &&
+      ((github.event_name != 'release' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'release' && github.event.action == 'published' &&
+        !contains(github.event.release.tag_name, '-alpha.') &&
+        !contains(github.event.release.tag_name, 'canary')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    environment:
+      name: ${{ format('{0}{1}', github.event_name == 'schedule' && 'update-refresh-linux-' || 'update-publication-linux-', matrix.arch) }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Require a published release from main history
+        if: github.event_name == 'release'
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --no-tags --unshallow origin main
+          else
+            git fetch --no-tags origin main
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: update-metadata
+          path: pages
+          persist-credentials: false
+      - name: Prepare signed TUF repositories
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ELARIS_ENABLE_PUBLIC_UPDATES: ${{ vars.ELARIS_ENABLE_PUBLIC_UPDATES }}
+          ARCH: ${{ matrix.arch }}
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.release.tag_name }}
+          ROOT_BETA: ${{ matrix.arch == 'x86_64' && vars.ELARIS_TUF_X86_64_BETA_ROOT || vars.ELARIS_TUF_AARCH64_BETA_ROOT }}
+          ROOT_STABLE: ${{ matrix.arch == 'x86_64' && vars.ELARIS_TUF_X86_64_STABLE_ROOT || vars.ELARIS_TUF_AARCH64_STABLE_ROOT }}
+          BETA_TARGETS: ${{ secrets.ELARIS_TUF_BETA_TARGETS_PEM }}
+          BETA_SNAPSHOT: ${{ secrets.ELARIS_TUF_BETA_SNAPSHOT_PEM }}
+          BETA_TIMESTAMP: ${{ secrets.ELARIS_TUF_BETA_TIMESTAMP_PEM }}
+          STABLE_TARGETS: ${{ secrets.ELARIS_TUF_STABLE_TARGETS_PEM }}
+          STABLE_SNAPSHOT: ${{ secrets.ELARIS_TUF_STABLE_SNAPSHOT_PEM }}
+          STABLE_TIMESTAMP: ${{ secrets.ELARIS_TUF_STABLE_TIMESTAMP_PEM }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ARCH" == x86_64 || "$ARCH" == aarch64 ]]
+          version="${TAG#v}"
+          channels=(beta stable)
+          if [ "$EVENT" = release ]; then
+            [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$ ]]
+            if [[ "$version" == *-beta.* ]]; then
+              channels=(beta)
+            else
+              channels=(beta stable)
+            fi
+            release="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")"
+            expected_prerelease=false
+            [[ "$version" == *-beta.* ]] && expected_prerelease=true
+            EXPECTED_PRERELEASE="$expected_prerelease" python3 -c 'import json,os,sys; r=json.load(sys.stdin); assert not r["draft"] and r.get("immutable") is True and r.get("prerelease") is (os.environ["EXPECTED_PRERELEASE"] == "true")' <<<"$release"
+            test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false
+          fi
+
+          work="$RUNNER_TEMP/tuf-work"
+          mkdir -m 700 -p "$work"
+          versioned_asset=""
+          if [ "$EVENT" = release ]; then
+            versioned_asset="Elaris-${version}-linux-${ARCH}.AppImage"
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --pattern "$versioned_asset" --dir "$work"
+          fi
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install 'tuf==6.0.0' 'securesystemslib[crypto]==1.3.1'
+          umask 077
+          prepared=false
+          for channel in "${channels[@]}"; do
+            previous="pages/updates/linux/$channel/$ARCH"
+            args=()
+            if [ -f "$previous/metadata/timestamp.json" ]; then
+              args+=(--previous "$previous")
+            elif [ "$EVENT" != release ]; then
+              continue
+            fi
+            upper="${channel^^}"
+            root_var="ROOT_${upper}"
+            targets_var="${upper}_TARGETS"
+            snapshot_var="${upper}_SNAPSHOT"
+            timestamp_var="${upper}_TIMESTAMP"
+            root="${!root_var:-}"
+            targets_key="${!targets_var:-}"
+            snapshot_key="${!snapshot_var:-}"
+            timestamp_key="${!timestamp_var:-}"
+            if [ -z "$root" ]; then
+              echo "Missing embedded trust root for $channel/$ARCH" >&2
+              exit 1
+            fi
+            mkdir -p "$work/$channel"
+            printf '%s' "$root" > "$work/$channel/root.json"
+            printf '%s' "$targets_key" > "$work/$channel/targets.pem"
+            printf '%s' "$snapshot_key" > "$work/$channel/snapshot.pem"
+            printf '%s' "$timestamp_key" > "$work/$channel/timestamp.pem"
+            test -s "$work/$channel/targets.pem" -a -s "$work/$channel/snapshot.pem" -a -s "$work/$channel/timestamp.pem"
+            unset targets_key snapshot_key timestamp_key
+
+            if [ "$EVENT" = release ]; then
+              args+=(--artifact "$work/$versioned_asset")
+            fi
+            "$work/venv/bin/python" packaging/linux/stage-tuf.py "$work/$channel/next" \
+              --minimum-generation "$(date +%s)" --arch "$ARCH" --channel "$channel" \
+              --root "$work/$channel/root.json" --targets "$work/$channel/targets.pem" \
+              --snapshot "$work/$channel/snapshot.pem" --timestamp "$work/$channel/timestamp.pem" \
+              "${args[@]}"
+            "$work/venv/bin/python" packaging/linux/publish-tuf.py "$work/$channel/next" pages \
+              --root "$work/$channel/root.json" --arch "$ARCH" --channel "$channel" \
+              --github-repository "$GITHUB_REPOSITORY" --publish
+            prepared=true
+          done
+          mkdir -p out
+          if [ "$prepared" = false ]; then
+            touch "out/no-refresh-$ARCH"
+          fi
+          for channel in beta stable; do
+            source="pages/updates/linux/$channel/$ARCH"
+            if [ -d "$source" ]; then
+              mkdir -p "out/updates/linux/$channel/$ARCH"
+              cp -R "$source/." "out/updates/linux/$channel/$ARCH/"
+            fi
+          done
+      - name: Upload this architecture's metadata snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published-linux-${{ matrix.arch }}
+          path: out
+          if-no-files-found: error
+          retention-days: 1
+
+  macos:
+    if: >-
+      github.event_name == 'release' &&
+      github.event.action == 'published' && vars.ELARIS_ENABLE_PUBLIC_UPDATES == 'approved' &&
+      !contains(github.event.release.tag_name, '-alpha.') &&
+      !contains(github.event.release.tag_name, 'canary')
+    runs-on: macos-15
+    timeout-minutes: 25
+    environment: update-publication-macos
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Require a published release from main history
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --no-tags --unshallow origin main
+          else
+            git fetch --no-tags origin main
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: update-metadata
+          path: pages
+          persist-credentials: false
+      - name: Verify the notarized DMG and stage signed appcasts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          BETA_PRIVATE_KEY: ${{ secrets.ELARIS_SPARKLE_BETA_PRIVATE_KEY }}
+          STABLE_PRIVATE_KEY: ${{ secrets.ELARIS_SPARKLE_STABLE_PRIVATE_KEY }}
+          BETA_PUBLIC_KEY: ${{ vars.ELARIS_SPARKLE_BETA_PUBLIC_KEY }}
+          STABLE_PUBLIC_KEY: ${{ vars.ELARIS_SPARKLE_STABLE_PUBLIC_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$ ]]
+          release_channel=stable
+          channels=(stable)
+          if [[ "$version" == *-beta.* ]]; then
+            release_channel=beta
+            channels=(beta)
+          fi
+          work="$RUNNER_TEMP/sparkle"
+          mkdir -m 700 -p "$work/assets" out/updates/macos/arm64
+          python3 packaging/macos/sparkle.py fetch "$work/sdk"
+          python3 -m venv "$work/python"
+          "$work/python/bin/pip" install --disable-pip-version-check 'cryptography==51.0.1'
+          asset="Elaris-${version}-macos-arm64.dmg"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$work/assets"
+          bundle_url="https://obliqueco.github.io/elaris/updates/macos/arm64/beta/appcast.xml"
+          if [ "$release_channel" = stable ]; then
+            bundle_key="$STABLE_PUBLIC_KEY"
+            bundle_url="https://obliqueco.github.io/elaris/updates/macos/arm64/stable/appcast.xml"
+          else
+            bundle_key="$BETA_PUBLIC_KEY"
+          fi
+          test -n "$bundle_key"
+          umask 077
+          printf '%s' "$BETA_PRIVATE_KEY" > "$work/beta-key.pem"
+          printf '%s' "$STABLE_PRIVATE_KEY" > "$work/stable-key.pem"
+          unset BETA_PRIVATE_KEY STABLE_PRIVATE_KEY
+          for channel in "${channels[@]}"; do
+            key="$work/$channel-key.pem"
+            if [ "$channel" = beta ]; then
+              public_key="$BETA_PUBLIC_KEY"
+            else
+              public_key="$STABLE_PUBLIC_KEY"
+            fi
+            test -s "$key" && test -n "$public_key"
+            feed_url="https://obliqueco.github.io/elaris/updates/macos/arm64/$channel/appcast.xml"
+            feed="$work/$channel-appcast.xml"
+            env -u SPARKLE_ED25519_PRIVATE_KEY "$work/sdk/bin/generate_appcast" \
+              --ed-key-file "$key" --maximum-deltas 0 \
+              --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/" \
+              -o "$feed" "$work/assets"
+            env -u SPARKLE_ED25519_PRIVATE_KEY "$work/sdk/bin/sign_update" \
+              --ed-key-file "$key" --verify "$feed"
+            "$work/python/bin/python" packaging/macos/publish-sparkle.py \
+              --feed "$feed" --dmg "$work/assets/$asset" --sdk "$work/sdk" --key "$key" \
+              --public-key "$public_key" --feed-url "$feed_url" \
+              --bundle-public-key "$bundle_key" --bundle-feed-url "$bundle_url" \
+              --channel "$channel" --site pages --repository "$GITHUB_REPOSITORY"
+            mkdir -p "out/updates/macos/arm64/$channel"
+            cp "pages/updates/macos/arm64/$channel/appcast.xml" \
+              "out/updates/macos/arm64/$channel/appcast.xml"
+          done
+          unset BETA_PUBLIC_KEY STABLE_PUBLIC_KEY
+          mkdir -p out/updates/macos/arm64
+          if [ -d pages/updates/macos/arm64 ]; then
+            cp -R pages/updates/macos/arm64/. out/updates/macos/arm64/
+          fi
+      - name: Upload signed appcast snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published-macos-arm64
+          path: out
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy-pages:
+    needs: [linux, macos]
+    if: >-
+      always() &&
+      vars.ELARIS_ENABLE_PUBLIC_UPDATES == 'approved' &&
+      ((github.event_name == 'release' && github.event.action == 'published' &&
+        !contains(github.event.release.tag_name, '-alpha.') &&
+        !contains(github.event.release.tag_name, 'canary')) ||
+       (github.event_name != 'release' && github.ref == 'refs/heads/main')) &&
+      needs.linux.result == 'success' &&
+      ((github.event_name == 'release' && needs.macos.result == 'success') ||
+       (github.event_name != 'release' && needs.macos.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: update-metadata
+          persist-credentials: true
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: published-*
+          path: site-artifacts
+          merge-multiple: true
+      - name: Assemble and commit the complete Pages snapshot
+        id: assemble
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = release ]; then
+            channels=(beta stable)
+            if [[ "$TAG" == *-beta.* ]]; then
+              channels=(beta)
+            fi
+            for channel in "${channels[@]}"; do
+              for arch in x86_64 aarch64; do
+                timestamp="site-artifacts/updates/linux/$channel/$arch/metadata/timestamp.json"
+                if [ ! -s "$timestamp" ]; then
+                  echo "Missing staged Linux update metadata for $channel/$arch" >&2
+                  exit 1
+                fi
+              done
+            done
+          elif [ ! -d site-artifacts/updates ]; then
+            echo "No Linux update metadata to refresh."
+            exit 0
+          fi
+          mkdir -p updates
+          cp -R site-artifacts/updates/. updates/
+          touch .nojekyll
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A updates .nojekyll
+          if git diff --cached --quiet; then
+            echo "No metadata commit is needed; deploying the complete snapshot for retry safety."
+          else
+            git commit -m "chore(updates): publish signed metadata"
+            git push origin HEAD:update-metadata
+          fi
+          mkdir -p "$RUNNER_TEMP/pages-site"
+          cp -R updates "$RUNNER_TEMP/pages-site/"
+          cp .nojekyll "$RUNNER_TEMP/pages-site/.nojekyll"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Upload the complete Pages site
+        if: steps.assemble.outputs.ready == 'true'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/pages-site
+          include-hidden-files: true
+      - name: Deploy the signed metadata snapshot
+        if: steps.assemble.outputs.ready == 'true'
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

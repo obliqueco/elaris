@@ -1,0 +1,5 @@
+# Temporary exception, see "Quality policy" in docs/ElarisUI.md: rustfmt cannot resolve the Windows-only
+# `#[path]` test-include chain under src/platform/win32/drop_target (it reports a missing
+# `session` module), so formatting this one crate fails `cargo fmt`. Every other framework crate
+# is formatted.
+disable_all_formatting = true

@@ -1,0 +1,194 @@
+use super::{CpuFirst, WebStart};
+
+#[test]
+fn cpu_first_defaults_to_auto() {
+    assert_eq!(CpuFirst::default(), CpuFirst::Auto);
+}
+
+#[test]
+fn parse_env_recognizes_supported_values_and_rejects_unknowns() {
+    assert_eq!(CpuFirst::parse_env("0"), Some(CpuFirst::Off));
+    assert_eq!(CpuFirst::parse_env("off"), Some(CpuFirst::Off));
+    assert_eq!(CpuFirst::parse_env("OFF"), Some(CpuFirst::Off));
+    assert_eq!(CpuFirst::parse_env(" off "), Some(CpuFirst::Off));
+    assert_eq!(CpuFirst::parse_env("only"), Some(CpuFirst::Only));
+    assert_eq!(CpuFirst::parse_env("ONLY"), Some(CpuFirst::Only));
+    assert_eq!(CpuFirst::parse_env("auto"), Some(CpuFirst::Auto));
+    assert_eq!(CpuFirst::parse_env("AUTO"), Some(CpuFirst::Auto));
+    assert_eq!(CpuFirst::parse_env(""), None);
+    assert_eq!(CpuFirst::parse_env("   "), None);
+    assert_eq!(CpuFirst::parse_env("1"), None);
+    assert_eq!(CpuFirst::parse_env("gpu"), None);
+}
+
+#[test]
+fn env_override_takes_precedence_over_builder_mode() {
+    for configured in [CpuFirst::Auto, CpuFirst::Only, CpuFirst::Off] {
+        assert_eq!(configured.resolve(None), configured);
+        assert_eq!(configured.resolve(Some("")), configured);
+        assert_eq!(configured.resolve(Some("unknown")), configured);
+        assert_eq!(configured.resolve(Some("0")), CpuFirst::Off);
+        assert_eq!(configured.resolve(Some("off")), CpuFirst::Off);
+        assert_eq!(configured.resolve(Some("only")), CpuFirst::Only);
+        assert_eq!(configured.resolve(Some("auto")), CpuFirst::Auto);
+    }
+}
+
+#[test]
+fn desktop_opens_on_cpu_decision_matrix() {
+    // Transparent windows or windows that already hold a GPU never open on CPU.
+    for mode in [CpuFirst::Auto, CpuFirst::Only, CpuFirst::Off] {
+        for live_pool_gpu in [false, true] {
+            assert!(!mode.opens_on_cpu(true, false, live_pool_gpu), "{mode:?} transparent");
+            assert!(!mode.opens_on_cpu(false, true, live_pool_gpu), "{mode:?} has_gpu");
+            assert!(!mode.opens_on_cpu(true, true, live_pool_gpu), "{mode:?} both");
+        }
+    }
+
+    // Opaque window with no own GPU:
+    // Auto matches existing default: CPU-first only when no other window holds a live GPU.
+    assert!(CpuFirst::Auto.opens_on_cpu(false, false, false));
+    assert!(!CpuFirst::Auto.opens_on_cpu(false, false, true));
+
+    // Only opens on CPU even if another window already holds a live GPU.
+    assert!(CpuFirst::Only.opens_on_cpu(false, false, false));
+    assert!(CpuFirst::Only.opens_on_cpu(false, false, true));
+
+    // Off never opens on CPU.
+    assert!(!CpuFirst::Off.opens_on_cpu(false, false, false));
+    assert!(!CpuFirst::Off.opens_on_cpu(false, false, true));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn painter_threads_is_bounded_between_one_and_six() {
+    let threads = super::painter_threads();
+    assert!((1..=6).contains(&threads), "expected 1..=6 painter threads, got {threads}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn desktop_opens_on_cpu_with_pool_ignores_software_pool_under_auto_automatic() {
+    use crate::gpu::fallback::Policy;
+    use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, VirtualGpu};
+
+    // Opaque second window with a software GPU in gpu_pool stays on CPU under Auto + Automatic.
+    assert!(CpuFirst::Auto.opens_on_cpu_with_pool(Policy::Automatic, false, false, Some(Cpu)));
+    // Pinned adapter reuses pooled software GPU.
+    assert!(!CpuFirst::Auto.opens_on_cpu_with_pool(Policy::Pinned, false, false, Some(Cpu)));
+    // Hardware pool GPUs are always reused under Auto.
+    for hw in [IntegratedGpu, DiscreteGpu, VirtualGpu] {
+        assert!(!CpuFirst::Auto.opens_on_cpu_with_pool(Policy::Automatic, false, false, Some(hw)), "{hw:?}");
+        assert!(!CpuFirst::Auto.opens_on_cpu_with_pool(Policy::Pinned, false, false, Some(hw)), "{hw:?} pinned");
+    }
+    // Transparent windows or windows that already hold a GPU never open on CPU.
+    for mode in [CpuFirst::Auto, CpuFirst::Only, CpuFirst::Off] {
+        for policy in [Policy::Automatic, Policy::Pinned] {
+            for pool in [None, Some(Cpu), Some(DiscreteGpu)] {
+                assert!(!mode.opens_on_cpu_with_pool(policy, true, false, pool), "transparent {mode:?} {policy:?} {pool:?}");
+                assert!(!mode.opens_on_cpu_with_pool(policy, false, true, pool), "has_gpu {mode:?} {policy:?} {pool:?}");
+            }
+        }
+    }
+    assert!(!CpuFirst::Off.opens_on_cpu_with_pool(Policy::Automatic, false, false, None));
+    assert!(!CpuFirst::Off.opens_on_cpu_with_pool(Policy::Automatic, false, false, Some(Cpu)));
+    assert!(CpuFirst::Only.opens_on_cpu_with_pool(Policy::Automatic, false, false, Some(DiscreteGpu)));
+    assert!(CpuFirst::Only.opens_on_cpu_with_pool(Policy::Automatic, false, false, Some(Cpu)));
+}
+
+#[test]
+fn desktop_gpu_owed_decision_matrix() {
+    // Not ready or retry backoff still active: never owed in any mode.
+    for mode in [CpuFirst::Auto, CpuFirst::Only, CpuFirst::Off] {
+        assert!(!mode.gpu_owed(false), "{mode:?} not due");
+    }
+
+    // Ready and due: Auto starts background handover, Only suppresses it, Off does not suppress.
+    assert!(CpuFirst::Auto.gpu_owed(true));
+    assert!(!CpuFirst::Only.gpu_owed(true));
+    assert!(CpuFirst::Off.gpu_owed(true));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn linux_transparent_gpu_fallback_decision_matrix() {
+    use crate::gpu::fallback::{Failure, Policy};
+    use crate::render::cpu_boot::NeedsGpu;
+
+    let pre_swapchain = [Failure::SurfaceCreate, Failure::DeviceCreate, Failure::SurfaceUnsupported];
+    let post_or_transient = [
+        Failure::SurfaceRefused,
+        Failure::ShaderRejected,
+        Failure::OutOfMemory,
+        Failure::DeviceLost,
+        Failure::RepeatedDeviceLost,
+    ];
+
+    // Transparent windows never open on CPU before trying the GPU (hardware, software, or none):
+    // machines that can create a GPU surface stay 100% untouched for first window, second window,
+    // and WindowOptions::overlay alike.
+    for mode in [CpuFirst::Auto, CpuFirst::Only, CpuFirst::Off] {
+        for live_pool_gpu in [false, true] {
+            assert!(!mode.opens_on_cpu(true, false, live_pool_gpu));
+            assert!(!mode.opens_on_cpu(true, true, live_pool_gpu));
+        }
+    }
+
+    // After pre-swapchain GPU startup fails on Linux:
+    // Auto and Only with Automatic policy fall back to CpuPainter for visible transparent windows
+    // (including a first transparent window, a second transparent window, or WindowOptions::overlay).
+    for mode in [CpuFirst::Auto, CpuFirst::Only] {
+        for failure in pre_swapchain {
+            assert!(mode.transparent_gpu_fallback(true, true, Policy::Automatic, failure), "{mode:?} {failure:?}");
+            // Opaque or hidden windows never take this branch.
+            assert!(!mode.transparent_gpu_fallback(true, false, Policy::Automatic, failure));
+            assert!(!mode.transparent_gpu_fallback(false, true, Policy::Automatic, failure));
+            // Pinned adapter (WGPU_ADAPTER_NAME) never silently falls back to CPU.
+            assert!(!mode.transparent_gpu_fallback(true, true, Policy::Pinned, failure));
+        }
+        // Post-swapchain or transient errors never fall back to CPU (protects Wayland explicit sync).
+        for failure in post_or_transient {
+            assert!(!mode.transparent_gpu_fallback(true, true, Policy::Automatic, failure), "{mode:?} {failure:?}");
+        }
+    }
+
+    // CpuFirst::Off explicitly requests GPU-only startup: never falls back to CPU.
+    for policy in [Policy::Automatic, Policy::Pinned] {
+        for failure in pre_swapchain.into_iter().chain(post_or_transient) {
+            assert!(!CpuFirst::Off.transparent_gpu_fallback(true, true, policy, failure), "Off {policy:?} {failure:?}");
+        }
+    }
+
+    // Degraded CPU paint on Linux applies only after the GPU job has permanently failed, and only
+    // for degradable NeedsGpu reasons.
+    for reason in [
+        NeedsGpu::LayerBlur,
+        NeedsGpu::TurnedLayer,
+        NeedsGpu::BackdropBlur,
+        NeedsGpu::Effect,
+        NeedsGpu::NativeSurface,
+        NeedsGpu::LinearBlend,
+    ] {
+        assert!(CpuFirst::linux_degraded_when_gpu_failed(true, reason));
+        assert!(!CpuFirst::linux_degraded_when_gpu_failed(false, reason));
+    }
+    for reason in [NeedsGpu::SlugText, NeedsGpu::OutlineGlyph, NeedsGpu::UnknownKind, NeedsGpu::Target] {
+        assert!(!CpuFirst::linux_degraded_when_gpu_failed(true, reason));
+        assert!(!CpuFirst::linux_degraded_when_gpu_failed(false, reason));
+    }
+}
+
+#[test]
+fn web_start_decision_matrix() {
+    // Document and inline embedded pages always start on the GPU regardless of CpuFirst.
+    for mode in [CpuFirst::Auto, CpuFirst::Only, CpuFirst::Off] {
+        assert_eq!(mode.web_start(true, false), WebStart::GpuFirst, "{mode:?} document");
+        assert_eq!(mode.web_start(false, true), WebStart::GpuFirst, "{mode:?} embedded");
+        assert_eq!(mode.web_start(true, true), WebStart::GpuFirst, "{mode:?} document+embedded");
+    }
+
+    // Full-window pages follow the resolved CpuFirst mode.
+    assert_eq!(CpuFirst::Auto.web_start(false, false), WebStart::CpuFirst);
+    assert_eq!(CpuFirst::Only.web_start(false, false), WebStart::CpuOnly);
+    assert_eq!(CpuFirst::Off.web_start(false, false), WebStart::GpuFirst);
+}

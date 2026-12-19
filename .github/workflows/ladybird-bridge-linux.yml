@@ -1,0 +1,314 @@
+name: Ladybird bridge (Linux)
+
+# pinned engine. The macOS counterpart is ladybird-bridge-macos.yml.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "bridge/**"
+      - "src/ladybird/**"
+      - "examples/**"
+      - "vendor/ladybird"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "tools/elaris_cli/**"
+      - "tools/linux-test.sh"
+      - ".github/workflows/ladybird-bridge-linux.yml"
+      - ".github/fetch-engine.sh"
+  push:
+    branches: [main]
+    paths:
+      - "bridge/**"
+      - "src/ladybird/**"
+      - "examples/**"
+      - "vendor/ladybird"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "tools/elaris_cli/**"
+      - "tools/linux-test.sh"
+      - ".github/workflows/ladybird-bridge-linux.yml"
+      - ".github/fetch-engine.sh"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ladybird-bridge-linux-${{ github.head_ref || github.ref }}
+  # Only a pull request's superseded run is cancelled. A build on main finishes so that it saves the compiler and
+  # vcpkg caches every pull request restores from; cancelling it for the next merge leaves them cold (a 2 hour build).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux-bridge:
+    name: Linux bridge integration
+    runs-on: ubuntu-24.04
+    # Ladybird's own CI image provides its documented compiler, Qt, CMake and
+    # system build dependencies for the pinned Ladybird revision.
+    container:
+      image: ghcr.io/ladybirdbrowser/ladybird-ci:2026.11.12
+      # Reap exited helper children in the test container; keep detecting live helpers.
+      options: --init
+    timeout-minutes: 240
+    steps:
+      - name: Check out Elaris and pinned Ladybird
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: native-source
+        run: |
+          # The host owns the mounted checkout; trust only that path in this job container.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bash .github/fetch-engine.sh ladybird
+
+      - name: Install clang-tidy from LLVM's apt repository
+        timeout-minutes: 5
+        run: |
+          apt-get update -o APT::Update::Error-Mode=any
+          apt-get install -y --no-install-recommends ca-certificates curl gnupg lsb-release
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm-snapshot.gpg
+          llvm_release="$(lsb_release -sc)"
+          echo "deb [signed-by=/usr/share/keyrings/llvm-snapshot.gpg] https://apt.llvm.org/${llvm_release}/ llvm-toolchain-${llvm_release}-22 main" > /etc/apt/sources.list.d/llvm.list
+          apt-get update -o APT::Update::Error-Mode=any
+          apt-get install -y --no-install-recommends clang-tidy-22 libpipewire-0.3-dev libxkbcommon-dev passwd patch util-linux
+          clang-tidy-22 --version
+
+      - name: Install GNU Make 4.4.1 for Ladybird's FIFO jobserver
+        timeout-minutes: 5
+        run: |
+          archive="$(mktemp)"
+          source_dir="$(mktemp -d)"
+          trap 'rm -f "${archive}"; rm -rf "${source_dir}"' EXIT
+          curl -fsSL https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz -o "${archive}"
+          echo "dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3  ${archive}" | sha256sum --check
+          tar -xzf "${archive}" -C "${source_dir}" --strip-components=1
+          cd "${source_dir}"
+          ./configure --prefix=/usr/local
+          make -j2
+          make install
+          echo /usr/local/bin >> "$GITHUB_PATH"
+          export PATH="/usr/local/bin:${PATH}"
+          make --version
+
+      - name: Verify headless display and compiler-cache tools
+        timeout-minutes: 5
+        run: |
+          command -v xvfb-run || { echo "Ladybird CI image is missing xvfb-run" >&2; exit 1; }
+          command -v ccache || { echo "Ladybird CI image is missing ccache" >&2; exit 1; }
+          for tool in clang-22 clang++-22 clang-format-22 clang-tidy-22; do
+            command -v "${tool}" || { echo "Ladybird CI image is missing ${tool}" >&2; exit 1; }
+          done
+          test -e /usr/lib/x86_64-linux-gnu/dri/swrast_dri.so || test -e /usr/lib/dri/swrast_dri.so || {
+            echo "Ladybird CI image is missing Mesa software rendering" >&2
+            exit 1
+          }
+
+      - name: Set up Ladybird Python environment
+        timeout-minutes: 10
+        run: |
+          python_bin="$(python3 vendor/ladybird/Meta/Utils/python_environment.py --print-bin | tr -d '\r')"
+          echo "${python_bin}" >> "$GITHUB_PATH"
+
+      - name: Set Ladybird submodule cache paths
+        run: |
+          # Ladybird's helper misreads checkout's relative submodule gitdir as a worktree path.
+          # Making that pointer absolute gives it a stable shared build root under .git/modules.
+          git_dir="$(git -C vendor/ladybird rev-parse --absolute-git-dir)"
+          printf 'gitdir: %s\n' "${git_dir}" > vendor/ladybird/.git
+          echo "LADYBIRD_MAIN_SOURCE_DIR=${GITHUB_WORKSPACE}/.git/modules" >> "$GITHUB_ENV"
+          echo "LADYBIRD_CACHE_DIR=${GITHUB_WORKSPACE}/.git/modules/Build/caches" >> "$GITHUB_ENV"
+          echo "VCPKG_ROOT=${GITHUB_WORKSPACE}/.git/modules/Build/vcpkg-release" >> "$GITHUB_ENV"
+
+      - name: Restore Ladybird dependency and compiler caches
+        id: native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .git/modules/Build/caches/vcpkg-binary-cache
+            .ccache
+          key: ladybird-bridge-linux-inputs-v3-2026.11.12-${{ hashFiles('vendor/ladybird/vcpkg.json', 'vendor/ladybird/vcpkg-configuration.json', 'vendor/ladybird/Meta/CMake/vcpkg/**') }}-${{ steps.native-source.outputs.trees }}
+          restore-keys: |
+            ladybird-bridge-linux-inputs-v3-2026.11.12-${{ hashFiles('vendor/ladybird/vcpkg.json', 'vendor/ladybird/vcpkg-configuration.json', 'vendor/ladybird/Meta/CMake/vcpkg/**') }}-
+            ladybird-bridge-linux-inputs-v3-2026.11.12-
+
+      - name: Install Ladybird vcpkg
+        timeout-minutes: 15
+        run: ./Meta/ladybird.py vcpkg --preset Release
+        working-directory: vendor/ladybird
+
+      - name: Install Ladybird Rust toolchain
+        timeout-minutes: 10
+        run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
+
+      - name: Enable ccache for Ladybird builds
+        run: |
+          mkdir -p /tmp/elaris-ccache
+          # Ladybird CMake adds the compiler launcher; keep the real compiler path for cache validation.
+          ln -s /usr/bin/clang-format-22 /tmp/elaris-ccache/clang-format
+          ln -s "$(command -v clang-tidy-22)" /tmp/elaris-ccache/clang-tidy
+          echo "/tmp/elaris-ccache" >> "$GITHUB_PATH"
+          echo "CC=/usr/bin/clang-22" >> "$GITHUB_ENV"
+          echo "CXX=/usr/bin/clang++-22" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+          echo "CCACHE_NODIRECT=true" >> "$GITHUB_ENV"
+          export CCACHE_DIR="${GITHUB_WORKSPACE}/.ccache"
+          ccache -M 3G
+
+      - name: Identify the Rust build environment
+        run: |
+          # Keep the Cargo registry outside the checkout: rust-cache prunes in-repo package outputs.
+          echo "CARGO_HOME=${RUNNER_TEMP}/elaris-bridge-cargo" >> "$GITHUB_ENV"
+          # The image pins the base userspace, but the apt packages installed above can change.
+          toolchain="$(dpkg-query -W | LC_ALL=C sort | sha256sum | cut -d ' ' -f 1)"
+          echo "ELARIS_BRIDGE_TOOLCHAIN=${toolchain}" >> "$GITHUB_ENV"
+
+      - name: Restore Rust dependencies and compiled libraries
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: bridge-linux-2026.11.12
+          env-vars: ELARIS_BRIDGE_TOOLCHAIN
+          cache-bin: false
+          cache-on-failure: true
+          save-if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+
+      - name: Refresh workspace lockfile version
+        run: cargo +1.98.0 update --workspace
+
+      - name: Prepare an unprivileged Ladybird build user
+        run: |
+          if ! id elaris-builder >/dev/null 2>&1; then
+            useradd --create-home --shell /bin/bash elaris-builder
+          fi
+          mkdir -p vendor/ladybird/Build/release .git/modules/Build/caches .ccache build target "$CARGO_HOME"
+          chown -R elaris-builder:elaris-builder /opt/rustup vendor/ladybird/Build .git/modules/Build .ccache build target "$CARGO_HOME" vendor/ladybird/Meta/CMake/vcpkg
+          runuser -u elaris-builder -- git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          runuser -u elaris-builder -- git config --global --add safe.directory "${GITHUB_WORKSPACE}/vendor/ladybird"
+
+      - name: Build Ladybird dependencies
+        timeout-minutes: 120
+        working-directory: vendor/ladybird
+        run: runuser -u elaris-builder -- ./Meta/ladybird.py deps --preset Release --jobs 4 --cc /usr/bin/clang-22 --cxx /usr/bin/clang++-22
+
+      - name: Build Elaris, bridge, and Ladybird helpers
+        id: build
+        timeout-minutes: 120
+        run: |
+          ccache --zero-stats
+          trap 'ccache --show-stats || true' EXIT
+          runuser -u elaris-builder -- ./elaris build --jobs 4
+
+      - name: Run clang-tidy on Elaris C++ sources
+        timeout-minutes: 45
+        run: ./elaris cpp-tidy
+
+      - name: Run C++ bridge integration smoke tests
+        timeout-minutes: 10
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          runuser -u elaris-builder -- cmake --build build/cpp-ladybird --parallel 4 --target \
+            elaris_ladybird_smoke elaris_ladybird_download_smoke
+          runuser -u elaris-builder -- xvfb-run --auto-servernum --error-file=/tmp/elaris-xvfb.log ctest --test-dir build/cpp-ladybird --output-on-failure --timeout 120 --no-tests=error -R '^elaris_ladybird_(admission|smoke|session_tls|download_smoke)$'
+
+      - name: Check C++ smoke test left no Ladybird helpers
+        timeout-minutes: 2
+        run: |
+          sleep 1
+          if ps -eo pid=,ppid=,stat=,comm= | grep -E '[[:space:]](WebContent|RequestServer|Hub|ImageDecoder|Compositor|SystemProbe|AudioServer|MediaServer|VideoDecoderS|WebRTCClient|ProcessReaper)$'; then
+            echo "Ladybird helper process remained after C++ smoke test" >&2
+            exit 1
+          fi
+
+      - name: Run Rust Clippy
+        timeout-minutes: 10
+        env:
+          ELARIS_LADYBIRD_LIB_DIR: ${{ github.workspace }}/build/cpp-ladybird/lib
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/cpp-ladybird/lib:${{ github.workspace }}/vendor/ladybird/Build/release/vcpkg_installed/x64-linux-dynamic/lib
+        # The features a Linux build ships with. `--all-features` also turns on the update preview, which replaces the
+        # real updater, leaving it unused.
+        run: cargo clippy --all-targets --features ladybird-bridge,linux-updates --locked -- -D warnings
+
+      - name: Run Rust FFI boundary tests
+        timeout-minutes: 10
+        env:
+          ELARIS_LADYBIRD_LIB_DIR: ${{ github.workspace }}/build/cpp-ladybird/lib
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/cpp-ladybird/lib:${{ github.workspace }}/vendor/ladybird/Build/release/vcpkg_installed/x64-linux-dynamic/lib
+        # CI already tests the other default members. Keep the app, core and
+        # their dependents that compile against the native feature set.
+        run: cargo test --locked -p elaris -p elaris-core -p elaris-commands -p elaris-bookmark-import --features ladybird-bridge,linux-updates
+
+      - name: Test Rust persistent session leases
+        timeout-minutes: 10
+        env:
+          ELARIS_SESSION_PROBES: '1'
+          ELARIS_LADYBIRD_LIB_DIR: ${{ github.workspace }}/build/cpp-ladybird/lib
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/cpp-ladybird/lib:${{ github.workspace }}/vendor/ladybird/Build/release/vcpkg_installed/x64-linux-dynamic/lib
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run --auto-servernum cargo test --locked --lib -p elaris --features ladybird-bridge native_session_leases
+
+      - name: Test two profiles in native sessions
+        timeout-minutes: 10
+        env:
+          ELARIS_SESSION_PROBES: '1'
+          ELARIS_LADYBIRD_LIB_DIR: ${{ github.workspace }}/build/cpp-ladybird/lib
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/cpp-ladybird/lib:${{ github.workspace }}/vendor/ladybird/Build/release/vcpkg_installed/x64-linux-dynamic/lib
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run --auto-servernum cargo test --locked --lib -p elaris --features ladybird-bridge two_profiles_keep
+
+      - name: Test two profiles through the host runtime
+        timeout-minutes: 10
+        env:
+          ELARIS_SESSION_PROBES: '1'
+          ELARIS_LADYBIRD_LIB_DIR: ${{ github.workspace }}/build/cpp-ladybird/lib
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/cpp-ladybird/lib:${{ github.workspace }}/vendor/ladybird/Build/release/vcpkg_installed/x64-linux-dynamic/lib
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run --auto-servernum cargo test --locked --bin elaris --features ladybird-bridge -- two_profiles --include-ignored
+
+
+      - name: Link and run Rust FFI smoke example
+        timeout-minutes: 10
+        env:
+          ELARIS_LADYBIRD_LIB_DIR: ${{ github.workspace }}/build/cpp-ladybird/lib
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/cpp-ladybird/lib:${{ github.workspace }}/vendor/ladybird/Build/release/vcpkg_installed/x64-linux-dynamic/lib
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: >-
+          xvfb-run --auto-servernum cargo run --locked --features ladybird-bridge
+          --example ladybird_smoke --
+          "$PWD/vendor/ladybird/Base/res"
+          "$PWD/build/cpp-ladybird/elaris-rust-profile"
+          "$PWD/bridge/tests/smoke.html"
+
+      - name: Check Rust smoke test left no Ladybird helpers
+        timeout-minutes: 2
+        run: |
+          sleep 1
+          if ps -eo pid=,ppid=,stat=,comm= | grep -E '[[:space:]](WebContent|RequestServer|Hub|ImageDecoder|Compositor|SystemProbe|AudioServer|MediaServer|VideoDecoderS|WebRTCClient|ProcessReaper)$'; then
+            echo "Ladybird helper process remained after Rust smoke test" >&2
+            exit 1
+          fi
+
+      - name: Upload Linux build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ladybird-bridge-linux-diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            vendor/ladybird/Build/release/vcpkg-manifest-install.log
+            vendor/ladybird/Build/release/vcpkg-deps/
+            build/cpp-ladybird/CMakeFiles/CMakeConfigureLog.yaml
+            build/cpp-ladybird/Testing/Temporary/LastTest.log
+            /tmp/elaris-xvfb.log
+
+      - name: Save Ladybird dependency and compiler caches
+        if: >-
+          always() && github.ref == 'refs/heads/main' && steps.native-cache.outputs.cache-hit != 'true' &&
+          (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .git/modules/Build/caches/vcpkg-binary-cache
+            .ccache
+          # Partial builds can seed a retry without occupying the complete key.
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}${{ steps.build.outcome == 'failure' && '-partial' || '' }}

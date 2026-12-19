@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<title>Elaris Accessibility Fixture</title>
+</head>
+<body>
+<header><nav aria-label="Primary"><a href="https://example.com/home" accesskey="h">Home</a> <a href="https://example.com/docs">Docs</a></nav></header>
+<main>
+  <h1>Fixture heading</h1>
+  <h2>Form</h2>
+  <form aria-label="Sign up">
+    <label for="name">Name</label>
+    <input id="name" type="text" value="Ada Lovelace" required>
+    <label for="bio">Bio</label>
+    <textarea id="bio">First line
+Second line</textarea>
+    <label for="secret">Secret</label>
+    <input id="secret" type="password" value="hunter2">
+    <label><input id="news" type="checkbox" checked> Newsletter</label>
+    <label for="volume">Volume</label>
+    <input id="volume" type="range" min="0" max="10" step="1" value="3">
+    <button id="go" type="button" aria-expanded="false" aria-controls="more">More</button>
+  </form>
+  <div id="more" hidden>Extra</div>
+  <h2>Table</h2>
+  <table id="grades">
+    <caption>Grades</caption>
+    <thead><tr><th scope="col">Student</th><th scope="col">Maths</th><th scope="col">Art</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Ada</th><td>10</td><td>7</td></tr>
+      <tr><th scope="row">Grace</th><td colspan="2">absent</td></tr>
+    </tbody>
+  </table>
+  <h2>Lists and tabs</h2>
+  <ul><li>One</li><li>Two</li><li>Three</li></ul>
+  <div role="tablist" aria-label="Views">
+    <button role="tab" aria-selected="true">Overview</button>
+    <button role="tab" aria-selected="false">Details</button>
+  </div>
+  <div role="listbox" aria-label="Fruit" aria-multiselectable="true">
+    <div role="option" aria-selected="true">Apple</div>
+    <div role="option" aria-selected="false">Pear</div>
+  </div>
+  <p id="status" role="status" aria-live="polite">Ready</p>
+</main>
+<script>
+  document.getElementById('go').addEventListener('click', function () {
+    this.setAttribute('aria-expanded', 'true');
+    document.getElementById('more').hidden = false;
+    document.getElementById('status').textContent = 'Expanded';
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::icon;
+use elaris_ui::Icon;
+
+pub(crate) static AUTOPLAY: Icon = icon(
+    "volume-1",
+    r#"<g transform="scale(0.6666667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9H6.59A1 1 0 0 0 7.29 8.71L9.5 6.5A1.46 1.46 0 0 1 12 7.54V16.46A1.46 1.46 0 0 1 9.5 17.5L7.29 15.29A1 1 0 0 0 6.59 15H5A2 2 0 0 1 3 13V11A2 2 0 0 1 5 9Z"/><path d="M15.83 8.79A5 5 0 0 1 15.83 15.21"/></g>"#,
+);

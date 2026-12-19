@@ -1,0 +1,392 @@
+use super::*;
+
+/// Before a host binds it, a handle keeps its requests in order; a headless run takes them
+/// each turn and the handle goes on keeping later ones.
+#[test]
+fn an_unbound_handle_queues_its_requests_for_the_host_or_a_headless_run() {
+    let handle = WindowHandle::new("w");
+    assert!(!handle.headless_pending());
+    handle.focus();
+    handle.set_position((3, 4));
+    assert!(handle.headless_pending());
+    let taken = handle.take_headless();
+    assert!(matches!(taken[..], [WakeEvent::Focus(0), WakeEvent::Position(0, (3, 4))]));
+    assert!(!handle.headless_pending() && handle.take_headless().is_empty());
+    handle.hide();
+    assert!(matches!(handle.take_headless()[..], [WakeEvent::Window(0, WindowRequest::Hide)]));
+}
+
+/// `hide_now` with no native window still asks the host to hide, as `hide` does.
+#[test]
+fn hide_now_queues_the_hosts_hide() {
+    let handle = WindowHandle::new("shot");
+    handle.hide_now();
+    assert!(matches!(handle.take_headless()[..], [WakeEvent::Window(0, WindowRequest::Hide)]));
+}
+
+#[test]
+fn handle_queues_exclude_from_capture_requests_in_order() {
+    let handle = WindowHandle::new("private");
+    handle.set_exclude_from_capture(true);
+    handle.set_exclude_from_capture(false);
+    let taken = handle.take_headless();
+    assert!(matches!(
+        taken[..],
+        [WakeEvent::ExcludeFromCapture(0, true), WakeEvent::ExcludeFromCapture(0, false)]
+    ));
+}
+
+#[test]
+fn handle_queues_color_scheme_requests_in_order() {
+    let handle = WindowHandle::new("settings");
+    handle.set_color_scheme(crate::ColorScheme::Light);
+    handle.set_color_scheme(crate::ColorScheme::Dark);
+    handle.set_color_scheme(crate::ColorScheme::System);
+    let taken = handle.take_headless();
+    assert!(matches!(
+        taken[..],
+        [
+            WakeEvent::ColorScheme(0, crate::ColorScheme::Light),
+            WakeEvent::ColorScheme(0, crate::ColorScheme::Dark),
+            WakeEvent::ColorScheme(0, crate::ColorScheme::System),
+        ]
+    ));
+}
+
+#[test]
+fn handle_queues_resize_anchor_requests_in_order() {
+    use crate::ResizeAnchor;
+    let handle = WindowHandle::new("launcher");
+    handle.set_resize_anchor(ResizeAnchor::Bottom);
+    handle.set_resize_anchor(ResizeAnchor::BottomRight);
+    handle.set_resize_anchor(ResizeAnchor::TopLeft);
+    let taken = handle.take_headless();
+    assert!(matches!(
+        taken[..],
+        [
+            WakeEvent::ResizeAnchor(0, ResizeAnchor::Bottom),
+            WakeEvent::ResizeAnchor(0, ResizeAnchor::BottomRight),
+            WakeEvent::ResizeAnchor(0, ResizeAnchor::TopLeft),
+        ]
+    ));
+}
+
+#[test]
+fn handle_queues_size_limits_in_order_before_resize_and_sanitizes() {
+    use crate::window::spec::WindowSizeLimits;
+    let handle = WindowHandle::new("device");
+    handle.set_size_limits(Some((200.0, 240.0)), None);
+    handle.resize((200.0, 240.0));
+    handle.set_size_limits(Some((f32::NAN, 500.0)), Some((300.0, 400.0)));
+    handle.set_size_limits(None, None);
+    let taken = handle.take_headless();
+    assert_eq!(taken.len(), 4);
+    assert!(matches!(&taken[0], WakeEvent::SizeLimits(0, l) if *l == WindowSizeLimits { min: (200.0, 240.0), max: None }));
+    assert!(matches!(&taken[1], WakeEvent::Frame(0, req) if req.size == Some((200.0, 240.0))));
+    assert!(matches!(&taken[2], WakeEvent::SizeLimits(0, l) if *l == WindowSizeLimits { min: (0.0, 400.0), max: Some((300.0, 400.0)) }));
+    assert!(matches!(&taken[3], WakeEvent::SizeLimits(0, l) if *l == WindowSizeLimits { min: (0.0, 0.0), max: None }));
+}
+
+#[test]
+fn handle_queues_aspect_ratio_requests_sanitized_in_order() {
+    let handle = WindowHandle::new("device");
+    handle.set_aspect_ratio(Some((9.0, 19.5)));
+    handle.set_aspect_ratio(Some((0.0, 19.5)));
+    handle.set_aspect_ratio(Some((-1.0, 2.0)));
+    handle.set_aspect_ratio(Some((f32::NAN, 1.0)));
+    handle.set_aspect_ratio(Some((16.0, 9.0)));
+    handle.set_aspect_ratio(None);
+    let taken = handle.take_headless();
+    assert!(matches!(
+        taken[..],
+        [
+            WakeEvent::AspectRatio(0, Some((w1, h1))),
+            WakeEvent::AspectRatio(0, None),
+            WakeEvent::AspectRatio(0, None),
+            WakeEvent::AspectRatio(0, None),
+            WakeEvent::AspectRatio(0, Some((w2, h2))),
+            WakeEvent::AspectRatio(0, None),
+        ] if (w1, h1) == (9.0, 19.5) && (w2, h2) == (16.0, 9.0)
+    ));
+
+}
+
+#[test]
+fn with_raw_handle_and_with_raw_display_handle_return_closed_when_unbound() {
+    let handle = WindowHandle::new("display");
+    let mut window_called = false;
+    let mut display_called = false;
+    let window_err = handle.with_raw_handle(|raw| {
+        window_called = true;
+        format!("{:?}", raw.as_raw())
+    });
+    let display_err = handle.with_raw_display_handle(|raw| {
+        display_called = true;
+        format!("{:?}", raw.as_raw())
+    });
+    assert!(!window_called && !display_called);
+    assert_eq!(window_err, Err("window is closed".into()));
+    assert_eq!(display_err, Err("window is closed".into()));
+}
+
+#[test]
+fn activate_queues_open_with_token_and_drops_empty_tokens() {
+    let handle = WindowHandle::new("notify");
+    handle.open();
+    handle.activate("xdg-token-1");
+    handle.activate("");
+    handle.activate(String::from("xdg-token-2"));
+    let taken = handle.take_headless();
+    assert_eq!(taken.len(), 4);
+    assert!(matches!(&taken[0], WakeEvent::Window(0, WindowRequest::Open(None))));
+    assert!(matches!(&taken[1], WakeEvent::Window(0, WindowRequest::Open(Some(t))) if t == "xdg-token-1"));
+    assert!(matches!(&taken[2], WakeEvent::Window(0, WindowRequest::Open(None))));
+    assert!(matches!(&taken[3], WakeEvent::Window(0, WindowRequest::Open(Some(t))) if t == "xdg-token-2"));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn extract_startup_activation_token_takes_leading_activate_and_preserves_order() {
+    // Leading activate token is extracted while surrounding non-window requests stay in order.
+    let (token, rest) = extract_startup_activation_token(vec![
+        WakeEvent::Position(0, (10, 20)),
+        WakeEvent::Window(0, WindowRequest::Open(Some("xdg-token-1".into()))),
+        WakeEvent::Focus(0),
+    ]);
+    assert_eq!(token.as_deref(), Some("xdg-token-1"));
+    assert_eq!(rest.len(), 2);
+    assert!(matches!(&rest[0], WakeEvent::Position(0, (10, 20))));
+    assert!(matches!(&rest[1], WakeEvent::Focus(0)));
+
+    // Multiple leading activate tokens coalesce to the latest.
+    let (token, rest) = extract_startup_activation_token(vec![
+        WakeEvent::Window(0, WindowRequest::Open(Some("first".into()))),
+        WakeEvent::Window(0, WindowRequest::Open(Some("second".into()))),
+    ]);
+    assert_eq!(token.as_deref(), Some("second"));
+    assert!(rest.is_empty());
+
+    // A leading activate before Hide/Close extracts only the leading token and leaves Hide/Close
+    // plus any subsequent reopen token in order.
+    let (token, rest) = extract_startup_activation_token(vec![
+        WakeEvent::Window(0, WindowRequest::Open(Some("before-hide".into()))),
+        WakeEvent::Window(0, WindowRequest::Hide),
+        WakeEvent::Window(0, WindowRequest::Open(Some("after-hide".into()))),
+    ]);
+    assert_eq!(token.as_deref(), Some("before-hide"));
+    assert_eq!(rest.len(), 2);
+    assert!(matches!(&rest[0], WakeEvent::Window(0, WindowRequest::Hide)));
+    assert!(matches!(&rest[1], WakeEvent::Window(0, WindowRequest::Open(Some(t))) if t == "after-hide"));
+
+    // Never reorder an activate token across an earlier Hide or Close.
+    for blocker in [WindowRequest::Hide, WindowRequest::Close] {
+        let (token, rest) = extract_startup_activation_token(vec![
+            WakeEvent::Window(0, blocker.clone()),
+            WakeEvent::Window(0, WindowRequest::Open(Some("after-blocker".into()))),
+        ]);
+        assert_eq!(token, None);
+        assert_eq!(rest.len(), 2);
+        assert!(matches!(&rest[0], WakeEvent::Window(0, r) if *r == blocker));
+        assert!(matches!(&rest[1], WakeEvent::Window(0, WindowRequest::Open(Some(t))) if t == "after-blocker"));
+    }
+
+    // Open(None), empty tokens, and Show are left untouched.
+    let (token, rest) = extract_startup_activation_token(vec![
+        WakeEvent::Window(0, WindowRequest::Open(None)),
+        WakeEvent::Window(0, WindowRequest::Open(Some(String::new()))),
+        WakeEvent::Window(0, WindowRequest::Show),
+    ]);
+    assert_eq!(token, None);
+    assert_eq!(rest.len(), 3);
+    assert!(matches!(&rest[0], WakeEvent::Window(0, WindowRequest::Open(None))));
+    assert!(matches!(&rest[1], WakeEvent::Window(0, WindowRequest::Open(Some(t))) if t.is_empty()));
+    assert!(matches!(&rest[2], WakeEvent::Window(0, WindowRequest::Show)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn callback_route_drains_pre_bind_requests_and_forwards_live_requests_and_readiness() {
+    let handle = WindowHandle::new("prefs");
+    assert!(!handle.is_ready());
+    assert_eq!(handle.scale(), None);
+
+    // Requests queued before binding wait until bind_callback drains them in order.
+    handle.open();
+    handle.focus();
+
+    let received: Arc<Mutex<Vec<(usize, &'static str)>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&received);
+    handle.bind_callback(
+        Arc::new(move |ev| {
+            let tag = match ev {
+                WakeEvent::Window(slot, WindowRequest::Open(_)) => (slot, "open"),
+                WakeEvent::Window(slot, WindowRequest::Close) => (slot, "close"),
+                WakeEvent::Focus(slot) => (slot, "focus"),
+                _ => (usize::MAX, "other"),
+            };
+            sink.lock().unwrap().push(tag);
+        }),
+        7,
+    );
+
+    // Subsequent requests forward immediately with the bound slot.
+    handle.close();
+    assert!(!handle.headless_pending());
+    assert!(handle.take_headless().is_empty());
+    assert_eq!(*received.lock().unwrap(), vec![(7, "open"), (7, "focus"), (7, "close")]);
+
+    // Non-winit readiness and scale publish without a winit::window::Window.
+    handle.set_ready(true);
+    handle.set_non_winit_scale(Some(2.5));
+    assert!(handle.is_ready());
+    assert_eq!(handle.scale(), Some(2.5));
+    assert_eq!(handle.display(), None);
+    handle.set_ready(false);
+    handle.set_non_winit_scale(None);
+    assert!(!handle.is_ready());
+    assert_eq!(handle.scale(), None);
+    assert_eq!(handle.display(), None);
+}
+
+#[test]
+fn display_returns_none_when_unbound_or_headless_even_with_remembered_displays() {
+    crate::window::displays::reset();
+    let handle = WindowHandle::new("browser");
+    assert_eq!(handle.display(), None);
+    assert_eq!(handle.placement(), None);
+
+    // Even when elaris_ui::displays() has remembered virtual-desktop monitors (headless run), an
+    // unbound/closed WindowHandle has no native window to resolve a current monitor from.
+    let virtual_display = crate::Display {
+        id: None,
+        name: Some("headless".into()),
+        position: (0, 0),
+        size: (1920, 1080),
+        scale: 2.0,
+        primary: true,
+    };
+    crate::window::displays::remember(&[virtual_display]);
+    assert_eq!(crate::displays().len(), 1);
+    assert_eq!(handle.display(), None);
+    crate::window::displays::reset();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn bound_route_drains_pre_bind_requests_outside_lock_and_allows_reentrant_send() {
+    let handle = WindowHandle::new("reentrant");
+    handle.activate("tok-startup");
+    let reentrant_in_queued = handle.clone();
+    handle.send(move |slot| {
+        reentrant_in_queued.focus();
+        WakeEvent::Position(slot, (1, 2))
+    });
+    handle.set_position((3, 4));
+
+    let received: Arc<Mutex<Vec<(usize, &'static str)>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&received);
+    let sent_close = Arc::new(AtomicBool::new(false));
+    let sent_close_flag = Arc::clone(&sent_close);
+    let reentrant_in_sink = handle.clone();
+    handle.bind_sink(
+        BoundSink::Test(Arc::new(move |ev| {
+            let tag = match ev {
+                WakeEvent::Focus(slot) => (slot, "focus"),
+                WakeEvent::Position(slot, (1, 2)) => (slot, "pos_1_2"),
+                WakeEvent::Position(slot, (3, 4)) => (slot, "pos_3_4"),
+                WakeEvent::Window(slot, WindowRequest::Close) => (slot, "close"),
+                WakeEvent::Window(slot, WindowRequest::Hide) => (slot, "hide"),
+                _ => (usize::MAX, "other"),
+            };
+            sink.lock().unwrap().push(tag);
+            if !sent_close_flag.swap(true, Ordering::AcqRel) {
+                reentrant_in_sink.close();
+            }
+        })),
+        5,
+        true,
+    );
+
+    assert_eq!(handle.take_startup_token().as_deref(), Some("tok-startup"));
+    assert_eq!(handle.take_startup_token(), None);
+
+    let reentrant_in_live_send = handle.clone();
+    handle.send(move |slot| {
+        reentrant_in_live_send.hide();
+        WakeEvent::Position(slot, (1, 2))
+    });
+
+    assert_eq!(
+        *received.lock().unwrap(),
+        vec![
+            (5, "focus"),
+            (5, "close"),
+            (5, "pos_1_2"),
+            (5, "pos_3_4"),
+            (5, "hide"),
+            (5, "pos_1_2"),
+        ]
+    );
+}
+
+#[test]
+fn window_handle_tolerates_poisoned_route_and_window_mutexes() {
+    let handle = WindowHandle::new("poisoned");
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = handle.native.route.lock().unwrap();
+        panic!("poison route");
+    })).is_err());
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = handle.native.window.lock().unwrap();
+        panic!("poison window");
+    })).is_err());
+    assert!(handle.native.route.is_poisoned());
+    assert!(handle.native.window.is_poisoned());
+
+    assert!(!handle.headless_pending());
+    handle.focus();
+    assert!(handle.headless_pending());
+    let taken = handle.take_headless();
+    assert!(matches!(taken[..], [WakeEvent::Focus(0)]));
+    assert_eq!(handle.window().err().as_deref(), Some("window is closed"));
+    assert!(!handle.is_ready());
+    assert_eq!(handle.window_number(), None);
+    assert_eq!(handle.scale(), None);
+    assert_eq!(handle.restorable_state(), None);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        handle.activate("poison-token");
+        let events: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
+        let sink = Arc::clone(&events);
+        handle.bind_sink(
+            BoundSink::Test(Arc::new(move |_| *sink.lock().unwrap() += 1)),
+            3,
+            true,
+        );
+        assert_eq!(handle.take_startup_token().as_deref(), Some("poison-token"));
+        handle.close();
+        assert_eq!(*events.lock().unwrap(), 1);
+    }
+}
+
+#[test]
+fn transient_outcome_is_none_without_live_window_and_stores_raw_state() {
+    let handle = WindowHandle::new("chooser");
+    assert_eq!(handle.transient_outcome(), None);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        handle.set_transient_outcome(Some(crate::TransientOutcome::Applied));
+        assert_eq!(
+            crate::TransientOutcome::from_raw(handle.native.transient_outcome.load(Ordering::Acquire)),
+            Some(crate::TransientOutcome::Applied),
+        );
+        // Still None externally while no native window backs the handle.
+        assert_eq!(handle.transient_outcome(), None);
+        handle.set_transient_outcome(None);
+        assert_eq!(
+            crate::TransientOutcome::from_raw(handle.native.transient_outcome.load(Ordering::Acquire)),
+            None,
+        );
+    }
+}

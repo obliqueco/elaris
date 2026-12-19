@@ -1,0 +1,44 @@
+[package]
+name = "elaris-ui-core"
+version = "0.0.1"
+edition.workspace = true
+license = "MIT"
+publish = false
+description = "Zero-GPU, zero-windowing foundation primitives for Elaris UI: colour, design tokens, themes, vector shapes, state machines, clocks, off-UI tasks, tracked reads, growth curves, live values, latest-wins requests, launch marks, app directories, and preferences."
+
+[dependencies]
+portable-atomic = "1"
+elaris-ui-motion = { workspace = true }
+rustc-hash = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Time"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = ["Storage", "Window"] }
+web-time = "1"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unsafe_code = "deny" # pure-Rust crates use #![forbid(unsafe_code)]; FFI/SIMD leaf modules opt in locally
+
+[lints.clippy]
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+expect_used = "allow" # Rune warns here; allowed until Elaris UI is clean under -D warnings
+let_underscore_must_use = "deny"
+todo = "allow"
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "allow"

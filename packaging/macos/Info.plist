@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>elaris</string>
+    <key>CFBundleIconFile</key>
+    <string>Icon</string>
+    <key>CFBundleIconName</key>
+    <string>Icon</string>
+    <key>CFBundleDisplayName</key>
+    <string>Elaris</string>
+    <key>CFBundleIdentifier</key>
+    <string>org.elarisbrowser.Elaris</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.4</string>
+    <key>CFBundleName</key>
+    <string>Elaris</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>0.1.0</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Web site URL</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>http</string>
+                <string>https</string>
+            </array>
+            <key>LSHandlerRank</key>
+            <string>Default</string>
+        </dict>
+    </array>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Elaris uses Bluetooth to find your phone when you create or use a passkey on the phone for a website.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Elaris can share your camera with websites you allow.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>Elaris can share your location with websites you allow.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Elaris can share your microphone with websites you allow.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>Elaris captures the visible browser window, including its panels.</string>
+</dict>
+</plist>

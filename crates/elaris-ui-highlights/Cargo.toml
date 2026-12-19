@@ -1,0 +1,32 @@
+[package]
+name = "elaris-ui-highlights"
+version = "0.0.1"
+edition.workspace = true
+# Crate code is MIT; vendored highlights.wasm (@pierre/highlights) is Apache-2.0.
+license = "MIT AND Apache-2.0"
+publish = false
+description = "Pierre's Highlights (the code highlighter OpenCode's desktop app draws with), translated from its WebAssembly to Rust at build time: 80 languages, the same tokens, no runtime."
+
+[dependencies]
+# Identifier characters for the lexers' `is_id_start` and `is_id_continue` imports.
+unicode-ident = "1"
+
+[build-dependencies]
+wasmparser = { version = "0.245", default-features = false, features = ["std", "simd"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unsafe_code = "deny" # pure-Rust crates use #![forbid(unsafe_code)]; FFI/SIMD leaf modules opt in locally
+
+[lints.clippy]
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+expect_used = "allow" # Rune warns here; allowed until Elaris UI is clean under -D warnings
+let_underscore_must_use = "deny"
+todo = "allow"
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "allow"

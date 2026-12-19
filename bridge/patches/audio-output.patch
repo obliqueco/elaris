@@ -1,0 +1,14 @@
+--- a/Libraries/LibWebView/HelperProcess.cpp
++++ b/Libraries/LibWebView/HelperProcess.cpp
+@@ -490,11 +490,7 @@
+ 
+ ErrorOr<NonnullRefPtr<AudioServerControlClient>> launch_audio_server_process(u64 owner_child_id, IsPrivate is_private)
+ {
+-    auto const& browser_options = WebView::Application::browser_options();
+-
+     Vector<ByteString> arguments;
+-    if (browser_options.headless_mode.has_value())
+-        arguments.append("--headless"sv);
+ 
+     return launch_server_process_for<AudioServerControlClient>(owner_child_id, is_private, "ladybird-audio"sv, arguments, AudioServer::sandbox_policy());
+ }

@@ -1,0 +1,592 @@
+name: Release
+
+# Builds the macOS and Linux app bundles, each with Ladybird's engine, and publishes them as a draft pre-release.
+# Pushing a tag such as v0.1.0-alpha.1 runs it; workflow_dispatch runs it for a branch without publishing.
+# The nightly workflow calls it with channel "canary", which publishes the rolling canary pre-release instead.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      signing_mode:
+        description: "Unsigned test artifact, or signed public artifact from main"
+        type: choice
+        options:
+          - test
+          - release
+        default: test
+        required: true
+      allow_public_signed_artifact:
+        description: "I understand signed Actions artifacts are downloadable from this public repository"
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      channel:
+        description: "stable for tagged releases, canary for the nightly build"
+        type: string
+        default: stable
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify release sources
+    # Match the Linux CI dev profile and consume its main-branch dependency cache.
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
+    runs-on: ubuntu-26.04
+    outputs:
+      release_route: ${{ steps.route.outputs.release_route }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Select release route
+        id: route
+        shell: bash
+        env:
+          RELEASE_CHANNEL: ${{ inputs.channel }}
+          SIGNING_MODE: ${{ inputs.signing_mode }}
+          ALLOW_PUBLIC_SIGNED_ARTIFACT: ${{ inputs.allow_public_signed_artifact }}
+        run: |
+          # Reusable workflows see the caller's event, not workflow_call.
+          if [[ "$RELEASE_CHANNEL" == canary ]]; then
+            test "$GITHUB_REF" = refs/heads/main || {
+              echo "Signed canary builds may only run from trusted main." >&2
+              exit 1
+            }
+            route=canary
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
+            route=tag
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$SIGNING_MODE" == release ]]; then
+            test "$GITHUB_REF" = refs/heads/main || {
+              echo "Signed manual builds may only run from trusted main." >&2
+              exit 1
+            }
+            test "$ALLOW_PUBLIC_SIGNED_ARTIFACT" = true || {
+              echo "Manual signed builds require explicit consent to a public Actions artifact. For a private build, run ./elaris sign-macos locally." >&2
+              exit 1
+            }
+            route=signed-test
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$SIGNING_MODE" == test ]]; then
+            route=unsigned-test
+          else
+            echo "Unsupported release inputs." >&2
+            exit 1
+          fi
+          echo "release_route=$route" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Choose one package version for every platform
+        id: version
+        env:
+          ROUTE: ${{ steps.route.outputs.release_route }}
+        shell: bash
+        run: |
+          if [[ "$ROUTE" == canary ]]; then
+            version="canary-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          else
+            version="$(python3 -c 'from tools.elaris_cli.version import application_version; print(application_version())')"
+            if [[ "$ROUTE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+              echo "Expected tag v$version from Cargo.toml" >&2
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Require production updater configuration for public channels
+        if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-alpha.') && inputs.channel != 'canary'
+        env:
+          ENABLE_PUBLIC_UPDATES: ${{ vars.ELARIS_ENABLE_PUBLIC_UPDATES }}
+        run: |
+          if [ "$ENABLE_PUBLIC_UPDATES" != approved ]; then
+            echo "Beta and stable release tags require approved update configuration; see docs/update-publication.md." >&2
+            exit 1
+          fi
+      - name: Verify version tag points to main history
+        if: steps.route.outputs.release_route == 'tag'
+        run: |
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --no-tags --unshallow origin main
+          else
+            git fetch --no-tags origin main
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || {
+            echo "A signed version tag must point to a commit contained in main." >&2
+            exit 1
+          }
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.0
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: browser-tests
+          save-if: false
+      - name: Refresh workspace lockfile version
+        run: cargo update --workspace
+      - name: Install Linux system libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev pkg-config
+      - name: Check formatting, Clippy and tests
+        run: |
+          cargo fmt -- --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+      - name: Test release engine cache routing and manifest validation
+        run: python3 -m unittest tools.tests.test_release_engine tools.tests.test_release_app
+      - name: Test macOS signing and publication safeguards
+        run: python3 -m unittest discover -s tools/tests -p test_macos_signing.py
+
+  engine:
+    needs: verify
+    uses: ./.github/workflows/release-engine.yml
+    with:
+      target: macos-arm64
+
+  macos:
+    name: macOS bundle (Apple Silicon)
+    needs: [verify, engine]
+    runs-on: macos-26
+    timeout-minutes: 300
+    env:
+      ELARIS_VERSION: ${{ needs.verify.outputs.version }}
+      ELARIS_BASELINE_CPU: "1"
+      # Leave memory headroom on the standard Apple Silicon runner.
+      ELARIS_JOBS: "2"
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash .github/fetch-engine.sh ladybird
+
+      - uses: ./.github/actions/release-setup-macos
+      - uses: ./.github/actions/release-engine-input
+        with:
+          artifact-id: ${{ needs.engine.outputs.artifact-id }}
+          sha256: ${{ needs.engine.outputs.sha256 }}
+
+      - name: Identify exact Elaris executable inputs
+        id: app-key
+        if: ${{ needs.engine.outputs.key != '' }}
+        shell: bash
+        env:
+          ENGINE_KEY: ${{ needs.engine.outputs.key }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          channel_args=()
+          if [ "$CHANNEL" = canary ]; then
+            channel_args+=(--canary)
+          fi
+          key="$("${ELARIS_PYTHON:-python3}" -m tools.elaris_cli.release_app "$ENGINE_KEY" "${channel_args[@]}")"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore exact Elaris executable
+        id: app-cache
+        if: ${{ steps.app-key.outputs.key != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: build/release-app-cache
+          key: ${{ steps.app-key.outputs.key }}
+
+      - uses: Swatinem/rust-cache@v2
+        # Cargo dependencies and build output are only rebuilt when the exact executable cache missed.
+        if: ${{ steps.app-cache.outputs.cache-hit != 'true' }}
+        with:
+          key: release-macos
+          cache-on-failure: true
+
+      - name: Cache the pinned Sparkle SDK
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.channel != 'canary' && vars.ELARIS_ENABLE_PUBLIC_UPDATES == 'approved' && !contains(github.ref_name, '-alpha.')
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/elaris-sparkle-sdk
+          key: sparkle-${{ hashFiles('packaging/macos/sparkle.py') }}
+
+      - name: Configure Sparkle for public beta or stable
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.channel != 'canary' && vars.ELARIS_ENABLE_PUBLIC_UPDATES == 'approved' && !contains(github.ref_name, '-alpha.')
+        env:
+          TAG: ${{ github.ref_name }}
+          BETA_KEY: ${{ vars.ELARIS_SPARKLE_BETA_PUBLIC_KEY }}
+          STABLE_KEY: ${{ vars.ELARIS_SPARKLE_STABLE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if [[ "$version" == *-beta.* ]]; then
+            channel=beta
+            key="$BETA_KEY"
+          else
+            [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+            channel=stable
+            key="$STABLE_KEY"
+          fi
+          test -n "$key"
+          [[ "$key" =~ ^[A-Za-z0-9+/]+=*$ ]]
+          feed="https://obliqueco.github.io/elaris/updates/macos/arm64/$channel/appcast.xml"
+          sdk="$RUNNER_TEMP/elaris-sparkle-sdk"
+          if [ ! -d "$sdk" ]; then
+            python3 packaging/macos/sparkle.py fetch "$sdk"
+          fi
+          printf 'ELARIS_SPARKLE_SDK=%s\nELARIS_SPARKLE_FEED_URL=%s\nELARIS_SPARKLE_PUBLIC_KEY=%s\n' \
+            "$sdk" "$feed" "$key" >> "$GITHUB_ENV"
+
+      - name: Build and bundle Elaris
+        id: bundle
+        shell: bash
+        env:
+          ENGINE_KEY: ${{ needs.engine.outputs.key }}
+          APP_KEY: ${{ steps.app-key.outputs.key }}
+          APP_CACHE_HIT: ${{ steps.app-cache.outputs.cache-hit }}
+        run: |
+          cache_args=(--release-engine-artifact "$ENGINE_KEY")
+          if [ -n "$APP_KEY" ]; then
+            cache_args+=(--release-app-cache-key "$APP_KEY")
+          fi
+          if [ "$APP_CACHE_HIT" = true ]; then
+            cache_args+=(--release-app-cache-hit)
+          fi
+          ./elaris bundle "${cache_args[@]}" ${{ inputs.channel == 'canary' && '--canary' || '' }}
+          # Save only outputs exported by this build, not stale or rejected restores.
+          if grep -Fxq 'Elaris executable: built with Cargo' build/release-app-info.txt 2>/dev/null &&
+              grep -Fxq "Elaris executable cache key: $APP_KEY" build/release-app-info.txt; then
+            echo "app-cache-ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify the bundle is self-contained
+        run: |
+          app=build/Elaris.app
+          codesign --verify --strict "$app"
+          plutil -lint "$app/Contents/Info.plist"
+          if otool -l "$app/Contents/MacOS/elaris" | grep -q "$GITHUB_WORKSPACE"; then
+            echo "The bundle still points into the build tree" >&2
+            exit 1
+          fi
+
+      - name: Smoke test the packaged browser
+        timeout-minutes: 5
+        run: |
+          relocated="$RUNNER_TEMP/Elaris.app"
+          ditto build/Elaris.app "$relocated"
+          python3 packaging/macos/smoke_release.py --app "$relocated"
+
+      - name: Save the engine after packaged-browser checks
+        if: github.ref == 'refs/heads/main' && needs.engine.outputs.save-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: build/release-engine-cache
+          key: ${{ needs.engine.outputs.save-key }}
+
+      - name: Save verified Elaris executable
+        if: ${{ steps.bundle.outputs.app-cache-ready == 'true' && steps.app-cache.outputs.cache-hit != 'true' && hashFiles('build/release-app-cache/manifest.json') != '' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: build/release-app-cache
+          key: ${{ steps.app-key.outputs.key }}
+
+      - name: Stage production release entitlements and inspect signing plan
+        run: |
+          python3 packaging/macos/signing.py prepare \
+            --app build/Elaris.app \
+            --ladybird-services-dir build/cpp-ladybird/Services \
+            --entitlements-dir build/signing-entitlements
+          cat > build/BUILD-INFO.txt <<EOF
+          Elaris ${ELARIS_VERSION} (macOS arm64)
+          Elaris commit: ${GITHUB_SHA}
+          Ladybird commit: $(git rev-parse HEAD:vendor/ladybird)
+          Elaris UI: built from this commit (derived from Rune; see third_party/rune/PROVENANCE.md)
+          Xcode: $(xcodebuild -version | tr '\n' ' ')
+          EOF
+          if [ -f build/release-engine-info.txt ]; then
+            cat build/release-engine-info.txt >> build/BUILD-INFO.txt
+          else
+            echo "Native engine: built natively (exact cache unavailable)" >> build/BUILD-INFO.txt
+          fi
+          if [ -f build/release-app-info.txt ]; then
+            cat build/release-app-info.txt >> build/BUILD-INFO.txt
+          else
+            echo "Elaris executable: built with Cargo (exact cache unavailable)" >> build/BUILD-INFO.txt
+          fi
+
+      - name: Package an unsigned test image
+        if: needs.verify.outputs.release_route == 'unsigned-test'
+        run: |
+          mkdir -p dist
+          brew install create-dmg
+          image="dist/Elaris-${ELARIS_VERSION}-macos-arm64-unsigned-test.dmg"
+          packaging/macos/make-dmg.sh build/Elaris.app "$image" Elaris
+          echo "Package status: unsigned development test image; not for distribution" > dist/BUILD-INFO.txt
+          cat build/BUILD-INFO.txt >> dist/BUILD-INFO.txt
+          cp dist/BUILD-INFO.txt "dist/Elaris-${ELARIS_VERSION}-macos-arm64-unsigned-test.BUILD-INFO.txt"
+          (cd dist && shasum -a 256 "$(basename "$image")" > "$(basename "$image").sha256")
+
+      - name: Upload unsigned macOS DMG
+        if: needs.verify.outputs.release_route == 'unsigned-test'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-macos-arm64-unsigned-test.dmg
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-macos-arm64-unsigned-test.dmg
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload unsigned macOS checksum
+        if: needs.verify.outputs.release_route == 'unsigned-test'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-macos-arm64-unsigned-test.dmg.sha256
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-macos-arm64-unsigned-test.dmg.sha256
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload unsigned macOS build info
+        if: needs.verify.outputs.release_route == 'unsigned-test'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-macos-arm64-unsigned-test.BUILD-INFO.txt
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-macos-arm64-unsigned-test.BUILD-INFO.txt
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Archive the app and its release entitlements for the signing job
+        if: contains(fromJSON('["canary", "tag", "signed-test"]'), needs.verify.outputs.release_route)
+        run: tar -cf "$RUNNER_TEMP/elaris-macos-signing-input.tar" -C build Elaris.app signing-entitlements BUILD-INFO.txt
+
+      - name: Upload the short-lived signing input
+        if: contains(fromJSON('["canary", "tag", "signed-test"]'), needs.verify.outputs.release_route)
+        uses: actions/upload-artifact@v4
+        with:
+          name: elaris-macos-signing-input
+          path: ${{ runner.temp }}/elaris-macos-signing-input.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  macos-sign:
+    name: Sign and notarize macOS release
+    needs: [verify, macos]
+    if: contains(fromJSON('["canary", "tag", "signed-test"]'), needs.verify.outputs.release_route)
+    runs-on: macos-26
+    timeout-minutes: 90
+    environment: apple-signing
+    outputs:
+      artifact-ids: >-
+        ${{ steps.signed-mac-dmg.outputs.artifact-id }},
+        ${{ steps.signed-mac-checksum.outputs.artifact-id }},
+        ${{ steps.signed-mac-build-info.outputs.artifact-id }},
+        ${{ steps.mac-signing-info.outputs.artifact-id }}
+    env:
+      ELARIS_VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: elaris-macos-signing-input
+          path: ${{ runner.temp }}/signing-input
+
+      - name: Restore the assembled app and release entitlements
+        run: |
+          mkdir -p build
+          tar -xf "$RUNNER_TEMP/signing-input/elaris-macos-signing-input.tar" -C build
+
+      - name: Prepare release metadata
+        run: mkdir -p dist && cp build/BUILD-INFO.txt dist/BUILD-INFO.txt
+
+      - name: Install DMG packaging tool
+        run: brew install create-dmg
+
+      - name: Sign, package, notarize, staple and verify
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          python3 packaging/macos/signing.py release \
+            --app build/Elaris.app \
+            --entitlements-dir build/signing-entitlements \
+            --dmg "dist/Elaris-${ELARIS_VERSION}-macos-arm64.dmg" \
+            --volume-name Elaris --public-output
+
+      - name: Verify release files before upload
+        run: python3 packaging/macos/verify_release_artifacts.py --directory dist
+
+      - name: Upload signed macOS DMG
+        id: signed-mac-dmg
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.dmg
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.dmg
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload signed macOS checksum
+        id: signed-mac-checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.dmg.sha256
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.dmg.sha256
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload signed macOS build info
+        id: signed-mac-build-info
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.BUILD-INFO.txt
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.BUILD-INFO.txt
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload public macOS signing receipt
+        id: mac-signing-info
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SIGNING-INFO.txt
+          path: dist/SIGNING-INFO.txt
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    needs: verify
+    uses: ./.github/workflows/release-linux.yml
+    with:
+      arch: x86_64
+      channel: ${{ inputs.channel || 'stable' }}
+      version: ${{ needs.verify.outputs.version }}
+
+  linux-arm64:
+    needs: verify
+    uses: ./.github/workflows/release-linux.yml
+    with:
+      arch: aarch64
+      channel: ${{ inputs.channel || 'stable' }}
+      version: ${{ needs.verify.outputs.version }}
+
+  publish:
+    name: Publish draft pre-release
+    needs: [verify, macos-sign, linux, linux-arm64]
+    if: needs.verify.outputs.release_route == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the verified macOS package files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.macos-sign.outputs.artifact-ids }}
+          path: dist/macos
+          merge-multiple: true
+          skip-decompress: true
+      - name: Download the verified Linux package files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.linux.outputs.artifact-ids }}, ${{ needs.linux-arm64.outputs.artifact-ids }}
+          path: dist/linux
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Require a notarized macOS release package
+        run: python3 packaging/macos/verify_release_artifacts.py --directory dist/macos
+
+      - name: Create a draft release with the artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          verified="$(python3 tools/release_assets.py dist "$VERSION")"
+          mapfile -t assets <<< "$verified"
+          release_flags=(--draft)
+          if [[ "$VERSION" == *-alpha.* ]]; then
+            release_flags+=(--prerelease)
+            title="Elaris $TAG (experimental alpha)"
+            notes="Experimental alpha builds. These are distributed manually and do not use automatic updates. Verify the .sha256 checksum before running."
+          elif [[ "$VERSION" == *-beta.* ]]; then
+            release_flags+=(--prerelease)
+            title="Elaris $TAG (public beta)"
+            notes="Public beta builds of Elaris. See each platform's BUILD-INFO.txt for the exact Elaris and Ladybird revisions, and verify the .sha256 checksum before running."
+          else
+            title="Elaris $TAG"
+            notes="Stable release of Elaris. See each platform's BUILD-INFO.txt for the exact Elaris and Ladybird revisions, and verify the .sha256 checksum before running."
+          fi
+          gh release create "$TAG" "${assets[@]}" \
+            "${release_flags[@]}" --title "$title" --notes "$notes"
+
+  publish-canary:
+    name: Publish rolling canary pre-release
+    needs: [verify, macos-sign, linux, linux-arm64]
+    if: needs.verify.outputs.release_route == 'canary'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the verified macOS package files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.macos-sign.outputs.artifact-ids }}
+          path: dist/macos
+          merge-multiple: true
+          skip-decompress: true
+      - name: Download the verified Linux package files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.linux.outputs.artifact-ids }}, ${{ needs.linux-arm64.outputs.artifact-ids }}
+          path: dist/linux
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Require a notarized macOS canary package
+        run: python3 packaging/macos/verify_release_artifacts.py --directory dist/macos
+
+      - name: Replace the canary pre-release with tonight's builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          verified="$(python3 tools/release_assets.py dist "$VERSION")"
+          mapfile -t assets <<< "$verified"
+          # The canary tag always names the newest build, so the previous one is replaced rather than kept.
+          gh release delete canary --cleanup-tag --yes 2>/dev/null || true
+          gh release create canary "${assets[@]}" \
+            --target "$SHA" \
+            --prerelease --latest=false \
+            --title "Elaris canary ($(date -u +%Y-%m-%d))" \
+            --notes "Built nightly from main at ${SHA:0:7}. Canary builds are unreleased and may break; they share the stable profile, so back up your data first. See the platform's BUILD-INFO.txt file for the exact revisions and verify the .sha256 checksum before running."

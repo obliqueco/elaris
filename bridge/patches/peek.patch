@@ -1,0 +1,82 @@
+--- a/Libraries/LibWeb/DOM/Node.cpp
++++ b/Libraries/LibWeb/DOM/Node.cpp
+@@ -3307,8 +3307,10 @@
+         RustFFI::HyperlinkActivationFacts facts {};
+         if (auto mouse_event = UIEvents::mouse_event_attributes(*event); mouse_event.has_value()) {
+             facts.is_mouse_event = true;
+-            facts.platform_ctrl_key = mouse_event->platform_ctrl_key();
+-            auto only_platform_ctrl_key = facts.platform_ctrl_key && popcount(static_cast<u16>(mouse_event->modifiers & (UIEvents::MouseEventData::Ctrl | UIEvents::MouseEventData::Shift | UIEvents::MouseEventData::Alt | UIEvents::MouseEventData::Meta))) == 1;
++            // Elaris opens a trusted plain Shift-click of a link in Peek, so the page must not follow it as well.
++            auto const peek = event->is_trusted() && mouse_event->modifiers == UIEvents::MouseEventData::Shift && !as<Element>(*element).is_editable_or_editing_host();
++            facts.platform_ctrl_key = mouse_event->platform_ctrl_key() || peek;
++            auto only_platform_ctrl_key = mouse_event->platform_ctrl_key() && popcount(static_cast<u16>(mouse_event->modifiers & (UIEvents::MouseEventData::Ctrl | UIEvents::MouseEventData::Shift | UIEvents::MouseEventData::Alt | UIEvents::MouseEventData::Meta))) == 1;
+             // NB: A page's own script may not open a tab that the user does not see. Script of another world may, and so
+             //     may script that runs for the user's own click that opens a link in a background tab.
+             facts.opens_in_background_tab = only_platform_ctrl_key && (mouse_event->created_in_isolated_world || element->document().page().is_handling_background_tab_click());
+--- a/Libraries/LibWeb/Page/EventHandler.cpp
++++ b/Libraries/LibWeb/Page/EventHandler.cpp
+@@ -3044,7 +3044,9 @@
+             auto navigation = [&] {
+                 return HTML::prepare_navigation_from_document(*document, url.release_value(), element.hyperlink_referrer_policy());
+             };
+-            if (button == UIEvents::MouseButton::Primary && (modifiers & UIEvents::Mod_PlatformCtrl) != 0) {
++            // Send a plain Shift-click to the browser process, which opens Elaris Peek.
++            auto const peek = modifiers == UIEvents::Mod_Shift && !element.is_editable_or_editing_host();
++            if (button == UIEvents::MouseButton::Primary && ((modifiers & UIEvents::Mod_PlatformCtrl) != 0 || peek)) {
+                 m_navigable->page().client().page_did_click_link(navigation(), link->get_attribute_value(HTML::AttributeNames::target).to_byte_string(), modifiers);
+             } else if (button == UIEvents::MouseButton::Middle) {
+                 m_navigable->page().client().page_did_middle_click_link(navigation(), link->get_attribute_value(HTML::AttributeNames::target).to_byte_string(), modifiers);
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -128,10 +128,11 @@
+     PermissionPromptKind kind { PermissionPromptKind::Question };
+     // The devices the user is offered a choice of, where there is more than one and the site has not named its own.
+     Vector<PermissionPromptDevice> devices {};
++    Optional<Web::HTML::CrossProcessId> document_id {};
+ 
+     bool is_same_request_as(PermissionPromptRequest const& other) const
+     {
+-        return name == other.name && kind == other.kind && is_file == other.is_file && top_level_origin.is_same_origin(other.top_level_origin);
++        return name == other.name && kind == other.kind && is_file == other.is_file && document_id == other.document_id && top_level_origin.is_same_origin(other.top_level_origin);
+     }
+ };
+ 
+@@ -537,6 +538,7 @@
+     void inspect_accessibility_tree();
+     void request_accessibility_tree();
+     void perform_accessibility_action(i64 node_id, String action, Optional<double> value = {});
++    void perform_accessibility_text_action(i64 node_id, String action, i32 offset_start, i32 offset_end);
+     void start_node_picker(DevTools::DevToolsDelegate::OnNodePickerEvent);
+     void stop_node_picker();
+     void clear_node_picker();
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -72,6 +72,7 @@
+ #include <LibWebView/ViewImplementation.h>
+ #include <LibWebView/WebContentClient.h>
+ #include <LibWebView/WebContentPage.h>
++#include "peek_disposition.h"
+ #include <LibWebView/WebContentTestClient.h>
+ #include <LibWebView/WebDriverBiDi.h>
+ #include <LibWebView/WebUI.h>
+@@ -1239,6 +1240,11 @@
+     //     the browser's UI, so the request takes the page's path, which honors only input the UI process saw.
+     if (!is_url_handled_internally(verified_navigation->url)) {
+         view().handle_external_url({}, verified_navigation->url, verified_navigation->initiator_origin_snapshot, verified_navigation->source_snapshot_params.has_transient_activation && has_transient_user_activation());
++        return;
++    }
++    if (modifiers == Web::UIEvents::Mod_Shift) {
++        if (view().take_input_to_open_link_in_new_tab({}, *this))
++            view().open_navigation_in_new_tab(verified_navigation.release_value(), Elaris::peek_disposition);
+         return;
+     }
+     auto open_in_background = modifiers == Web::UIEvents::Mod_PlatformCtrl;
+@@ -2849,7 +2855,7 @@
+         }
+         VERIFY_NOT_REACHED();
+     }();
+-    PermissionPromptRequest request { *permission_name, *top_level_origin, is_file, show_os_hint };
++    PermissionPromptRequest request { *permission_name, *top_level_origin, is_file, show_os_hint, PermissionPromptKind::Question, {}, document_id };
+     // A page that names no camera gets the one the user chooses, where there are several to choose from.
+     if (*permission_name == Web::Permissions::PermissionName::Camera && !names_device) {
+         if (auto cameras = client().camera_devices(); cameras.size() > 1) {

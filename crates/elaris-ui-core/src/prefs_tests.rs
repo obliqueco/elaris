@@ -1,0 +1,233 @@
+use super::*;
+
+struct Dir(PathBuf);
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let dir = std::env::temp_dir().join(format!("rune-prefs-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        Dir(dir)
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+#[test]
+fn values_round_trip_through_the_file() {
+    let dir = Dir::new("roundtrip");
+    let path = dir.0.join("app").join(FILE);
+    let mut prefs = Prefs::at(&path);
+    assert_eq!(prefs.get::<f32>("text_size"), None);
+    prefs.set("text_size", &15.5f32).unwrap();
+    prefs.set("window", &(800u32, 600u32)).unwrap();
+    prefs.set("recent", &["a", "b"]).unwrap();
+    let again = Prefs::at(&path);
+    assert_eq!(again.get::<f32>("text_size"), Some(15.5));
+    assert_eq!(again.get("window"), Some((800u32, 600u32)));
+    assert_eq!(again.get::<Vec<String>>("recent"), Some(vec!["a".into(), "b".into()]));
+    assert_eq!(again.get::<String>("text_size"), None, "a value of another type reads as unset");
+    let mut prefs = again;
+    prefs.remove("text_size").unwrap();
+    assert!(!Prefs::at(&path).contains("text_size"));
+    assert!(!path.with_file_name("prefs.json.tmp").exists(), "no temporary file is left behind");
+}
+
+#[test]
+fn a_corrupt_file_starts_empty_and_is_kept_as_bad() {
+    let dir = Dir::new("corrupt");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let path = dir.0.join(FILE);
+    std::fs::write(&path, b"{ not json").unwrap();
+    let mut prefs = Prefs::at(&path);
+    assert!(!prefs.contains("anything"));
+    assert_eq!(std::fs::read(dir.0.join("prefs.json.bad")).unwrap(), b"{ not json");
+    prefs.set("k", &1u8).unwrap();
+    assert_eq!(Prefs::at(&path).get::<u8>("k"), Some(1));
+
+    std::fs::write(&path, b"[1, 2]").unwrap();
+    assert!(!Prefs::at(&path).contains("k"), "a file that isn't an object is corrupt too");
+    assert_eq!(std::fs::read(dir.0.join("prefs.json.bad")).unwrap(), b"[1, 2]");
+}
+
+#[test]
+fn memory_stores_touch_no_file() {
+    let mut prefs = Prefs::memory();
+    prefs.set("k", "v").unwrap();
+    assert_eq!(prefs.get::<String>("k").as_deref(), Some("v"));
+    assert!(!prefs.is_persistent() && prefs.path().is_none());
+}
+
+#[test]
+fn app_ids_stay_inside_the_config_directory() {
+    assert_eq!(sanitize("com.example.notes"), "com.example.notes");
+    assert_eq!(sanitize("../evil/id"), ".._evil_id");
+    assert_eq!(sanitize(".."), "app");
+    assert_eq!(sanitize("..."), "app");
+    assert_eq!(sanitize("com.example."), "com.example");
+    assert_eq!(sanitize(""), "app");
+}
+
+#[test]
+fn concurrent_writers_do_not_clobber_temp_files() {
+    let dir = Dir::new("concurrent");
+    let path = dir.0.join(FILE);
+    std::thread::scope(|s| {
+        for t in 0..4u32 {
+            let path = &path;
+            s.spawn(move || {
+                let mut prefs = Prefs::at(path);
+                for i in 0..20u32 {
+                    prefs.set(&format!("k_{t}"), &(t * 100 + i)).unwrap();
+                }
+            });
+        }
+    });
+    let final_prefs = Prefs::at(&path);
+    assert!(final_prefs.is_persistent());
+    assert!(!dir.0.join("prefs.json.bad").exists());
+}
+
+#[test]
+fn the_config_directory_follows_the_platform_and_the_override() {
+    let env = |pairs: &'static [(&str, &str)]| move |k: &str| pairs.iter().find(|p| p.0 == k).map(|p| p.1.into());
+    assert_eq!(
+        config_dir(env(&[("RUNE_PREFS_DIR", "/scratch"), ("HOME", "/home/x")])),
+        Some(PathBuf::from("/scratch"))
+    );
+    assert_eq!(config_dir(env(&[])), None);
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    assert_eq!(config_dir(env(&[("HOME", "/h")])), Some(PathBuf::from("/h/Library/Application Support")));
+    #[cfg(target_os = "windows")]
+    assert_eq!(config_dir(env(&[("APPDATA", "C:\\Roaming")])), Some(PathBuf::from("C:\\Roaming")));
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
+    {
+        assert_eq!(config_dir(env(&[("HOME", "/h")])), Some(PathBuf::from("/h/.config")));
+        assert_eq!(config_dir(env(&[("HOME", "/h"), ("XDG_CONFIG_HOME", "/xdg")])), Some(PathBuf::from("/xdg")));
+        assert_eq!(config_dir(env(&[("HOME", "/h"), ("XDG_CONFIG_HOME", "rel")])), Some(PathBuf::from("/h/.config")));
+        assert_eq!(config_dir(env(&[("XDG_CONFIG_HOME", "/xdg")])), Some(PathBuf::from("/xdg")));
+        assert_eq!(config_dir(env(&[("XDG_CONFIG_HOME", "rel")])), None);
+        assert_eq!(config_dir(env(&[("XDG_CONFIG_HOME", "")])), None);
+        assert_eq!(
+            config_dir(env(&[("RUNE_DIRS_ROOT", "/root"), ("XDG_CONFIG_HOME", "/xdg")])),
+            Some(PathBuf::from("/root/config"))
+        );
+    }
+}
+
+#[test]
+fn xdg_config_home_fallback_requires_a_non_empty_absolute_path() {
+    let env = |pairs: &'static [(&str, &str)]| move |k: &str| pairs.iter().find(|p| p.0 == k).map(|p| p.1.into());
+    const ABS: &str = if cfg!(windows) { "C:\\xdg" } else { "/xdg" };
+    assert_eq!(crate::dirs::xdg_config_home(&env(&[("XDG_CONFIG_HOME", ABS)])), Some(PathBuf::from(ABS)));
+    assert_eq!(crate::dirs::xdg_config_home(&env(&[("XDG_CONFIG_HOME", "rel")])), None);
+    assert_eq!(crate::dirs::xdg_config_home(&env(&[("XDG_CONFIG_HOME", "")])), None);
+    assert_eq!(crate::dirs::xdg_config_home(&env(&[])), None);
+}
+
+/// A stand-in for the web's `localStorage`: shared entries, and switches to refuse reads or
+/// writes as a browser can.
+#[derive(Clone, Default)]
+struct MemStore {
+    entries: std::sync::Arc<std::sync::Mutex<BTreeMap<String, String>>>,
+    refuse_reads: bool,
+    refuse_writes: bool,
+}
+
+impl MemStore {
+    fn raw(&self, key: &str) -> Option<String> {
+        self.entries.lock().unwrap().get(key).cloned()
+    }
+    fn put(&self, key: &str, value: &str) {
+        self.entries.lock().unwrap().insert(key.into(), value.into());
+    }
+    fn open(&self, app_id: &str) -> Prefs {
+        Prefs::in_store(Box::new(self.clone()), app_id)
+    }
+}
+
+impl StringStore for MemStore {
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        if self.refuse_reads {
+            return Err("SecurityError".into());
+        }
+        Ok(self.raw(key))
+    }
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        if self.refuse_writes {
+            return Err("QuotaExceededError".into());
+        }
+        self.put(key, value);
+        Ok(())
+    }
+    fn remove(&self, key: &str) -> Result<(), String> {
+        if self.refuse_writes {
+            return Err("QuotaExceededError".into());
+        }
+        self.entries.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+#[test]
+fn values_round_trip_through_a_string_store() {
+    let store = MemStore::default();
+    let mut prefs = store.open("com.example/notes");
+    assert!(prefs.is_persistent());
+    assert!(prefs.path().is_none(), "a store-backed prefs has no file");
+    assert_eq!(prefs.get::<f32>("text_size"), None);
+    prefs.set("text_size", &15.5f32).unwrap();
+    prefs.set("recent", &["a", "b"]).unwrap();
+    assert_eq!(store.raw("rune.prefs.com.example_notes").as_deref(), Some(r#"{"recent":["a","b"],"text_size":15.5}"#));
+    let mut again = store.open("com.example/notes");
+    assert_eq!(again.get::<f32>("text_size"), Some(15.5));
+    assert_eq!(again.get::<Vec<String>>("recent"), Some(vec!["a".into(), "b".into()]));
+    again.remove("text_size").unwrap();
+    assert!(!store.open("com.example/notes").contains("text_size"));
+    assert!(store.open("com.example/notes").contains("recent"));
+    assert!(!store.open("com.example.other").contains("recent"), "each app keeps its own entry");
+}
+
+#[test]
+fn a_corrupt_store_entry_starts_empty_and_is_kept_as_bad() {
+    let store = MemStore::default();
+    let key = store::key("app");
+    store.put(&key, "{ not json");
+    let mut prefs = store.open("app");
+    assert!(!prefs.contains("anything"));
+    assert_eq!(store.raw(&format!("{key}.bad")).as_deref(), Some("{ not json"));
+    assert_eq!(store.raw(&key), None, "the corrupt entry is removed");
+    prefs.set("k", &1u8).unwrap();
+    assert_eq!(store.open("app").get::<u8>("k"), Some(1));
+
+    store.put(&key, "[1, 2]");
+    assert!(!store.open("app").contains("k"), "an entry that isn't an object is corrupt too");
+    assert_eq!(store.raw(&format!("{key}.bad")).as_deref(), Some("[1, 2]"));
+}
+
+#[test]
+fn a_store_that_refuses_keeps_values_for_this_run() {
+    let unreadable = MemStore { refuse_reads: true, ..MemStore::default() };
+    unreadable.put(&store::key("app"), r#"{"k":1}"#);
+    assert!(!unreadable.open("app").contains("k"), "an unreadable store starts empty");
+    assert_eq!(unreadable.raw(&store::key("app")).as_deref(), Some(r#"{"k":1}"#), "and leaves the entry alone");
+
+    let full = MemStore { refuse_writes: true, ..MemStore::default() };
+    let mut prefs = full.open("app");
+    assert!(matches!(prefs.set("k", &2u8), Err(PrefsError::Io(_))));
+    assert_eq!(prefs.get::<u8>("k"), Some(2), "the value is still set in memory");
+}
+
+#[test]
+fn store_keys_follow_the_sanitized_app_id() {
+    assert_eq!(store::key("com.example.notes"), "rune.prefs.com.example.notes");
+    assert_eq!(store::key("../evil/id"), "rune.prefs..._evil_id");
+    assert_eq!(store::key(""), "rune.prefs.app");
+}
+
+#[test]
+fn prefs_cross_threads() {
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<Prefs>();
+}

@@ -1,0 +1,132 @@
+[package]
+name = "elaris-ui-kit"
+version = "0.0.1"
+edition.workspace = true
+license = "MIT"
+publish = false
+description = "Generic, themable components for Elaris UI. Components read only semantic tokens (`Kit`); a theme crate supplies them."
+autotests = false
+
+[dependencies]
+elaris-ui = { workspace = true }
+# The built-in syntax highlighter: Desktop's own lexers (syntax).
+elaris-ui-highlights = { workspace = true, optional = true }
+elaris-ui-mermaid = { workspace = true, optional = true }
+elaris-ui-motion = { workspace = true }
+# Search's accent folding (`search`): NFD, the data Parley already links.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+unicode-segmentation = { workspace = true }
+pulldown-cmark = { version = "0.13", default-features = false, optional = true }
+miniz_oxide = { workspace = true, optional = true }
+skrifa = { workspace = true, optional = true }
+tiny-skia = { workspace = true, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wasmi = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["Blob", "BlobPropertyBag", "ErrorEvent", "MessageEvent", "Url", "Window", "Worker"] }
+
+[features]
+default = ["syntax"]
+# Built-in syntax highlighting via `elaris-ui-highlights` (80 languages). Disable with
+# `default-features = false` to drop the lexers when an app provides its own highlighter or
+# draws no code.
+syntax = ["dep:elaris-ui-highlights"]
+# `Markdown` and `MarkdownStyle`.
+markdown = ["syntax", "dep:pulldown-cmark"]
+# Native ```mermaid diagrams in `Markdown` (flowcharts, sequence and state diagrams), and `mermaid`.
+mermaid = ["markdown", "dep:elaris-ui-mermaid"]
+# Sandboxed LaTeX display math for closed ```latex and ```math fences in `Markdown`, and `math`:
+# runs `ratex-math.wasm` inside `wasmi` with hard fuel and 16 MiB linear-memory caps on a lazy
+# background worker (native), or browser WebAssembly in a terminable Web Worker (`wasm32`).
+math = [
+    "markdown",
+    "dep:miniz_oxide",
+    "dep:skrifa",
+    "dep:tiny-skia",
+    "dep:wasmi",
+    "dep:js-sys",
+    "dep:wasm-bindgen",
+    "dep:web-sys",
+]
+# Phase timings for the headless benches (`markdown_resize`).
+frame-profile = ["elaris-ui/frame-profile"]
+
+[[example]]
+name = "scroll_x"
+required-features = ["markdown"]
+
+[[example]]
+name = "markdown_math"
+required-features = ["markdown", "math"]
+
+[[example]]
+name = "markdown_resize"
+required-features = ["markdown", "frame-profile"]
+
+[[example]]
+name = "scroll_bench"
+required-features = ["markdown", "frame-profile"]
+
+[[example]]
+name = "layout_text_cost"
+required-features = ["markdown", "frame-profile"]
+
+[[example]]
+name = "mermaid_snap"
+required-features = ["mermaid"]
+
+[[example]]
+name = "markdown_large_bench"
+required-features = ["markdown"]
+
+[dev-dependencies]
+elaris-ui = { workspace = true, default-features = true }
+procwatch = { workspace = true }
+# The accessibility tree tests read and write `Runtime::accessibility_json` (tests/a11y).
+serde_json = { workspace = true }
+# Reference rasteriser for the built-in glyphs (tests/integration/glyphs.rs).
+resvg = { workspace = true }
+# The fixture goldens render with the OpenCode theme's tokens and fonts (tests/mermaid/markdown_fixture.rs).
+elaris-ui-theme-opencode = { workspace = true }
+
+[[test]]
+name = "a11y"
+
+[[test]]
+name = "integration"
+
+[[test]]
+name = "labels"
+
+[[test]]
+name = "markdown"
+required-features = ["markdown"]
+
+[[test]]
+name = "rest_memory"
+required-features = ["markdown"]
+
+[[test]]
+name = "mermaid"
+required-features = ["markdown", "mermaid"]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unsafe_code = "deny" # pure-Rust crates use #![forbid(unsafe_code)]; FFI/SIMD leaf modules opt in locally
+
+[lints.clippy]
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+expect_used = "allow" # Rune warns here; allowed until Elaris UI is clean under -D warnings
+let_underscore_must_use = "deny"
+todo = "allow"
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "allow"
