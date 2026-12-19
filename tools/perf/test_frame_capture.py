@@ -149,6 +149,24 @@ class FrameCaptureTests(unittest.TestCase):
         self.assertEqual(pointer["requests"], 2)
         self.assertEqual(pointer["requests_per_second"], 2.0)
 
+    def test_animation_rate_counts_only_consecutive_active_frames(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "animation.json"
+            source.write_text(json.dumps({
+                "schema_version": 4,
+                "frames": [
+                    {"window_id": 1, "t": 0, "active_animation_tracks": 1},
+                    {"window_id": 1, "t": 16_000_000, "active_animation_tracks": 0},
+                    {"window_id": 1, "t": 32_000_000, "active_animation_tracks": 1},
+                    {"window_id": 1, "t": 48_000_000, "active_animation_tracks": 1},
+                ],
+            }), encoding="utf-8")
+            capture = build_capture(source, None, root)
+
+        stats = capture["window_invalidation_statistics"]["1"]
+        self.assertAlmostEqual(stats["rendered_frames_per_second_during_animation"], 62.5)
+
     def test_reads_gpu_render_pass_timing_from_schema_three_and_keeps_missing_samples_unavailable(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

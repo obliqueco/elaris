@@ -118,14 +118,16 @@ def invalidation_statistics(frames: list[dict[str, Any]]) -> dict[str, Any]:
             active_requests = sum(row["invalidation_requests"] for row, is_active in zip(rows, active) if is_active)
             idle_requests = sum(row["invalidation_requests"] for row, is_active in zip(rows, active) if not is_active)
 
-        active_rows = [row for row, is_active in zip(rows, active) if is_active]
-        active_ns = sum(
-            max(0, later.get("t", 0) - earlier.get("t", 0))
-            for earlier, later in zip(active_rows, active_rows[1:])
-        )
+        active_intervals = 0
+        active_ns = 0
+        if timestamps_available:
+            for earlier, later, earlier_active, later_active in zip(rows, rows[1:], active, active[1:]):
+                if earlier_active and later_active:
+                    active_intervals += 1
+                    active_ns += max(0, later["t"] - earlier["t"])
         active_fps = (
-            (len(active_rows) - 1) / (active_ns / 1_000_000_000)
-            if activity_available and timestamps_available and len(active_rows) > 1 and active_ns > 0 else None
+            active_intervals / (active_ns / 1_000_000_000)
+            if activity_available and active_intervals and active_ns > 0 else None
         )
 
         causes = None
