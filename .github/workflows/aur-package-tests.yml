@@ -1,0 +1,31 @@
+name: AUR package tests
+on:
+  pull_request:
+    paths:
+      - packaging/linux/aur/**
+      - .github/workflows/aur-package-tests.yml
+  push:
+    branches: [main]
+    paths:
+      - packaging/linux/aur/**
+      - .github/workflows/aur-package-tests.yml
+
+permissions:
+  contents: read
+
+jobs:
+  arch-x86-64:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Python
+        run: pacman -Syu --noconfirm --needed python
+      - name: Build and check the fixture package
+        run: |
+          useradd --create-home builder
+          mkdir -p /tmp/aur
+          cp -r packaging/linux/aur/. /tmp/aur/
+          chown -R builder:builder /tmp/aur
+          runuser -u builder -- bash /tmp/aur/test_package.sh
