@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.elarisbrowser.Elaris</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>Elaris</name>
+  <summary>Browse the web with the Ladybird engine</summary>
+  <description>
+    <p>Elaris is a desktop web browser with a sidebar, split view, and bookmarks. It uses the independent Ladybird web engine.</p>
+  </description>
+  <url type="homepage">https://www.elarisbrowser.com/</url>
+  <url type="bugtracker">https://github.com/elarisbrowser/elaris/issues</url>
+  <launchable type="desktop-id">org.elarisbrowser.Elaris.desktop</launchable>
+</component>
