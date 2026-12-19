@@ -127,6 +127,12 @@ impl AppState {
         self.send_extension_action(ExtensionManagement::Options(id.to_owned()));
     }
 
+    /// Asks the engine to review an installed extension that it has not approved, which the
+    /// page answers with the prompt that follows.
+    pub(crate) fn review_extension(&mut self, id: &str) {
+        self.send_extension_action(ExtensionManagement::Review(id.to_owned()));
+    }
+
     pub(crate) fn toggle_extension_permissions(&mut self, id: &str) {
         let expanded = &mut self.extensions_page.expanded;
         if !expanded.remove(id) {

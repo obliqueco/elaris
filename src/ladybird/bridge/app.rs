@@ -445,6 +445,7 @@ impl Ladybird {
             Remove(id) => (3, Some(string_cstring(&id)?), 0),
             Options(id) => (4, Some(string_cstring(&id)?), 0),
             Install(path) => (5, Some(path_cstring(&path)?), 0),
+            Review(id) => (8, Some(string_cstring(&id)?), 0),
             Answer(request, accepted) => (if accepted { 6 } else { 7 }, None, request),
         };
         let mut json = std::ptr::null_mut();

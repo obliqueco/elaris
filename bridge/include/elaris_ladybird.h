@@ -120,15 +120,17 @@ typedef enum {
     ELARIS_EXTENSION_INSTALL = 5,
     ELARIS_EXTENSION_ANSWER_ACCEPT = 6,
     ELARIS_EXTENSION_ANSWER_DECLINE = 7,
+    ELARIS_EXTENSION_REVIEW = 8,
 } ElarisExtensionManagement;
 
 /* The extensions page's one door to the installed extensions. It does the action, then writes the installed list to
- * *out_json as {"extensions": [{"id", "name", "version", "enabled", "loaded", "update_pending", "removal_pending",
- * "has_options", "permissions": [{"heading", "lines"}]}], "prompt": {"kind", "request", "message"}}. "permissions" is
- * missing for an extension whose package can't be read. "prompt" is there when the action needs the user: kind
- * "install" is an install to answer with ANSWER_ACCEPT or ANSWER_DECLINE and the request; kind "notice" is what went
- * wrong, or what takes effect later. `argument` is the extension ID, or the package path for INSTALL; `request`
- * names the install for an answer. An install that is not answered here is declined, so only this call can install.
+ * *out_json as {"extensions": [{"id", "name", "version", "enabled", "loaded", "can_review", "update_pending",
+ * "removal_pending", "has_options", "permissions": [{"heading", "lines"}]}], "prompt": {"kind", "request", "message"}}.
+ * "permissions" is missing for an extension whose package can't be read. "prompt" is there when the action needs the
+ * user: kind "install" is an install to answer with ANSWER_ACCEPT or ANSWER_DECLINE and the request; kind "notice" is
+ * what went wrong, or what takes effect later. `argument` is the extension ID, or the package path for INSTALL;
+ * `request` names the install for an answer. REVIEW asks to review an installed extension that can_review, which is
+ * answered as an install is. An install that is not answered here is declined, so only this call can install.
  * OPTIONS needs a website open in the default session to open the tab from. Free the string with
  * elaris_ladybird_free_string(). */
 int32_t elaris_ladybird_manage_extensions(ElarisLadybird*, int32_t action, char const* argument, uint64_t request,

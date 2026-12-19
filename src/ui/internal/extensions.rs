@@ -67,6 +67,16 @@ fn extension_row(cx: &PageContext, extension: &InstalledExtension) -> El {
     let removing = extension.removal_pending;
 
     let mut controls = row().gap(space::S2).center_y();
+    if extension.can_review && !removing {
+        let reviewed = id.clone();
+        controls = controls.child(
+            Button::new("Review")
+                .variant(ButtonVariant::Submit)
+                .on_press(move |state: &mut AppState| state.review_extension(&reviewed))
+                .build(kit)
+                .key(format!("extension-review-{}", extension.id)),
+        );
+    }
     if extension.has_options && extension.enabled && !removing {
         let opened = id.clone();
         controls = controls.child(
@@ -137,6 +147,8 @@ fn status(extension: &InstalledExtension) -> Option<&'static str> {
         Some("It will be removed when Elaris restarts.")
     } else if extension.update_pending {
         Some("A new version starts when Elaris restarts.")
+    } else if extension.can_review {
+        Some("It needs your review before it can run.")
     } else if extension.enabled && !extension.loaded {
         Some("It could not start.")
     } else {

@@ -767,6 +767,7 @@ fn seed_extensions(state: &mut AppState, key: &str) {
         version: version.into(),
         enabled: true,
         loaded: true,
+        can_review: false,
         update_pending: false,
         removal_pending: false,
         has_options: true,

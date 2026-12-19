@@ -14,6 +14,7 @@ fn extension(id: &str, enabled: bool) -> InstalledExtension {
         version: "1.0".into(),
         enabled,
         loaded: enabled,
+        can_review: false,
         update_pending: false,
         removal_pending: false,
         has_options: true,

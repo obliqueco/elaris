@@ -263,6 +263,7 @@ AK::JsonArray ElarisApplication::installed_extensions_json() {
         object.set("version"sv, extension.version);
         object.set("enabled"sv, extension.enabled);
         object.set("loaded"sv, extension.is_loaded);
+        object.set("can_review"sv, extension.can_review);
         object.set("update_pending"sv, extension.is_update_pending);
         object.set("removal_pending"sv, extension.removed || extension.is_removal_pending);
         object.set("has_options"sv, extension_with_options_page(extension.id) != nullptr);
@@ -333,6 +334,9 @@ extern "C" int32_t elaris_ladybird_manage_extensions(ElarisLadybird* bridge, int
     }
     case ELARIS_EXTENSION_INSTALL:
         app.begin_extension_install(target);
+        break;
+    case ELARIS_EXTENSION_REVIEW:
+        app.begin_extension_install(target, WebView::Application::ExtensionInstallSource::Installed);
         break;
     case ELARIS_EXTENSION_ANSWER_ACCEPT:
     case ELARIS_EXTENSION_ANSWER_DECLINE:
