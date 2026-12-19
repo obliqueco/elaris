@@ -9,6 +9,7 @@
 
 use elaris_ui::{Key, KeyEvent, Tx};
 
+use super::sidebar::tabs::tab_key;
 use crate::app::AppState;
 
 /// The toolbar control focus lands on: always present, and always enabled.
@@ -53,7 +54,7 @@ fn regions(state: &AppState) -> Vec<(Region, String)> {
     if let Some(tab) = state.browser.active_tab()
         && !state.sidebar.collapsed
     {
-        regions.push((Region::Tabs, format!("tab-{}", tab.id().raw())));
+        regions.push((Region::Tabs, tab_key(tab.id(), tab.section())));
     }
     regions.push((
         Region::Page,

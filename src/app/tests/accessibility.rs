@@ -342,6 +342,33 @@ fn f6_cycles_focus_between_tabs_toolbar_and_page() {
 }
 
 #[test]
+fn f6_reaches_the_tab_list_when_the_active_tab_is_a_favourite() {
+    let mut state = AppState::new(Some("example.com"));
+    let favourite = state.browser.open_tab("example.org").unwrap();
+    state
+        .browser
+        .move_tab_to(favourite, TabSection::Favourite, 0)
+        .unwrap();
+    state.activate(favourite);
+    let mut runtime = scene(state, (1280.0, 800.0));
+    runtime.set_on_key_capture(Some(crate::ui::focus_regions::capture));
+    runtime.update(|state, tx| {
+        tx.focus(crate::ui::viewport::page_focus_key(&state.browser), false);
+    });
+    runtime.frame(1.0 / 60.0);
+
+    // Page, then toolbar, then the tab list.
+    press(&mut runtime, elaris_ui::Key::Function(6), false);
+    press(&mut runtime, elaris_ui::Key::Function(6), false);
+    let expected = format!("favourite-{}", favourite.raw());
+    assert_eq!(
+        focused_key(&runtime).as_deref(),
+        Some(expected.as_str()),
+        "F6 should land on the active tab's row wherever it lives"
+    );
+}
+
+#[test]
 fn f6_skips_a_hidden_sidebar() {
     let mut state = AppState::new(Some("example.com"));
     state.sidebar.collapsed = true;
