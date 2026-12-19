@@ -257,6 +257,14 @@ fn a_custom_accent_and_pinned_colours_reach_the_theme_and_contrast_still_wins() 
 }
 
 #[test]
+fn a_theme_files_colour_is_read_as_srgb() {
+    // The file writes CSS-style hex; the interface's colours are linear, so #4b5575 must not be
+    // handed over as 0.29 linear, which would paint far lighter than the user asked for.
+    let rgba = Rgba::parse("#4b5575").unwrap();
+    assert_eq!(color_of(rgba), elaris_ui::color::hex("#4b5575").unwrap());
+}
+
+#[test]
 fn a_gradient_theme_fades_the_window_and_a_plain_one_does_not() {
     let presets = elaris_core::theme::presets::all();
     let spec = |id: &str| {

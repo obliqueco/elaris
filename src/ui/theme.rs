@@ -560,8 +560,15 @@ pub(crate) fn accent_of(accent: Accent) -> Color {
 }
 
 pub(crate) fn color_of(rgba: Rgba) -> Color {
+    // Theme files write hex, which is sRGB; Color is linear, as every token derived here is.
     let [r, g, b, a] = rgba.to_unit();
-    Color { r, g, b, a }
+    let decode = elaris_ui::color::srgb_decode;
+    Color {
+        r: decode(r),
+        g: decode(g),
+        b: decode(b),
+        a,
+    }
 }
 
 fn accent_focus_color(accent: Accent, dark: bool) -> Color {
