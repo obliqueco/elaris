@@ -14,7 +14,7 @@ mod tests {
     use elaris_ui::{Env, Runtime};
 
     use super::editor::EDITOR_TITLE;
-    use crate::app::AppState;
+    use crate::app::{AppState, BookmarkEditorOrigin};
     use elaris_core::{bookmarks::BookmarkId, settings::ToolbarItem};
 
     fn runtime(bookmarked: bool) -> Runtime<AppState> {
@@ -45,6 +45,35 @@ mod tests {
         runtime.frame(0.5);
         assert!(runtime.state.bookmarks.editor.is_some());
         assert!(runtime.presented(EDITOR_TITLE).is_some());
+    }
+
+    #[test]
+    fn the_folder_menu_in_the_address_editor_stays_above_its_popover() {
+        let mut runtime = runtime(true);
+        let id = runtime.state.bookmarks().bar()[0].id;
+        runtime.update(|state, _| state.edit_bookmark(id, BookmarkEditorOrigin::Address));
+        runtime.frame(0.016);
+        runtime.frame(0.5);
+        runtime.update(|state, _| {
+            state.bookmarks.editor.as_mut().unwrap().folder_menu_open = true;
+        });
+        runtime.frame(0.6);
+        runtime.frame(1.2);
+        let ([x, y, w, h], _) = runtime
+            .presented("bookmark-editor-folder-item1")
+            .expect("the folder menu lists Other Bookmarks");
+        runtime.pointer_down(x + w / 2.0, y + h / 2.0);
+        runtime.pointer_up(x + w / 2.0, y + h / 2.0);
+        runtime.frame(1.3);
+        assert_eq!(
+            runtime
+                .state
+                .bookmarks
+                .editor
+                .as_ref()
+                .map(|editor| (editor.folder, editor.folder_menu_open)),
+            Some((BookmarkId::OTHER, false))
+        );
     }
 
     #[test]

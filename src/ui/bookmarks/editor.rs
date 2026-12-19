@@ -63,8 +63,14 @@ pub(in crate::ui) fn star(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         .editor
         .as_ref()
         .is_some_and(|editor| editor.origin == BookmarkEditorOrigin::Address);
-    let body = open.then(|| editor(state, theme, overlays));
-    Some(editor_popover("bookmark-editor", trigger, Align::End, body).build(state, theme, overlays))
+    // The folder menu must paint over the popover, so build it into a layer of its own and add
+    // that after the popover.
+    let mut body_layer = Vec::new();
+    let body = open.then(|| editor(state, theme, &mut body_layer));
+    let popover =
+        editor_popover("bookmark-editor", trigger, Align::End, body).build(state, theme, overlays);
+    overlays.extend(body_layer);
+    Some(popover)
 }
 
 pub(super) fn editor_popover(key: &str, trigger: El, align: Align, body: Option<El>) -> Popover {
