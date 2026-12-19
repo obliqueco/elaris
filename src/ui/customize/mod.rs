@@ -370,11 +370,35 @@ fn tile<S: 'static>(
 
 fn glass<S: 'static>(settings: &Settings, theme: &Theme, apply: fn(&mut S, Change, &mut Tx)) -> El {
     let tint = settings.tint_opacity;
-    let label = if cfg!(elaris_ui = "linux") {
-        "Glass tint"
-    } else {
-        "Blur"
-    };
+    if cfg!(elaris_ui = "linux") {
+        // Match Settings → Appearance → Material: higher transparency lets more of the desktop
+        // show through (inverse of `tint_opacity`).
+        let transparency = 100u8.saturating_sub(tint);
+        let track = el().fill(theme.overlay_control).linear_gradient(
+            FRAC_PI_2,
+            [(0.0, theme.text_muted), (1.0, theme.overlay_control)],
+        );
+        return labelled(
+            "customize-glass",
+            slider(
+                "customize-blur",
+                "Transparency",
+                percent(transparency),
+                track,
+                theme.overlay_panel,
+                move |state: &mut S, fraction, tx| {
+                    apply(
+                        state,
+                        Change::Blur(100u8.saturating_sub(to_percent(fraction))),
+                        tx,
+                    )
+                },
+            ),
+            "Transparency",
+            transparency,
+            theme,
+        );
+    }
     let track = el().fill(theme.overlay_control).linear_gradient(
         FRAC_PI_2,
         [(0.0, theme.overlay_control), (1.0, theme.text_muted)],
@@ -383,13 +407,13 @@ fn glass<S: 'static>(settings: &Settings, theme: &Theme, apply: fn(&mut S, Chang
         "customize-glass",
         slider(
             "customize-blur",
-            label,
+            "Blur",
             percent(tint),
             track,
             theme.overlay_panel,
             move |state: &mut S, fraction, tx| apply(state, Change::Blur(to_percent(fraction)), tx),
         ),
-        label,
+        "Blur",
         tint,
         theme,
     )
@@ -715,7 +739,7 @@ mod tests {
 
     #[cfg(elaris_ui = "linux")]
     #[test]
-    fn linux_customize_exposes_glass_tint_and_colour() {
+    fn linux_customize_exposes_transparency_and_colour() {
         let mut state = AppState::new(None);
         state.open_customize();
         let mut runtime = Runtime::new(state, crate::ui::view, (1000.0, 720.0), Env::default());
@@ -730,23 +754,47 @@ mod tests {
                 .find(|element| element.key.as_deref() == Some(key) && !element.exiting)
                 .unwrap_or_else(|| panic!("missing {key}"))
         };
+        let caption = |runtime: &Runtime<AppState>, key: &str| {
+            runtime
+                .elements()
+                .into_iter()
+                .skip_while(|element| element.key.as_deref() != Some("customize-glass-caption"))
+                .find(|element| element.key.as_deref() == Some(key) && !element.exiting)
+                .unwrap_or_else(|| panic!("missing caption {key}"))
+        };
+        let slider_el = element(&runtime, "customize-blur");
+        assert_eq!(slider_el.label.as_deref(), Some("Transparency"));
         assert_eq!(
-            element(&runtime, "customize-blur").label.as_deref(),
-            Some("Glass tint")
+            caption(&runtime, "label").text.as_deref(),
+            Some("Transparency")
         );
-        let press = |runtime: &mut Runtime<AppState>, key: &str| {
+        assert_eq!(
+            caption(&runtime, "value").text.as_deref(),
+            Some(
+                format!(
+                    "{}%",
+                    100u8.saturating_sub(runtime.state.settings.tint_opacity)
+                )
+                .as_str()
+            )
+        );
+        let press_at = |runtime: &mut Runtime<AppState>, key: &str, frac: f32| {
             let [x, y, w, h] = element(runtime, key).rect;
-            let (x, y) = (x + w / 2.0, y + h / 2.0);
+            let (x, y) = (x + w * frac, y + h / 2.0);
             runtime.pointer_move(x, y);
             runtime.pointer_down(x, y);
             runtime.pointer_up(x, y);
             runtime.frame(0.016);
             runtime.frame(0.016);
         };
-        let before = runtime.state.settings.tint_opacity;
-        press(&mut runtime, "customize-blur");
-        assert!(runtime.state.settings.tint_opacity > before);
-        press(&mut runtime, "customize-tile-color");
+        // Higher transparency on the right lowers `tint_opacity`, matching Settings -> Appearance.
+        press_at(&mut runtime, "customize-blur", 0.98);
+        assert_eq!(runtime.state.settings.tint_opacity, 0);
+        assert_eq!(caption(&runtime, "value").text.as_deref(), Some("100%"));
+        press_at(&mut runtime, "customize-blur", 0.02);
+        assert_eq!(runtime.state.settings.tint_opacity, 100);
+        assert_eq!(caption(&runtime, "value").text.as_deref(), Some("0%"));
+        press_at(&mut runtime, "customize-tile-color", 0.5);
         assert_eq!(runtime.state.customize.unwrap().page, Page::Color);
         element(&runtime, "customize-color-input");
     }
