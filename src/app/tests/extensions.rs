@@ -693,3 +693,46 @@ fn a_removed_extension_loses_its_pin() {
     assert!(!state.is_extension_pinned("a"));
     assert!(state.is_extension_pinned("b"));
 }
+
+fn button(serial: u64, name: &str) -> std::sync::Arc<crate::tab::TabExtensionButton> {
+    std::sync::Arc::new(crate::tab::TabExtensionButton {
+        serial,
+        name: name.into(),
+        enabled: true,
+        icon: None,
+    })
+}
+
+#[test]
+fn a_pinned_button_acts_only_on_the_active_website_tab_and_never_on_a_shared_name() {
+    let mut state = AppState::new(Some("https://example.com/"));
+    let website = state.browser.active_tab().unwrap().id();
+    state.browser.tab_mut(website).unwrap().extensions =
+        Some(vec![button(7, "Extension a"), button(8, "Same")]);
+    state.extensions_page.list = Some(vec![extension("a", true), extension("b", true)]);
+    state.set_extension_pinned("a", true);
+
+    let target = state
+        .pinned_extension_target(0)
+        .expect("one button of that name");
+    assert_eq!((target.0, target.1.serial), (website, 7));
+
+    // Another installed extension with the same name makes the button ambiguous.
+    let mut twin = extension("b", true);
+    twin.name = "Extension a".into();
+    state.extensions_page.list = Some(vec![extension("a", true), twin]);
+    assert!(state.pinned_extension_target(0).is_none());
+
+    // So do two buttons of that name on the page.
+    state.extensions_page.list = Some(vec![extension("a", true)]);
+    state.browser.tab_mut(website).unwrap().extensions =
+        Some(vec![button(7, "Extension a"), button(9, "Extension a")]);
+    assert!(state.pinned_extension_target(0).is_none());
+
+    // A background website tab's buttons are not pressed from an Elaris page.
+    state.browser.tab_mut(website).unwrap().extensions = Some(vec![button(7, "Extension a")]);
+    state.browser.open_tab("elaris://extensions").unwrap();
+    let settings_tab = state.browser.tabs().last().unwrap().id();
+    state.browser.activate_tab(settings_tab);
+    assert!(state.pinned_extension_target(0).is_none());
+}

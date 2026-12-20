@@ -840,13 +840,9 @@ fn pinned_extension_button(state: &AppState, theme: &Theme, index: usize) -> El 
     let Some(pin) = state.settings.pinned_extensions.get(index) else {
         return el();
     };
-    let live = state.extension_source_tab().and_then(|tab| {
-        tab.extensions
-            .iter()
-            .flatten()
-            .find(|button| button.name == pin.name)
-            .cloned()
-    });
+    let live = state
+        .pinned_extension_target(index)
+        .map(|(_, button)| button);
     let key = format!("toolbar-pinned-extension-{}", pin.id);
     let glyph = match live.as_ref().and_then(|button| button.icon.as_ref()) {
         Some(icon) => el().size(theme::ICON, theme::ICON).pixels(icon),

@@ -235,31 +235,47 @@ impl AppState {
         }
     }
 
+    /// The live button of the `index`th pinned extension and the tab to press it on: only the
+    /// active website tab has buttons to press. The engine names a button but gives no ID, so a
+    /// name that more than one pin, installed extension or button carries is not trusted, and
+    /// pressing then opens the Extensions page rather than risk another extension.
+    pub(crate) fn pinned_extension_target(
+        &self,
+        index: usize,
+    ) -> Option<(TabId, std::sync::Arc<crate::tab::TabExtensionButton>)> {
+        let pin = self.settings.pinned_extensions.get(index)?;
+        let tab = self.browser.active_tab().filter(|tab| !tab.is_internal())?;
+        let same = |name: &str| name == pin.name;
+        let shared_name = self
+            .settings
+            .pinned_extensions
+            .iter()
+            .filter(|other| same(&other.name))
+            .count()
+            > 1
+            || self.extensions_page.list.iter().flatten().any(|extension| {
+                extension.id != pin.id && !extension.removal_pending && same(&extension.name)
+            });
+        let mut buttons = tab
+            .extensions
+            .iter()
+            .flatten()
+            .filter(|button| same(&button.name));
+        let button = buttons.next()?;
+        (!shared_name && buttons.next().is_none()).then(|| (tab.id(), button.clone()))
+    }
+
     /// Presses the toolbar button of the `index`th pinned extension: the extension's own button
     /// on the page being shown, or the Extensions page when that page has none to press.
     pub(crate) fn press_pinned_extension(&mut self, index: usize, tx: &mut Tx) {
         use elaris::ladybird::ExtensionCommand;
-        let Some(name) = self
-            .settings
-            .pinned_extensions
-            .get(index)
-            .map(|pin| pin.name.clone())
-        else {
-            return;
-        };
-        let live = self.extension_source_tab().and_then(|tab| {
-            let button = tab
-                .extensions
-                .iter()
-                .flatten()
-                .find(|button| button.name == name)?;
-            button.enabled.then(|| (tab.id(), button.serial))
-        });
+        let live = self.pinned_extension_target(index);
         match live {
-            Some((tab, serial)) => self.browser.send(
+            Some((tab, button)) if button.enabled => self.browser.send(
                 tab,
-                crate::engine::ViewCommand::Extension(ExtensionCommand::Click(serial)),
+                crate::engine::ViewCommand::Extension(ExtensionCommand::Click(button.serial)),
             ),
+            Some(_) => {}
             None => open_extensions(self, tx),
         }
     }
