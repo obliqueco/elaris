@@ -86,7 +86,8 @@ typedef enum {
     /* The page asked to lock the pointer (value 1), or its lock ended (value 0). Answer a request with
      * elaris_ladybird_answer_pointer_lock. */
     ELARIS_LADYBIRD_POINTER_LOCK = 44,
-    /* A reset (request_id 0), then one name and RGBA icon per extension load serial. */
+    /* A reset (request_id 0), then one name and RGBA icon per extension load serial, with the extension's ID in
+     * selection. */
     ELARIS_LADYBIRD_EXTENSION = 45,
     /* Prompt kind in value, plain text in text, reply token in request_id. */
     ELARIS_LADYBIRD_EXTENSION_PROMPT = 46,

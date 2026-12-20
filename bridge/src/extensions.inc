@@ -19,6 +19,7 @@ void ElarisApplication::send_extensions(ElarisLadybirdView& handle) {
             continue;
         auto state = extension->action_state(handle.view->view_id());
         auto name = extension->name().to_byte_string();
+        auto extension_id = ByteString::formatted("{}", extension->id());
         auto serial = extension->load_serial();
         if (state.has_value() && state->icon_serial && state->icon_width <= 256 && state->icon_height <= 256 &&
             state->icon_rgba.size() == state->icon_width * state->icon_height * 4) {
@@ -30,13 +31,14 @@ void ElarisApplication::send_extensions(ElarisLadybirdView& handle) {
                     memcpy(bitmap.value()->scanline_u8(y), state->icon_rgba.offset_pointer(y * state->icon_width * 4),
                            state->icon_width * 4);
                 emit_bitmap(&handle, ELARIS_LADYBIRD_EXTENSION, bitmap.value().ptr(), serial, name.characters(),
-                            state->enabled);
+                            state->enabled, extension_id.characters());
                 continue;
             }
         }
         auto icon = extension_icons.icon_of(*extension);
         emit_bitmap(&handle, ELARIS_LADYBIRD_EXTENSION, icon.has_value() ? icon->bitmap() : nullptr, serial,
-                    name.characters(), state.has_value() ? state->enabled : extension->options_url().has_value());
+                    name.characters(), state.has_value() ? state->enabled : extension->options_url().has_value(),
+                    extension_id.characters());
     }
 }
 

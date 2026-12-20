@@ -235,34 +235,20 @@ impl AppState {
         }
     }
 
-    /// The live button of the `index`th pinned extension and the tab to press it on: only the
-    /// active website tab has buttons to press. The engine names a button but gives no ID, so a
-    /// name that more than one pin, installed extension or button carries is not trusted, and
-    /// pressing then opens the Extensions page rather than risk another extension.
+    /// The live button of the `index`th pinned extension and the tab to press it on, matched by
+    /// the extension's ID. Only the active website tab has buttons to press.
     pub(crate) fn pinned_extension_target(
         &self,
         index: usize,
     ) -> Option<(TabId, std::sync::Arc<crate::tab::TabExtensionButton>)> {
         let pin = self.settings.pinned_extensions.get(index)?;
         let tab = self.browser.active_tab().filter(|tab| !tab.is_internal())?;
-        let same = |name: &str| name == pin.name;
-        let shared_name = self
-            .settings
-            .pinned_extensions
-            .iter()
-            .filter(|other| same(&other.name))
-            .count()
-            > 1
-            || self.extensions_page.list.iter().flatten().any(|extension| {
-                extension.id != pin.id && !extension.removal_pending && same(&extension.name)
-            });
-        let mut buttons = tab
+        let button = tab
             .extensions
             .iter()
             .flatten()
-            .filter(|button| same(&button.name));
-        let button = buttons.next()?;
-        (!shared_name && buttons.next().is_none()).then(|| (tab.id(), button.clone()))
+            .find(|button| button.id == pin.id)?;
+        Some((tab.id(), button.clone()))
     }
 
     /// Presses the toolbar button of the `index`th pinned extension: the extension's own button

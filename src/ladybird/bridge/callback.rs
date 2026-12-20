@@ -401,6 +401,7 @@ fn extension_event(raw: &RawEvent, text: String) -> Option<Event> {
         return Some(Event::Extension((raw.request_id != 0).then(|| {
             ExtensionButton {
                 serial: raw.request_id,
+                id: unsafe { borrowed_text(raw.selection) },
                 name: text,
                 enabled: raw.value != 0,
                 icon: copy_bitmap(raw, Some(256)),

@@ -206,6 +206,7 @@ impl SiteControlPresentation {
                             .map(|extension| {
                                 std::sync::Arc::new(crate::tab::TabExtensionButton {
                                     serial: elaris::ladybird::ExtensionButton::INSTALLED,
+                                    id: extension.id.clone(),
                                     name: extension.name.clone(),
                                     enabled: false,
                                     icon: None,

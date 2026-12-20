@@ -18,6 +18,8 @@ pub struct ExtensionButton {
     /// The engine's number for the button, or [`Self::INSTALLED`] for an extension named only
     /// because it is installed, which no page is showing the button of.
     pub serial: u64,
+    /// The installed extension's ID, which a name alone cannot tell apart from another's.
+    pub id: String,
     pub name: String,
     pub enabled: bool,
     pub icon: Option<Favicon>,

@@ -92,9 +92,7 @@ listed in both areas stays in `start`.
 `extensions` stands for one button per pinned extension, in pin order, and shows nothing while
 none is pinned. Pin an extension with **Pin to toolbar** on the Extensions page; the first pin adds
 the button to the `end` area. A pinned extension's button runs the extension on the active website tab, and
-opens the Extensions page where that tab has no button for it. The engine names its buttons but
-gives no extension ID, so when two extensions share a name the button opens the Extensions page
-instead of guessing. Pins are kept in `[extensions]` and
+opens the Extensions page where that tab has no button for it. Buttons are matched to pins by extension ID. Pins are kept in `[extensions]` and
 drop out when the extension is removed:
 
 ```toml

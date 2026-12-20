@@ -79,6 +79,7 @@ impl ToolbarFold {
 #[derive(Debug)]
 pub(crate) struct TabExtensionButton {
     pub(crate) serial: u64,
+    pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) enabled: bool,
     pub(crate) icon: Option<Pixels>,
@@ -87,6 +88,7 @@ pub(crate) struct TabExtensionButton {
 impl PartialEq for TabExtensionButton {
     fn eq(&self, other: &Self) -> bool {
         self.serial == other.serial
+            && self.id == other.id
             && self.name == other.name
             && self.enabled == other.enabled
             && self.icon.as_ref().map(Pixels::signature)
@@ -760,6 +762,7 @@ impl Tab {
                 if let Some(buttons) = &mut self.extensions {
                     buttons.push(std::sync::Arc::new(TabExtensionButton {
                         serial: button.serial,
+                        id: button.id,
                         name: button.name,
                         enabled: button.enabled,
                         icon: button

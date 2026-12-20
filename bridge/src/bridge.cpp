@@ -1656,7 +1656,8 @@ static std::vector<uint8_t> straight_rgba(Gfx::Bitmap const& bitmap, SnapshotCro
 
 // Raises an event carrying `bitmap`'s pixels, or none when it has none.
 static void emit_bitmap(ElarisLadybirdView const* view, ElarisLadybirdEventKind kind, Gfx::Bitmap const* bitmap,
-                        uint64_t request = 0, char const* label = "", int value = 0) {
+                        uint64_t request = 0, char const* label = "", int value = 0,
+                        char const* selection = nullptr) {
     if (!view->bridge->callback)
         return;
     ElarisLadybirdEvent event{};
@@ -1665,6 +1666,7 @@ static void emit_bitmap(ElarisLadybirdView const* view, ElarisLadybirdEventKind 
     event.request_id = request;
     event.text = label;
     event.value = value;
+    event.selection = selection;
     std::vector<uint8_t> rgba;
     auto width = bitmap ? bitmap->width() : 0;
     auto height = bitmap ? bitmap->height() : 0;

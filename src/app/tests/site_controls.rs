@@ -423,6 +423,7 @@ fn extension_site(count: u64) -> AppState {
         tab.update(TabUpdate::Extension(Some(
             elaris::ladybird::ExtensionButton {
                 serial,
+                id: format!("example-{serial}"),
                 name: format!("Example {serial}"),
                 enabled: true,
                 icon: None,
