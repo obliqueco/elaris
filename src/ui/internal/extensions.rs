@@ -85,6 +85,20 @@ fn extension_row(cx: &PageContext, extension: &InstalledExtension) -> El {
                 .key(format!("extension-options-{}", extension.id)),
         );
     }
+    if extension.enabled && !removing {
+        let pinned = cx.state.is_extension_pinned(&extension.id);
+        let toggled = id.clone();
+        controls = controls.child(
+            Button::new(if pinned { "Unpin" } else { "Pin to toolbar" })
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |state: &mut AppState| {
+                    let pinned = state.is_extension_pinned(&toggled);
+                    state.set_extension_pinned(&toggled, !pinned);
+                })
+                .build(kit)
+                .key(format!("extension-pin-{}", extension.id)),
+        );
+    }
     if !removing {
         let removed = id.clone();
         controls = controls.child(

@@ -19,6 +19,7 @@ pub mod passport;
 pub mod paths;
 pub mod perf;
 pub mod permissions;
+pub mod pinned_extensions;
 pub mod processes;
 pub mod profiles;
 pub mod settings;

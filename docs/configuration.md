@@ -80,7 +80,7 @@ end = ["downloads", "bookmarks", "spacer", "settings"]
 ```
 
 The buttons are `sidebar`, `back`, `forward`, `reload`, `new_tab`, `downloads`, `bookmarks`,
-`history` and `settings`, each listed once, plus `spacer`, which can repeat. Spacers split a sidebar
+`history`, `spaces`, `extensions` and `settings`, each listed once, plus `spacer`, which can repeat. Spacers split a sidebar
 row into groups: the first group keeps to the row's start, the last to its end, and the spacers
 share the room left over. Two spacers put the buttons between them in the center. Two spacers side
 by side merge into one. A row takes buttons and spacers while it has room for them, and the sidebar
@@ -88,6 +88,17 @@ is never narrower than its rows need.
 
 An area left out of the file keeps its default buttons, except those the other area lists. A button
 listed in both areas stays in `start`.
+
+`extensions` stands for one button per pinned extension, in pin order, and shows nothing while
+none is pinned. Pin an extension with **Pin to toolbar** on the Extensions page; the first pin adds
+the button to the `end` area. A pinned extension's button runs the extension on the page shown, and
+opens the Extensions page where the page has no button for it. Pins are kept in `[extensions]` and
+drop out when the extension is removed:
+
+```toml
+[extensions]
+pinned = [{ id = "uBlock0@raymondhill.net", name = "uBlock Origin" }]
+```
 
 A hidden sidebar always keeps its toggle atop the window. A mini window shows only back, forward
 and reload.

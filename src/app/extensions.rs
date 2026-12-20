@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use elaris::ladybird::{
     ExtensionManagement, ExtensionPrompt, ExtensionPromptKind, InstalledExtension,
 };
+use elaris_core::settings::{SettingsChange, ToolbarArea, ToolbarItem};
 use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_ui::Tx;
 
@@ -126,6 +127,7 @@ impl AppState {
                 }
                 Err(error) => self.extensions_page.load_error = Some(error),
             }
+            self.sync_pinned_extensions();
             self.advance_extension_review(tab);
         }
         changed
@@ -176,6 +178,90 @@ impl AppState {
 
     pub(crate) fn open_extension_options(&mut self, id: &str) {
         self.send_extension_action(ExtensionManagement::Options(id.to_owned()));
+    }
+
+    pub(crate) fn is_extension_pinned(&self, id: &str) -> bool {
+        self.settings.pinned_extensions.is_pinned(id)
+    }
+
+    /// Pins an installed extension to the toolbar, or takes it off. The first pin also puts the
+    /// Pinned Extensions button on the toolbar if the user had removed it.
+    pub(crate) fn set_extension_pinned(&mut self, id: &str, pinned: bool) {
+        let Some(name) = self
+            .extensions_page
+            .list
+            .iter()
+            .flatten()
+            .find(|extension| extension.id == id)
+            .map(|extension| extension.name.clone())
+        else {
+            return;
+        };
+        self.sync_shared_settings();
+        if !self
+            .settings
+            .pinned_extensions
+            .set_pinned(id, &name, pinned)
+        {
+            return;
+        }
+        self.save_pinned_extensions();
+        if pinned && !self.settings.toolbar.contains(ToolbarItem::Extensions) {
+            self.edit_toolbar(|toolbar| {
+                toolbar.place(ToolbarItem::Extensions, None, (ToolbarArea::End, 0));
+            });
+        }
+    }
+
+    fn save_pinned_extensions(&mut self) {
+        self.save_setting(SettingsChange::PinnedExtensions(
+            self.settings.pinned_extensions.clone(),
+        ));
+    }
+
+    /// Forgets the pins of extensions the engine no longer lists, and takes in renames.
+    pub(super) fn sync_pinned_extensions(&mut self) {
+        let Some(list) = &self.extensions_page.list else {
+            return;
+        };
+        let installed = list
+            .iter()
+            .filter(|extension| !extension.removal_pending)
+            .map(|extension| (extension.id.as_str(), extension.name.as_str()));
+        let mut pinned = self.settings.pinned_extensions.clone();
+        if pinned.sync(installed) {
+            self.settings.pinned_extensions = pinned;
+            self.save_pinned_extensions();
+        }
+    }
+
+    /// Presses the toolbar button of the `index`th pinned extension: the extension's own button
+    /// on the page being shown, or the Extensions page when that page has none to press.
+    pub(crate) fn press_pinned_extension(&mut self, index: usize, tx: &mut Tx) {
+        use elaris::ladybird::ExtensionCommand;
+        let Some(name) = self
+            .settings
+            .pinned_extensions
+            .get(index)
+            .map(|pin| pin.name.clone())
+        else {
+            return;
+        };
+        let live = self.extension_source_tab().and_then(|tab| {
+            let button = tab
+                .extensions
+                .iter()
+                .flatten()
+                .find(|button| button.name == name)?;
+            button.enabled.then(|| (tab.id(), button.serial))
+        });
+        match live {
+            Some((tab, serial)) => self.browser.send(
+                tab,
+                crate::engine::ViewCommand::Extension(ExtensionCommand::Click(serial)),
+            ),
+            None => open_extensions(self, tx),
+        }
     }
 
     pub(crate) fn toggle_extension_permissions(&mut self, id: &str) {
