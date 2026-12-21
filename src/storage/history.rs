@@ -89,7 +89,7 @@ impl HistoryHandle {
 
     /// The cached results for `query`. Until its own search returns, the results of the longest
     /// earlier query it extends, narrowed to `query`, so the list doesn't empty on each keystroke.
-    /// Matching folds ASCII case only, like SQLite's `lower` and `LIKE` in the real search.
+    /// Matching folds case the way the real search does, with `to_lowercase`.
     pub(crate) fn search(&self, query: &str, limit: usize) -> Vec<Entry> {
         let query = query.trim();
         let snapshot = self
@@ -106,11 +106,11 @@ impl HistoryHandle {
             }
             return entries;
         }
-        let needle = query.to_ascii_lowercase();
+        let needle = query.to_lowercase();
         let Some((_, entries)) = snapshot
             .searches
             .iter()
-            .filter(|(earlier, _)| needle.starts_with(&earlier.to_ascii_lowercase()))
+            .filter(|(earlier, _)| needle.starts_with(&earlier.to_lowercase()))
             .max_by_key(|(earlier, _)| earlier.len())
         else {
             return Vec::new();
@@ -118,8 +118,8 @@ impl HistoryHandle {
         entries
             .iter()
             .filter(|entry| {
-                entry.url.to_ascii_lowercase().contains(&needle)
-                    || entry.title.to_ascii_lowercase().contains(&needle)
+                entry.url.to_lowercase().contains(&needle)
+                    || entry.title.to_lowercase().contains(&needle)
             })
             .take(limit)
             .cloned()

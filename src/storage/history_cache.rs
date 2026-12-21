@@ -194,6 +194,33 @@ mod tests {
     }
 
     #[test]
+    fn interim_history_results_fold_non_ascii_case_like_the_database() {
+        let temp = TempDir::new();
+        let paths = Paths::resolve_with(
+            Platform::MacOs,
+            Some(&temp.0),
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        paths.create_directories().unwrap();
+        let storage = Storage::open(paths).unwrap();
+        let history = storage.history();
+        history
+            .record_visit("https://example.com/", "École")
+            .unwrap();
+        history.request_search("é").unwrap();
+        storage.flush_on_close().unwrap();
+        assert_eq!(history.search("école", 10).len(), 1);
+        history.request_search("école").unwrap();
+        storage.flush_on_close().unwrap();
+        assert_eq!(history.search("école", 10).len(), 1);
+    }
+
+    #[test]
     fn a_failed_history_search_is_not_cached_as_an_empty_result() {
         let temp = TempDir::new();
         let path = temp.0.join("history.sqlite");
