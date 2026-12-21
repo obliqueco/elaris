@@ -102,7 +102,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${TAG#v}"
-          channel="$(python3 tools/release_channel.py --public "$version")"
+          channel="$(python3 tools/elaris_cli/release_channel.py --public "$version")"
           root_var="${channel^^}_${ELARIS_LINUX_ARCH^^}_ROOT"
           TUF_ROOT="${!root_var}"
           case "$ELARIS_LINUX_ARCH/$channel" in

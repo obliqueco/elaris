@@ -18,7 +18,7 @@ from tuf.api.metadata import MetaFile, Metadata, Snapshot, TargetFile, Targets, 
 from tuf_generation import MAX_GENERATION, validate_generation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from release_channel import release_channel as classify_release
+from elaris_cli.release_channel import release_channel as classify_release
 
 ROLES = ("targets", "snapshot", "timestamp")
 NAME = re.compile(

@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.elaris_cli.version import fixture_versions
-from tools.release_channel import release_channel
+from tools.elaris_cli.release_channel import release_channel
 
 
 class FixtureVersionTests(unittest.TestCase):

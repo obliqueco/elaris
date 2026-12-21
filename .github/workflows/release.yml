@@ -102,7 +102,7 @@ jobs:
               exit 1
             fi
             if [[ "$ROUTE" == tag ]]; then
-              python3 tools/release_channel.py "$version" >/dev/null
+              python3 tools/elaris_cli/release_channel.py "$version" >/dev/null
             fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -226,7 +226,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${TAG#v}"
-          channel="$(python3 tools/release_channel.py --public "$version")"
+          channel="$(python3 tools/elaris_cli/release_channel.py --public "$version")"
           if [[ "$channel" == beta ]]; then
             key="$BETA_KEY"
           else
@@ -532,7 +532,7 @@ jobs:
           verified="$(python3 tools/release_assets.py dist "$VERSION")"
           mapfile -t assets <<< "$verified"
           release_flags=(--draft)
-          channel="$(python3 tools/release_channel.py "$VERSION")"
+          channel="$(python3 tools/elaris_cli/release_channel.py "$VERSION")"
           if [[ "$channel" == alpha ]]; then
             release_flags+=(--prerelease)
             title="Elaris $TAG (experimental alpha)"

@@ -76,7 +76,7 @@ jobs:
           channels=(beta stable)
           if [ "$EVENT" = release ]; then
             [[ "$TAG" == v* ]]
-            release_channel="$(python3 tools/release_channel.py --public "$version")"
+            release_channel="$(python3 tools/elaris_cli/release_channel.py --public "$version")"
             expected_prerelease=false
             if [[ "$release_channel" == beta ]]; then
               channels=(beta)
@@ -202,7 +202,7 @@ jobs:
           set -euo pipefail
           version="${TAG#v}"
           [[ "$TAG" == v* ]]
-          release_channel="$(python3 tools/release_channel.py --public "$version")"
+          release_channel="$(python3 tools/elaris_cli/release_channel.py --public "$version")"
           channels=("$release_channel")
           work="$RUNNER_TEMP/sparkle"
           mkdir -m 700 -p "$work/assets" out/updates/macos/arm64
@@ -306,7 +306,7 @@ jobs:
           if [ "$EVENT" = release ]; then
             channels=(beta stable)
             [[ "$TAG" == v* ]]
-            release_channel="$(python3 release-source/tools/release_channel.py --public "${TAG#v}")"
+            release_channel="$(python3 release-source/tools/elaris_cli/release_channel.py --public "${TAG#v}")"
             if [[ "$release_channel" == beta ]]; then
               channels=(beta)
             fi

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from release_channel import release_channel as classify_release
+from elaris_cli.release_channel import release_channel as classify_release
 
 NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 LIMIT = 1024 * 1024

@@ -16,7 +16,7 @@ from tuf.api.metadata import Metadata
 from tuf_generation import MAX_GENERATION, U64_MAX, validate_generation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from release_channel import release_channel as classify_release
+from elaris_cli.release_channel import release_channel as classify_release
 
 MAX_METADATA = 1024 * 1024
 TARGET = re.compile(

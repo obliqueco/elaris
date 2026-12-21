@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-from ..release_channel import release_channel
+from .release_channel import release_channel
 from .common import ROOT
 
 
