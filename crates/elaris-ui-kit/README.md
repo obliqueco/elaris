@@ -6,9 +6,7 @@ OpenCode-specific.
 
 Try every component live in your browser at [anoma.ly/rune/components/](https://anoma.ly/rune/components/) (compiled from `examples/kit-gallery` to WebAssembly), or browse locally with `cargo run -p kit-gallery -- --explorer`.
 
-![gallery, light](../../demo/kit/index-light.png) ![gallery, dark](../../demo/kit/index-dark.png)
-
-## The split (PLAN.md §7)
+## The split
 
 | Crate | Holds | Brand-specific? |
 |---|---|---|
@@ -71,9 +69,6 @@ See rustdoc on each builder and `examples/kit-gallery` for every option and scen
   `SidebarToggle`), `Toolbar`, and full-window `Page` sharing traffic-light insets and drag bands
   (`cargo run -p elaris-ui-kit --example shell`).
 
-![rich editor](../../demo/kit/rich-editor.png)
-![The shell, light](../../demo/kit/shell-light.png)
-
 - **Tree and Table:** virtualized single-tab-stop controls with state-owned cursors and ARIA
   `tree` / `grid` semantics. `Tree` + `FileTree` collapse single-child folder chains, filter
   ancestors, lazy-load branches, and scroll 50k nodes at ~0.4 ms p50 (`--example tree`). `Table`
@@ -90,8 +85,6 @@ See rustdoc on each builder and `examples/kit-gallery` for every option and scen
   horizontal `scroll_bar(true)`), word-level highlights, syntax colouring, expandable context
   folds, sticky file headers, line-range selection, and inline review annotations
   (`cargo run -p elaris-ui-kit --example diff`).
-
-![split diff](../../demo/kit/diff-split-dark.png)
 
 ### Accessibility
 
