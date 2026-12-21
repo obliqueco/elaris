@@ -205,6 +205,14 @@ fn channel_name(channel: Channel) -> &'static str {
     }
 }
 
+fn transport_failure(error: &TransportError) -> Failure {
+    if std::error::Error::source(error).is_some_and(|cause| cause.is::<tough::error::Error>()) {
+        Failure::Verification
+    } else {
+        Failure::Check
+    }
+}
+
 pub(super) async fn check(
     root: &[u8],
     base: &str,
@@ -254,7 +262,7 @@ pub(super) async fn check(
         .load()
         .await
         .map_err(|error| match error {
-            tough::error::Error::Transport { .. } => Failure::Check,
+            tough::error::Error::Transport { source, .. } => transport_failure(&source),
             _ => Failure::Verification,
         })?;
     Ok(
@@ -579,5 +587,20 @@ mod tests {
             .await;
             assert!(matches!(result, Err(Failure::Check)));
         });
+    }
+
+    #[test]
+    fn integrity_errors_carried_by_transport_failures_stay_verification_failures() {
+        let integrity = TransportError::new_with_cause(
+            TransportErrorKind::Other,
+            "https://127.0.0.1:1/",
+            tough::error::Error::MissingTransport,
+        );
+        let network = TransportError::new(TransportErrorKind::Other, "https://127.0.0.1:1/");
+        assert!(matches!(
+            transport_failure(&integrity),
+            Failure::Verification
+        ));
+        assert!(matches!(transport_failure(&network), Failure::Check));
     }
 }
