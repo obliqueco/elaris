@@ -79,6 +79,7 @@ impl ToolbarFold {
 #[derive(Debug)]
 pub(crate) struct TabExtensionButton {
     pub(crate) serial: u64,
+    pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) enabled: bool,
     pub(crate) icon: Option<Pixels>,
@@ -87,6 +88,7 @@ pub(crate) struct TabExtensionButton {
 impl PartialEq for TabExtensionButton {
     fn eq(&self, other: &Self) -> bool {
         self.serial == other.serial
+            && self.id == other.id
             && self.name == other.name
             && self.enabled == other.enabled
             && self.icon.as_ref().map(Pixels::signature)
@@ -95,6 +97,26 @@ impl PartialEq for TabExtensionButton {
 }
 
 impl Eq for TabExtensionButton {}
+
+pub(crate) struct ExtensionReview {
+    pub(crate) visit: u64,
+    pub(crate) pending: usize,
+    pub(crate) packages: std::collections::VecDeque<std::path::PathBuf>,
+    pub(crate) prompts: std::collections::VecDeque<elaris::ladybird::ExtensionPrompt>,
+}
+
+impl Default for ExtensionReview {
+    fn default() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_VISIT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            visit: NEXT_VISIT.fetch_add(1, Ordering::Relaxed),
+            pending: 0,
+            packages: Default::default(),
+            prompts: Default::default(),
+        }
+    }
+}
 
 pub(crate) struct Tab {
     id: TabId,
@@ -138,7 +160,10 @@ pub(crate) struct Tab {
     /// Accessibility reports not yet applied; the browser applies them with the page zoom.
     pub(crate) accessibility_events: Vec<elaris::engine_api::AccessibilityEvent>,
     pub(crate) accessibility: crate::page_accessibility::PageAccessibility,
+    /// Whether the page shows in fullscreen.
     pub(crate) web_fullscreen: bool,
+    /// The fullscreen state the page is laying out for, while its old layout still shows.
+    pub(crate) fullscreen_change: Option<bool>,
     pub(crate) playing_audio: bool,
     /// The user muted the tab. The engine forgets it with the view, so each new view gets it again.
     pub(crate) muted: bool,
@@ -160,6 +185,7 @@ pub(crate) struct Tab {
     pub(crate) favicon: Option<Pixels>,
     pub(crate) extensions: Option<Vec<std::sync::Arc<TabExtensionButton>>>,
     pub(crate) extension_prompt: Option<elaris::ladybird::ExtensionPrompt>,
+    pub(crate) extension_review: Option<Box<ExtensionReview>>,
     greyscale_favicon: OnceLock<Pixels>,
     pub(crate) favicon_data: Option<std::sync::Arc<elaris_session::SessionFavicon>>,
     pub(crate) error: Option<String>,
@@ -201,6 +227,10 @@ pub(crate) struct Applied {
     pub(crate) deferred_load: bool,
     /// The device-pixel size and scale the view was last given.
     pub(crate) viewport: Option<(i32, i32, f64)>,
+    /// A fullscreen request needs a resize reply even when the viewport stays the same.
+    pub(crate) fullscreen_resize_pending: bool,
+    /// The logical page size before fullscreen, restored at the current display scale.
+    pub(crate) windowed: Option<[f32; 2]>,
     pub(crate) focused: bool,
     /// Views start visible.
     pub(crate) hidden: bool,
@@ -370,6 +400,7 @@ impl Tab {
             accessibility_events: Vec::new(),
             accessibility: Default::default(),
             web_fullscreen: false,
+            fullscreen_change: None,
             playing_audio: false,
             muted: false,
             crash: None,
@@ -383,6 +414,7 @@ impl Tab {
             favicon: None,
             extensions: None,
             extension_prompt: None,
+            extension_review: None,
             greyscale_favicon: OnceLock::new(),
             favicon_data: None,
             error: None,
@@ -587,6 +619,17 @@ impl Tab {
     }
 
     /// Takes in an engine update and reports whether the window should rebuild.
+    /// Whether the page is in fullscreen or on its way there.
+    pub(crate) fn wants_fullscreen(&self) -> bool {
+        self.fullscreen_change.unwrap_or(self.web_fullscreen)
+    }
+
+    pub(crate) fn leave_fullscreen(&mut self) {
+        self.web_fullscreen = false;
+        self.fullscreen_change = None;
+        self.engine.fullscreen_resize_pending = false;
+    }
+
     pub(crate) fn update(&mut self, update: TabUpdate) -> bool {
         match update {
             TabUpdate::FindResult { request_id, result } => {
@@ -595,7 +638,19 @@ impl Tab {
             TabUpdate::ImeCaret(rect) => {
                 return std::mem::replace(&mut self.ime_caret, rect) != rect;
             }
+            TabUpdate::FullscreenAsked(active) => {
+                if active && !self.web_fullscreen && self.fullscreen_change.is_none() {
+                    self.engine.windowed = self.engine.viewport.map(|(width, height, scale)| {
+                        [width, height].map(|pixels| (f64::from(pixels) / scale) as f32)
+                    });
+                }
+                self.engine.fullscreen_resize_pending = true;
+                self.fullscreen_change = Some(active);
+                return false;
+            }
             TabUpdate::WebFullscreen(active) => {
+                self.engine.fullscreen_resize_pending = false;
+                self.fullscreen_change = None;
                 return std::mem::replace(&mut self.web_fullscreen, active) != active;
             }
             TabUpdate::PlayingAudio(playing) => {
@@ -738,6 +793,7 @@ impl Tab {
                 if let Some(buttons) = &mut self.extensions {
                     buttons.push(std::sync::Arc::new(TabExtensionButton {
                         serial: button.serial,
+                        id: button.id,
                         name: button.name,
                         enabled: button.enabled,
                         icon: button

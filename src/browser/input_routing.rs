@@ -407,11 +407,36 @@ impl Browser {
         )
     }
 
+    // A tab can outlive its view. Neither a physical release nor a blur belongs to its successor.
+    pub(super) fn forget_view_keys(&mut self, id: TabId) {
+        self.input.keys.retain(|(owner, ..)| *owner != id);
+    }
+
+    pub(super) fn forget_all_keys(&mut self) {
+        self.input.keys.clear();
+    }
+
+    // Wayland can take keyboard focus between a fullscreen shortcut and its release.
+    #[cfg(target_os = "linux")]
+    pub(super) fn release_window_keys(&mut self) {
+        while let Some((id, _, key)) = self.input.keys.pop() {
+            self.send(
+                id,
+                ViewCommand::Key(elaris::engine_api::KeyEvent {
+                    key,
+                    pressed: false,
+                    modifiers: 0,
+                    repeat: false,
+                }),
+            );
+        }
+    }
+
     pub(super) fn reset_input(&mut self) {
         if let Some((id, _)) = self.input.drag {
             self.cancel_pointer(id);
         }
-        self.input.keys.clear();
+        self.forget_all_keys();
         self.input.swipes.cancel();
         self.input.pinch = None;
     }

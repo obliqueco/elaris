@@ -91,7 +91,14 @@ const GROUPS: [(&str, &[ToolbarItem]); 4] = [
             ToolbarItem::History,
         ],
     ),
-    ("Tools", &[ToolbarItem::Downloads, ToolbarItem::Settings]),
+    (
+        "Tools",
+        &[
+            ToolbarItem::Downloads,
+            ToolbarItem::Extensions,
+            ToolbarItem::Settings,
+        ],
+    ),
     (
         "Layout",
         &[
@@ -120,9 +127,16 @@ pub(in crate::ui) fn area(
     let items = state.settings.toolbar.area(area);
     let reserved = reserved(state, area);
     let Some(customizing) = &state.toolbar_customize else {
+        let mut pin = 0;
         let parts: Vec<_> = shown(state, items, bar)
             .into_iter()
-            .map(|(index, item)| (item, button(state, theme, item, area, bar, index, layer)))
+            .map(|(index, item)| {
+                if item == ToolbarItem::Extensions {
+                    pin += 1;
+                    return (item, pinned_extension_button(state, theme, pin - 1));
+                }
+                (item, button(state, theme, item, area, bar, index, layer))
+            })
             .collect();
         let size = RowSize::measure(parts.iter().map(|&(item, _)| item));
         let spacer = size.spacer_width(reserved, &[SPACER]);
@@ -271,13 +285,22 @@ fn visible_items<'a>(
                 !state.compact_toolbar()
             }
             ToolbarItem::Downloads => crate::ui::downloads::trigger_visible(state),
+            ToolbarItem::Extensions => !state.settings.pinned_extensions.is_empty(),
             _ => true,
         })
 }
 
 /// A horizontal toolbar also has no spacer at either end or beside another.
 fn shown(state: &AppState, items: &[ToolbarItem], bar: Bar) -> Vec<(usize, ToolbarItem)> {
-    let mut shown: Vec<_> = visible_items(state, items, bar).collect();
+    let mut shown: Vec<_> = visible_items(state, items, bar)
+        .flat_map(|(index, item)| {
+            let copies = match item {
+                ToolbarItem::Extensions => state.settings.pinned_extensions.len(),
+                _ => 1,
+            };
+            std::iter::repeat_n((index, item), copies)
+        })
+        .collect();
     if bar == Bar::Horizontal {
         let spacer = |&(_, item): &(usize, ToolbarItem)| item == ToolbarItem::Spacer;
         shown.dedup_by(|a, b| spacer(a) && spacer(b));
@@ -474,6 +497,7 @@ fn button(
             plain("sidebar-settings", &icons::SETTINGS).on_press_tx(app::open_settings)
         }
         ToolbarItem::Spaces => spaces::dock(state, theme).unwrap_or_else(el),
+        ToolbarItem::Extensions => el(),
         ToolbarItem::Spacer => {
             let spacer = el().key(key(item, area, index));
             match bar {
@@ -505,6 +529,7 @@ fn glyph(item: ToolbarItem) -> Option<&'static Icon> {
         ToolbarItem::History => &icons::HISTORY,
         ToolbarItem::Settings => &icons::SETTINGS,
         ToolbarItem::Spaces => &icons::SPACES,
+        ToolbarItem::Extensions => &icons::EXTENSION,
         ToolbarItem::Spacer => return None,
     })
 }
@@ -806,5 +831,36 @@ fn ghost(theme: &Theme, item: ToolbarItem, x: f32, y: f32) -> El {
     match glyph(item) {
         Some(glyph) => ghost.child(icon(glyph, theme::ICON).color(theme.icon)),
         None => ghost.w(size * 2.0),
+    }
+}
+
+/// The button of the `index`th pinned extension: its own icon while the page shown has its
+/// button, and its first letter otherwise, dimmed when pressing it only opens the Extensions page.
+fn pinned_extension_button(state: &AppState, theme: &Theme, index: usize) -> El {
+    let Some(pin) = state.settings.pinned_extensions.get(index) else {
+        return el();
+    };
+    let live = state
+        .pinned_extension_target(index)
+        .map(|(_, button)| button);
+    let key = format!("toolbar-pinned-extension-{}", pin.id);
+    let glyph = match live.as_ref().and_then(|button| button.icon.as_ref()) {
+        Some(icon) => el().size(theme::ICON, theme::ICON).pixels(icon),
+        None => elaris_ui::text(pin.name.chars().next().unwrap_or('?').to_string())
+            .font(elaris_ui::tok::type_::LABEL)
+            .color(theme.icon),
+    };
+    let button = crate::ui::components::hover_highlight::attach(controls::icon_button_frame(
+        &key,
+        &pin.name,
+        theme::ICON_BUTTON,
+        theme,
+    ))
+    .child(glyph)
+    .on_press_tx(move |state: &mut AppState, tx| state.press_pinned_extension(index, tx));
+    if live.is_some_and(|button| !button.enabled) {
+        button.opacity(theme.disabled_opacity)
+    } else {
+        button
     }
 }

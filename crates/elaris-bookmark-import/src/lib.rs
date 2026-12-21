@@ -20,6 +20,7 @@ mod source;
 #[cfg(test)]
 mod tests;
 
+pub use arc::recover_arc_tabs;
 pub use error::Error;
 pub use history::{MAX_VISITS, Visit};
 pub use merge::{Summary, merge};

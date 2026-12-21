@@ -262,7 +262,6 @@ fn settings_group(theme: &Theme) -> El {
         .radius(style::CARD_RADIUS)
         .clip_rounded(style::CARD_RADIUS)
         .fill(theme.settings_panel)
-        .border(1.0, theme.separator)
 }
 
 /// Settings groups resize immediately when their contents change.

@@ -121,7 +121,7 @@ impl Command {
             | Self::PrivateSiteForceDark(tab, ..)
             | Self::Processes(tab)
             | Self::EndProcess(tab, ..)
-            | Self::Extensions(tab, _)
+            | Self::Extensions(tab, ..)
             | Self::AddContentBlockerSubscription { tab, .. }
             | Self::ImportContentBlockerList { tab, .. }
             | Self::RemoveContentBlockerList { tab, .. } => Some(*tab),

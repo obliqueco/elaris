@@ -33,7 +33,12 @@ pub(crate) fn parse(html: &str) -> Import {
                     node: Node::folder(title, seconds(tag), Vec::new()),
                 });
             }
-            ("dl", false) => stack.push(pending.take().unwrap_or_default()),
+            ("dl", false) => {
+                if stack.len() >= 128 {
+                    return Import::default();
+                }
+                stack.push(pending.take().unwrap_or_default());
+            }
             ("dl", true) => {
                 if let Some(done) = stack.pop() {
                     stack.last_mut().unwrap_or(&mut root).adopt(done);

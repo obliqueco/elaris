@@ -151,7 +151,7 @@ impl Default for LinuxTitlebar {
 #[cfg(elaris_ui = "linux")]
 impl LinuxTitlebar {
     #[cfg(test)]
-    pub(in crate::app) fn hover_for_tests() -> Self {
+    pub(crate) fn hover_for_tests() -> Self {
         Self {
             mode: LinuxTitlebarMode::Hover,
             top_hovered: false,

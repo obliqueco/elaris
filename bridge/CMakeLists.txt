@@ -59,7 +59,7 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/BrowsingSession.h
         Libraries/LibWebView/FileDownloader.cpp
         Libraries/LibWebView/FileDownloader.h
-        THEN renderer-session persistent-session session-permissions session-downloader session-policies extension-registry)
+        THEN renderer-session persistent-session session-permissions session-downloader session-policies extension-registry application-restart)
     elaris_patch_ladybird_ipc(accessibility-text-selection-ipc Services/WebContent/WebContentServer.ipc)
     elaris_patch_ladybird(accessibility-text-selection
         Services/WebContent/ConnectionFromClient.cpp
@@ -209,11 +209,18 @@ function(elaris_add_ladybird_bridge)
                 "${ELARIS_BRIDGE_DIR}/tests/smoke.html"
                 --form-pickers
         )
+        add_test(NAME elaris_ladybird_fullscreen
+            COMMAND elaris_ladybird_smoke
+                "${LADYBIRD_SOURCE_DIR}/Base/res"
+                "${CMAKE_BINARY_DIR}/elaris-fullscreen-smoke-profile"
+                "${ELARIS_BRIDGE_DIR}/tests/smoke.html"
+                --fullscreen
+        )
         if(APPLE)
-            set_tests_properties(elaris_ladybird_smoke elaris_ladybird_form_pickers PROPERTIES
+            set_tests_properties(elaris_ladybird_smoke elaris_ladybird_form_pickers elaris_ladybird_fullscreen PROPERTIES
                 ENVIRONMENT "DYLD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/lib:${ELARIS_VCPKG_PREFIX}/lib")
         elseif(UNIX)
-            set_tests_properties(elaris_ladybird_smoke elaris_ladybird_form_pickers PROPERTIES
+            set_tests_properties(elaris_ladybird_smoke elaris_ladybird_form_pickers elaris_ladybird_fullscreen PROPERTIES
                 ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/lib:${ELARIS_VCPKG_PREFIX}/lib")
         endif()
 

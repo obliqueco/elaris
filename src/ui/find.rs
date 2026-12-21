@@ -156,11 +156,7 @@ pub(crate) fn view(
             .pin(
                 Some(page_origin[0] + theme::FIND_INSET),
                 Some(page_origin[1] + theme::FIND_INSET),
-                Some(
-                    state.page_inset()
-                        + theme::FIND_INSET
-                        + crate::ui::viewport::pane_right_gap(state),
-                ),
+                Some(theme::FIND_INSET + crate::ui::viewport::pane_right_gap(state)),
                 None,
             )
             .h(theme::FIND_HEIGHT)

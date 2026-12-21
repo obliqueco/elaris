@@ -119,6 +119,9 @@ pub(super) fn show_frame(view: &mut View, sample: bool) -> Result<Option<Sample>
     if view.showing_fallback && !view.visible {
         return Ok(None);
     }
+    if view.laying_out.is_some() {
+        return Ok(None);
+    }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if view.surface.gpu.is_some() {
         return show_gpu_frame(view, sample);

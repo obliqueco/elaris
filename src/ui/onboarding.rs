@@ -450,11 +450,13 @@ fn source_grid(state: &AppState) -> El {
         );
     }
     list = list.child(
-        control("Choose file…", AppState::import_bookmarks_from_file)
-            .h(34.)
-            .gap(space::S2)
-            .child(icon(&icons::FOLDER, 16.).color(accent()))
-            .child(label("Choose a bookmarks file…", 14., 560.).color(accent())),
+        control("Choose file…", |state: &mut AppState, tx: &mut Tx| {
+            state.import_bookmarks_from_file(tx, false);
+        })
+        .h(34.)
+        .gap(space::S2)
+        .child(icon(&icons::FOLDER, 16.).color(accent()))
+        .child(label("Choose a bookmarks file…", 14., 560.).color(accent())),
     );
     if let Some(status) = &import.status {
         list = list.child(

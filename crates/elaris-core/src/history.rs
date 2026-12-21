@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(test)]
 use rusqlite::OptionalExtension;
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, params};
 
 const INITIAL_SCHEMA: &str = "
@@ -80,6 +81,12 @@ impl History {
     /// Opens or creates a history database at `path`.
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let mut connection = Connection::open(path)?;
+        connection.create_scalar_function(
+            "fold_case",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            |context| Ok(context.get::<String>(0)?.to_lowercase()),
+        )?;
         elaris_migrator::migrate_sqlite(&mut connection, &[INITIAL_SCHEMA])?;
         Ok(Self { connection })
     }
@@ -173,11 +180,11 @@ impl History {
 
     /// Finds local entries whose title or URL contains `query`.
     pub fn search(&self, query: &str, limit: usize) -> rusqlite::Result<Vec<Entry>> {
-        let pattern = format!("%{}%", escape_like(query.trim()));
+        let pattern = format!("%{}%", escape_like(&query.trim().to_lowercase()));
         let mut statement = self.connection.prepare(
             "SELECT url, title, last_visited, visit_count FROM history
-             WHERE lower(url) LIKE lower(?1) ESCAPE '\\'
-                OR lower(title) LIKE lower(?1) ESCAPE '\\'
+             WHERE fold_case(url) LIKE ?1 ESCAPE '\\'
+                OR fold_case(title) LIKE ?1 ESCAPE '\\'
              ORDER BY visit_count DESC, last_visited DESC LIMIT ?2",
         )?;
         let rows = statement.query_map(params![pattern, limit as i64], entry_from_row)?;
@@ -197,13 +204,14 @@ impl History {
                     coalesce(date(last_visited / 1000000, 'unixepoch', 'localtime'), ''),
                     coalesce(strftime('%H:%M', last_visited / 1000000, 'unixepoch', 'localtime'), '')
              FROM history
-             WHERE (?1 IS NULL OR url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\')
+             WHERE (?1 IS NULL OR fold_case(url) LIKE ?1 ESCAPE '\\' OR fold_case(title) LIKE ?1 ESCAPE '\\')
                {boundary}
              ORDER BY last_visited DESC, url DESC LIMIT {}",
             PAGE_SIZE + 1
         ))?;
         let query = query.trim();
-        let pattern = (!query.is_empty()).then(|| format!("%{}%", escape_like(query)));
+        let pattern =
+            (!query.is_empty()).then(|| format!("%{}%", escape_like(&query.to_lowercase())));
         let mut rows = match after {
             Some(cursor) => statement.query(params![pattern, cursor.last_visited, cursor.url])?,
             None => statement.query([pattern])?,
@@ -640,6 +648,27 @@ mod tests {
                 ("2025-11-02", "01:30"),
             ]
         );
+    }
+
+    #[test]
+    fn search_and_pages_match_titles_case_insensitively_beyond_ascii() {
+        let temp = TempDir::new();
+        let history = History::open(&temp.file()).expect("open history");
+        history
+            .record_visit("https://example.com/a", "Été à Zürich")
+            .unwrap();
+        history
+            .record_visit("https://example.com/b", "Other")
+            .unwrap();
+        for query in ["été", "ÉTÉ", "zürich", "ZÜRICH"] {
+            let matches = history.search(query, 10).unwrap();
+            assert_eq!(matches.len(), 1, "search {query}");
+            assert_eq!(
+                history.page(query, None).unwrap().entries.len(),
+                1,
+                "page {query}"
+            );
+        }
     }
 
     #[test]

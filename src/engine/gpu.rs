@@ -633,7 +633,7 @@ impl GpuSurface {
         if handle.is_none()
             && let Some(Some(page)) = self.linux().page.get()
         {
-            page.detach();
+            page.release();
         }
         self.linux()
             .hosted
@@ -642,6 +642,20 @@ impl GpuSurface {
             self.native.set_wayland_surface(None);
         }
         super::wake_all_windows();
+    }
+
+    /// The next frame is for another place in the window, so it shows once the page is there.
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
+    pub(super) fn await_place(&self) {
+        if let Some(Some(page)) = self.linux().page.get() {
+            page.await_place();
+        }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "ladybird-bridge"))]
+    pub(super) fn place_timeout(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.linux().page.get()?.as_ref()?.place_timeout(now)
     }
 
     #[cfg(target_os = "linux")]

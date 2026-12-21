@@ -446,6 +446,7 @@ impl Ladybird {
             Options(id) => (4, Some(string_cstring(&id)?), 0),
             Install(path) => (5, Some(path_cstring(&path)?), 0),
             Answer(request, accepted) => (if accepted { 6 } else { 7 }, None, request),
+            Review(id) => (8, Some(string_cstring(&id)?), 0),
         };
         let mut json = std::ptr::null_mut();
         // SAFETY: The bridge is live on its owner thread, the argument outlives the call, and the

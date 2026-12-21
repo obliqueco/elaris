@@ -19,6 +19,7 @@ void ElarisApplication::send_extensions(ElarisLadybirdView& handle) {
             continue;
         auto state = extension->action_state(handle.view->view_id());
         auto name = extension->name().to_byte_string();
+        auto extension_id = ByteString::formatted("{}", extension->id());
         auto serial = extension->load_serial();
         if (state.has_value() && state->icon_serial && state->icon_width <= 256 && state->icon_height <= 256 &&
             state->icon_rgba.size() == state->icon_width * state->icon_height * 4) {
@@ -30,13 +31,14 @@ void ElarisApplication::send_extensions(ElarisLadybirdView& handle) {
                     memcpy(bitmap.value()->scanline_u8(y), state->icon_rgba.offset_pointer(y * state->icon_width * 4),
                            state->icon_width * 4);
                 emit_bitmap(&handle, ELARIS_LADYBIRD_EXTENSION, bitmap.value().ptr(), serial, name.characters(),
-                            state->enabled);
+                            state->enabled, extension_id.characters());
                 continue;
             }
         }
         auto icon = extension_icons.icon_of(*extension);
         emit_bitmap(&handle, ELARIS_LADYBIRD_EXTENSION, icon.has_value() ? icon->bitmap() : nullptr, serial,
-                    name.characters(), state.has_value() ? state->enabled : extension->options_url().has_value());
+                    name.characters(), state.has_value() ? state->enabled : extension->options_url().has_value(),
+                    extension_id.characters());
     }
 }
 
@@ -263,6 +265,9 @@ AK::JsonArray ElarisApplication::installed_extensions_json() {
         object.set("version"sv, extension.version);
         object.set("enabled"sv, extension.enabled);
         object.set("loaded"sv, extension.is_loaded);
+        object.set("can_review"sv, extension.can_review);
+        if (extension.load_error.has_value())
+            object.set("load_error"sv, *extension.load_error);
         object.set("update_pending"sv, extension.is_update_pending);
         object.set("removal_pending"sv, extension.removed || extension.is_removal_pending);
         object.set("has_options"sv, extension_with_options_page(extension.id) != nullptr);
@@ -333,6 +338,9 @@ extern "C" int32_t elaris_ladybird_manage_extensions(ElarisLadybird* bridge, int
     }
     case ELARIS_EXTENSION_INSTALL:
         app.begin_extension_install(target);
+        break;
+    case ELARIS_EXTENSION_REVIEW:
+        app.begin_extension_install(target, WebView::Application::ExtensionInstallSource::Installed);
         break;
     case ELARIS_EXTENSION_ANSWER_ACCEPT:
     case ELARIS_EXTENSION_ANSWER_DECLINE:

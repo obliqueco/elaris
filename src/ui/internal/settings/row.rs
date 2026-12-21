@@ -113,5 +113,4 @@ pub(super) fn filter(
         !input.text.is_empty(),
         clear,
     )
-    .border(1.0, cx.theme.separator)
 }

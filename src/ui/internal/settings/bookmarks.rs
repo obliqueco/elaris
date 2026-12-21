@@ -7,7 +7,7 @@ use elaris_ui::El;
 use elaris_ui_kit::{Button, ButtonVariant};
 
 use crate::app::AppState;
-use crate::ui::components::bookmark_import::{failure, source_control};
+use crate::ui::components::bookmark_import::{import_status, source_control};
 use crate::ui::internal::PageContext;
 use crate::ui::theme;
 
@@ -26,7 +26,7 @@ static SOURCES: [Entry; 16] = [
     Entry::new(
         "import-arc",
         "Arc",
-        "Pinned tabs and folders from every space.",
+        "Save favorites, pinned tabs and folders as bookmarks. Profiles and passwords stay in Arc.",
     ),
     source("import-dia", "Dia", "Bookmarks from Dia."),
     source("import-ardia", "Ardia", "Bookmarks from Ardia."),
@@ -96,6 +96,12 @@ const FILE: Entry = Entry::new(
 .keywords(&[
     "html", "json", "plist", "chrome", "firefox", "safari", "arc", "open",
 ]);
+const ARC_TABS: Entry = Entry::new(
+    "import-arc-tabs",
+    "Recover unpinned Arc tabs",
+    "Choose StorableSidebar.json to save unpinned links as bookmarks by Space, without opening them.",
+)
+.keywords(&["arc", "recover", "today", "tabs", "spaces"]);
 const EXPORT: Entry = Entry::new(
     "export-bookmarks",
     "Export bookmarks",
@@ -121,6 +127,7 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &SOURCES[14],
     &SOURCES[15],
     &FILE,
+    &ARC_TABS,
     &EXPORT,
 ];
 
@@ -143,17 +150,24 @@ fn from_browsers(cx: &PageContext) -> El {
     section(
         "Import from a browser",
         cx.theme,
-        rows.chain(failure(cx, false)),
+        rows.chain(import_status(cx, false)),
     )
 }
 
 fn from_file(cx: &PageContext) -> El {
     let choose = Button::new("Choose File…")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut AppState, tx| state.import_bookmarks_from_file(tx))
+        .on_press_tx(|state: &mut AppState, tx| state.import_bookmarks_from_file(tx, false))
         .build(&cx.kit)
         .key("bookmark-import-file");
-    let rows = std::iter::once(setting(cx, &FILE, choose)).chain(failure(cx, true));
+    let recover = Button::new("Choose Sidebar…")
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(|state: &mut AppState, tx| state.import_bookmarks_from_file(tx, true))
+        .build(&cx.kit)
+        .key("bookmark-recover-arc-tabs");
+    let rows = [setting(cx, &FILE, choose), setting(cx, &ARC_TABS, recover)]
+        .into_iter()
+        .chain(import_status(cx, true));
     section("Import from a file", cx.theme, rows)
 }
 

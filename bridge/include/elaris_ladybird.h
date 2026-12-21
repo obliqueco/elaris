@@ -39,8 +39,9 @@ typedef enum {
     ELARIS_LADYBIRD_PERMISSION_PROMPT = 24,
     ELARIS_LADYBIRD_PERMISSION_SAVED = 25,
     ELARIS_LADYBIRD_PERMISSION_USE = 26, /* Permission key in text, visible flag in value. */
-    ELARIS_LADYBIRD_WEB_FULLSCREEN = 27, /* Whether the page entered element fullscreen. */
-    ELARIS_LADYBIRD_POPUP = 28,          /* request_id holds the popup. 0 background, 1 active, 2 extension. */
+    /* Element fullscreen in value, sent before the page lays out for it. FULLSCREEN_LAID_OUT follows on Linux. */
+    ELARIS_LADYBIRD_WEB_FULLSCREEN = 27,
+    ELARIS_LADYBIRD_POPUP = 28, /* request_id holds the popup. 0 background, 1 active, 2 extension. */
     ELARIS_LADYBIRD_POPUP_CLOSED = 29,
     /* URL in text, initiator origin in destination, application in selection. Value 1 asks to open the
      * link, 2 reports that it cannot be opened, and 0 clears the notice. */
@@ -86,13 +87,16 @@ typedef enum {
     /* The page asked to lock the pointer (value 1), or its lock ended (value 0). Answer a request with
      * elaris_ladybird_answer_pointer_lock. */
     ELARIS_LADYBIRD_POINTER_LOCK = 44,
-    /* A reset (request_id 0), then one name and RGBA icon per extension load serial. */
+    /* A reset (request_id 0), then one name and RGBA icon per extension load serial, with the extension's ID in
+     * selection. */
     ELARIS_LADYBIRD_EXTENSION = 45,
     /* Prompt kind in value, plain text in text, reply token in request_id. */
     ELARIS_LADYBIRD_EXTENSION_PROMPT = 46,
     /* Preferred popup size in CSS pixels. Width in value, height in request_id. */
     ELARIS_LADYBIRD_EXTENSION_SIZE = 47,
     ELARIS_LADYBIRD_ACTIVATE = 48,
+    /* The page has laid out for the last WEB_FULLSCREEN, or took too long to. Linux only. */
+    ELARIS_LADYBIRD_FULLSCREEN_LAID_OUT = 49,
 } ElarisLadybirdEventKind;
 
 typedef enum {
@@ -120,15 +124,18 @@ typedef enum {
     ELARIS_EXTENSION_INSTALL = 5,
     ELARIS_EXTENSION_ANSWER_ACCEPT = 6,
     ELARIS_EXTENSION_ANSWER_DECLINE = 7,
+    ELARIS_EXTENSION_REVIEW = 8,
 } ElarisExtensionManagement;
 
 /* The extensions page's one door to the installed extensions. It does the action, then writes the installed list to
- * *out_json as {"extensions": [{"id", "name", "version", "enabled", "loaded", "update_pending", "removal_pending",
+ * *out_json as {"extensions": [{"id", "name", "version", "enabled", "loaded", "can_review", "load_error",
+ * "update_pending", "removal_pending",
  * "has_options", "permissions": [{"heading", "lines"}]}], "prompt": {"kind", "request", "message"}}. "permissions" is
  * missing for an extension whose package can't be read. "prompt" is there when the action needs the user: kind
  * "install" is an install to answer with ANSWER_ACCEPT or ANSWER_DECLINE and the request; kind "notice" is what went
  * wrong, or what takes effect later. `argument` is the extension ID, or the package path for INSTALL; `request`
- * names the install for an answer. An install that is not answered here is declined, so only this call can install.
+ * names the install for an answer. REVIEW requests an install prompt for an eligible installed ID.
+ * An install that is not answered here is declined, so only this call can install.
  * OPTIONS needs a website open in the default session to open the tab from. Free the string with
  * elaris_ladybird_free_string(). */
 int32_t elaris_ladybird_manage_extensions(ElarisLadybird*, int32_t action, char const* argument, uint64_t request,

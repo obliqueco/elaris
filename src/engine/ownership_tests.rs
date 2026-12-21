@@ -596,7 +596,7 @@ fn extension_commands_need_the_application_in_the_default_profiles_ordinary_wind
     open(&second, b, false);
     open(&private, p, true);
     let _ = queued(&fake);
-    let list = |tab| Command::Extensions(tab, elaris::ladybird::ExtensionManagement::List);
+    let list = |tab| Command::Extensions(tab, 0, 1, elaris::ladybird::ExtensionManagement::List);
     for (handle, tab) in [(&first, a), (&second, b), (&private, p)] {
         handle.send(list(tab));
     }

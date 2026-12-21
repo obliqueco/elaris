@@ -1435,3 +1435,38 @@ fn space_heading_defaults_on_and_can_be_hidden_across_launches() {
     }
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn pinned_extensions_round_trip_in_order_and_skip_invalid_pins() {
+    use crate::pinned_extensions::{PinnedExtension, PinnedExtensions};
+    let directory = std::env::temp_dir().join(format!(
+        "elaris-config-pinned-extensions-{}-{}",
+        std::process::id(),
+        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let path = directory.join("config.toml");
+    assert!(parse("").unwrap().settings.pinned_extensions.is_empty());
+    let pin = |id: &str, name: &str| PinnedExtension {
+        id: id.into(),
+        name: name.into(),
+    };
+    for pinned in [
+        PinnedExtensions::new([pin("b@x", "Bravo"), pin("a@x", "Alpha")]),
+        PinnedExtensions::default(),
+    ] {
+        write_change(&path, &SettingsChange::PinnedExtensions(pinned.clone())).unwrap();
+        let contents = fs::read_to_string(&path).unwrap();
+        assert_eq!(parse(&contents).unwrap().settings.pinned_extensions, pinned);
+    }
+    let mixed = parse(
+        "[extensions]\npinned = [{ id = \"a\", name = \"A\" }, { id = \"a\", name = \"Again\" }, { id = \"\", name = \"No id\" }, \"b\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        mixed.settings.pinned_extensions,
+        PinnedExtensions::new([pin("a", "A")])
+    );
+    assert_eq!(mixed.issues.len(), 2);
+    assert_eq!(parse("[extensions]\npinned = 3\n").unwrap().issues.len(), 1);
+    fs::remove_dir_all(directory).unwrap();
+}

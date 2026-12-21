@@ -303,6 +303,42 @@ fn window_closes_when_a_page_never_answers_its_unload_check() {
     assert!(!state.closing_tabs.is_empty());
 }
 
+/// Elaris's own close button and the system's close share one check, so "Ask before quitting"
+/// holds the last window either way and never holds one of several.
+#[cfg(target_os = "linux")]
+#[test]
+fn closing_the_last_window_waits_for_the_quit_dialog() {
+    let mut state = AppState::new(Some("example.com"));
+    state.settings.confirm_quit = true;
+    assert!(
+        !state.holds_close_for_quit_dialog(2),
+        "one of several windows closes without asking"
+    );
+    assert!(!state.quit_confirmation);
+
+    state.settings.confirm_quit = false;
+    assert!(
+        !state.holds_close_for_quit_dialog(1),
+        "with the setting off the last window closes without asking"
+    );
+
+    state.settings.confirm_quit = true;
+    assert!(state.holds_close_for_quit_dialog(1));
+    assert!(
+        state.quit_confirmation,
+        "the last window opens the quit dialog"
+    );
+    assert!(
+        state.closing_tabs.is_empty(),
+        "no page is asked to unload before the user answers"
+    );
+
+    // A second click while the dialog is open still waits for it.
+    assert!(state.holds_close_for_quit_dialog(1));
+    state.confirm_window_close(&mut Tx::default());
+    assert!(!state.quit_confirmation, "confirming closes the dialog");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn quit_dialog_confirms_with_enter_and_cancels_after_shift_tab() {

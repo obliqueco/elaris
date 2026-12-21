@@ -28,10 +28,13 @@ tab and navigation events, network observation and package access to the owning 
 The `extension-resources` patch also stops a navigation from asking a source page that lost its process, such as a
 password manager's frame in a tab that just closed, whether it hosts an extension.
 The extensions page is native (`elaris://extensions`) and drives the registry through
-`elaris_ladybird_manage_extensions`; installs are only raised by that call.
+`elaris_ladybird_manage_extensions`; installs and reviews are only raised by that call.
+For legacy packages without approval, the registry decides whether to offer review. It checks
+the installed package again and requires explicit acceptance before it can run.
 The host presents Ladybird's install and permission text as plain text. Toolbar actions use
 load serials so a stale menu cannot remove a reloaded package. The engine-features test packs
-a local extension, installs it, restarts, checks isolation, opens its popup and removes it.
+a local extension, installs it, restores legacy metadata, declines then accepts review, restarts,
+checks isolation, opens its popup and removes it.
 The `extension-frame-canvas` patch keeps the frames of an extension transparent over a page of another
 color scheme: without it Ladybird paints an opaque backdrop behind the overlays a password manager injects.
 Drop it once upstream stops giving those frames one.
@@ -61,6 +64,8 @@ The smoke executable checks invalid arguments and a failed profile initializatio
 The `elaris_ladybird_engine_features` test checks two engine behaviours Elaris relies on without its own code. The bundled site compatibility rules must load and hide Ladybird from `cnn.com` while leaving `example.com` alone, and `tests/sample.pdf` must open in the pdf.js viewer without a download. Run it with `ctest --test-dir build/cpp-ladybird --output-on-failure -R elaris_ladybird_engine_features`.
 
 The focused `elaris_ladybird_form_pickers` test loads a webpage and answers its picker requests through the bridge. It checks file contents, multiple files, color and date choices, grouped select options, disabled options, and cancellation. Run it with `ctest --test-dir build/cpp-ladybird --output-on-failure -R elaris_ladybird_form_pickers`. The pinned Ladybird revision accepts individual files and has no directory-upload request.
+
+`elaris_ladybird_fullscreen` presses a key on a page that cancels it and toggles fullscreen, as a video player's shortcut does. It checks that the key enters, leaves and enters fullscreen again without a click, and on Linux that the bridge reports when the page has laid out.
 
 ## Passkeys
 
@@ -137,7 +142,9 @@ their upstream activation paths.
 
 The `session-policies`, `session-policies-view` and `session-policies-network` patches give a `BrowsingSession` its own autoplay settings and content blocking switch with site exceptions. A session that has chosen follows them in place of the application's settings: `Application::apply_content_blocking_policy`, `send_autoplay_settings`, the network loader and the shield state all read the page's session, and `Application::apply_session_policies` sends a change to the session's live pages. The filter rules stay one immutable buffer shared by every session, so only whether they apply is per session. `persistent-session` also lets `ClearBrowsingDataOptions` name one session, so `clear_browsing_data` clears that session's stores, request-server caches and downloads and never another's. Drop each patch with the code that reads the new fields.
 
-The [wheel-scroll-result patch](patches/wheel-scroll-result.patch) lets the host tell a wheel event that scrolled something sideways from one that did not. `LocalNavigable` counts the compositor's scroll offsets it adopts that moved a box along the x axis, and `EventLoop` finishes a wheel event the compositor scrolled with the new `EventResult::HandledScrolledHorizontally` when that count rose since the last wheel event. The bridge reports it as `WHEEL_RESULT` value 2 and Elaris keeps that gesture a scroll. Elastic overscroll moves no box, so it still allows a history swipe. Scrolling that another wheel event or a rendering update adopts in between can be counted for the neighbouring event.
+The [wheel-scroll-result patch](patches/wheel-scroll-result.patch) lets the host tell a wheel event that scrolled something sideways from one that did not. `LocalNavigable` counts the compositor's scroll offsets it adopts that moved a box along the x axis, and `EventLoop` finishes a wheel event the compositor scrolled with the new `EventResult::HandledScrolledHorizontally` when that count rose since the last wheel event. The bridge reports it as `WHEEL_RESULT` value 2 and Elaris keeps that gesture a scroll. The new value stays last in the enum: LibWeb's Rust code has its own `EventResult` and the two convert by value, so a value added earlier makes a key press the page cancelled read as dropped. Elastic overscroll moves no box, so it still allows a history swipe. Scrolling that another wheel event or a rendering update adopts in between can be counted for the neighbouring event.
+
+The [application-restart patch](patches/application-restart.patch) drops macOS helper-process messages that a destroyed `Application` left queued. The bridge keeps one event loop for the thread's lifetime, so such a message would otherwise run against freed memory once the host starts Ladybird again.
 
 The [passkey-ceremony-succeeded patch](patches/passkey-ceremony-succeeded.patch) tells the host that a WebAuthn ceremony it showed gave the site its credential. Ladybird's `on_dismiss_passkey_prompt` says nothing about how a ceremony ended, so the prompt could not tell success from a timeout or a page that took its request back. `WebContentPage`'s two completion callbacks now call the new `ViewImplementation::on_passkey_ceremony_succeeded` before they dismiss the prompt, only for a result that is not an `AuthenticatorError` and only while the ceremony still asks the view's user. It changes the same files as the Peek patch, so `elaris_patch_ladybird(peek ... THEN passkey-ceremony-succeeded)` applies it to Peek's staged copies. An authenticator that answers dismisses its prompt a moment before this, on the same turn of the event loop, so `PasskeyPrompter` holds an engine dismissal until the next turn and ends the step as `succeeded` when the success comes first. `./elaris patches check` dry-runs each patch on its own against the checkout, so it does not check this one on top of Peek's; the build applies them in order and stops if that fails.
 

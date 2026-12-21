@@ -123,7 +123,7 @@ pub(crate) enum Command {
     EndProcess(TabId, u64, i64),
     /// Does this to the installed extensions for the extensions page in this tab, which the
     /// engine answers with the list as it then is.
-    Extensions(TabId, elaris::ladybird::ExtensionManagement),
+    Extensions(TabId, u64, u64, elaris::ladybird::ExtensionManagement),
     /// Closes every view and stops the engine.
     Shutdown,
 }

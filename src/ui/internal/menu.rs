@@ -74,7 +74,8 @@ pub(crate) fn context_menu(
         );
     }
 
-    let address = current.map_or_else(|| tab.url.clone(), |page| page.address().to_owned());
+    // The route, not the page, so a section and `?q=` filter survive, as in the address bar.
+    let address = route.address();
     sections.push(vec![
         item(id, "Copy Page Address", move |_, tx| tx.copy(&address)).icon(&icons::COPY),
     ]);

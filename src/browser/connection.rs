@@ -114,6 +114,8 @@ impl Browser {
         // Whether its views are private is the browser's own, whichever handle it was given.
         let engine = engine.in_mode(self.private);
         self.engine = Some(engine.clone());
+        self.engine_error = None;
+        self.engine_failure_revision = 0;
         self.engine_restarts = engine.restarts();
         // Ladybird creates each view with its current global appearance. Set it before creating
         // any views, so their initial surface uses the interface's scheme too.
@@ -146,17 +148,23 @@ impl Browser {
         }
     }
 
+    pub(crate) fn engine_error(&self) -> Option<&str> {
+        self.engine_error.as_deref()
+    }
+
     /// Records that the engine cannot run, which every tab shows.
     pub(crate) fn fail(&mut self, error: String) {
         for tab in &mut self.tabs {
             tab.error = Some(error.clone());
             tab.awaiting_close = false;
             tab.page_dialog = None;
+            tab.extension_prompt = None;
+            tab.extension_review = None;
             tab.permission_prompt = None;
             tab.external_url = None;
             tab.passkey = None;
             tab.permissions_in_use.fill(false);
-            tab.web_fullscreen = false;
+            tab.leave_fullscreen();
         }
         if let Some(peek) = &mut self.peek {
             peek.page.error = Some(error.clone());

@@ -46,6 +46,12 @@ impl Popover {
         self
     }
 
+    /// Return focus to a replacement control when the trigger disappears on close.
+    pub(crate) fn focus_return(mut self, key: impl Into<String>) -> Self {
+        self.return_to = Some(key.into());
+        self
+    }
+
     /// Opens at a window point, such as where a context menu was, rather than beside a trigger,
     /// and hands focus to the control keyed `return_to` when it closes.
     pub(crate) fn at(self, x: f32, y: f32, return_to: impl Into<String>) -> Self {

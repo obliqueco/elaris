@@ -27,7 +27,11 @@ pub(crate) fn view(
     let input = row()
         .key("omnibox-input-row")
         .w_full()
-        .h(theme::OMNIBOX_INPUT_HEIGHT)
+        .h(if suggestions.is_empty() {
+            theme::OMNIBOX_COMPACT_INPUT_HEIGHT
+        } else {
+            theme::OMNIBOX_INPUT_HEIGHT
+        })
         .px(theme::ROW_PADDING)
         .gap(theme::ROW_GAP + 4.0)
         .center_y()
@@ -138,14 +142,14 @@ pub(in crate::ui) fn surface_with_glass(
     let radius = state.chrome_radius() + theme::OMNIBOX_PADDING;
     col()
         .key(key)
-        .w_full()
+        .w(theme::OMNIBOX_WIDTH)
         .max_w(theme::OMNIBOX_WIDTH)
         .radius(radius)
         .continuous_corners()
         .padding(theme::OMNIBOX_PADDING)
-        .fill(theme.overlay_panel)
+        .fill(theme.settings_panel)
         .liquid_glass(glass, theme.overlay_glass, theme::OMNIBOX_BACKDROP_BLUR)
-        .border(theme::OMNIBOX_BORDER_WIDTH, theme.overlay_border)
+        .border(theme::OMNIBOX_BORDER_WIDTH, theme.control_border)
         .shadow(
             theme::OMNIBOX_SHADOW_Y,
             theme::OMNIBOX_SHADOW_BLUR,
@@ -166,25 +170,8 @@ pub(in crate::ui) fn scrim(key: &str, theme: &Theme, panel: El) -> El {
     scrim_with_vertical_alignment(key, theme, panel, false, 1.0)
 }
 
-/// The dimmed layer that centres a [`surface`] in the window.
-pub(in crate::ui) fn centered_scrim(key: &str, theme: &Theme, panel: El) -> El {
-    scrim_with_vertical_alignment(key, theme, panel, true, 1.0)
-}
-
 /// A less intrusive parent-pass scrim lets a native material sample the undimmed browser more
 /// faithfully. Its full-window hit region is unchanged, so outside-click dismissal still works.
-pub(in crate::ui) fn centered_native_glass_scrim(key: &str, theme: &Theme, panel: El) -> El {
-    scrim_with_vertical_alignment(
-        key,
-        theme,
-        panel,
-        true,
-        crate::ui::theme::NATIVE_GLASS_SCRIM_FACTOR,
-    )
-}
-
-/// The Omnibox keeps its established top anchor while using the same subtle dismissal cue as
-/// centered native-glass panels.
 pub(in crate::ui) fn anchored_native_glass_scrim(key: &str, theme: &Theme, panel: El) -> El {
     scrim_with_vertical_alignment(
         key,

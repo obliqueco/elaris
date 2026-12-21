@@ -141,6 +141,10 @@ class FirstRunTests(unittest.TestCase):
                 clean.assert_not_called()
                 self.assertEqual(step.call_count, int("--only" in options))
 
+    def test_repeated_only_keeps_all_requested_checks(self):
+        args = cli.parser().parse_args(["check", "--only", "fmt", "architecture", "--only", "ui-source"])
+        self.assertEqual(args.only, ["fmt", "architecture", "ui-source"])
+
     def test_rust_checks_still_require_cargo_and_report_setup_command(self):
         with patch.object(project, "command_path", return_value=None), self.assertRaises(SystemExit) as error:
             project.check(cli.parser().parse_args(["check", "--only", "fmt"]))

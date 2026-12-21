@@ -34,12 +34,7 @@ pub(super) fn view(
     }
     window = peek::with_layer(window, state, theme, reduced_motion);
     if state.browser.peek.is_none() {
-        overlays.extend(super::find::view(
-            state,
-            theme,
-            reduced_motion,
-            viewport::page_origin(state),
-        ));
+        super::window::page_overlays(state, theme, reduced_motion, window_size[0], &mut overlays);
     }
     viewport::menu::view(state, theme, &mut overlays, window_size[1]);
     header::history_menu(state, theme, &mut overlays, window_size[1]);

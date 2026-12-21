@@ -28,6 +28,16 @@ Explain what changed and how you checked it in your pull request. Mention which 
 - Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(scope): ...`, `fix: ...`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`.
 - Before merging, bring the PR up to date with `main` if it has moved and wait for **Verify UI source** and **Check** on macOS and both Linux architectures. For a visible UI change, also try the changed interaction in the app.
 
+## Pull request volume and AI-assisted work
+
+AI tools are welcome. Unreviewed output is not. If you can't explain what your PR changes, why it works, and how you checked it, don't open it.
+
+- **Don't flood the review queue.** Check for existing issues and PRs first. Start with one focused PR and wait for feedback before opening a batch. If you have several changes ready, agree on a plan with a maintainer first. Don't open duplicate PRs or split one fix into a pile of tiny PRs.
+- **Own the whole diff.** Read every changed line, follow the project's conventions, and remove unrelated edits or generated filler. Be ready to explain the tradeoffs and address review feedback yourself.
+- **Show what you verified.** For bug fixes, explain how you reproduced the problem and how you confirmed the fix. List the checks you actually ran and what you couldn't verify. If you can't build or test the change, report the issue or ask for help rather than submitting a batch of speculative fixes.
+
+Maintainers may close duplicate, unreviewable, or bulk-submitted PRs without reviewing them one by one. The same standards apply whether or not AI was used.
+
 ## Work in the right place
 
 - `src/`: Rust application, UI, browser state, and engine-thread integration.

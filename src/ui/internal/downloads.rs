@@ -89,7 +89,7 @@ fn summary(state: &AppState, total: usize, active: usize, filtering: bool) -> St
     let noun = |count: usize| if count == 1 { "download" } else { "downloads" };
     match (total, active, filtering) {
         (0, _, false) if state.browser.private => "Not saved in private windows.".into(),
-        (0, _, false) => "Files you download appear here.".into(),
+        (0, _, false) => "Everything you download, in one place.".into(),
         (0, _, true) => "Nothing matches your filter.".into(),
         (total, 0, false) => format!("{total} {}", noun(total)),
         (total, active, false) => format!("{total} {}, {active} in progress", noun(total)),

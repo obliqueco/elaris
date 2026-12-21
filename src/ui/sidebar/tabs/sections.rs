@@ -130,7 +130,7 @@ pub(super) fn favourites(
 
 /// A hairline between sidebar sections, from the rows' icon column to their trailing icon. Its
 /// vertical spacing comes from `SIDEBAR_DIVIDER_PADDING` alone.
-/// With `clear`, the hairline ends in a button that closes every regular tab.
+/// With `clear`, the hairline ends in a button that clears regular tabs.
 pub(super) fn divider(key: &'static str, clear: bool, theme: &Theme) -> El {
     row()
         .key(key)
@@ -165,7 +165,7 @@ fn clear_button(theme: &Theme) -> El {
                 .group_color(theme.text)
                 .single_line(),
         )
-        .on_press(|state: &mut AppState| state.clear_regular_tabs())
+        .on_press(|state: &mut AppState| state.clear_inactive_tabs())
 }
 
 /// The button that opens a new tab, at the top or bottom of the tab list.

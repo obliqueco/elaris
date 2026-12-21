@@ -108,34 +108,56 @@ impl AppState {
     }
 
     /// Asks for a bookmarks file, then imports it.
-    pub(crate) fn import_bookmarks_from_file(&mut self, tx: &mut Tx) {
+    pub(crate) fn import_bookmarks_from_file(&mut self, tx: &mut Tx, arc_tabs: bool) {
         if self.bookmark_import.running.is_some() {
             return;
         }
         let options = FileDialogOptions {
-            title: "Import Bookmarks".to_owned(),
+            title: if arc_tabs {
+                "Choose Arc’s StorableSidebar.json"
+            } else {
+                "Import Bookmarks"
+            }
+            .to_owned(),
             ..Default::default()
         }
-        .filter("Bookmarks", &IMPORT_TYPES);
-        tx.open_file(options, |state: &mut AppState, result, _| match result {
-            Ok(Some(path)) => state.import_bookmark_file(path),
-            Ok(None) => {}
-            Err(error) => {
-                state.bookmark_import.from_file = true;
-                state.bookmark_import.finish(error.to_string(), true);
-            }
-        });
+        .filter(
+            "Bookmarks",
+            if arc_tabs {
+                &["json"][..]
+            } else {
+                &IMPORT_TYPES
+            },
+        );
+        tx.open_file(
+            options,
+            move |state: &mut AppState, result, _| match result {
+                Ok(Some(path)) => state.import_bookmark_file(path, arc_tabs),
+                Ok(None) => {}
+                Err(error) => {
+                    state.bookmark_import.from_file = true;
+                    state.bookmark_import.finish(error.to_string(), true);
+                }
+            },
+        );
     }
 
-    fn import_bookmark_file(&mut self, path: PathBuf) {
+    fn import_bookmark_file(&mut self, path: PathBuf, arc_tabs: bool) {
         let name = path.file_name().map_or_else(
             || "file".to_owned(),
             |name| name.to_string_lossy().into_owned(),
         );
+        if self.bookmark_import.running.is_some() {
+            return;
+        }
         self.bookmark_import.status = None;
         self.bookmark_import.from_file = true;
         self.bookmark_import.running = Some(name.clone());
         self.bookmark_import.work.request((), move |()| {
+            if arc_tabs {
+                let tabs = elaris_bookmark_import::recover_arc_tabs(&path)?;
+                return Ok(("Arc Unpinned Tabs".to_owned(), tabs, Vec::new()));
+            }
             let (label, import) = elaris_bookmark_import::read_file_labeled(&path)?;
             Ok((label.map_or(name, str::to_owned), import, Vec::new()))
         });
@@ -152,7 +174,7 @@ impl AppState {
         tx.save_file(options, |state: &mut AppState, result, tx| match result {
             Ok(Some(path)) => {
                 let html = elaris_bookmark_import::export_html(&state.bookmarks());
-                match std::fs::write(&path, html) {
+                match crate::storage::write_private_atomic(&path, html.as_bytes(), "bookmarks") {
                     Ok(()) => {
                         state.bookmark_import.status = None;
                         state.toasts.show(tx, "Bookmarks exported");
@@ -218,10 +240,14 @@ impl AppState {
                     self.bookmark_import.finish(message, false);
                     return true;
                 }
-                let mut toast = crate::toast::Toast::new(message).icon(&crate::ui::icons::STAR);
+                let mut toast =
+                    crate::toast::Toast::new(message.clone()).icon(&crate::ui::icons::STAR);
                 if summary.skipped > 0 {
-                    toast = toast.detail(format!("{} already in Elaris", summary.skipped));
+                    let detail = format!("{} already in Elaris", summary.skipped);
+                    message.push_str(&format!(". {detail}"));
+                    toast = toast.detail(detail);
                 }
+                self.bookmark_import.finish(message, false);
                 self.toasts.show(tx, toast);
             }
             None => {

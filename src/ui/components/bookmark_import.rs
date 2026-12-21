@@ -30,16 +30,18 @@ pub(crate) fn source_control(cx: &PageContext, source: Source) -> El {
     }
 }
 
-/// How the last import failed, when it did and came from a file (or a browser, per `from_file`),
-/// with a way to fix a blocked read. It shows beside the control that was used.
-pub(crate) fn failure(cx: &PageContext, from_file: bool) -> Option<El> {
+pub(crate) fn import_status(cx: &PageContext, from_file: bool) -> Option<El> {
     let status = cx.state.bookmark_import.status.as_ref()?;
-    if !status.failed || status.from_file != from_file {
+    if status.from_file != from_file {
         return None;
     }
     let message = text(status.message.clone())
         .font(type_::BODY)
-        .color(cx.theme.danger)
+        .color(if status.failed {
+            cx.theme.danger
+        } else {
+            cx.theme.text_muted
+        })
         .wrap();
     let fix = status.needs_disk_access.then(|| {
         Button::new("Open Full Disk Access")
@@ -50,7 +52,7 @@ pub(crate) fn failure(cx: &PageContext, from_file: bool) -> Option<El> {
     });
     Some(
         col()
-            .key("bookmark-import-error")
+            .key("bookmark-import-status")
             .w_full()
             .gap(space::S2)
             .child(message)

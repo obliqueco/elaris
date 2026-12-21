@@ -150,12 +150,14 @@ pub enum ToolbarItem {
     Settings,
     /// The dock of spaces, which switches between them and makes another.
     Spaces,
+    /// One button for each extension pinned to the toolbar.
+    Extensions,
     /// Empty room between groups of buttons. A row holds as many as it has room for.
     Spacer,
 }
 
 impl ToolbarItem {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::SidebarToggle,
         Self::Back,
         Self::Forward,
@@ -166,6 +168,7 @@ impl ToolbarItem {
         Self::History,
         Self::Settings,
         Self::Spaces,
+        Self::Extensions,
         Self::Spacer,
     ];
 
@@ -181,6 +184,7 @@ impl ToolbarItem {
             Self::History => "History",
             Self::Settings => "Settings",
             Self::Spaces => "Spaces",
+            Self::Extensions => "Pinned Extensions",
             Self::Spacer => "Spacer",
         }
     }
@@ -197,6 +201,7 @@ impl ToolbarItem {
             Self::History => "history",
             Self::Settings => "settings",
             Self::Spaces => "spaces",
+            Self::Extensions => "extensions",
             Self::Spacer => "spacer",
         }
     }
@@ -782,6 +787,8 @@ pub struct Settings {
     /// How strong the still noise is, 0 through 100.
     pub grain: u8,
     pub reduce_motion: bool,
+    /// Extensions pinned to the toolbar, in order.
+    pub pinned_extensions: crate::pinned_extensions::PinnedExtensions,
     pub memory_saver: elaris_memory_saver::MemorySaver,
     /// Sites whose tabs Memory Saver never puts to sleep, as [`elaris_memory_saver::site_of`] names them.
     pub keep_awake_sites: Vec<String>,
@@ -839,6 +846,7 @@ impl Default for Settings {
             grain_enabled: false,
             grain: 40,
             reduce_motion: false,
+            pinned_extensions: Default::default(),
             memory_saver: elaris_memory_saver::MemorySaver::default(),
             keep_awake_sites: Vec::new(),
             content_blocking: ContentBlocking::default(),
@@ -1136,6 +1144,7 @@ pub enum SettingsChange {
     GrainEnabled(bool),
     Grain(u8),
     ReduceMotion(bool),
+    PinnedExtensions(crate::pinned_extensions::PinnedExtensions),
     ForceDark(bool),
     /// Adds or removes one host's force-dark override.
     SiteForceDark(String, SiteForceDark),

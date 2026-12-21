@@ -12,6 +12,7 @@ use crate::address::{CustomSearchEngine, SearchEngine};
 use crate::appearance::{AccentColor, BackgroundColor, GlassStyle};
 use crate::keybindings::{Chord, KeyBindings};
 use crate::permissions::{AutoplayPolicy, PermissionKind, PermissionState, PermissionStore};
+use crate::pinned_extensions::{PinnedExtension, PinnedExtensions};
 use crate::settings::{
     AddressBarPosition, BrowsingDataKind, CompactToolbarStyle, ContentBlockList, DownloadDirectory,
     MAX_CUSTOM_CONTENT_BLOCKER_FILTERS_BYTES, NewTabPosition, PageStyle, PinnedClose, Settings,
@@ -399,6 +400,32 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             }
         } else {
             issues.push("[privacy].clear_on_quit must be a list of categories".to_owned());
+        }
+    }
+    if let Some(item) = scalar_item(&document, "extensions", "pinned", &mut issues) {
+        match item.as_array() {
+            Some(pins) => {
+                let mut listed = Vec::new();
+                for pin in pins {
+                    let field = |key| {
+                        pin.as_inline_table()
+                            .and_then(|table| table.get(key))
+                            .and_then(|value| value.as_str())
+                            .filter(|value| !value.is_empty())
+                    };
+                    match (field("id"), field("name")) {
+                        (Some(id), Some(name)) => listed.push(PinnedExtension {
+                            id: id.to_owned(),
+                            name: name.to_owned(),
+                        }),
+                        _ => issues.push(format!(
+                            "Invalid pin in [extensions].pinned: {pin}; expected {{ id = \"...\", name = \"...\" }}"
+                        )),
+                    }
+                }
+                settings.pinned_extensions = PinnedExtensions::new(listed);
+            }
+            None => issues.push("[extensions].pinned must be a list of extensions".to_owned()),
         }
     }
     // `keep_awake` is the older name for `never_hibernate`.

@@ -433,6 +433,48 @@ fn an_engine_failure_shows_in_every_tab_and_new_ones() {
 }
 
 #[test]
+fn a_replacement_view_never_receives_the_old_views_key_release() {
+    use elaris_session::internal::{InternalPage, InternalRoute};
+
+    for replace in ["restart", "pinned", "internal"] {
+        let (mut browser, fake) = ready();
+        let id = browser.open_tab("example.com").unwrap();
+        browser.poll();
+        let key = KeyEvent {
+            key: RuneKey::Text("f".into()),
+            mods: Mods::default(),
+        };
+        assert!(browser.key(&key, true, false, None));
+        match replace {
+            "restart" => browser.engine.as_ref().unwrap().fake_restart(),
+            "pinned" => {
+                browser
+                    .tab_mut(id)
+                    .unwrap()
+                    .set_section(crate::tab::TabSection::Pinned);
+                browser.reset_to_pinned_page(id, false).unwrap();
+            }
+            _ => {
+                browser
+                    .navigate_internal(id, InternalRoute::Page(InternalPage::Settings))
+                    .unwrap();
+                browser.navigate(id, "example.org").unwrap();
+            }
+        }
+        browser.poll();
+        sent(&fake);
+        assert!(!browser.key(&key, true, true, None), "{replace}");
+        browser.set_window_focus(false);
+        assert!(
+            !sent(&fake)
+                .iter()
+                .any(|command| matches!(command, Command::View(_, ViewCommand::Key(_)))),
+            "{replace}"
+        );
+    }
+}
+
+#[test]
 fn a_restarted_engine_has_every_tab_open_its_view_again() {
     let (mut browser, fake) = ready();
     let first = browser.open_tab("example.com").unwrap();

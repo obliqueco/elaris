@@ -217,6 +217,18 @@ fn assemble(el: El, entrance: Option<f32>, window: (f32, f32), from: [f32; 2]) -
         .opacity(1. - (1. - t).powi(3))
 }
 
+pub(super) fn page_overlays(
+    state: &AppState,
+    theme: &theme::Theme,
+    reduced_motion: bool,
+    window_width: f32,
+    overlays: &mut Vec<El>,
+) {
+    let origin = viewport::page_origin(state);
+    overlays.extend(find::view(state, theme, reduced_motion, origin));
+    sidebar::header::zoom_hud(state, theme, origin, window_width, overlays);
+}
+
 fn collect_overlays(
     state: &AppState,
     cx: &mut Cx<AppState>,
@@ -226,10 +238,8 @@ fn collect_overlays(
     show_panels: bool,
     overlays: &mut Vec<El>,
 ) {
-    if show_panels
-        && let Some(find) = find::view(state, theme, reduced_motion, viewport::page_origin(state))
-    {
-        overlays.push(find);
+    if show_panels {
+        page_overlays(state, theme, reduced_motion, window_size[0], overlays);
     }
     overlays.extend(tab_preview::view(state, cx, theme, reduced_motion));
     overlays.extend(sidebar::folder_panel::view(
@@ -294,6 +304,14 @@ fn hosted_panel(
 /// The window's background, glass included.
 pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32, system_dark: bool) -> El {
     let mut window = row().key("window").w_full().h_full();
+    #[cfg(target_os = "linux")]
+    {
+        // Window bounds change before the child page reports its final layout.
+        window = window.on_layout_tx(|state: &mut AppState, rect, tx| {
+            state.browser.window_resized([rect[2], rect[3]]);
+            tx.live_only();
+        });
+    }
     // The material, tint and grain follow the space committed to; the colours drawn over them
     // crossfade space to space (see `sidebar::spaces::backdrop`).
     let look = state.active_look();

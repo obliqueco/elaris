@@ -299,6 +299,59 @@ fn internal_pages_open_a_context_menu_with_page_actions() {
     );
 }
 
+#[test]
+fn copy_page_address_keeps_an_internal_pages_section_and_filter() {
+    for address in [
+        "elaris://settings/privacy",
+        "elaris://downloads?q=report",
+        "elaris://settings",
+    ] {
+        let mut runtime = elaris_ui::Runtime::new(
+            AppState::new(Some(address)),
+            crate::ui::view,
+            (1280.0, 800.0),
+            elaris_ui::Env::new(false, 1.0),
+        );
+        let clipboard = elaris_ui::clipboard::memory();
+        runtime.use_clipboard(&clipboard);
+        runtime.frame(0.0);
+        let rect = |runtime: &elaris_ui::Runtime<AppState>,
+                    key: Option<&str>,
+                    label: Option<&str>| {
+            runtime
+                .elements()
+                .into_iter()
+                .find(|element| {
+                    !element.exiting
+                        && key.is_none_or(|key| element.key.as_deref() == Some(key))
+                        && label.is_none_or(|label| {
+                            element.role == "menuitem" && element.label.as_deref() == Some(label)
+                        })
+                })
+                .map(|element| element.rect)
+        };
+
+        let [x, y, ..] = rect(&runtime, Some("viewport"), None).expect("internal page viewport");
+        runtime.secondary_down(x + 12.0, y + 2.0);
+        runtime.secondary_up(x + 12.0, y + 2.0);
+        // Let the menu finish opening before pressing an item, as a person would.
+        for step in 0..20 {
+            runtime.frame(f64::from(step) * 0.016);
+        }
+        let [x, y, w, h] = rect(&runtime, None, Some("Copy Page Address"))
+            .unwrap_or_else(|| panic!("no Copy Page Address on {address}"));
+        runtime.pointer_down(x + w / 2.0, y + h / 2.0);
+        runtime.pointer_up(x + w / 2.0, y + h / 2.0);
+        runtime.frame(1.0);
+
+        assert_eq!(
+            clipboard.text().as_deref().map(String::as_str),
+            Some(address),
+            "copying the address of {address}"
+        );
+    }
+}
+
 /// The menu highlight lives inside the panel's rows, not in a window overlay placed from last
 /// frame's layout, which a native page such as Settings left hidden while a row was hovered.
 #[test]

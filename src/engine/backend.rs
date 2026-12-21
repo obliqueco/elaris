@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
-use super::{Command, Update, drain};
+use super::{Command, Update, drain_for_runtime};
 
 pub(super) trait Backend: Sized {
     /// The only backend handle used across threads. Replaced on restart.
@@ -33,9 +33,10 @@ pub(super) trait Backend: Sized {
 pub(super) fn dispatch(
     runtime: &mut impl Backend,
     commands: &Receiver<Command>,
+    generation: u64,
     report: &impl Fn(Update),
 ) -> bool {
-    drain(commands, |command| {
+    drain_for_runtime(commands, generation, |command| {
         if let Some(update) = runtime.apply(command) {
             report(update);
         }

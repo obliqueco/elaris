@@ -60,10 +60,13 @@ impl Browser {
     }
 
     fn leave_fullscreen_tab(&mut self) {
-        if let Some(tab) = self.fullscreen_tab().map(Tab::id)
+        if let Some(tab) = self
+            .active_tab()
+            .filter(|tab| tab.web_fullscreen || tab.wants_fullscreen())
+            .map(Tab::id)
             && let Some(page) = self.tab_mut(tab)
         {
-            page.web_fullscreen = false;
+            page.leave_fullscreen();
             self.send(tab, ViewCommand::ExitWebFullscreen);
         }
     }

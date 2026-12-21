@@ -526,13 +526,15 @@ fn a_panicking_key_drop_leaves_the_slot_usable() {
     // Hold the first worker's key until after the replacement below has panicked: otherwise the
     // worker may drop it first and the main thread's drop sees the panic flag already set.
     let (open, held) = mpsc::channel::<()>();
-    search.request_if_changed(&PanicKey::new(1), move |_key| {
+    let mut key = PanicKey::new(1);
+    search.request_if_changed(&key, move |_key| {
         held.recv().ok();
         1
     });
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // Replacing the stored key drops its clone, which panics.
-        search.request_if_changed(&PanicKey::new(0), |_| 2);
+        key.pass = 0;
+        search.request_if_changed(&key, |_| 2);
     }));
     drop(open);
     assert!(panicked.is_err(), "the key's own panic propagates");
@@ -542,6 +544,17 @@ fn a_panicking_key_drop_leaves_the_slot_usable() {
     search.cancel();
     assert!(!search.is_pending());
     search.request((), |_| 3);
+    search.cancel();
+}
+
+#[test]
+fn cancellation_clears_pending_work_before_a_key_drop_panics() {
+    let (search, _) = latest::<u32>();
+    let search = search.debounce(std::time::Duration::from_secs(60));
+    search.request_if_changed(&PanicKey::new(1), |_| 1);
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| search.cancel()));
+    assert!(panicked.is_err());
+    assert!(!search.is_pending());
     search.cancel();
 }
 

@@ -627,6 +627,21 @@ impl Engine {
     }
 }
 
+/// Install request numbers start over in each registry. A window can still send
+/// an old answer after the restart queue was drained, before its next poll.
+#[cfg(any(test, feature = "ladybird-bridge"))]
+pub(crate) fn drain_for_runtime(
+    commands: &Receiver<Command>,
+    generation: u64,
+    mut apply: impl FnMut(Command),
+) -> bool {
+    drain(commands, |command| {
+        if !matches!(&command, Command::Extensions(_, origin, ..) if *origin != generation) {
+            apply(command);
+        }
+    })
+}
+
 /// Applies every queued command in order, except resizes: only each tab's newest is applied,
 /// after the rest. A live resize sends a size every UI frame, and laying out only the newest keeps
 /// Ladybird on the size the window has now rather than working through old ones. Returns false

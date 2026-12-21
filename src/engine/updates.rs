@@ -63,7 +63,12 @@ pub(crate) enum Update {
     /// A process the Task Manager in this tab asked to end could not be ended.
     EndProcessFailed(TabId, String),
     /// The installed extensions, for the extensions page in this tab.
-    Extensions(TabId, Result<elaris::ladybird::ExtensionList, String>),
+    Extensions(
+        TabId,
+        u64,
+        u64,
+        Result<elaris::ladybird::ExtensionList, String>,
+    ),
     /// The engine could not start or stopped; no tab will hear from it again.
     Failed(String),
 }
@@ -120,6 +125,9 @@ pub(crate) enum TabUpdate {
     ExternalUrl(Option<elaris::engine_api::ExternalUrl>),
     Passkey(Option<elaris::engine_api::PasskeyPrompt>),
     Accessibility(elaris::engine_api::AccessibilityEvent),
+    /// The page enters or leaves fullscreen and is laying out for it (Linux). `WebFullscreen`
+    /// follows with its first frame in the new layout.
+    FullscreenAsked(bool),
     WebFullscreen(bool),
     PlayingAudio(bool),
     Crashed(Option<elaris::engine_api::Crash>),
@@ -249,7 +257,7 @@ pub(crate) fn update_tab(update: &Update) -> Option<TabId> {
         | Update::FormPicker(id, _)
         | Update::Processes(id, _)
         | Update::EndProcessFailed(id, _)
-        | Update::Extensions(id, _) => Some(*id),
+        | Update::Extensions(id, ..) => Some(*id),
         Update::ContentBlockerLists(update) => Some(update.tab),
         _ => None,
     }

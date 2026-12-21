@@ -11,6 +11,11 @@ use super::hover_highlight;
 use crate::ui::icons;
 use crate::ui::theme::{self, Theme};
 
+/// Text action button shared by settings and modal footers.
+pub(crate) fn settings_button(label: impl Into<String>) -> Button {
+    Button::new(label).variant(ButtonVariant::Neutral)
+}
+
 pub(crate) fn editor_cancel() -> Button {
     editor_action("Cancel", &icons::CLOSE)
         .variant(ButtonVariant::Neutral)

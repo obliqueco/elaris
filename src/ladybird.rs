@@ -18,6 +18,8 @@ pub struct ExtensionButton {
     /// The engine's number for the button, or [`Self::INSTALLED`] for an extension named only
     /// because it is installed, which no page is showing the button of.
     pub serial: u64,
+    /// The installed extension's ID, which a name alone cannot tell apart from another's.
+    pub id: String,
     pub name: String,
     pub enabled: bool,
     pub icon: Option<Favicon>,
@@ -59,6 +61,11 @@ pub struct InstalledExtension {
     pub enabled: bool,
     /// Running now, which an enabled extension may not be yet, or any longer if it failed to start.
     pub loaded: bool,
+    #[serde(default)]
+    pub load_error: Option<String>,
+    /// Only the registry can decide whether the installed package may be reviewed.
+    #[serde(default)]
+    pub can_review: bool,
     /// A new version waits for the next start.
     #[serde(default)]
     pub update_pending: bool,
@@ -90,6 +97,8 @@ pub enum ExtensionManagement {
     Options(String),
     /// Read the package at this path, which the engine answers with an install to accept.
     Install(std::path::PathBuf),
+    /// Request a fresh permission prompt for this installed ID.
+    Review(String),
     /// Accept or decline the install with this request.
     Answer(u64, bool),
 }
@@ -168,7 +177,10 @@ pub enum Event {
         cleared: bool,
     },
     Accessibility(AccessibilityEvent),
+    /// The page enters or leaves fullscreen, before it lays out for it.
     WebFullscreen(bool),
+    /// The page has laid out for the last `WebFullscreen` (Linux).
+    FullscreenLaidOut,
     /// Whether the page is playing audio.
     PlayingAudio(bool),
     /// What the page can be translated into.

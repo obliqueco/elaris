@@ -839,3 +839,24 @@ fn hovering_the_pill_scales_it_up_instead_of_snapping() {
     assert_anchored(&window);
     assert_eq!(width(&window), crate::ui::theme::COMPACT_TOOLBAR_WIDTH);
 }
+
+#[test]
+fn zoom_hud_survives_a_shrunk_compact_toolbar() {
+    let mut window = floating_runtime();
+    scroll(
+        &mut window,
+        -crate::ui::theme::TOOLBAR_SCROLL.shrink_after * 2.0,
+    );
+    window.update(|state, tx| {
+        let id = state.browser.active_tab().unwrap().id();
+        state.change_page_zoom(id, 10);
+        crate::app::poll(state, 1.0, tx);
+    });
+    window.frame(1.0);
+    assert_eq!(
+        rect(&window, "toolbar-address-bar").unwrap()[2],
+        crate::ui::theme::COMPACT_PILL_WIDTH
+    );
+    assert!(rect(&window, "zoom-hud").is_some());
+    assert!(rect(&window, "zoom-indicator").is_none());
+}

@@ -23,7 +23,6 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
     let page = &state.extensions_page;
     let install = Button::new("Install from file…")
         .variant(ButtonVariant::Submit)
-        .disabled(!state.extensions_manageable())
         .on_press_tx(AppState::choose_extension_to_install)
         .build(&cx.kit)
         .key("extensions-install");
@@ -67,7 +66,16 @@ fn extension_row(cx: &PageContext, extension: &InstalledExtension) -> El {
     let removing = extension.removal_pending;
 
     let mut controls = row().gap(space::S2).center_y();
-    if extension.has_options && extension.enabled && !removing {
+    if extension.can_review && !removing {
+        let reviewed = id.clone();
+        controls = controls.child(
+            Button::new("Review")
+                .variant(ButtonVariant::Submit)
+                .on_press(move |state: &mut AppState| state.review_extension(&reviewed))
+                .build(kit)
+                .key(format!("extension-review-{}", extension.id)),
+        );
+    } else if extension.has_options && extension.enabled && !removing {
         let opened = id.clone();
         controls = controls.child(
             Button::new("Options")
@@ -75,6 +83,20 @@ fn extension_row(cx: &PageContext, extension: &InstalledExtension) -> El {
                 .on_press(move |state: &mut AppState| state.open_extension_options(&opened))
                 .build(kit)
                 .key(format!("extension-options-{}", extension.id)),
+        );
+    }
+    if extension.enabled && !removing {
+        let pinned = cx.state.is_extension_pinned(&extension.id);
+        let toggled = id.clone();
+        controls = controls.child(
+            Button::new(if pinned { "Unpin" } else { "Pin to toolbar" })
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |state: &mut AppState| {
+                    let pinned = state.is_extension_pinned(&toggled);
+                    state.set_extension_pinned(&toggled, !pinned);
+                })
+                .build(kit)
+                .key(format!("extension-pin-{}", extension.id)),
         );
     }
     if !removing {
@@ -132,9 +154,11 @@ fn extension_row(cx: &PageContext, extension: &InstalledExtension) -> El {
 }
 
 /// What the user should know besides the version, if anything.
-fn status(extension: &InstalledExtension) -> Option<&'static str> {
+fn status(extension: &InstalledExtension) -> Option<&str> {
     if extension.removal_pending {
         Some("It will be removed when Elaris restarts.")
+    } else if extension.can_review {
+        extension.load_error.as_deref()
     } else if extension.update_pending {
         Some("A new version starts when Elaris restarts.")
     } else if extension.enabled && !extension.loaded {

@@ -418,13 +418,46 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
     elaris_ladybird_destroy(bridge);
     bridge = nullptr;
     events = {};
+    // Keep the installed package and UUID, but restore the legacy list without package approval.
+    namespace fs = std::filesystem;
+    auto directory = fs::path(profile) / "data" / "Extensions";
+    auto packages = fs::directory_iterator(directory / "Installed");
+    if (packages == fs::directory_iterator{})
+        return false;
+    auto uuid = packages->path().stem().string();
+    std::ofstream legacy(directory / "InstalledExtensions.json");
+    legacy << R"({"extensions":[{"id":"toolbar@example.com","name":"Elaris fixture","version":"1","uuid":")" << uuid
+           << R"(","enabled":true}]})";
+    legacy.close();
+    if (!legacy || !check(elaris_ladybird_create(resources, profile.c_str(), on_event, &events, &bridge), "upgrade") ||
+        !check(elaris_ladybird_create_view(bridge, 2, &tab), "tab after upgrade"))
+        return false;
+    auto blocked = [](std::string const& json) {
+        return json.find("\"can_review\":true") != std::string::npos &&
+               json.find("\"loaded\":false") != std::string::npos &&
+               json.find("\"load_error\":\"Review this extension before it can run.") != std::string::npos;
+    };
+    auto review = [&] { return request_of(manage(ELARIS_EXTENSION_REVIEW, "toolbar@example.com", 0)); };
+    if (!blocked(manage(ELARIS_EXTENSION_LIST, nullptr, 0)) || events.serial)
+        return false;
+    auto declined = review();
+    if (!declined || !blocked(manage(ELARIS_EXTENSION_ANSWER_DECLINE, nullptr, declined)) || events.serial)
+        return false;
+    auto accepted = review();
+    if (!accepted || events.serial ||
+        manage(ELARIS_EXTENSION_ANSWER_ACCEPT, nullptr, accepted).find("\"loaded\":true") == std::string::npos ||
+        !wait(events.icon, "reviewed icon"))
+        return false;
+    elaris_ladybird_destroy_view(tab);
+    elaris_ladybird_destroy(bridge);
+    bridge = nullptr;
+    events = {};
     if (!check(elaris_ladybird_create(resources, profile.c_str(), on_event, &events, &bridge), "restart") ||
         !check(elaris_ladybird_create_view(bridge, 2, &tab), "new tab after restart") ||
         !wait(events.icon, "restored icon"))
         return false;
 
     // The same load serial gives neither a private view nor a different persistent session an action.
-    namespace fs = std::filesystem;
     auto root = fs::path(profile) / "other";
     fs::create_directories(root);
     fs::permissions(root, fs::perms::owner_all);

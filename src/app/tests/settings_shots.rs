@@ -770,6 +770,8 @@ fn seed_extensions(state: &mut AppState, key: &str) {
         update_pending: false,
         removal_pending: false,
         has_options: true,
+        load_error: None,
+        can_review: false,
         permissions: Some(vec![
             ExtensionPermissions {
                 heading: "Websites".into(),

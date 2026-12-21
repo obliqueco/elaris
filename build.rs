@@ -121,7 +121,9 @@ fn versions() {
             &ladybird,
         ])
     };
+    let elaris_date = git(&["show", "-s", "--format=%cs", "HEAD"]);
     println!("cargo:rustc-env=ELARIS_COMMIT={elaris}");
+    println!("cargo:rustc-env=ELARIS_DATE={elaris_date}");
     println!("cargo:rustc-env=ELARIS_LADYBIRD_COMMIT={ladybird}");
     println!("cargo:rustc-env=ELARIS_LADYBIRD_DATE={ladybird_date}");
 

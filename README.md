@@ -20,6 +20,8 @@
 
 Elaris pairs the Ladybird web engine with a Rust interface built on Elaris UI, a browser-focused framework derived from [Rune](https://github.com/anomalyco/rune). The browser is inspired by Arc, with vertical tabs, live link previews (Peek), and Split View. It also has private windows, downloads, history, and session restore. macOS and Linux are the current development targets.
 
+**Moving from Arc?** [Back up your sidebar and recover tabs as bookmarks](docs/arc-migration.md). Keep your original export. Elaris does not transfer passwords or signed-in sessions.
+
 ## Quick start from source
 
 Install Git and Python 3.9 or newer, then clone the repository:
@@ -48,7 +50,7 @@ After the first run, use `./elaris run --ui` for the shell or `./elaris run http
 
 ## Support
 
-If you find Elaris useful, you can support its development through [GitHub Sponsors](https://github.com/sponsors/elarisbrowser) or Ko-fi:
+If you find Elaris useful, you can support its development through [GitHub Sponsors](https://github.com/sponsors/obliqueco) or Ko-fi:
 
 <a href='https://ko-fi.com/F8O123TMDU' target='_blank'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi5.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a>
 

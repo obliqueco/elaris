@@ -38,6 +38,7 @@ mod folder_close;
 mod folder_motion;
 mod folder_states;
 mod folders;
+mod fullscreen;
 mod history;
 mod memory_saver;
 mod omnibox;

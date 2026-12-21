@@ -194,6 +194,7 @@ class ExactReleaseEngine(unittest.TestCase):
                 project.bundle(args)
             key.return_value = KEY
             project.bundle(args)
+            key.assert_called_with(artifact=True)
             self.remove_native_outputs()
             (native.CACHE / "helpers/ladybird-render").write_bytes(b"broken")
             with self.assertRaisesRegex(SystemExit, "invalid release engine artifact"):
@@ -262,7 +263,7 @@ class ExactReleaseEngine(unittest.TestCase):
             build = self.root / "build"
             native.CACHE.rename(build / "release-engine-cache")
             native.HSTS_FILE.parent.rename(build / "release-engine-inputs")
-            host = build / "release-engine-inputs/mac-build-host.sha256"
+            host = build / "release-engine-inputs/build-host.sha256"
             host.write_text("a" * 64)
             run(archive).check_returncode()
             archive_file = runner / "engine.tar.gz"
@@ -410,11 +411,12 @@ class ExactReleaseEngine(unittest.TestCase):
              patch.object(native, "_linux_abi", return_value=["Linux x86_64 fixture"]), \
              patch.object(native, "_output", side_effect=output), \
              patch.dict(os.environ, {"ELARIS_BASELINE_CPU": "1"}, clear=True):
-            original = native.key()
+            original = native.key(record_host=True)
             with patch.object(native.platform, "machine", return_value="aarch64"):
                 self.assertNotEqual(native.key(), original)
             with patch.object(native, "_linux_abi", return_value=["changed ABI"]):
                 self.assertNotEqual(native.key(), original)
+                self.assertEqual(native.key(artifact=True), original)
             with patch.dict(os.environ, {"CXXFLAGS": "-fno-omit-frame-pointer"}):
                 self.assertNotEqual(native.key(), original)
             browser.write_text("changed Rust source")
@@ -422,6 +424,7 @@ class ExactReleaseEngine(unittest.TestCase):
             signer.write_text("Updated signing command")
             self.assertEqual(native.key(), original)
             bridge.write_text("changed native source")
+            self.assertNotEqual(native.key(artifact=True), original)
             new_bridge = native.key()
             self.assertNotEqual(new_bridge, original)
             cargo.write_text('[workspace.package]\nversion = "0.1.1"\n')
@@ -463,7 +466,7 @@ class ExactReleaseEngine(unittest.TestCase):
             sdk = "sdk1"
             native.HSTS_FILE.write_bytes(b"changed")
             self.assertNotEqual(original, native.key(artifact=True))
-            native.HSTS_FILE.with_name("mac-build-host.sha256").unlink()
+            native.HSTS_FILE.with_name("build-host.sha256").unlink()
             with self.assertRaises(FileNotFoundError):
                 native.key(artifact=True)
 

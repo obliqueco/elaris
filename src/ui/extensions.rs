@@ -7,11 +7,11 @@ use elaris_ui::{El, ScrollSpec, col, row, text};
 use elaris_ui_kit::{Button, ButtonVariant, Dialog};
 
 use crate::app::AppState;
-use crate::tab::TabId;
+use crate::tab::Tab;
 use crate::ui::theme::{self, Theme};
 
 pub(super) fn dialog(
-    id: TabId,
+    tab: &Tab,
     prompt: &elaris::ladybird::ExtensionPrompt,
     theme: &Theme,
     scope: Option<&str>,
@@ -23,9 +23,17 @@ pub(super) fn dialog(
         ExtensionPromptKind::Permission => ("Extension permissions", "Allow"),
         ExtensionPromptKind::Notice => ("Extensions", "OK"),
     };
+    let id = tab.id();
+    let visit = tab.extension_review.as_ref().map(|review| review.visit);
     let token = prompt.token;
     let respond = move |accepted| {
-        move |state: &mut AppState| state.answer_extension_prompt(id, token, accepted)
+        move |state: &mut AppState| {
+            if state.browser.page(id).is_some_and(|page| {
+                page.extension_review.as_ref().map(|review| review.visit) == visit
+            }) {
+                state.answer_extension_prompt(id, token, accepted);
+            }
+        }
     };
     let kit = theme.kit(theme.overlay_panel);
     let mut actions = row().w_full().justify_end().gap(space::S2);
@@ -37,7 +45,7 @@ pub(super) fn dialog(
                 .autofocus(),
         );
     }
-    let dialog = Dialog::new(format!("extension-{}-{token}", id.raw()), title);
+    let dialog = Dialog::new(format!("extension-{}-{visit:?}-{token}", id.raw()), title);
     let dialog = match scope {
         Some(host) => dialog.scope(host),
         None => dialog,

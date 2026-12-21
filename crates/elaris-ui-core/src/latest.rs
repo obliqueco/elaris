@@ -189,9 +189,8 @@ impl<T> Slot<T> {
 
     /// Drops the newest request, running or not; any answer not yet taken is returned for the
     /// caller to drop once the slot is unlocked.
-    fn cancel(&mut self) -> Request<T> {
-        self.key = None;
-        std::mem::replace(&mut self.request, Request::Settled(None))
+    fn cancel(&mut self) -> (Option<Box<dyn Any + Send>>, Request<T>) {
+        (self.key.take(), std::mem::replace(&mut self.request, Request::Settled(None)))
     }
 
     /// Starts the waiting request: its job, which now runs as `Running`.

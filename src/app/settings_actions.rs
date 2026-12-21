@@ -1130,7 +1130,27 @@ pub(super) fn open_path(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     let result = std::process::Command::new("open").arg(path).spawn();
     #[cfg(target_os = "linux")]
-    let result = std::process::Command::new("xdg-open").arg(path).spawn();
+    let result = {
+        // Configuration files should open in the user's editor. VISUAL is the conventional
+        // full-screen editor override, with EDITOR as the usual fallback. Keep xdg-open for
+        // folders and when neither variable is configured.
+        let editor = path
+            .is_file()
+            .then(|| std::env::var_os("VISUAL").or_else(|| std::env::var_os("EDITOR")))
+            .flatten();
+        if let Some(editor) = editor {
+            let editor = editor.to_string_lossy();
+            let mut parts = editor.split_whitespace();
+            if let Some(program) = parts.next() {
+                let mut command = std::process::Command::new(program);
+                command.args(parts).arg(path).spawn()
+            } else {
+                std::process::Command::new("xdg-open").arg(path).spawn()
+            }
+        } else {
+            std::process::Command::new("xdg-open").arg(path).spawn()
+        }
+    };
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let result: std::io::Result<std::process::Child> = {
         let _ = path;

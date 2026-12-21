@@ -133,7 +133,7 @@ pub(crate) fn suggestions(
         }
     }
 
-    let folded = query.to_ascii_lowercase();
+    let folded = query.to_lowercase();
 
     // Bookmarks come only for something typed, ahead of plain visits. A bookmark whose site
     // starts with what was typed is the top hit, so Enter opens it.
@@ -329,7 +329,7 @@ pub(crate) fn bookmark_suggestions(
     bookmarks: &[BookmarkHint],
     history: &[HistoryEntry],
 ) -> Vec<Suggestion> {
-    let folded = query.trim().to_ascii_lowercase();
+    let folded = query.trim().to_lowercase();
     let history_visits = visit_counts(history);
     let mut open_tabs: HashMap<&str, &Tab> = HashMap::with_capacity(tabs.len());
     for tab in tabs {
@@ -427,7 +427,7 @@ fn match_score(query: &str, title: &str, url: &str) -> Option<u8> {
     if query.is_empty() {
         return Some(0);
     }
-    let title = title.to_ascii_lowercase();
+    let title = title.to_lowercase();
     let url_lower = url.to_ascii_lowercase();
     let domain = address::host_for_address(&url_lower);
     if title == query || domain == query {
@@ -759,6 +759,29 @@ mod tests {
             .map(|s| s.title)
             .collect();
         assert_eq!(titles, ["Docs two", "Docs one"]);
+    }
+
+    #[test]
+    fn titles_match_whatever_case_non_ascii_letters_are_typed_in() {
+        let bookmarks = [hint("Über uns", "https://firma.example/about", "")];
+        let history = [visit("Новости", "https://news.example/", 1)];
+        for query in ["über", "ÜBER"] {
+            assert!(
+                find(query, &bookmarks, &[])
+                    .iter()
+                    .any(|s| s.glyph == Glyph::Bookmark && s.title == "Über uns"),
+                "{query}"
+            );
+            assert_eq!(bookmark_suggestions(query, &[], &bookmarks, &[]).len(), 1);
+        }
+        for query in ["новости", "НОВОСТИ"] {
+            assert!(
+                find(query, &[], &history)
+                    .iter()
+                    .any(|s| s.section == Section::Recent && s.title == "Новости"),
+                "{query}"
+            );
+        }
     }
 
     #[test]

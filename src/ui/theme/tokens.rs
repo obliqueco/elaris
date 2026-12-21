@@ -409,7 +409,7 @@ pub(crate) const SHORTCUT_FIELD_HEIGHT: f32 = FIELD_HEIGHT - 8.0;
 pub(crate) const OMNIBOX_WIDTH: f32 = 680.0;
 pub(crate) const OMNIBOX_MAX_HEIGHT: f32 = 500.0;
 /// Gap above the omnibox panel, which is anchored to the top of the window.
-pub(crate) const OMNIBOX_TOP_OFFSET: f32 = 96.0;
+pub(crate) const OMNIBOX_TOP_OFFSET: f32 = 150.0;
 pub(crate) const OMNIBOX_MOTION: Spring = Spring::new(0.24, 0.0);
 /// Retains a small outside-dismissal cue without darkening a native glass panel's backdrop.
 pub(crate) const NATIVE_GLASS_SCRIM_FACTOR: f32 = 0.25;
@@ -417,8 +417,10 @@ pub(crate) const OMNIBOX_LABEL_HEIGHT: f32 = 22.0;
 /// The gap between the panel's edge and the rows inside it.
 pub(crate) const OMNIBOX_PADDING: f32 = space::S1 + space::S1 / 2.0;
 /// Tall enough for the search button with an even inset above and below it.
-pub(crate) const OMNIBOX_INPUT_HEIGHT: f32 = OMNIBOX_SEARCH_BUTTON_HEIGHT + 2.0 * space::S2;
-pub(crate) const OMNIBOX_ROW_HEIGHT: f32 = 40.0;
+pub(crate) const OMNIBOX_INPUT_HEIGHT: f32 = 64.0;
+pub(crate) const OMNIBOX_COMPACT_INPUT_HEIGHT: f32 = 48.0;
+pub(crate) const OMNIBOX_ROW_HEIGHT: f32 = 46.0;
+pub(crate) const OMNIBOX_ROW_GAP: f32 = 4.0;
 pub(crate) const OMNIBOX_INPUT_TEXT: elaris_ui::TextStyle = elaris_ui::TextStyle::new(18.0, 400.0);
 pub(crate) const OMNIBOX_BORDER_WIDTH: f32 = 1.0;
 /// The ring around the toolbar field while it is being edited with no suggestions below.

@@ -51,6 +51,72 @@ fn reopening_a_pane_preserves_its_live_partner_and_position_across_spaces() {
 }
 
 #[test]
+fn clear_again_closes_only_a_lone_silent_active_tab() {
+    let (mut state, [a, _, _]) = window();
+    state.activate(a);
+    state.clear_inactive_tabs();
+    assert_eq!(urls(&state), ["https://first.test"]);
+    state.browser.tab_mut(a).unwrap().playing_audio = true;
+    state.clear_inactive_tabs();
+    assert!(state.browser.tab(a).is_some());
+    state.browser.tab_mut(a).unwrap().playing_audio = false;
+    state.clear_inactive_tabs();
+    assert!(state.browser.tab(a).is_none());
+    rescue(&mut state);
+    assert_eq!(urls(&state), ["https://first.test"]);
+    rescue(&mut state);
+    assert_eq!(state.browser.tabs().len(), 3);
+}
+
+#[test]
+fn clear_preserves_a_folder_with_an_active_or_playing_tab() {
+    for playing in [false, true] {
+        let (mut state, [a, b, c]) = window();
+        let folder = state.browser.create_folder(&[a, b], "Group").unwrap();
+        state.activate(if playing { c } else { a });
+        state.browser.tab_mut(a).unwrap().playing_audio = playing;
+        state.clear_inactive_tabs();
+        state.clear_inactive_tabs();
+        assert_eq!(state.browser.folder_tabs(folder).count(), 2);
+        assert_eq!(state.browser.tab(c).is_some(), playing);
+    }
+}
+
+#[test]
+fn clear_inactive_preserves_visible_panes_and_audio_and_undo_restores_the_rest() {
+    let (mut state, [a, b, c]) = window();
+    let d = state.browser.open_tab("fourth.test").unwrap();
+    let e = state.browser.open_tab("fifth.test").unwrap();
+    state.browser.split = Split::of(&[a, b], 0.42);
+    state.activate(b);
+    state.browser.tab_mut(c).unwrap().playing_audio = true;
+    state.clear_inactive_tabs();
+    assert_eq!(state.browser.visible_tabs(), [Some(a), Some(b)]);
+    assert!(state.browser.tab(c).unwrap().playing_audio);
+    assert!(state.browser.tab(d).is_none());
+    assert!(state.browser.tab(e).is_none());
+    state.clear_inactive_tabs();
+    rescue(&mut state);
+    assert_eq!(state.browser.tabs().len(), 5);
+    assert!(state.recently_closed().is_empty());
+}
+
+#[test]
+fn clear_inactive_keeps_the_whole_background_split_playing_audio() {
+    let (mut state, [a, b, c]) = window();
+    state.browser.split = Split::of(&[a, b], 0.42);
+    state.activate(a);
+    state.activate(c);
+    state.browser.tab_mut(a).unwrap().playing_audio = true;
+    state.clear_inactive_tabs();
+    assert_eq!(state.browser.tabs().len(), 3);
+    assert_eq!(state.browser.active_tab().unwrap().id(), c);
+    state.browser.tab_mut(a).unwrap().playing_audio = false;
+    state.clear_inactive_tabs();
+    assert_eq!(urls(&state), ["https://last.test"]);
+}
+
+#[test]
 fn clear_regular_tabs_is_one_undo_even_beyond_the_individual_history_limit() {
     let (mut state, [a, b, c]) = window();
     let folder = state.browser.create_folder(&[a, b], "Group").unwrap();

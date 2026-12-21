@@ -328,7 +328,7 @@ pub(crate) struct AppState {
     pub(crate) shortcut_recorder: super::keyboard::ShortcutRecorder,
     /// The page title the window shows.
     pub(super) window_title: Option<String>,
-    pub(crate) zoom_menu: Option<TabId>,
+    pub(crate) zoom_menu: Option<(TabId, crate::ui::ZoomAnchor)>,
     /// The tab whose translate menu is open in the address field.
     pub(crate) translate_menu: Option<TabId>,
     pub(crate) bookmarks: super::bookmarks::BookmarksState,

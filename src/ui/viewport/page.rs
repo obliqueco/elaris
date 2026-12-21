@@ -320,6 +320,7 @@ fn ui_only_badge(theme: &Theme) -> El {
 
     row()
         .key("ui-only-mode")
+        .inert()
         .pin(
             None,
             None,

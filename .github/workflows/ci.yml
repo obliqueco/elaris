@@ -30,7 +30,7 @@ jobs:
       # Nothing may resolve from a standalone Rune repository; every framework crate carries the same clippy.toml.
       - run: python3 tools/check_ui_source.py
       - name: Test contributor commands
-        run: python3 -m unittest discover -s tools/tests -t tools
+        run: python3 -m unittest discover -b -s tools/tests -t tools
       - name: Test feedback relay
         run: node --test services/feedback/worker.test.mjs
 

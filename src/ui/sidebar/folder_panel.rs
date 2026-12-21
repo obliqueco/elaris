@@ -445,6 +445,7 @@ pub(in crate::ui) fn view(
         .label(label)
         // Keeps a press on the padding from reaching the page behind the panel.
         .on_press(|_: &mut AppState| {})
+        .preserve_focus_on_press(true)
         .on_hover_change(|state: &mut AppState, inside, tx| {
             let now = tx.clock();
             let panel = &mut state.sidebar.folder_panel;

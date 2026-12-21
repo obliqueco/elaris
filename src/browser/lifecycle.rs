@@ -118,14 +118,21 @@ impl Browser {
     }
 
     pub(super) fn decline_pending_install(&self, tab: &Tab) {
-        if tab.is_internal()
-            && let Some(prompt) = &tab.extension_prompt
-            && prompt.kind == elaris::ladybird::ExtensionPromptKind::Install
-            && !self.private
-            && self.manages_extensions()
+        if !tab.is_internal() || self.private || !self.manages_extensions() {
+            return;
+        }
+        let Some(review) = &tab.extension_review else {
+            return;
+        };
+        for prompt in tab
+            .extension_prompt
+            .iter()
+            .chain(&review.prompts)
+            .filter(|prompt| prompt.kind == elaris::ladybird::ExtensionPromptKind::Install)
         {
             self.manage_extensions(
                 tab.id(),
+                review.visit,
                 elaris::ladybird::ExtensionManagement::Answer(prompt.token, false),
             );
         }

@@ -133,9 +133,9 @@ pub(crate) fn view(
         panel,
     );
     let scrim = if native_glass {
-        super::omnibox::centered_native_glass_scrim("downloads-scrim", theme, panel)
+        super::omnibox::anchored_native_glass_scrim("downloads-scrim", theme, panel)
     } else {
-        super::omnibox::centered_scrim("downloads-scrim", theme, panel)
+        super::omnibox::scrim("downloads-scrim", theme, panel)
     };
     Some(scrim.diagnostic_animation_source(MotionSource::Downloads))
 }

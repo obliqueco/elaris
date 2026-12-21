@@ -65,7 +65,7 @@ pub(crate) struct Polled {
     /// Why a process the Task Manager in this tab asked to end could not be ended.
     pub(crate) processes_error: Option<(TabId, String)>,
     /// The installed extensions, for the extensions page in this tab.
-    pub(crate) extensions: Vec<(TabId, Result<elaris::ladybird::ExtensionList, String>)>,
+    pub(crate) extensions: Vec<(TabId, u64, Result<elaris::ladybird::ExtensionList, String>)>,
     /// Pages whose process crashed or ran out of memory in this poll.
     pub(crate) crashed: Vec<(TabId, elaris::engine_api::Crash)>,
     /// The engine failed and was started again, so this window's tabs open again.
@@ -151,8 +151,12 @@ pub(super) struct Window {
     pub(super) applied_dark: Cell<Option<bool>>,
     /// The page selection colours the engine was last told, light then dark.
     pub(super) applied_selection: Cell<Option<[u32; 2]>>,
+    /// The window's size in points (Linux).
+    pub(super) size: [f32; 2],
     /// The viewport's size in points, from layout.
     pub(super) viewport: [f32; 2],
+    /// Wait for the window bounds to change before resizing an already loaded page.
+    pub(super) fullscreen_resize_deadline: Option<f64>,
     /// Whether the window, and the viewport within it, have focus.
     pub(super) focused: bool,
     pub(super) viewport_focused: bool,
@@ -200,7 +204,9 @@ impl Default for Browser {
                 dark: Cell::new(None),
                 applied_dark: Cell::new(None),
                 applied_selection: Cell::new(None),
+                size: [0.0; 2],
                 viewport: [0.0; 2],
+                fullscreen_resize_deadline: None,
                 focused: true,
                 viewport_focused: false,
                 suspended: false,

@@ -432,7 +432,7 @@ def bundle(args: argparse.Namespace) -> None:
                 # A cold, run-bound engine has no stable ABI key for an executable cache.
                 app_key = None
                 app_hit = False
-            elif not artifact and cache_key != release_engine.key():
+            elif cache_key != release_engine.key(artifact=bool(artifact)):
                 raise ValueError("native build inputs changed after identifying the release engine")
         except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError, StopIteration) as error:
             if artifact:
@@ -443,6 +443,10 @@ def bundle(args: argparse.Namespace) -> None:
 
     if cache_key is not None:
         if cache_hit:
+            # An artifact key is a strict cross-job handoff.  Never treat a
+            # missing payload as a cache miss and rebuild locally.
+            if artifact and not (release_engine.CACHE / release_engine.MANIFEST).is_file():
+                raise SystemExit("elaris: invalid release engine artifact: cache payload is missing")
             try:
                 manifest = release_engine.restore(cache_key)
             except (OSError, ValueError, TypeError, KeyError) as error:
@@ -747,7 +751,7 @@ def check_steps(*, ci: bool, members: tuple) -> list:
         ),
         (
             "tools-tests", "Developer CLI tests",
-            (sys.executable, "-m", "unittest", "discover", "-s", _tool("tests"), "-t", str(ROOT / "tools")), "fast",
+            (sys.executable, "-m", "unittest", "discover", "-b", "-s", _tool("tests"), "-t", str(ROOT / "tools")), "fast",
         ),
     ]
     if ci:
@@ -817,7 +821,7 @@ def register_commands(commands) -> None:
             )
         elif handler is check:
             subcommand.add_argument("--fast", action="store_true", help="Only the checks that skip Clippy and the test suites")
-            subcommand.add_argument("--only", nargs="+", metavar="STEP", help="Run just these steps (see --list)")
+            subcommand.add_argument("--only", action="extend", nargs="+", metavar="STEP", help="Run just these steps (see --list)")
             subcommand.add_argument("--list", action="store_true", help="List the steps without running them")
             subcommand.add_argument(
                 "--ci", action="store_true", help="Also run the C++ formatting and Ladybird patch checks that CI runs"

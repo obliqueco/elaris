@@ -30,12 +30,12 @@ fn row_radius(state: &AppState) -> f32 {
 /// Fit whole options when the window is short. Retain the available scroll area even
 /// when it is too small for one full option.
 fn list_height(available: f32, row: f32) -> f32 {
-    let pitch = row + theme::TAB_GAP;
-    let rows = ((available + theme::TAB_GAP) / pitch).floor();
+    let pitch = row + theme::OMNIBOX_ROW_GAP;
+    let rows = ((available + theme::OMNIBOX_ROW_GAP) / pitch).floor();
     if rows < 1.0 {
         available.max(0.0)
     } else {
-        rows * pitch - theme::TAB_GAP
+        rows * pitch - theme::OMNIBOX_ROW_GAP
     }
 }
 
@@ -82,7 +82,7 @@ pub(super) fn results(
             Scope::Engine => "omnibox-result-rows-engine",
         })
         .w_full()
-        .gap(theme::TAB_GAP);
+        .gap(theme::OMNIBOX_ROW_GAP);
     results.child(content.children(rows))
 }
 

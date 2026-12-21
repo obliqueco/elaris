@@ -215,6 +215,18 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
             Value::Array(kinds),
         );
     }
+    if let SettingsChange::PinnedExtensions(pinned) = change {
+        let pins: toml_edit::Array = pinned
+            .iter()
+            .map(|pin| {
+                let mut entry = toml_edit::InlineTable::new();
+                entry.insert("id", Value::from(pin.id.as_str()));
+                entry.insert("name", Value::from(pin.name.as_str()));
+                Value::InlineTable(entry)
+            })
+            .collect();
+        return put(path, document, "extensions", "pinned", Value::Array(pins));
+    }
     if let SettingsChange::KeepAwakeSites(sites) = change {
         let sites: toml_edit::Array = sites.iter().map(String::as_str).collect();
         if let Some(table) = document.get_mut("performance").and_then(Item::as_table_mut) {
@@ -271,6 +283,7 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
         | SettingsChange::ConfirmQuit(_)
         | SettingsChange::ClearOnQuit(_)
         | SettingsChange::KeepAwakeSites(_)
+        | SettingsChange::PinnedExtensions(_)
         | SettingsChange::Toolbar(_)
         | SettingsChange::ContentBlockingCustomFilters(_)
         | SettingsChange::SearchEngines(_)

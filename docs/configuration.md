@@ -50,8 +50,9 @@ hide_idle_button = true
 ## Page zoom
 
 Set the default under **Settings → Site settings**. Zooming with the shortcut or zoom menu
-remembers the level for the current HTTP(S) origin (scheme, host and port). The zoom chip stays
-visible on pages with an override. **Reset Page Zoom** removes that site's override and returns
+remembers the level for the current HTTP(S) origin (scheme, host and port). The zoom level appears in the
+top right of the page for two seconds. On pages with an override, it then appears in the
+address bar. Click either percentage to adjust the zoom. **Reset Page Zoom** removes that site's override and returns
 to the browser default. Pinch gestures don't save a zoom level.
 
 Regular-window overrides are stored by origin in `[site_zoom]` in `config.toml`:
@@ -79,7 +80,7 @@ end = ["downloads", "bookmarks", "spacer", "settings"]
 ```
 
 The buttons are `sidebar`, `back`, `forward`, `reload`, `new_tab`, `downloads`, `bookmarks`,
-`history` and `settings`, each listed once, plus `spacer`, which can repeat. Spacers split a sidebar
+`history`, `spaces`, `extensions` and `settings`, each listed once, plus `spacer`, which can repeat. Spacers split a sidebar
 row into groups: the first group keeps to the row's start, the last to its end, and the spacers
 share the room left over. Two spacers put the buttons between them in the center. Two spacers side
 by side merge into one. A row takes buttons and spacers while it has room for them, and the sidebar
@@ -87,6 +88,17 @@ is never narrower than its rows need.
 
 An area left out of the file keeps its default buttons, except those the other area lists. A button
 listed in both areas stays in `start`.
+
+`extensions` stands for one button per pinned extension, in pin order, and shows nothing while
+none is pinned. Pin an extension with **Pin to toolbar** on the Extensions page; the first pin adds
+the button to the `end` area. A pinned extension's button runs the extension on the active website tab, and
+opens the Extensions page where that tab has no button for it. Buttons are matched to pins by extension ID. Pins are kept in `[extensions]` and
+drop out when the extension is removed:
+
+```toml
+[extensions]
+pinned = [{ id = "uBlock0@raymondhill.net", name = "uBlock Origin" }]
+```
 
 A hidden sidebar always keeps its toggle atop the window. A mini window shows only back, forward
 and reload.

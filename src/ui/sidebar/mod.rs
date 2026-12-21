@@ -254,7 +254,7 @@ pub(crate) fn peek(
     let height = (window_height - top).max(0.0);
     // With the toolbar hidden the sidebar is a rounded panel inset from the window; with it kept
     // the sidebar just slides in flush, as it does when open.
-    let panel_style = state.toolbar_hidden();
+    let panel_style = true;
     let radius = if panel_style {
         state.chrome_radius()
     } else {
@@ -317,7 +317,8 @@ pub(crate) fn peek(
         .matched("sidebar-surface")
         .matched_motion(theme::SIDEBAR_TOGGLE);
     if panel_style {
-        panel = panel.border(theme::OMNIBOX_BORDER_WIDTH, theme.overlay_border);
+        // The panel is defined by its surface and shadow. Avoid a heavy outline against the
+        // sidebar chrome.
         // The native controls move in with the panel, so their placeholders start at its edge.
         let controls = (titlebar_inset - peek_controls_inset(state)).max(0.0);
         panel = panel.child(header::peek_row(state, theme, controls, overlays));
@@ -483,7 +484,10 @@ fn peek_held(state: &AppState) -> bool {
         || state.site_permissions_open
         || state.navigation_menu.is_some()
         || state.reload_menu.is_some()
-        || state.zoom_menu.is_some()
+        || matches!(
+            state.zoom_menu,
+            Some((_, crate::ui::ZoomAnchor::AddressBar))
+        )
         || state.renaming_tab.is_some()
 }
 

@@ -181,7 +181,7 @@ jobs:
           files=(release-engine-cache)
           preload=release-engine-inputs/transport_security_state_static.json
           if [ -f "$preload" ]; then files+=("$preload"); fi
-          host=release-engine-inputs/mac-build-host.sha256
+          host=release-engine-inputs/build-host.sha256
           if [ -f "$host" ]; then files+=("$host"); fi
           tar -cf - "${files[@]}" | gzip -1 > "$RUNNER_TEMP/engine.tar.gz"
           echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/engine.tar.gz" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"

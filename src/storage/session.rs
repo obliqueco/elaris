@@ -30,7 +30,7 @@ pub(super) fn write_sessions_atomic(
 }
 
 /// Replaces `path` with `bytes` in one rename, readable only by the user, syncing it to disk.
-pub(super) fn write_private_atomic(path: &Path, bytes: &[u8], prefix: &str) -> io::Result<()> {
+pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8], prefix: &str) -> io::Result<()> {
     write_private_file(path, bytes, prefix, true)
 }
 

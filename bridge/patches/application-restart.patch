@@ -1,0 +1,21 @@
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -1511,6 +1511,9 @@
+                 // manager yet. Install the port once control returns to the browser event loop.
+                 VERIFY(m_event_loop);
+                 m_event_loop->deferred_invoke([this, pid, task_name_port = move(task_name_port)]() mutable {
++                    // The host's event loop outlives an Application, so this may run after another has replaced it.
++                    if (s_the != this || !m_process_manager)
++                        return;
+                     set_process_task_name_port(pid, move(task_name_port));
+                 });
+             },
+@@ -1520,7 +1523,7 @@
+ 
+                 VERIFY(m_event_loop);
+                 m_event_loop->deferred_invoke([this, transport = move(transport.ports)]() mutable {
+-                    if (!m_on_browser_process_transport)
++                    if (s_the != this || !m_on_browser_process_transport)
+                         return;
+                     auto browser_process_transport = IPC::Transport::create(move(transport.receive_right), move(transport.send_right));
+                     if (browser_process_transport.is_error()) {

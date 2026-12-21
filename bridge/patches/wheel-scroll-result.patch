@@ -1,6 +1,19 @@
 --- a/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
 +++ b/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
-@@ -543,6 +543,7 @@
+@@ -537,12 +537,20 @@
+     m_last_render_opportunity_time = max(m_last_render_opportunity_time, min(frame_time, now));
+ }
+ 
++// EventHandler converts between the two by value.
++static_assert(to_underlying(EventResult::Accepted) == to_underlying(DOM::RustFFI::EventResult::Accepted));
++static_assert(to_underlying(EventResult::Handled) == to_underlying(DOM::RustFFI::EventResult::Handled));
++static_assert(to_underlying(EventResult::Dropped) == to_underlying(DOM::RustFFI::EventResult::Dropped));
++static_assert(to_underlying(EventResult::Cancelled) == to_underlying(DOM::RustFFI::EventResult::Cancelled));
++static_assert(to_underlying(EventResult::NothingToScroll) == to_underlying(DOM::RustFFI::EventResult::NothingToScroll));
++
+ static InputRoutingDecision input_routing_decision_for_finished_input_event(EventResult result)
+ {
+     switch (result) {
      case EventResult::Accepted:
          return InputRoutingDecision::FinishedAccepted;
      case EventResult::Handled:
@@ -8,7 +21,7 @@
          return InputRoutingDecision::FinishedHandled;
      case EventResult::Dropped:
          return InputRoutingDecision::FinishedDropped;
-@@ -678,6 +679,16 @@
+@@ -678,6 +686,16 @@
                      return page.handle_pinch_event(*root, pinch_event, &remote_target);
                  });
  
@@ -66,14 +79,15 @@
      void process_main_thread_smooth_scrolls();
 --- a/Libraries/LibWebCommon/Page/EventResult.h
 +++ b/Libraries/LibWebCommon/Page/EventResult.h
-@@ -17,6 +17,10 @@
-     // process the event.
-     Handled,
- 
+@@ -27,6 +27,11 @@
+     // The event was the first step of a touchpad gesture that the page did not cancel and that no scroller can take.
+     // The UI process may use the gesture for itself.
+     NothingToScroll,
++
 +    // As Handled, for a wheel event whose scrolling moved a scroller along the x axis. Elastic overscroll does not
 +    // count.
++    // NB: This stays last. LibWeb's Rust code has an EventResult of its own, and the two are converted by value.
 +    HandledScrolledHorizontally,
-+
-     // The event was not accepted by the WebContent process (e.g. because the document is no longer active, or a
-     // drag-and-drop is active).
-     Dropped,
+ };
+ 
+ }

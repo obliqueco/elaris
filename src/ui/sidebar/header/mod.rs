@@ -23,8 +23,8 @@ use elaris_core::settings::{ToolbarArea, ToolbarItem};
 mod reload;
 mod zoom;
 
-pub(crate) use zoom::settle_zoom_chip;
-pub(in crate::ui) use zoom::zoom_indicator;
+pub(crate) use zoom::{ZoomAnchor, settle_zoom_chip};
+pub(in crate::ui) use zoom::{zoom_hud, zoom_indicator};
 
 /// What a navigation button does to the active tab.
 type Navigate = fn(&mut Browser, TabId);
@@ -171,7 +171,10 @@ fn header_revealed_with_decorations(
     collapsed
         || state.toolbar_address_bar()
         || state.titlebar.is_visible()
-        || state.zoom_menu.is_some()
+        || matches!(
+            state.zoom_menu,
+            Some((_, crate::ui::ZoomAnchor::AddressBar))
+        )
 }
 
 #[cfg(all(test, elaris_ui = "linux"))]
@@ -514,6 +517,22 @@ pub(in crate::ui) fn reload_menu(
     window_height: f32,
 ) {
     reload::menu(state, theme, layer, window_height);
+}
+
+pub(super) fn compact_controls_width(state: &AppState) -> f32 {
+    #[cfg(elaris_ui = "linux")]
+    {
+        if crate::app::LinuxDecorations::current() == crate::app::LinuxDecorations::System {
+            0.0
+        } else {
+            (2 + usize::from(state.titlebar.can_minimize())) as f32 * theme::ICON_BUTTON
+        }
+    }
+    #[cfg(not(elaris_ui = "linux"))]
+    {
+        let _ = state;
+        0.0
+    }
 }
 
 #[cfg(elaris_ui = "linux")]

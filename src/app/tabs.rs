@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use elaris_ui::{PointerPress, Tx};
@@ -128,7 +129,7 @@ impl super::AppState {
         }
         self.activate(tab);
         // The release that opened this tab's name field also presses the tab; keep the field.
-        if self.browser.split.is_some() && self.renaming_tab != Some(tab) {
+        if self.renaming_tab != Some(tab) {
             tx.focus(focus_key(&self.browser), false);
         }
     }
@@ -435,23 +436,28 @@ impl super::AppState {
     /// Elaris's own Linux close button: closes the window once every page has agreed to unload.
     #[cfg(elaris_ui = "linux")]
     pub(crate) fn request_window_close(&mut self, tx: &mut Tx) {
+        #[cfg(target_os = "linux")]
+        if self.holds_close_for_quit_dialog(crate::app::open_window_count()) {
+            return;
+        }
         self.request_window_unload(false, tx);
+    }
+
+    /// Whether a close of the last window waits for the quit dialog, so "Ask before quitting"
+    /// covers Elaris's own close button as well as the system's. Opens the dialog when it should.
+    #[cfg(target_os = "linux")]
+    pub(super) fn holds_close_for_quit_dialog(&mut self, open_windows: usize) -> bool {
+        if open_windows == 1 && !self.browser.tabs().is_empty() && self.settings.confirm_quit {
+            self.quit_confirmation = true;
+        }
+        self.quit_confirmation
     }
 
     /// Rune's close request (the close button, the system's Close): closes now when no page
     /// objects, otherwise once every page has agreed to unload.
     pub(crate) fn close_requested(&mut self, _: &mut Tx) -> bool {
         #[cfg(target_os = "linux")]
-        if crate::app::open_window_count() == 1
-            && !self.browser.tabs().is_empty()
-            && self.settings.confirm_quit
-            && !self.quit_confirmation
-        {
-            self.quit_confirmation = true;
-            return false;
-        }
-        #[cfg(target_os = "linux")]
-        if self.quit_confirmation {
+        if self.holds_close_for_quit_dialog(crate::app::open_window_count()) {
             return false;
         }
         if !self.closing_tabs.is_empty() {
@@ -797,12 +803,64 @@ impl super::AppState {
         self.begin_close(targets, CloseAction::Tabs { keep: Some(tab) });
     }
 
-    /// Closes every regular tab, leaving favourites open.
+    pub(crate) fn clear_inactive_tabs(&mut self) {
+        let mut keep: HashSet<_> = self.browser.visible_tabs().into_iter().flatten().collect();
+        for tab in self.browser.tabs().iter().filter(|tab| tab.playing_audio) {
+            keep.insert(tab.id());
+        }
+        let mut protected_folders = HashSet::new();
+        loop {
+            let before = keep.len();
+            for split in self.browser.splits() {
+                if split.tabs().any(|id| keep.contains(&id)) {
+                    keep.extend(split.tabs());
+                }
+            }
+            let folders: Vec<_> = keep
+                .iter()
+                .filter_map(|&id| self.browser.tab(id)?.folder())
+                .map(|folder| {
+                    self.browser
+                        .folder_ancestors(folder)
+                        .last()
+                        .copied()
+                        .unwrap_or(folder)
+                })
+                .filter(|folder| protected_folders.insert(*folder))
+                .collect();
+            for folder in folders {
+                keep.extend(self.browser.folder_tabs(folder).map(Tab::id));
+            }
+            if keep.len() == before {
+                break;
+            }
+        }
+        if let Some(active) = self.browser.active_tab()
+            && active.section() == TabSection::Regular
+            && !active.playing_audio
+            && active.folder().is_none()
+            && !self
+                .browser
+                .splits()
+                .any(|split| split.contains(active.id()))
+            && self.browser.section_tabs(TabSection::Regular).count() == 1
+        {
+            self.clear_regular_tabs();
+            return;
+        }
+        self.clear_regular_except(&keep);
+    }
+
     pub(crate) fn clear_regular_tabs(&mut self) {
+        self.clear_regular_except(&Default::default());
+    }
+
+    fn clear_regular_except(&mut self, keep: &HashSet<TabId>) {
         let targets: Vec<_> = self
             .browser
             .section_tabs(TabSection::Regular)
             .map(Tab::id)
+            .filter(|id| !keep.contains(id))
             .collect();
         if !targets.is_empty() {
             self.begin_close(targets, CloseAction::Tabs { keep: None });
