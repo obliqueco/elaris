@@ -210,8 +210,14 @@ jobs:
           (cd dist && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
 
           tool="$RUNNER_TEMP/appimagetool-${ELARIS_LINUX_ARCH}.AppImage"
+          case "$ELARIS_LINUX_ARCH" in
+            aarch64) tool_sha256=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158 ;;
+            x86_64) tool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 ;;
+            *) echo "Unsupported Linux release architecture: $ELARIS_LINUX_ARCH" >&2; exit 1 ;;
+          esac
           curl --fail --location --retry 3 --output "$tool" \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ELARIS_LINUX_ARCH}.AppImage
+            "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${ELARIS_LINUX_ARCH}.AppImage"
+          printf '%s  %s\n' "$tool_sha256" "$tool" | sha256sum -c -
           packaging/linux/make-appimage.sh build/linux/Elaris "$image" "$tool"
           (cd dist && sha256sum "$(basename "$image")" > "$(basename "$image").sha256")
 

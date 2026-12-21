@@ -6,7 +6,7 @@ Elaris UI (`crates/elaris-ui*` and `vendor/`) is Rune source imported from the E
 |---|---|
 | Original upstream | <https://github.com/anomalyco/rune> |
 | Upstream commit | `308baad4b` (`dev`, 2026-12-02) |
-| Elaris fork | <https://github.com/elarisbrowser/rune> |
+| Elaris fork | <https://github.com/obliqueco/rune> |
 | Fork commit | `807a51f34bbe4c328b1230ea88fa75cc1b341732` |
 | Fork tag | `final-rune-sync` |
 | Synchronised | 2026-12-02 |

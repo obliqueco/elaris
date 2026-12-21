@@ -19,7 +19,7 @@ internet provider.
 
 This section records the original research against its named revision, not today's engine pin.
 
-Elaris pins upstream Ladybird at `76bef6eee7bffd40c1895a2ee7332405fa1ef83d`. The checked-out submodule uses the upstream remote and Elaris carries its Peek patch separately. The maintained Ladybird-derived repository is `elarisbrowser/photon-engine`. Its master tip `0692c24b` contains Photon embedder and core engine changes, while Elaris still builds its pinned upstream submodule. Both revisions implement the same private reset path. The runtime findings below refer to the revision Elaris builds.
+Elaris pins upstream Ladybird at `76bef6eee7bffd40c1895a2ee7332405fa1ef83d`. The checked-out submodule uses the upstream remote and Elaris carries its Peek patch separately. The maintained Ladybird-derived repository is `obliqueco/photon-engine`. Its master tip `0692c24b` contains Photon embedder and core engine changes, while Elaris still builds its pinned upstream submodule. Both revisions implement the same private reset path. The runtime findings below refer to the revision Elaris builds.
 
 | Area | Pinned implementation |
 | --- | --- |

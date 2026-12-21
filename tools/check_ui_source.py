@@ -21,7 +21,7 @@ except ModuleNotFoundError:  # Python 3.9 and 3.10
         except ImportError:
             sys.exit("Install tomli or set ELARIS_PYTHON to Python 3.11 or newer.")
 
-FORK = re.compile(r"git\+https?://github\.com/(?:elarisbrowser|anomalyco)/rune(?:\.git)?[?#]", re.IGNORECASE)
+FORK = re.compile(r"git\+https?://github\.com/(?:obliqueco|elarisbrowser|anomalyco)/rune(?:\.git)?[?#]", re.IGNORECASE)
 
 
 def external_ui_sources(lock: dict) -> list[str]:

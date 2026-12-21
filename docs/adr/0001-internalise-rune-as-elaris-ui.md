@@ -6,7 +6,7 @@
 ## Context
 
 Elaris built its desktop interface on [Rune](https://github.com/anomalyco/rune) through a fork,
-`elarisbrowser/rune`, pinned from `Cargo.toml` as a Git dependency. The fork held 49 Elaris commits on top of
+`obliqueco/rune`, pinned from `Cargo.toml` as a Git dependency. The fork held 49 Elaris commits on top of
 upstream. Browser work kept needing framework changes, and each one meant a change in a second repository, a pin
 update, and a merge from upstream that was getting harder. The last merge touched 41 files with conflicts because
 upstream had split large modules (`window`, `overlay`, `el`) while Elaris edited the same code. Upstream also moves
@@ -57,7 +57,7 @@ Costs:
 | | |
 | --- | --- |
 | Upstream | <https://github.com/anomalyco/rune> at `308baad4b` (`dev`, 2026-12-02; upstream CI green) |
-| Elaris fork | <https://github.com/elarisbrowser/rune> at `807a51f34bbe4c328b1230ea88fa75cc1b341732` |
+| Elaris fork | <https://github.com/obliqueco/rune> at `807a51f34bbe4c328b1230ea88fa75cc1b341732` |
 | Tag | `final-rune-sync` on the fork |
 | Synchronised | 2026-12-02; previous base `cf78d499`, previous fork head `59daadaeb` |
 | Excluded upstream changes | None intentionally |

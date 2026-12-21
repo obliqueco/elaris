@@ -38,7 +38,7 @@ the metadata branch before enabling production updates.
 
 ## Public downloads website
 
-The [landing repository](https://github.com/elarisbrowser/landing) builds its downloads page
+The [landing repository](https://github.com/obliqueco/landing) builds its downloads page
 from the public, immutable GitHub Releases catalogue. It links directly to versioned assets;
 the website does not store installers or decide what an installed application trusts. The
 signed updater feeds above are independent of the website.

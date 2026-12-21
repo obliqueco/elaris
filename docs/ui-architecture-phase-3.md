@@ -35,7 +35,7 @@ tab activation still take typed state through `on_press_tx`.
   before attempting consolidation.
 - **Native surface and overlay lifetime testing.** Exercise repeated create, detach and close on
   macOS and Wayland with existing resource counters. Keep the quit-confirmation SIGBUS investigation
-  in [issue #350](https://github.com/elarisbrowser/elaris/issues/350).
+  in [issue #350](https://github.com/obliqueco/elaris/issues/350).
 - **Phase 2 measurements.** Keep comparative baselines, full overhead measurement, physical
   high-refresh and monitor reassociation, and the remaining manual interactions in the existing
   [performance checklist](performance/inspector.md#remaining-native-release-checklist).

@@ -38,7 +38,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
         "Diagnostics and contact",
         &[
             "Elaris does not use telemetry, analytics, or automatic crash reporting. If you report a problem, include only diagnostic details you are comfortable sharing; do not attach history or session files.",
-            "This notice describes the current alpha and may change as Elaris develops. Report privacy questions or concerns at github.com/elarisbrowser/elaris/issues.",
+            "This notice describes the current alpha and may change as Elaris develops. Report privacy questions or concerns at github.com/obliqueco/elaris/issues.",
         ],
     ),
 ];

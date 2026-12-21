@@ -763,7 +763,7 @@ fn seed_bookmarks(state: &mut AppState) {
             let work = bookmarks.add_folder(BookmarkId::BAR, "Work", 0)?;
             for (index, (title, url)) in [
                 ("Linear — Elaris", "https://linear.app/elaris"),
-                ("GitHub — elarisbrowser/elaris", "https://github.com/elarisbrowser/elaris"),
+                ("GitHub — obliqueco/elaris", "https://github.com/obliqueco/elaris"),
                 ("Design review notes", "https://docs.example.com/design-review"),
             ]
             .into_iter()

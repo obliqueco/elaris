@@ -29,7 +29,7 @@ The exact baseline is in [`third_party/rune/PROVENANCE.md`](../third_party/rune/
 MIT licensed; its licence and notices are in `third_party/rune/` and are reproduced in `THIRD_PARTY_NOTICES.md`.
 Keep copyright notices when moving or renaming code.
 
-The standalone fork <https://github.com/elarisbrowser/rune> is kept as a historical reference and is not used by any
+The standalone fork <https://github.com/obliqueco/rune> is kept as a historical reference and is not used by any
 build.
 
 ## Taking upstream changes
@@ -94,7 +94,7 @@ or upstream split a file we edited, the patch stops mid-way. Resolve it, `git am
   editing `vendor/<crate>` by hand.
 - Formatting, lints and the `unwrap`/`expect` ratchet follow the quality policy below.
 - `./elaris hot` runs the hot-reload launcher from `scripts/rune-dev` and `tools/rune-dev-guard`.
-- To recover the last standalone revision: `git clone https://github.com/elarisbrowser/rune && git checkout final-rune-sync`.
+- To recover the last standalone revision: `git clone https://github.com/obliqueco/rune && git checkout final-rune-sync`.
 
 ## Dependency decisions
 

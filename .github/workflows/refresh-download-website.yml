@@ -10,7 +10,7 @@ permissions:
 jobs:
   notify-landing:
     if: >
-      github.repository == 'elarisbrowser/elaris' &&
+      github.repository == 'obliqueco/elaris' &&
       !github.event.release.draft &&
       !contains(github.event.release.tag_name, '-alpha.') &&
       !contains(github.event.release.tag_name, 'canary')
@@ -53,5 +53,5 @@ jobs:
             echo "::notice::LANDING_DISPATCH_TOKEN is not configured; use the landing repository's scheduled or manual rebuild."
             exit 0
           fi
-          gh api --method POST repos/elarisbrowser/landing/dispatches \
+          gh api --method POST repos/obliqueco/landing/dispatches \
             -f event_type=release-published
