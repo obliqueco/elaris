@@ -694,6 +694,16 @@ fn a_removed_extension_loses_its_pin() {
     assert!(state.is_extension_pinned("b"));
 }
 
+#[test]
+fn a_disabled_pinned_extension_can_be_unpinned_from_the_page() {
+    let mut page = Page::open();
+    page.answer(list(vec![extension("a@x", false)]));
+    page.runtime
+        .update(|state, _| state.set_extension_pinned("a@x", true));
+    page.frame();
+    assert!(page.runtime.find("extension-pin-a@x").is_some());
+}
+
 fn button(serial: u64, id: &str) -> std::sync::Arc<crate::tab::TabExtensionButton> {
     std::sync::Arc::new(crate::tab::TabExtensionButton {
         serial,
