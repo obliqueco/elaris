@@ -74,7 +74,7 @@ impl PageLayout {
                 .key(self.scroll_key)
                 .w_full()
                 .grow(1.0)
-                .min_h(0.0)
+                .min_h(theme::PAGE_MIN_LIST_HEIGHT)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
@@ -86,6 +86,9 @@ impl PageLayout {
                 .w_full()
                 .h_full()
                 .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
                 .child(centered(header, theme::PAGE_CONTENT_WIDTH))
                 .child(scroll(centered(body, theme::PAGE_CONTENT_WIDTH)));
         };
@@ -97,6 +100,9 @@ impl PageLayout {
             .min_w(0.0)
             .h_full()
             .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
             .child(header)
             .child(scroll(body));
         let nav = col()

@@ -313,6 +313,8 @@ pub(crate) const PAGE_READING_WIDTH: f32 = 640.0;
 pub(crate) const PAGE_MIN_WIDTH: f32 =
     PAGE_CONTROL_WIDTH + 2.0 * (PAGE_GROUP_PADDING + PAGE_SECTION_GAP);
 pub(crate) const PAGE_COMPACT_BREAKPOINT: f32 = 560.0;
+/// The least height a native page's list keeps, so a short pane scrolls the header away instead of hiding the list.
+pub(crate) const PAGE_MIN_LIST_HEIGHT: f32 = 120.0;
 pub(crate) const PAGE_HEADER_ICON: f32 = 32.0;
 /// The message a tab shows when its page crashed.
 pub(crate) const CRASH_PAGE_WIDTH: f32 = 420.0;
