@@ -343,9 +343,9 @@ impl Browser {
 
     /// Ladybird finished a wheel event; returns whether that began a history swipe.
     pub(super) fn wheel_result(&mut self, id: TabId, used: bool) -> bool {
-        let (back, forward) = self
-            .tab(id)
-            .map_or((false, false), |tab| (tab.can_go_back, tab.can_go_forward));
+        let (back, forward) = self.tab(id).map_or((false, false), |tab| {
+            (self.can_go_back(tab), tab.can_go_forward)
+        });
         self.input
             .swipes
             .page_result(id, used, |direction| match direction {

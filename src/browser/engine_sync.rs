@@ -287,6 +287,7 @@ impl Browser {
                         let tab = self.insert_tab(url);
                         if let Some(tab) = self.tab_mut(tab) {
                             tab.engine.pending_load = None;
+                            tab.link_source = Some(source);
                         }
                         self.send(tab, ViewCommand::LoadPrepared { source, request });
                         self.join_source_folder(tab, source);

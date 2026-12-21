@@ -296,7 +296,7 @@ impl AppState {
             SiteControlEvent::Autoplay(policy) => self.set_site_autoplay(policy),
             SiteControlEvent::CopyAddress => {
                 if let Some(url) = &site.url {
-                    tx.copy(url);
+                    tx.copy(crate::clean_link::for_copy(url));
                 }
             }
             SiteControlEvent::ClearCache => {

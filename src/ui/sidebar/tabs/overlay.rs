@@ -87,7 +87,7 @@ pub(in crate::ui) fn drag_overlay(
             // Start with the floating card's colors, then settle to the active row's appearance.
             let active = visual.settling;
             overlays.push(single_drag_visual(
-                tab.label(),
+                tab.sidebar_title(),
                 tab_icon(state, tab, active, icon_size, theme),
                 active,
                 visual,
@@ -126,7 +126,7 @@ fn tab_drag_visual(
                 let active = active_tab == Some(member.id());
                 (
                     tab_icon(state, member, active, icon_size, theme),
-                    member.label(),
+                    member.sidebar_title(),
                     active,
                 )
             })
@@ -141,7 +141,7 @@ fn tab_drag_visual(
     }
     let active = active_tab == Some(tab.id());
     single_drag_visual(
-        tab.label(),
+        tab.sidebar_title(),
         tab_icon(state, tab, active, icon_size, theme),
         active,
         visual,

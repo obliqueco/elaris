@@ -199,6 +199,7 @@ impl Browser {
         let insertion = section.range(destination.shown_tabs(), Tab::section).start + index;
 
         let mut tab = self.remove_tab_at(source_index);
+        tab.link_source = None;
         let previous_zoom = self.page_zoom(&tab);
         if tab.engine.focused {
             if let Some(engine) = &self.engine {

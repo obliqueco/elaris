@@ -444,7 +444,7 @@ fn history_button(state: &AppState, theme: &Theme, direction: i32) -> El {
         (
             "Back",
             &icons::BACK,
-            tab.is_some_and(|t| t.can_go_back),
+            tab.is_some_and(|t| state.browser.can_go_back(t)),
             Browser::go_back,
             "Back (right-click for history)",
         )

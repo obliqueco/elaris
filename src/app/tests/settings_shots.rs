@@ -71,6 +71,9 @@ fn settings_screenshots() {
                 "extension-install",
                 "library",
                 "visits",
+                "tab-archive",
+                "tab-routing",
+                "tab-routing-editor",
                 "transfers",
                 "private",
                 "mini-private",
@@ -138,6 +141,10 @@ fn settings_screenshots() {
                     size,
                     elaris_ui::Env::new(dark, scale),
                 );
+                if key.starts_with("tab-routing") {
+                    runtime.frame(0.0);
+                    runtime.update(|_, tx| tx.scroll_to_instant("settings-scroll", 0.0, 385.0));
+                }
                 if key.starts_with("profiles") {
                     runtime.frame(0.0);
                     runtime.update(|_, tx| tx.scroll_into_view("profile-2"));
@@ -227,7 +234,7 @@ fn fixture(key: &'static str) -> AppState {
     }
     let route = match key {
         "library" | "library-empty" => "elaris://bookmarks",
-        "visits" | "visits-empty" | "confirm" | "clear-data" => "elaris://history",
+        "tab-archive" | "visits" | "visits-empty" | "confirm" | "clear-data" => "elaris://history",
         "page-downloads-empty" | "page-downloads" => "elaris://downloads",
         "page-downloads-filtered" => "elaris://downloads?q=report",
         "page-about" => "elaris://about",
@@ -370,6 +377,28 @@ fn fixture(key: &'static str) -> AppState {
         "page-extensions-empty" => state.extensions_page.list = Some(Vec::new()),
         "library" => seed_bookmarks(&mut state),
         "visits" => seed_history(&mut state),
+        "tab-archive" => {
+            seed_history(&mut state);
+            state.history_page.archive = true;
+            for row in &mut state.history_page.page.as_mut().unwrap().entries {
+                row.space = Some("Work".into());
+            }
+        }
+        "tab-routing" | "tab-routing-editor" => {
+            state.show_settings_category("settings-layout");
+            state.browser.create_space("Work", None, None).unwrap();
+            state.settings.archive_hours = 24;
+            if key == "tab-routing-editor" {
+                state.edit_link_route(None, &mut Tx::default());
+                state.route_editor.input.replace_text("figma.com");
+                state.route_editor.space = "Work".into();
+                state.route_editor.scope = ".";
+            }
+            state.settings.link_routes = vec![
+                ("github.com".into(), "Work".into()),
+                ("*".into(), String::new()),
+            ];
+        }
         "visits-empty" => {
             state.history_page.page = Some(elaris_core::history::Page {
                 entries: vec![],
@@ -896,6 +925,7 @@ fn seed_history(state: &mut AppState) {
             .into_iter()
             .enumerate()
             .map(|(index, (date, time, title, url))| PageEntry {
+                space: None,
                 entry: Entry {
                     url: url.into(),
                     title: title.into(),

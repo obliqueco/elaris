@@ -461,6 +461,31 @@ fn sidebar_width_and_collapsed_round_trip() {
 }
 
 #[test]
+fn archive_interval_and_ordered_link_rules_round_trip() {
+    let directory = std::env::temp_dir().join(format!("elaris-routes-{}", std::process::id()));
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("config.toml");
+    let routes = vec![
+        ("github.com".into(), "Work".into()),
+        ("*".into(), String::new()),
+    ];
+    write_change(&path, &SettingsChange::ArchiveHours(72)).unwrap();
+    write_change(&path, &SettingsChange::LinkRoutes(routes.clone())).unwrap();
+    let result = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(result.issues.is_empty(), "{:?}", result.issues);
+    assert_eq!(result.settings.archive_hours, 72);
+    assert_eq!(result.settings.link_routes, routes);
+    assert_eq!(
+        parse("[tabs]\narchive_hours = -1")
+            .unwrap()
+            .settings
+            .archive_hours,
+        0
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn pinned_tab_settings_default_like_zen_and_round_trip() {
     let directory = std::env::temp_dir().join(format!(
         "elaris-config-pinned-{}-{}",

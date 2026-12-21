@@ -155,6 +155,31 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
     ) {
         settings.pinned_other_sites_in_new_tab = value;
     }
+    if let Some(hours) = integer_value(&document, "tabs", "archive_hours", &mut issues) {
+        match hours {
+            0 | 12 | 24 | 72 | 168 | 720 => settings.archive_hours = hours as u16,
+            _ => issues.push("tabs.archive_hours must be 0, 12, 24, 72, 168 or 720".into()),
+        }
+    }
+    if let Some(routes) = scalar_item(&document, "tabs", "link_routes", &mut issues) {
+        if let Some(routes) = routes.as_array() {
+            for entry in routes {
+                if let Some(rule) = entry.as_inline_table()
+                    && let Some(host) = rule.get("host").and_then(|v| v.as_str())
+                    && let Some(space) = rule.get("space").and_then(|v| v.as_str())
+                    && !host.is_empty()
+                {
+                    settings
+                        .link_routes
+                        .push((host.to_ascii_lowercase(), space.to_owned()));
+                } else {
+                    issues.push("Each link route needs a host and space".into());
+                }
+            }
+        } else {
+            issues.push("tabs.link_routes must be an array".into());
+        }
+    }
     let mut start_listed = false;
     for area in [ToolbarArea::Start, ToolbarArea::End] {
         let key = area.config_key();

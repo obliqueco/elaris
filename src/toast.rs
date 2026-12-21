@@ -184,10 +184,11 @@ impl Toasts {
 
     /// Copies `url` and confirms it with a toast. Every copy of the page address goes through here.
     pub(crate) fn copy_url(&mut self, tx: &mut Tx, url: &str) {
-        tx.copy(url);
+        let url = crate::clean_link::for_copy(url);
+        tx.copy(&url);
         self.show(
             tx,
-            Toast::new("Copied address").icon(&icons::COPY).detail(url),
+            Toast::new("Copied address").icon(&icons::COPY).detail(&url),
         );
     }
 

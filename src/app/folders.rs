@@ -163,11 +163,11 @@ impl AppState {
             .browser
             .folder_tabs(folder)
             .filter_map(|tab| {
-                let url = tab.display_address()?;
+                let url = crate::clean_link::for_copy(tab.display_address()?);
                 Some(if markdown {
-                    markdown_link(tab.label(), url)
+                    markdown_link(tab.label(), &url)
                 } else {
-                    url.to_owned()
+                    url
                 })
             })
             .collect();

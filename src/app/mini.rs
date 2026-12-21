@@ -76,6 +76,10 @@ impl AppState {
 
 /// Opens the pending page once possible, and closes the window when its last page goes.
 pub(super) fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
+    if let Some(url) = state.launch_link.take() {
+        open_external_url(state, &url, tx);
+        return true;
+    }
     if !state.mini {
         return false;
     }
@@ -107,8 +111,10 @@ pub(super) fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
 }
 
 /// Rune's hook for a link another app opened with Elaris.
-pub(crate) fn open_external_url(_: &mut AppState, url: &str, _: &mut Tx) {
-    if let Some(url) = web_address(url) {
+pub(crate) fn open_external_url(state: &mut AppState, url: &str, tx: &mut Tx) {
+    if let Some(url) = web_address(url)
+        && !state.route_external(&url, tx)
+    {
         crate::queue_browser_window(AppState::external_window(url), None);
     }
 }
@@ -143,7 +149,7 @@ fn destination(state: &AppState, url: &str) -> Option<AppState> {
 
 /// The link as an http or https address, or None for anything else. It comes from outside the
 /// app, so nothing but a plain web address gets through.
-fn web_address(link: &str) -> Option<String> {
+pub(super) fn web_address(link: &str) -> Option<String> {
     let link = link.trim();
     let (scheme, rest) = link.split_once("://")?;
     let web = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");

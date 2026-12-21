@@ -8,6 +8,22 @@ use elaris_ui::TextEdit;
 
 const PAGE: &str = "https://mail.example/";
 
+#[test]
+fn sidebar_titles_preserve_full_names_and_only_trim_known_sites() {
+    let title = "Jupiter - Wikipedia";
+    let (mut state, id) = titled("https://en.wikipedia.org/wiki/Jupiter", title);
+    let tab = state.browser.tab(id).unwrap();
+    assert_eq!(tab.sidebar_title(), "Jupiter");
+    assert_eq!(tab.label(), title);
+    renamed(&mut state, id, "Research - Wikipedia");
+    assert_eq!(
+        state.browser.tab(id).unwrap().sidebar_title(),
+        "Research - Wikipedia"
+    );
+    let (state, id) = titled("https://notwikipedia.org/", title);
+    assert_eq!(state.browser.tab(id).unwrap().sidebar_title(), title);
+}
+
 fn renamed(state: &mut AppState, tab: TabId, name: &str) {
     state.start_tab_rename(tab, &mut Tx::default());
     state.tab_name_input = TextEdit::new(name.to_owned());

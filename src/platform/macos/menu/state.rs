@@ -58,7 +58,7 @@ impl MenuState {
             has_web_page: tab.is_some_and(|tab| !tab.is_internal()),
             can_split: has_tab && state.browser.tabs().len() > 1,
             can_reopen: state.can_reopen_closed_tab(),
-            can_go_back: tab.is_some_and(|tab| tab.can_go_back),
+            can_go_back: tab.is_some_and(|tab| state.browser.can_go_back(tab)),
             can_go_forward: tab.is_some_and(|tab| tab.can_go_forward),
             has_split: state.browser.displayed_split().is_some(),
             sidebar_visible: !state.sidebar.collapsed,

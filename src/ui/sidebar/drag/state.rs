@@ -333,6 +333,14 @@ impl TabDragState {
         self.tab_rects.get(&tab).copied()
     }
 
+    pub(crate) fn row_in_view(&self, tab: TabId) -> bool {
+        let (Some([_, top, _, height]), Some([_, y, _, h])) = (self.viewport, self.tab_rect(tab))
+        else {
+            return false;
+        };
+        (top..top + height).contains(&(y + h / 2.0))
+    }
+
     pub(crate) fn record_placeholder(&mut self, section: TabSection, rect: [f32; 4]) {
         if valid_rect(rect) {
             self.placeholder = Some((section, rect));

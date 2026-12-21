@@ -140,6 +140,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let previous_fullscreen = state.browser.fullscreen_tab().is_some();
     state.browser.expire_fullscreen_resize(clock);
     let mut polled = state.browser.poll();
+    polled.changed |= state.return_to_link_source();
     let content_blocking_changed = state.poll_content_blocker_results(&polled, tx);
     let mini_changed = super::super::mini::poll(state, tx);
     open_popups(state, &mut polled);
@@ -154,10 +155,26 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         }
         polled.changed = true;
     }
+    for tab in std::mem::take(&mut state.sidebar.pending_background_rows) {
+        if state.browser.tab(tab).is_some()
+            && state.browser.selection.active() != Some(tab)
+            && !state.tab_drag.row_in_view(tab)
+        {
+            state
+                .toasts
+                .show(tx, crate::toast::Toast::background_tab(tab));
+            polled.changed = true;
+        }
+    }
     for &tab in &polled.background_tabs {
-        state
-            .toasts
-            .show(tx, crate::toast::Toast::background_tab(tab));
+        if state.sidebar.collapsed || state.is_mini() || state.browser.fullscreen_tab().is_some() {
+            state
+                .toasts
+                .show(tx, crate::toast::Toast::background_tab(tab));
+        } else {
+            state.sidebar.pending_background_rows.push(tab);
+            tx.wake_after(std::time::Duration::ZERO);
+        }
     }
     for (tab, path) in std::mem::take(&mut polled.screenshots) {
         state.browser.add_saved_file(tab, path);
@@ -167,6 +184,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     recover_from_crashes(state, &mut polled, tx);
     let shelf_settled = crate::ui::settle_downloads_shelf(state, clock, tx);
     state.poll_tab_close(&polled, tx);
+    polled.changed |= state.poll_archive(tx);
     let page_fullscreen = state.browser.fullscreen_tab().is_some();
     let new_page_key = crate::ui::viewport::page_focus_key(&state.browser);
     if previous_fullscreen != page_fullscreen && page_key != new_page_key {
@@ -611,10 +629,6 @@ fn poll_history(
     polled: &crate::browser::Polled,
     tx: &mut Tx,
 ) -> (bool, bool) {
-    let page_changed = state.poll_history_page(
-        tx,
-        !polled.committed.is_empty() || !polled.titles.is_empty(),
-    );
     let history_changed = if let Some(storage) = &state.storage {
         let revision = storage.history().revision();
         let changed = state.history_revision != revision;
@@ -623,6 +637,12 @@ fn poll_history(
     } else {
         false
     };
+    let page_changed = state.poll_history_page(
+        tx,
+        !polled.committed.is_empty()
+            || !polled.titles.is_empty()
+            || (history_changed && state.history_page.archive),
+    );
     (page_changed, history_changed)
 }
 

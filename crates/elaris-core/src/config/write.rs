@@ -227,6 +227,16 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
             .collect();
         return put(path, document, "extensions", "pinned", Value::Array(pins));
     }
+    if let SettingsChange::LinkRoutes(routes) = change {
+        let mut entries = toml_edit::Array::new();
+        for (host, space) in routes {
+            let mut rule = toml_edit::InlineTable::new();
+            rule.insert("host", Value::from(host.as_str()));
+            rule.insert("space", Value::from(space.as_str()));
+            entries.push(rule);
+        }
+        return put(path, document, "tabs", "link_routes", Value::Array(entries));
+    }
     if let SettingsChange::KeepAwakeSites(sites) = change {
         let sites: toml_edit::Array = sites.iter().map(String::as_str).collect();
         if let Some(table) = document.get_mut("performance").and_then(Item::as_table_mut) {
@@ -283,6 +293,7 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
         | SettingsChange::ConfirmQuit(_)
         | SettingsChange::ClearOnQuit(_)
         | SettingsChange::KeepAwakeSites(_)
+        | SettingsChange::LinkRoutes(_)
         | SettingsChange::PinnedExtensions(_)
         | SettingsChange::Toolbar(_)
         | SettingsChange::ContentBlockingCustomFilters(_)
@@ -320,6 +331,7 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
         SettingsChange::ShowSpaceName(value) => {
             ("appearance", "show_space_name", value.to_string())
         }
+        SettingsChange::ArchiveHours(hours) => ("tabs", "archive_hours", hours.to_string()),
         SettingsChange::PinnedOtherSitesInNewTab(value) => {
             ("pinned_tabs", "other_sites_in_new_tab", value.to_string())
         }
@@ -420,7 +432,13 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
         Value::from(value == "true")
     } else if matches!(
         key,
-        "tint_opacity" | "background_opacity" | "grain" | "max_panes" | "zoom" | "sidebar_width"
+        "tint_opacity"
+            | "background_opacity"
+            | "grain"
+            | "max_panes"
+            | "zoom"
+            | "sidebar_width"
+            | "archive_hours"
     ) {
         Value::from(
             value

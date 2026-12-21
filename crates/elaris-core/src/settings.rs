@@ -746,6 +746,8 @@ pub struct Settings {
     pub pinned_restore_home: bool,
     /// An address typed into a pinned or favourite tab opens in a new tab when it is on another site.
     pub pinned_other_sites_in_new_tab: bool,
+    pub archive_hours: u16,
+    pub link_routes: Vec<(String, String)>,
     pub toolbar: Toolbar,
     /// The vertical sidebar's width in points, as last dragged; none keeps the built-in width.
     pub sidebar_width: Option<u16>,
@@ -821,6 +823,8 @@ impl Default for Settings {
             pinned_close: PinnedClose::default(),
             pinned_restore_home: false,
             pinned_other_sites_in_new_tab: true,
+            archive_hours: 0,
+            link_routes: Vec::new(),
             toolbar: Toolbar::default(),
             sidebar_width: None,
             sidebar_collapsed: false,
@@ -1117,6 +1121,8 @@ pub enum SettingsChange {
     PinnedClose(PinnedClose),
     PinnedRestoreHome(bool),
     PinnedOtherSitesInNewTab(bool),
+    ArchiveHours(u16),
+    LinkRoutes(Vec<(String, String)>),
     Toolbar(Toolbar),
     SidebarWidth(u16),
     SidebarCollapsed(bool),

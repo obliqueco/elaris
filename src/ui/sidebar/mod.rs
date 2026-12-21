@@ -38,6 +38,7 @@ pub(crate) struct SidebarState {
     resize_motion: resize::ResizeMotion,
     /// Hidden, leaving the page the window's width.
     pub(crate) collapsed: bool,
+    pub(crate) pending_background_rows: Vec<crate::tab::TabId>,
     /// Collapsed, but floating over the page while the pointer is on it.
     pub(in crate::ui) peeking: bool,
     /// The floating sidebar is sliding out and still owns its native glass surface.
@@ -79,6 +80,7 @@ impl Default for SidebarState {
             width: theme::SIDEBAR_WIDTH,
             resize_motion: resize::ResizeMotion::default(),
             collapsed: false,
+            pending_background_rows: Vec::new(),
             peeking: false,
             peek_closing: false,
             peek_close_revision: 0,

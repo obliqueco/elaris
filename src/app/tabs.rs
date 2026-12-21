@@ -18,6 +18,7 @@ use elaris_core::settings::PinnedClose;
 const CLOSE_DECISION_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) enum CloseAction {
+    Archive,
     Tabs {
         keep: Option<TabId>,
     },
@@ -364,6 +365,14 @@ impl super::AppState {
         self.begin_close(vec![tab], CloseAction::Tabs { keep: None });
     }
 
+    pub(super) fn return_to_link_source(&mut self) -> bool {
+        let Some((tab, source)) = self.browser.take_link_back() else {
+            return false;
+        };
+        self.begin_close(vec![tab], CloseAction::Tabs { keep: Some(source) });
+        true
+    }
+
     /// Puts a favourite or pinned tab back on its pinned page, which loads at once, as the back
     /// arrow and the tab's menu do. A split it is in on screen is put away, as closing does.
     pub(crate) fn reset_pinned(&mut self, tab: TabId) {
@@ -571,7 +580,9 @@ impl super::AppState {
     pub(super) fn begin_close(&mut self, targets: Vec<TabId>, action: CloseAction) -> bool {
         let (closes, keep) = match action {
             CloseAction::Tabs { keep } => (true, keep),
-            CloseAction::Window { .. } | CloseAction::Folder { .. } => (true, None),
+            CloseAction::Archive | CloseAction::Window { .. } | CloseAction::Folder { .. } => {
+                (true, None)
+            }
             CloseAction::Reset { .. } | CloseAction::Sleep { .. } | CloseAction::Unload { .. } => {
                 (false, None)
             }
@@ -624,6 +635,10 @@ impl super::AppState {
         }
 
         let keep = match close.action {
+            CloseAction::Archive => {
+                self.save_archived_tabs(&close.targets, true);
+                return false;
+            }
             CloseAction::Tabs { keep } => keep,
             CloseAction::Window { .. } => return true,
             CloseAction::Reset { sleep, switch } => {
@@ -659,6 +674,7 @@ impl super::AppState {
                 return false;
             }
         };
+        self.save_archived_tabs(&close.targets, false);
         self.close_with_layout(close.targets, close.started);
         if let Some(keep) = keep {
             // Splits of the tabs left open, such as pinned ones, are put away rather than ended.
@@ -744,7 +760,7 @@ impl super::AppState {
             .find_map(|&(tab, approved)| (tab == checking).then_some(approved))
             .or_else(|| {
                 close_decision_timed_out(&mut self.browser, checking, close.asked, tx)
-                    .then_some(true)
+                    .then_some(!matches!(close.action, CloseAction::Archive))
             });
         match decision {
             Some(true) if !close.cancelled => {

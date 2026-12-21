@@ -238,6 +238,8 @@ pub(crate) struct AppState {
     /// The category a native page with side navigation shows; its first when unset.
     /// The query typed into Settings' search field.
     pub(crate) settings_search: TextEdit,
+    pub(crate) route_editor: super::link_routes::RouteEditor,
+    pub(super) launch_link: Option<String>,
     /// The host filter above Settings' list of saved site settings.
     pub(crate) site_filter: TextEdit,
     pub(crate) spaces_ui: super::space_actions::SpaceUi,
@@ -317,6 +319,7 @@ pub(crate) struct AppState {
     pub(super) restored_windows: Vec<Session>,
     pub(super) history_revision: u64,
     pub(crate) history_page: HistoryPage,
+    pub(super) archive: super::archive::ArchiveState,
     pub(crate) downloads_page: DownloadsPage,
     pub(crate) task_manager: TaskManagerPage,
     pub(crate) extensions_page: ExtensionsPage,
