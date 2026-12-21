@@ -701,6 +701,7 @@ impl super::AppState {
         self.dismiss_navigation_menu();
         self.reload_menu = None;
         self.zoom_menu = None;
+        self.translate_menu = None;
         elaris_core::perf::record(elaris_core::perf::Stage::TabClose, started.elapsed());
         let mut remembered = Vec::with_capacity(targets.len());
         for tab in targets.into_iter().rev() {

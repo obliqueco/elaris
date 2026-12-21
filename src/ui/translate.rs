@@ -187,6 +187,21 @@ mod tests {
     }
 
     #[test]
+    fn closing_the_front_tab_does_not_reopen_the_translate_menu() {
+        let mut state = AppState::new(Some("https://example.fr/"));
+        let original = state.browser.active_tab().unwrap().id();
+        state.translate_menu = Some(original);
+        let front = state.open_tab_in_front("https://example.com/").unwrap();
+        assert_eq!(state.browser.active_tab().unwrap().id(), front);
+
+        state.close_active();
+
+        assert!(state.browser.tab(front).is_none());
+        assert_eq!(state.browser.active_tab().unwrap().id(), original);
+        assert_eq!(state.translate_menu, None);
+    }
+
+    #[test]
     fn a_translated_page_offers_its_original() {
         let mut tab = Tab::new(crate::tab::TabId::from_raw(1), "https://example.fr/".into());
         tab.translation.translated = true;
