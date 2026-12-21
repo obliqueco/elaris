@@ -16,6 +16,7 @@ from securesystemslib.signer import CryptoSigner
 from tuf.api.metadata import MetaFile, Metadata, Root, Snapshot, TargetFile, Targets, Timestamp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.elaris_cli.release_channel import release_channel
 from tools.elaris_cli.version import fixture_versions
 
 CHANNEL, INSTALLED_VERSION, UPDATE_VERSION = fixture_versions()
@@ -38,7 +39,7 @@ def prepare(destination: Path, artifact: Path, signing=None) -> None:
     if not match:
         raise ValueError("Expected a versioned Elaris Linux AppImage")
     version, arch = match["version"], match["arch"]
-    channel = version.split("-")[1].split(".")[0] if "-" in version else "stable"
+    channel = release_channel(version)
     with artifact.open("rb") as file:
         header = file.read(20)
     if (not header.startswith(b"\x7fELF\x02\x01\x01") or header[8:11] != b"AI\x02"

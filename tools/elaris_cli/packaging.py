@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import engine, ui
 from .common import ENGINE, ROOT, VCPKG_INSTALLED, run, vcpkg_triplet
+from .release_channel import release_channel
 from .version import application_version
 
 ASSETS = ROOT / "assets"
@@ -136,15 +137,8 @@ def macos_app_bundle(executable: Path, name: str = "ElarisDev") -> Path:
 
 
 def macos_release_channel(canary: bool = False) -> str:
-    """Prefer Canary when requested; otherwise label alpha prerelease versions."""
-    if canary:
-        return "canary"
-    version = application_version()
-    if re.search(r"-alpha(?:\.|$)", version):
-        return "alpha"
-    if re.search(r"-beta(?:\.|$)", version):
-        return "beta"
-    return "stable"
+    """Return the channel embedded in release packages on either platform."""
+    return "canary" if canary else release_channel(application_version())
 
 
 def _ladybird_macos_tool():

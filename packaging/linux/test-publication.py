@@ -30,6 +30,7 @@ init_root = load("init_tuf_root", ROOT / "packaging/linux/init-tuf-root.py")
 stage_tuf = load("stage_tuf", ROOT / "packaging/linux/stage-tuf.py")
 publish_tuf = load("publish_tuf", ROOT / "packaging/linux/publish-tuf.py")
 publish_sparkle = load("publish_sparkle", ROOT / "packaging/macos/publish-sparkle.py")
+tuf_fixture = load("tuf_fixture", ROOT / "packaging/linux/tuf-fixture.py")
 
 
 class PublicationTests(unittest.TestCase):
@@ -85,6 +86,14 @@ class PublicationTests(unittest.TestCase):
     def timestamp(self, arch="x86_64", channel="beta"):
         path = self.site / "updates/linux" / channel / arch / "metadata/timestamp.json"
         return path.read_bytes()
+
+    def test_local_fixture_labels_a_bare_pre_one_appimage_as_beta(self):
+        artifact = self.artifact("0.1.0")
+        repository = self.directory / "fixture"
+        tuf_fixture.prepare(repository, artifact)
+        targets = Metadata.from_file(str(repository / "metadata" / "1.targets.json")).signed
+        custom = targets.targets[artifact.name].unrecognized_fields["custom"]
+        self.assertEqual(custom["channel"], "beta")
 
     def test_release_order_uses_semver_prerelease_precedence(self):
         alpha = publish_tuf.version_key("Elaris-0.1.0-alpha.5-linux-x86_64.AppImage")

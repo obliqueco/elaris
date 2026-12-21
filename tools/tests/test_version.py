@@ -1,8 +1,9 @@
 import unittest
 from unittest.mock import patch
 
-from tools.elaris_cli.version import fixture_versions
+from tools.elaris_cli.packaging import macos_release_channel
 from tools.elaris_cli.release_channel import release_channel
+from tools.elaris_cli.version import fixture_versions
 
 
 class FixtureVersionTests(unittest.TestCase):
@@ -19,6 +20,18 @@ class FixtureVersionTests(unittest.TestCase):
             ):
                 self.assertEqual(fixture_versions(), expected)
 
+    def test_release_bundle_channel_matches_updater_policy(self):
+        for version, expected in [
+            ("0.1.0-alpha.7", "alpha"),
+            ("0.1.0-beta.1", "beta"),
+            ("0.1.0", "beta"),
+            ("1.0.0", "stable"),
+        ]:
+            with self.subTest(version=version), patch(
+                "tools.elaris_cli.packaging.application_version", return_value=version
+            ):
+                self.assertEqual(macos_release_channel(), expected)
+                self.assertEqual(macos_release_channel(canary=True), "canary")
 
     def test_release_channel_classification(self):
         for version, channel in [
