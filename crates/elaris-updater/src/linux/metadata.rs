@@ -253,7 +253,10 @@ pub(super) async fn check(
         })
         .load()
         .await
-        .map_err(|_| Failure::Verification)?;
+        .map_err(|error| match error {
+            tough::error::Error::Transport { .. } => Failure::Check,
+            _ => Failure::Verification,
+        })?;
     Ok(
         select(&repo, installed, channel, arch).map(|(name, release)| Update {
             repo,
@@ -554,6 +557,27 @@ mod tests {
             fs::copy(source.join("metadata/timestamp.json"), &timestamp).unwrap();
             let unrelated = fs::read(source.join("unrelated-root.json")).unwrap();
             assert!(load(&unrelated).await.is_err());
+        });
+    }
+
+    #[test]
+    #[ignore = "requires the signed repository from packaging/linux/tuf-fixture.py"]
+    fn unreachable_repository_is_a_check_failure_not_a_verification_failure() {
+        crate::linux::runtime().unwrap().block_on(async {
+            let source = PathBuf::from(std::env::var_os("ELARIS_TUF_TEST_REPOSITORY").unwrap());
+            let root = fs::read(source.join("trusted-root.json")).unwrap();
+            let datastore = tempfile::tempdir().unwrap();
+            let installed = "0.1.0-alpha.5".parse().unwrap();
+            let result = check(
+                &root,
+                "https://127.0.0.1:1/",
+                datastore.path(),
+                &installed,
+                Channel::Alpha,
+                std::env::consts::ARCH,
+            )
+            .await;
+            assert!(matches!(result, Err(Failure::Check)));
         });
     }
 }
