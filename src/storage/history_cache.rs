@@ -194,6 +194,32 @@ mod tests {
     }
 
     #[test]
+    fn a_cached_prefix_narrows_non_ascii_matches_case_insensitively() {
+        let temp = TempDir::new();
+        let paths = Paths::resolve_with(
+            Platform::MacOs,
+            Some(&temp.0),
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        paths.create_directories().unwrap();
+        let storage = Storage::open(paths).unwrap();
+        let history = storage.history();
+        history
+            .record_visit("https://example.com/", "Café")
+            .unwrap();
+        history.request_search("caf").unwrap();
+        storage.flush_on_close().unwrap();
+
+        assert!(!history.has_search("CAFÉ"));
+        assert_eq!(history.search("CAFÉ", 10)[0].title, "Café");
+    }
+
+    #[test]
     fn a_failed_history_search_is_not_cached_as_an_empty_result() {
         let temp = TempDir::new();
         let path = temp.0.join("history.sqlite");
