@@ -56,6 +56,9 @@ pub(crate) fn apply_keybindings(overrides: &KeyBindings) -> Vec<String> {
 pub(crate) fn on_key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     if let Some(setup) = &state.setup {
         use crate::app::onboarding::Step::*;
+        if event.key == Key::Tab && !(event.mods.cmd || event.mods.ctrl || event.mods.alt) {
+            return false;
+        }
         if event.key == Key::Enter {
             state.setup_step(
                 match setup.step {
@@ -68,6 +71,9 @@ pub(crate) fn on_key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> boo
                 tx,
             );
         } else if event.key == Key::Escape {
+            if let Some(setup) = state.setup.as_mut() {
+                setup.make_default = false;
+            }
             state.setup_step(None, tx);
         }
         return true;

@@ -325,7 +325,7 @@ mod tests {
                 intro: false,
                 finishing: false,
                 transfer: None,
-                make_default: true,
+                make_default: false,
                 include_history: false,
                 back: false,
             });
@@ -363,5 +363,49 @@ mod tests {
         assert!(replay.pending.is_none());
         assert!(!replay.include_history);
         assert!(Setup::detect(&paths, false).is_none());
+    }
+
+    fn setup_at(step: Step) -> Setup {
+        Setup {
+            pending: None,
+            step,
+            progress: 1.,
+            started: None,
+            intro: false,
+            finishing: false,
+            transfer: None,
+            make_default: true,
+            include_history: false,
+            back: false,
+        }
+    }
+
+    #[test]
+    fn escape_skips_setup_without_asking_to_become_default_browser() {
+        let mut state = crate::app::AppState::new(None);
+        state.settings.reduce_motion = false;
+        state.setup = Some(setup_at(Step::Look));
+        let mut tx = Tx::default();
+        let escape = elaris_ui::KeyEvent {
+            key: elaris_ui::Key::Escape,
+            mods: elaris_ui::Mods::default(),
+        };
+        assert!(crate::shortcuts::on_key(&mut state, &escape, &mut tx));
+        let setup = state.setup.as_ref().unwrap();
+        assert!(setup.finishing);
+        assert!(!setup.make_default);
+    }
+
+    #[test]
+    fn tab_during_setup_reaches_focus_traversal() {
+        let mut state = crate::app::AppState::new(None);
+        state.setup = Some(setup_at(Step::Welcome));
+        let mut tx = Tx::default();
+        let tab = elaris_ui::KeyEvent {
+            key: elaris_ui::Key::Tab,
+            mods: elaris_ui::Mods::default(),
+        };
+        assert!(!crate::shortcuts::on_key(&mut state, &tab, &mut tx));
+        assert!(state.setup.as_ref().unwrap().step == Step::Welcome);
     }
 }
