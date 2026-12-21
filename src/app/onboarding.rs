@@ -394,6 +394,14 @@ mod tests {
         let setup = state.setup.as_ref().unwrap();
         assert!(setup.finishing);
         assert!(!setup.make_default);
+
+        let mut state = crate::app::AppState::new(None);
+        state.settings.reduce_motion = false;
+        let mut committed = setup_at(Step::DefaultBrowser);
+        committed.finishing = true;
+        state.setup = Some(committed);
+        assert!(crate::shortcuts::on_key(&mut state, &escape, &mut tx));
+        assert!(state.setup.as_ref().unwrap().make_default);
     }
 
     #[test]

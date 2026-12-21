@@ -71,7 +71,7 @@ pub(crate) fn on_key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> boo
                 tx,
             );
         } else if event.key == Key::Escape {
-            if let Some(setup) = state.setup.as_mut() {
+            if let Some(setup) = state.setup.as_mut().filter(|setup| !setup.finishing) {
                 setup.make_default = false;
             }
             state.setup_step(None, tx);
