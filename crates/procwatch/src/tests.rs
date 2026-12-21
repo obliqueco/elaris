@@ -57,9 +57,16 @@ fn peak_keeps_up(footprint: u64, peak: u64) -> bool {
     peak > 0 && peak + (1 << 20) >= footprint
 }
 
+/// The fd-count tests share this process's descriptor table with each other, so they run
+/// one at a time: a sibling's files opened before one test's baseline and closed before its
+/// check would make the count fall short.
+#[cfg(target_os = "macos")]
+static FD_COUNTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(target_os = "macos")]
 #[test]
 fn usage_reads_memory_and_files_without_threads() {
+    let _serial = FD_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
     let u = usage();
     let footprint = u.footprint.unwrap();
     assert!(footprint > 0 && peak_keeps_up(footprint, u.footprint_peak.unwrap()), "{u:?}");
@@ -101,6 +108,7 @@ fn thread_cpu_s() -> f64 {
 #[cfg(target_os = "macos")]
 #[test]
 fn reads_this_process() {
+    let _serial = FD_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
     let s = snapshot().unwrap();
     assert!(s.footprint > 0 && peak_keeps_up(s.footprint, s.footprint_peak), "{s:?}");
     assert!(!s.threads.is_empty());
