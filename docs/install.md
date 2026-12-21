@@ -29,6 +29,27 @@ Run `uname -m` and choose the package and checksum ending in the matching archit
 
 In the commands below, replace `<version>` with the version in your filename (without the tag's leading `v`).
 
+### Linux packages
+
+Choose the `.deb` or `.rpm` matching `uname -m`. Verify its checksum above,
+then run the command for **one** format in the download directory:
+
+```sh
+# Ubuntu 24.04
+sudo apt install "./Elaris-<version>-linux-$(uname -m).deb"
+
+# Fedora 44
+sudo dnf install "./Elaris-<version>-linux-$(uname -m).rpm"
+```
+
+Launch **Elaris** from the desktop menu or run `elaris`. Flatpak is deferred.
+
+Standalone files do not subscribe you to a repository. Quit the browser and repeat the
+same install command with the newer file to upgrade. If you've configured the
+[signed package repository](update-publication.md#linux-package-repositories), use
+`sudo apt update && sudo apt install --only-upgrade elaris` or `sudo dnf upgrade elaris`. Automatic scheduling follows
+your system's update settings. The AppImage updater never replaces these installs.
+
 ### Guided AppImage install (public beta and stable)
 
 On supported x86-64 and ARM64 Linux desktops, the installer downloads the matching

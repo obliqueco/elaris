@@ -16,6 +16,8 @@ on:
     outputs:
       artifact-ids:
         value: ${{ jobs.linux.outputs.artifact-ids }}
+      installer-id:
+        value: ${{ jobs.linux.outputs.installer-id }}
 permissions:
   contents: read
 
@@ -31,6 +33,7 @@ jobs:
     runs-on: ${{ inputs.arch == 'x86_64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 300
     outputs:
+      installer-id: ${{ steps.installers.outputs.artifact-id }}
       artifact-ids: >-
         ${{ steps.linux-appimage.outputs.artifact-id }},
         ${{ steps.linux-appimage-checksum.outputs.artifact-id }},
@@ -231,6 +234,26 @@ jobs:
             "file://$GITHUB_WORKSPACE/bridge/tests/smoke.html" -- --snap "$RUNNER_TEMP/fuse-smoke.png"
           test -s "$RUNNER_TEMP/fuse-smoke.png"
 
+      - name: Build and test package-managed installers
+        if: inputs.channel != 'canary'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev libpulse0 x11-utils
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          packaging/linux/build-installers.sh "$ELARIS_VERSION" "$ELARIS_LINUX_ARCH"
+
+      - name: Upload Linux installers and checksums
+        id: installers
+        if: inputs.channel != 'canary' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}-installers
+          path: dist/installers/
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Keep the install prefix even if packaging failed
         if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
@@ -299,4 +322,3 @@ jobs:
           overwrite: true
           if-no-files-found: error
           retention-days: 14
-

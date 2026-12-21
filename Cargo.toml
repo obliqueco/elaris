@@ -115,7 +115,7 @@ rust-version.workspace = true
 [dependencies.elaris-ui]
 path = "crates/elaris-ui"
 default-features = false
-features = ["accessibility", "embedded-fonts", "frame-profile", "metal-backend", "native-file-dialog", "svg", "tooling"]
+features = ["accessibility", "embedded-fonts", "frame-profile", "metal-backend", "native-file-dialog", "svg", "tooling", "x11"]
 
 [dependencies.elaris-ui-kit]
 path = "crates/elaris-ui-kit"

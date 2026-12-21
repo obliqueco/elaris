@@ -18,10 +18,13 @@ def release_assets(directory: Path, version: str) -> list[Path]:
     # Notarization and the DMG checksum are checked by the macOS verifier.
     files = [dmg, dmg.with_suffix(".dmg.sha256"), dmg.with_suffix(".BUILD-INFO.txt")]
     linux_packages = []
+    suffixes = [".tar.gz", ".AppImage"]
+    if not re.fullmatch(r"canary-\d{8}-[0-9a-f]{7}", version):
+        suffixes.extend((".deb", ".rpm"))
     for arch in LINUX_ARCHES:
         stem = directory / "linux" / f"Elaris-{version}-linux-{arch}"
         files.append(stem.with_name(stem.name + ".BUILD-INFO.txt"))
-        for suffix in (".tar.gz", ".AppImage"):
+        for suffix in suffixes:
             package = stem.with_name(stem.name + suffix)
             checksum = package.with_name(package.name + ".sha256")
             linux_packages.append((package, checksum))

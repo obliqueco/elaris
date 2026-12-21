@@ -11,7 +11,12 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[2] / "packaging/linux/make-deb.py"
 spec = spec_from_file_location("make_deb", SCRIPT)
 make_deb = module_from_spec(spec)
-spec.loader.exec_module(make_deb)
+sys.path.insert(0, str(SCRIPT.parent))
+try:
+    spec.loader.exec_module(make_deb)
+    from native_package import APPLICATION
+finally:
+    sys.path.pop(0)
 
 
 class DebianVersion(unittest.TestCase):
@@ -47,7 +52,7 @@ class PackageIntegration(unittest.TestCase):
         prefix = self.work / "prefix"
         for directory in ("bin", "lib", "libexec", "share/Lagom", "share/applications", "share/licenses/libatomic"):
             (prefix / directory).mkdir(parents=True, exist_ok=True)
-        desktop_name = f"{make_deb.APPLICATION}.desktop"
+        desktop_name = f"{APPLICATION}.desktop"
         shutil.copy2(SCRIPT.parent / desktop_name, prefix / "share/applications")
         shutil.copytree(SCRIPT.parent / "icons", prefix / "share/icons")
         (prefix / "share/Lagom/resource.txt").write_text("resource\n")
@@ -108,7 +113,8 @@ class PackageIntegration(unittest.TestCase):
             fields = subprocess.check_output(["dpkg-deb", "--field", package], text=True)
             self.assertIn(f"Version: {make_deb.debian_version(version)}\n", fields)
             self.assertIn(f"Architecture: {make_deb.ARCHES[arch]}\n", fields)
-            self.assertIn("Depends: ca-certificates, libvulkan1\n", fields)
+            self.assertIn("Depends: ca-certificates, libvulkan1, libwayland-client0, libx11-6, libx11-xcb1, "
+                          "libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0\n", fields)
             listing = subprocess.check_output(["dpkg-deb", "--contents", package], text=True)
             self.assertIn("root/root", listing)
             self.assertNotIn(" ./usr/lib/libelaris-fixture", listing)
@@ -120,9 +126,9 @@ class PackageIntegration(unittest.TestCase):
             self.assertEqual(os.readlink(launcher), "../lib/elaris/bin/elaris")
             subprocess.run([launcher], check=True)
             subprocess.run([jail / "usr/lib/elaris/libexec/ladybird-render"], check=True)
-            desktop = jail / f"usr/share/applications/{make_deb.APPLICATION}.desktop"
+            desktop = jail / f"usr/share/applications/{APPLICATION}.desktop"
             self.assertIn("Exec=elaris %U", desktop.read_text())
-            self.assertTrue((jail / f"usr/share/icons/hicolor/512x512/apps/{make_deb.APPLICATION}.png").is_file())
+            self.assertTrue((jail / f"usr/share/icons/hicolor/512x512/apps/{APPLICATION}.png").is_file())
             self.assertEqual((jail / "usr/lib/elaris/share/Lagom/resource.txt").read_text(), version)
             self.assertTrue((jail / "usr/lib/elaris/share/licenses/libatomic/NOTICE.txt").is_file())
             self.assertTrue((jail / "usr/share/doc/elaris/THIRD_PARTY_NOTICES.md").is_file())

@@ -1,0 +1,36 @@
+name: Native package tests
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/native-package-tests.yml
+      - packaging/linux/**
+      - tools/tests/test_make_rpm.py
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/native-package-tests.yml
+      - packaging/linux/**
+      - tools/tests/test_make_rpm.py
+
+permissions:
+  contents: read
+
+jobs:
+  fedora-rpm:
+    name: Fedora RPM (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    container: fedora:44
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native RPM build tools
+        run: dnf -y install binutils gcc glibc-devel python3 redhat-rpm-config rpm-build
+      - name: Build, install, upgrade and remove fixture RPMs
+        run: python3 -m unittest discover -v -s tools/tests -p test_make_rpm.py

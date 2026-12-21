@@ -224,6 +224,70 @@ opt-in is set. Expiration remains bounded by TUF metadata; monitor the scheduled
 and keep the refresh role keys available. If refresh fails, existing metadata stays deployed
 but eventually expires and clients fail closed.
 
+## Linux package repositories
+
+GitHub hosts the APT and DNF feeds. GitHub Releases stores the installers, signed
+`InRelease`, `Packages.gz`, public key and signed RPM metadata archive. Pages stores only
+the public key, a small [APT mirror list](https://manpages.debian.org/stable/apt/apt-transport-mirror.1.en.html)
+and DNF metadata. RPM download URLs point directly to the versioned release. No AWS
+account, additional site or scheduled key access is required.
+
+The [release workflow](../.github/workflows/release.yml) waits for the
+`package-publication` reviewer on version tags. It validates the original checksums,
+signs the RPMs, regenerates their checksums and signs both indexes before creating the
+draft. Review the tag and workflow source before approving. The environment is limited
+to `v*` tags and holds the armored `ELARIS_PACKAGE_GPG_PRIVATE_KEY` secret. The public
+fingerprint is pinned by the repository variable `ELARIS_PACKAGE_GPG_FINGERPRINT`.
+Back up the private key securely offline; the GitHub secret cannot be read back.
+
+Publishing an immutable public release verifies the signed metadata against that key
+and updates the existing Pages snapshot alongside TUF and Sparkle. The beta feed also
+receives stable releases; stable never receives beta. Alpha and canary do not change
+either feed. A failed publication can be retried from the original release event.
+The first feed becomes available only on publication, not when a draft is created.
+
+### Enroll a machine
+
+Use `beta` for the public beta or `stable` after the first stable release. Verify the
+public key before installing it. Standalone installers do not silently add repositories.
+
+```sh
+channel=beta
+base=https://obliqueco.github.io/elaris/updates/packages
+curl -fsS "$base/elaris.asc" -o elaris.asc
+gpg --show-keys --fingerprint elaris.asc
+```
+
+Expected fingerprint: `55B9 0CE5 A5F9 71B9 285B  A0BF CB7C FF9D EF28 99A2`.
+Stop on any mismatch.
+
+Ubuntu 24.04:
+
+```sh
+sudo install -Dm644 elaris.asc /etc/apt/keyrings/elaris.asc
+echo "deb [signed-by=/etc/apt/keyrings/elaris.asc] mirror+$base/$channel/apt.txt ./" | sudo tee /etc/apt/sources.list.d/elaris.list
+sudo apt update && sudo apt install elaris
+```
+
+Fedora 44:
+
+```sh
+sudo install -Dm644 elaris.asc /etc/pki/rpm-gpg/elaris.asc
+sudo tee /etc/yum.repos.d/elaris.repo <<EOF
+[elaris]
+name=Elaris
+baseurl=$base/$channel/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/elaris.asc
+EOF
+sudo dnf install elaris
+```
+
+APT and DNF control upgrade scheduling. The in-app TUF updater stays AppImage-only.
+Flatpak distribution is deferred pending a [Flathub submission](https://docs.flathub.org/docs/for-app-authors/submission).
+
 ## Local validation
 
 The disposable test suite generates local test keys and verifies publication, semver channel

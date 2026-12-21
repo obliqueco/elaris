@@ -296,6 +296,22 @@ jobs:
         with:
           path: release-source
           persist-credentials: false
+      - name: Stage signed APT mirror and DNF metadata
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          FINGERPRINT: ${{ vars.ELARIS_PACKAGE_GPG_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          cd release-source
+          channel=$(python3 tools/elaris_cli/release_channel.py --public "${TAG#v}")
+          gh release view "$TAG" --json isDraft,isImmutable,isPrerelease |
+            jq -e --arg channel "$channel" '.isImmutable and (.isDraft | not) and (.isPrerelease == ($channel == "beta"))'
+          gh release download "$TAG" --dir "$RUNNER_TEMP/packages" \
+            -p elaris.asc -p InRelease -p Packages.gz -p elaris-repodata.tar.gz
+          bash packaging/linux/stage-repositories.sh "$RUNNER_TEMP/packages" "${TAG#v}" \
+            "$FINGERPRINT" "$GITHUB_WORKSPACE/updates/packages"
       - name: Assemble and commit the complete Pages snapshot
         id: assemble
         env:

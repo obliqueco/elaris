@@ -303,6 +303,14 @@ fn channel() -> &'static str {
 }
 
 fn status(state: &State) -> &'static str {
+    #[cfg(target_os = "linux")]
+    if *state == State::Unsupported {
+        match crate::platform::linux::package_manager() {
+            Some("APT") => return "Update with APT or install a newer .deb package.",
+            Some("DNF") => return "Update with DNF or install a newer .rpm package.",
+            _ => {}
+        }
+    }
     match state {
         State::Unsupported if cfg!(all(target_os = "macos", feature = "sparkle")) => {
             "Automatic updates are unavailable for this installation. Use the signed Elaris DMG to update manually."
