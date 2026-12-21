@@ -9,9 +9,13 @@ from pathlib import Path
 import plistlib
 import re
 import subprocess
+import sys
 import tempfile
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from release_channel import release_channel as classify_release
 
 NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 LIMIT = 1024 * 1024
@@ -126,9 +130,10 @@ def publish(site, feed, dmg, sdk, key, public_key, feed_url, bundle_public_key, 
     match = NAME.fullmatch(enclosure.get("url", "").rsplit("/", 1)[-1])
     if not match or match[1] != version or not VERSION.fullmatch(version):
         raise ValueError("Appcast and DMG release versions differ")
-    if channel == "stable" and "-" in version:
+    release_channel = classify_release(version)
+    if channel == "stable" and release_channel != "stable":
         raise ValueError("Stable feed cannot contain a prerelease")
-    if channel == "beta" and "-alpha." in version:
+    if channel == "beta" and release_channel == "alpha":
         raise ValueError("Beta feed cannot contain an alpha release")
 
     if not dmg.is_file() or dmg.name != f"Elaris-{version}-macos-arm64.dmg":
@@ -145,7 +150,6 @@ def publish(site, feed, dmg, sdk, key, public_key, feed_url, bundle_public_key, 
     if enclosure.get("url") != expected_url or int(enclosure.get("length", "0")) != dmg.stat().st_size:
         raise ValueError("Unexpected enclosure URL or length")
     verify(dmg, enclosure[NS + "edSignature"])
-    release_channel = "beta" if "-beta." in version else "stable"
     if bundle_feed_url != (
         f"https://obliqueco.github.io/elaris/updates/macos/arm64/{release_channel}/appcast.xml"
     ):

@@ -16,7 +16,9 @@ Private alpha builds do not embed production update configuration, run automatic
 checks, display nonfunctional update actions, or publish metadata. Existing local preview and
 signed fixture feeds remain available for development. Public beta builds check only beta
 metadata, which may offer newer beta releases and stable releases. Stable builds use only the
-stable feed. No installed alpha is migrated to beta, and stable clients do not receive beta.
+stable feed. Bare `v0.x.y` tags and explicit `-beta.N` tags go to beta and must be GitHub
+prereleases. Bare `v1.0.0` and later tags are stable. No installed alpha is migrated to beta,
+and stable clients do not receive beta.
 
 Linux TUF metadata authenticates target names, semantic versions, channels, architecture,
 lengths, hashes, and role versions. The signed target name maps to an exact URL of the form

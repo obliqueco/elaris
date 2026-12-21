@@ -89,9 +89,11 @@ class PublicationTests(unittest.TestCase):
     def test_release_order_uses_semver_prerelease_precedence(self):
         alpha = publish_tuf.version_key("Elaris-0.1.0-alpha.5-linux-x86_64.AppImage")
         beta = publish_tuf.version_key("Elaris-0.1.0-beta.1-linux-x86_64.AppImage")
-        stable = publish_tuf.version_key("Elaris-0.1.0-linux-x86_64.AppImage")
+        bare_beta = publish_tuf.version_key("Elaris-0.1.0-linux-x86_64.AppImage")
+        stable = publish_tuf.version_key("Elaris-1.0.0-linux-x86_64.AppImage")
         self.assertLess(alpha, beta)
-        self.assertLess(beta, stable)
+        self.assertLess(beta, bare_beta)
+        self.assertLess(bare_beta, stable)
         self.assertTrue(publish_tuf.eligible("beta", "stable"))
         self.assertFalse(publish_tuf.eligible("stable", "beta"))
         self.assertFalse(publish_tuf.eligible("beta", "alpha"))
@@ -214,17 +216,17 @@ class PublicationTests(unittest.TestCase):
         self.assertFalse(destination.exists())
 
     def test_beta_feed_accepts_beta_and_stable_but_never_alpha(self):
-        beta = self.stage(self.directory / "beta", self.artifact("0.1.0-beta.1"))
+        beta = self.stage(self.directory / "beta", self.artifact("0.1.0"))
         self.publish(beta)
         stable = self.stage(
-            self.directory / "stable-for-beta", self.artifact("0.1.0"), beta, generation=2
+            self.directory / "stable-for-beta", self.artifact("1.0.0"), beta, generation=2
         )
         self.publish(stable)
         targets = Metadata.from_file(
             str(stable / "metadata" / "2.targets.json")
         ).signed.targets
-        self.assertIn("Elaris-0.1.0-beta.1-linux-x86_64.AppImage", targets)
-        self.assertIn("Elaris-0.1.0-linux-x86_64.AppImage", targets)
+        self.assertEqual(targets["Elaris-0.1.0-linux-x86_64.AppImage"].unrecognized_fields["custom"]["channel"], "beta")
+        self.assertEqual(targets["Elaris-1.0.0-linux-x86_64.AppImage"].unrecognized_fields["custom"]["channel"], "stable")
         with self.assertRaisesRegex(ValueError, "not eligible"):
             self.stage(
                 self.directory / "alpha-for-beta", self.artifact("0.1.0-alpha.1"), stable,

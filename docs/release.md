@@ -122,7 +122,9 @@ built in the container, so its vcpkg metadata is staged out of the container's v
 
 ## Versions
 
-Releases use SemVer tags such as `v0.1.0-beta.1` and `v0.1.0`; the leading `v` is only part of the Git tag. `Cargo.toml`,
+Use `v0.1.0` for the first public beta and `v1.0.0` for the first stable release. All bare
+`v0.x.y` releases are public beta, as are explicit `-beta.N` tags. Bare tags from `v1.0.0` onward
+are stable. The leading `v` is only part of the Git tag. `Cargo.toml`,
 the release artifacts, the updater and `BUILD-INFO.txt` use the same semantic version without that prefix. The macOS bundle also records the full semantic version as
 `ElarisVersion`. Bundles without Sparkle use the numeric version core in the Apple version
 fields. Sparkle bundles use the semantic version for `CFBundleShortVersionString` and a

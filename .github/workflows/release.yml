@@ -101,6 +101,9 @@ jobs:
               echo "Expected tag v$version from Cargo.toml" >&2
               exit 1
             fi
+            if [[ "$ROUTE" == tag ]]; then
+              python3 tools/release_channel.py "$version" >/dev/null
+            fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Require production updater configuration for public channels
@@ -223,12 +226,10 @@ jobs:
         run: |
           set -euo pipefail
           version="${TAG#v}"
-          if [[ "$version" == *-beta.* ]]; then
-            channel=beta
+          channel="$(python3 tools/release_channel.py --public "$version")"
+          if [[ "$channel" == beta ]]; then
             key="$BETA_KEY"
           else
-            [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-            channel=stable
             key="$STABLE_KEY"
           fi
           test -n "$key"
@@ -531,11 +532,12 @@ jobs:
           verified="$(python3 tools/release_assets.py dist "$VERSION")"
           mapfile -t assets <<< "$verified"
           release_flags=(--draft)
-          if [[ "$VERSION" == *-alpha.* ]]; then
+          channel="$(python3 tools/release_channel.py "$VERSION")"
+          if [[ "$channel" == alpha ]]; then
             release_flags+=(--prerelease)
             title="Elaris $TAG (experimental alpha)"
             notes="Experimental alpha builds. These are distributed manually and do not use automatic updates. Verify the .sha256 checksum before running."
-          elif [[ "$VERSION" == *-beta.* ]]; then
+          elif [[ "$channel" == beta ]]; then
             release_flags+=(--prerelease)
             title="Elaris $TAG (public beta)"
             notes="Public beta builds of Elaris. See each platform's BUILD-INFO.txt for the exact Elaris and Ladybird revisions, and verify the .sha256 checksum before running."

@@ -91,7 +91,7 @@ fn build_channel() {
                 "dev".to_owned()
             } else if version.contains("-alpha") {
                 "alpha".to_owned()
-            } else if version.contains("-beta") {
+            } else if version.contains("-beta") || version.starts_with("0.") {
                 "beta".to_owned()
             } else {
                 "stable".to_owned()

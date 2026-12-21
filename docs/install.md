@@ -44,15 +44,15 @@ as the requirements above. It downloads a pinned installer into a temporary dire
 checks its SHA-256, runs it without sudo, and removes the temporary files.
 
 ```sh
-sh -c 'set -eu; d=$(mktemp -d); cleanup() { rm -rf -- "$d"; }; trap cleanup 0; cd "$d"; curl -fsS --proto =https "https://raw.githubusercontent.com/obliqueco/elaris/e7a186260d39837c01ec8432e1d6f5133f955ffd/packaging/linux/install-elaris.sh" -o install.sh; printf "%s  install.sh\n" "e09e98a8045851907ee1328373ccd0cd614b8542f4bd901a418d36225ca2ca70" | sha256sum -c -; sh install.sh "$@"' sh
+sh -c 'set -eu; d=$(mktemp -d); cleanup() { rm -rf -- "$d"; }; trap cleanup 0; cd "$d"; curl -fsS --proto =https -H "Accept: application/vnd.github.raw+json" "https://api.github.com/repos/obliqueco/elaris/git/blobs/a176d9baba53830ca51d3cee4a00b4239fd0d967" -o install.sh; printf "%s  install.sh\n" "8995d70c75e27e35baee88edb2a04d6fa2b455facc4ca2a0821096ddde03ec85" | sha256sum -c -; sh install.sh "$@"' sh
 ```
 
 The command installs the newest stable release if one exists, otherwise the newest public beta.
 It refuses drafts, mutable releases, alpha and canary. If no public beta or stable release is
 available, it exits without installing. Stable builds skip beta updates.
-[Read the pinned installer](https://raw.githubusercontent.com/obliqueco/elaris/e7a186260d39837c01ec8432e1d6f5133f955ffd/packaging/linux/install-elaris.sh) if you want to inspect it before running the command.
+[Read the installer source](https://github.com/obliqueco/elaris/blob/main/packaging/linux/install-elaris.sh) if you want to inspect it before running the command.
 
-<!-- When changing the downloaded installer, update both its pinned commit and SHA-256 here. -->
+<!-- When changing the downloaded installer, update both its pinned blob ID and SHA-256 here. -->
 
 Launch the full path printed after installation. The script does not launch the
 browser, overwrite an existing AppImage, edit the desktop menu, or use a background

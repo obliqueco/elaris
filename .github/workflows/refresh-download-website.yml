@@ -17,6 +17,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Verify the published release
         id: verify
         env:
@@ -25,14 +28,11 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          number='(0|[1-9][0-9]*)'
-          version="${number}\.${number}\.${number}"
-          if [[ "$RELEASE_TAG" =~ ^v${version}-beta\.${number}$ ]]; then
+          [[ "$RELEASE_TAG" == v* ]] || exit 0
+          channel="$(python3 tools/release_channel.py --public "${RELEASE_TAG#v}")" || exit 0
+          prerelease=false
+          if [[ "$channel" == beta ]]; then
             prerelease=true
-          elif [[ "$RELEASE_TAG" =~ ^v${version}$ ]]; then
-            prerelease=false
-          else
-            exit 0
           fi
           [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" |

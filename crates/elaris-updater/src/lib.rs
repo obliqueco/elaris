@@ -24,7 +24,11 @@ impl Channel {
     pub fn classify(version: &Version) -> Option<Self> {
         let pre = version.pre.as_str();
         if pre.is_empty() {
-            return Some(Self::Stable);
+            return Some(if version.major == 0 {
+                Self::Beta
+            } else {
+                Self::Stable
+            });
         }
         let (name, ordinal) = pre.split_once('.')?;
         if ordinal.is_empty()
@@ -307,7 +311,7 @@ mod tests {
         let mut service = Service::new(version("0.1.0-beta.2"), Channel::Beta, true);
         for candidate in [
             release("0.1.0-beta.1", Channel::Beta),
-            release("0.1.0", Channel::Beta),
+            release("0.1.0", Channel::Stable),
         ] {
             let check = service.check().unwrap();
             service.checked(check, Ok(Some(candidate)));
@@ -317,7 +321,7 @@ mod tests {
 
     #[test]
     fn beta_installations_can_advance_to_stable_without_admitting_alpha() {
-        let stable = version("0.1.0");
+        let stable = version("1.0.0");
         let beta = version("0.1.0-beta.3");
         assert!(Channel::Beta.accepts(Channel::Stable, &stable));
         assert!(!Channel::Stable.accepts(Channel::Beta, &beta));
@@ -325,16 +329,16 @@ mod tests {
 
         let mut service = Service::new(version("0.1.0-beta.2"), Channel::Beta, true);
         let check = service.check().unwrap();
-        service.checked(check, Ok(Some(release("0.1.0", Channel::Stable))));
+        service.checked(check, Ok(Some(release("1.0.0", Channel::Stable))));
         assert!(matches!(service.state(), State::Available(_)));
     }
 
     #[test]
     fn serializes_operations_and_ignores_stale_callbacks() {
-        let mut service = Service::new(version("0.1.0"), Channel::Stable, true);
+        let mut service = Service::new(version("1.0.0"), Channel::Stable, true);
         let check = service.check().unwrap();
         assert!(service.check().is_none());
-        service.checked(check, Ok(Some(release("0.2.0", Channel::Stable))));
+        service.checked(check, Ok(Some(release("1.1.0", Channel::Stable))));
         let cancelled = service.download(false).unwrap();
         assert!(service.download(false).is_none());
         assert!(service.cancel_download());
@@ -350,9 +354,9 @@ mod tests {
     #[test]
     fn background_download_waits_and_manual_download_requests_restart_after_preparation() {
         for consent in [false, true] {
-            let mut service = Service::new(version("0.1.0"), Channel::Stable, true);
+            let mut service = Service::new(version("1.0.0"), Channel::Stable, true);
             let check = service.check().unwrap();
-            let candidate = release("0.2.0", Channel::Stable);
+            let candidate = release("1.1.0", Channel::Stable);
             service.checked(check, Ok(Some(candidate.clone())));
 
             let download = service.download(consent).unwrap();
@@ -382,9 +386,9 @@ mod tests {
 
     #[test]
     fn refreshing_staged_metadata_preserves_consent_until_the_refresh_result() {
-        let mut service = Service::new(version("0.1.0"), Channel::Stable, true);
+        let mut service = Service::new(version("1.0.0"), Channel::Stable, true);
         let check = service.check().unwrap();
-        service.checked(check, Ok(Some(release("0.2.0", Channel::Stable))));
+        service.checked(check, Ok(Some(release("1.1.0", Channel::Stable))));
         let download = service.download(true).unwrap();
         service.downloaded(download);
         service.verified(download, Ok(()));
@@ -405,9 +409,9 @@ mod tests {
 
     #[test]
     fn failed_download_clears_restart_consent_and_allows_retry() {
-        let mut service = Service::new(version("0.1.0"), Channel::Stable, true);
+        let mut service = Service::new(version("1.0.0"), Channel::Stable, true);
         let check = service.check().unwrap();
-        let candidate = release("0.2.0", Channel::Stable);
+        let candidate = release("1.1.0", Channel::Stable);
         service.checked(check, Ok(Some(candidate.clone())));
         let download = service.download(true).unwrap();
         service.download_failed(download, Failure::Download);
@@ -433,6 +437,11 @@ mod tests {
         );
         assert_eq!(
             Channel::classify(&"0.1.0".parse().unwrap()),
+            Some(Channel::Beta)
+        );
+        assert!(!Channel::Stable.accepts(Channel::Beta, &version("0.1.0")));
+        assert_eq!(
+            Channel::classify(&"1.0.0".parse().unwrap()),
             Some(Channel::Stable)
         );
         assert_eq!(Channel::classify(&"0.1.0-rc.1".parse().unwrap()), None);

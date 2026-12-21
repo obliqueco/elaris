@@ -29,7 +29,7 @@ def release(tag="v0.1.0-beta.2", arch="x86_64", blob=None, **overrides):
     blob = appimage() if blob is None else blob
     name = f"Elaris-{tag[1:]}-linux-{arch}.AppImage"
     return {
-        "tag_name": tag, "draft": False, "immutable": True, "prerelease": "-beta." in tag,
+        "tag_name": tag, "draft": False, "immutable": True, "prerelease": tag.startswith("v0.") or "-beta." in tag,
         "assets": [
             {
                 "name": name, "state": "uploaded", "size": len(blob),
@@ -52,22 +52,33 @@ class AppImageInstallerTests(unittest.TestCase):
         releases = [
             release("v0.1.0-beta.2"), release("v0.1.0-beta.10"),
             release("v0.99.0-beta.1", draft=True), release("v3.0.0-beta.1", immutable=False),
-            release("v0.1.0"), release("v0.2.0"),
+            release("v1.0.0"), release("v1.1.0"),
             release("v99.0.0-alpha.1", prerelease=True), release("v99.0.0-canary.1", prerelease=True),
         ]
         self.assertEqual(installer.select_asset(releases, "beta", "x86_64")[0], "v0.1.0-beta.10")
-        self.assertEqual(installer.select_asset(releases, "stable", "x86_64")[0], "v0.2.0")
+        self.assertEqual(installer.select_asset(releases, "stable", "x86_64")[0], "v1.1.0")
 
     def test_default_picks_stable_once_available(self):
         beta = release("v0.2.0-beta.3")
-        stable = release("v0.1.0")
+        stable = release("v1.0.0")
         self.assertEqual(installer.select_asset([beta], "public", "x86_64")[0], "v0.2.0-beta.3")
-        self.assertEqual(installer.select_asset([beta, stable], "public", "x86_64")[0], "v0.1.0")
+        self.assertEqual(installer.select_asset([beta, stable], "public", "x86_64")[0], "v1.0.0")
         with self.assertRaises(installer.InstallError):
-            installer.select_asset([beta, release("v0.1.0", assets=[])], "public", "x86_64")
+            installer.select_asset([beta, release("v1.0.0", assets=[])], "public", "x86_64")
         with patch.object(installer, "install") as install, patch.object(sys, "argv", ["install-elaris.sh"]):
             installer.main()
             install.assert_called_once_with("public")
+
+    def test_bare_pre_one_version_is_beta_and_sorts_after_beta_ordinals(self):
+        bare = release("v0.1.0")
+        old = release("v0.1.0-beta.10")
+        for entries in ([bare, old], [old, bare]):
+            self.assertEqual(installer.select_asset(entries, "beta", "x86_64")[0], "v0.1.0")
+            self.assertEqual(installer.select_asset(entries, "public", "x86_64")[0], "v0.1.0")
+        with self.assertRaises(installer.InstallError):
+            installer.select_asset([bare], "stable", "x86_64")
+        with self.assertRaises(installer.InstallError):
+            installer.select_asset([release("v0.1.0", prerelease=False)], "public", "x86_64")
 
     def test_release_contract_uses_v_in_tag_but_not_in_asset_basename(self):
         # Literal published-workflow naming, independent of the installer/fixture formatter.

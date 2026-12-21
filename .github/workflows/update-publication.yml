@@ -75,15 +75,14 @@ jobs:
           version="${TAG#v}"
           channels=(beta stable)
           if [ "$EVENT" = release ]; then
-            [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$ ]]
-            if [[ "$version" == *-beta.* ]]; then
+            [[ "$TAG" == v* ]]
+            release_channel="$(python3 tools/release_channel.py --public "$version")"
+            expected_prerelease=false
+            if [[ "$release_channel" == beta ]]; then
               channels=(beta)
-            else
-              channels=(beta stable)
+              expected_prerelease=true
             fi
             release="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")"
-            expected_prerelease=false
-            [[ "$version" == *-beta.* ]] && expected_prerelease=true
             EXPECTED_PRERELEASE="$expected_prerelease" python3 -c 'import json,os,sys; r=json.load(sys.stdin); assert not r["draft"] and r.get("immutable") is True and r.get("prerelease") is (os.environ["EXPECTED_PRERELEASE"] == "true")' <<<"$release"
             test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false
           fi
@@ -202,13 +201,9 @@ jobs:
         run: |
           set -euo pipefail
           version="${TAG#v}"
-          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$ ]]
-          release_channel=stable
-          channels=(stable)
-          if [[ "$version" == *-beta.* ]]; then
-            release_channel=beta
-            channels=(beta)
-          fi
+          [[ "$TAG" == v* ]]
+          release_channel="$(python3 tools/release_channel.py --public "$version")"
+          channels=("$release_channel")
           work="$RUNNER_TEMP/sparkle"
           mkdir -m 700 -p "$work/assets" out/updates/macos/arm64
           python3 packaging/macos/sparkle.py fetch "$work/sdk"
@@ -296,6 +291,11 @@ jobs:
           pattern: published-*
           path: site-artifacts
           merge-multiple: true
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: github.event_name == 'release'
+        with:
+          path: release-source
+          persist-credentials: false
       - name: Assemble and commit the complete Pages snapshot
         id: assemble
         env:
@@ -305,7 +305,9 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" = release ]; then
             channels=(beta stable)
-            if [[ "$TAG" == *-beta.* ]]; then
+            [[ "$TAG" == v* ]]
+            release_channel="$(python3 release-source/tools/release_channel.py --public "${TAG#v}")"
+            if [[ "$release_channel" == beta ]]; then
               channels=(beta)
             fi
             for channel in "${channels[@]}"; do

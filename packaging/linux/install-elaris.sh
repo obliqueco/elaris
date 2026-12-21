@@ -87,18 +87,20 @@ def select_asset(releases, channel, arch):
         match = TAG.fullmatch(tag) if isinstance(tag, str) else None
         if not match:
             continue
-        major, minor, patch, beta = match.groups()
-        if release.get("prerelease") is not (beta is not None):
+        major, minor, patch, ordinal = match.groups()
+        beta = major == "0" or ordinal is not None
+        if release.get("prerelease") is not beta:
             continue
         if channel != "public" and channel != ("beta" if beta else "stable"):
             continue
-        candidates.append((int(major), int(minor), int(patch), int(beta or 0), tag, release))
+        # For the same numeric core, a bare version sorts after any beta.N.
+        key = (not beta, int(major), int(minor), int(patch), ordinal is None, int(ordinal or 0))
+        candidates.append((key, tag, release))
     if not candidates:
         label = "" if channel == "public" else f" {channel}"
         raise InstallError(f"No public immutable Elaris{label} release is available.")
     # Stable always wins for a fresh install once any stable release exists.
-    candidates.sort(key=lambda row: (row[3] == 0, *row[:4]), reverse=True)
-    _, _, _, _, tag, release = candidates[0]
+    _, tag, release = max(candidates, key=lambda row: row[0])
     assets = release.get("assets")
     if not isinstance(assets, list):
         raise InstallError(f"{tag} has no release asset list.")

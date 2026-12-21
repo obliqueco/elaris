@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
+from ..release_channel import release_channel
 from .common import ROOT
 
 
@@ -45,4 +46,4 @@ def fixture_versions() -> tuple[str, str, str]:
     prefix = f"{base}{patch}-{channel}." if channel else base
     number = int(ordinal or patch)
     first = max(1 if channel else 0, number - 1)
-    return channel or "stable", f"{prefix}{first}", f"{prefix}{first + 1}"
+    return release_channel(version), f"{prefix}{first}", f"{prefix}{first + 1}"

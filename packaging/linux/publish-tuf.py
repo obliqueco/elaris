@@ -8,11 +8,15 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 from tuf.api.metadata import Metadata
 
 from tuf_generation import MAX_GENERATION, U64_MAX, validate_generation
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from release_channel import release_channel as classify_release
 
 MAX_METADATA = 1024 * 1024
 TARGET = re.compile(
@@ -29,13 +33,6 @@ def version_key(name):
     major, minor, patch, channel, ordinal, _ = match.groups()
     prerelease = {"alpha": 0, "beta": 1, None: 2}[channel]
     return int(major), int(minor), int(patch), prerelease, int(ordinal or 0)
-
-
-def channel_of(name):
-    match = TARGET.fullmatch(name)
-    if not match:
-        raise ValueError("Unexpected target name")
-    return match.group(4) or "stable"
 
 
 def eligible(feed, release):
@@ -135,7 +132,7 @@ def verify_generation(repository, root_path, arch, channel):
             raise ValueError("Unexpected target name")
         major, minor, patch, prerelease, ordinal, cpu = match.groups()
         version = f"{major}.{minor}.{patch}" + (f"-{prerelease}.{ordinal}" if prerelease else "")
-        release_channel = prerelease or "stable"
+        release_channel = classify_release(version)
         if cpu != arch or not eligible(channel, release_channel) or custom != {
             "platform": "linux", "architecture": arch,
             "channel": release_channel, "version": version,

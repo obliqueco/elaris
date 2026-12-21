@@ -9,12 +9,16 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import tempfile
 
 from securesystemslib.signer import CryptoSigner
 from tuf.api.metadata import MetaFile, Metadata, Snapshot, TargetFile, Targets, Timestamp
 
 from tuf_generation import MAX_GENERATION, validate_generation
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from release_channel import release_channel as classify_release
 
 ROLES = ("targets", "snapshot", "timestamp")
 NAME = re.compile(
@@ -37,10 +41,6 @@ def version_key(version):
 
 def eligible(feed_channel, release_channel):
     return release_channel == feed_channel or (feed_channel == "beta" and release_channel == "stable")
-
-
-def channel_of(version):
-    return version.split("-", 1)[1].split(".", 1)[0] if "-" in version else "stable"
 
 
 @contextmanager
@@ -148,7 +148,7 @@ def stage(args):
             if not match:
                 raise ValueError("Unexpected AppImage name")
             version, arch = match.groups()
-            release_channel = channel_of(version)
+            release_channel = classify_release(version)
             if not eligible(args.channel, release_channel) or arch != args.arch:
                 raise ValueError("Artifact is not eligible for the requested channel and architecture")
             with artifact.open("rb") as stream:
