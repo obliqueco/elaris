@@ -122,6 +122,7 @@ pub(crate) struct Browser {
     /// The tab whose zoom changed since the window last polled.
     pub(super) zoom_changed: Option<TabId>,
     pub(super) input: input_routing::Held,
+    pub(super) pending_link_back: Option<TabId>,
     /// None until the app connects one, and in a build without an engine.
     pub(super) engine: Option<Engine>,
     /// Why there is no engine, which every tab shows.
@@ -193,6 +194,7 @@ impl Default for Browser {
             display: 60.0.into(),
             zoom_changed: None,
             input: Default::default(),
+            pending_link_back: None,
             engine: None,
             engine_error: None,
             engine_restarts: 0,

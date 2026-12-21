@@ -373,7 +373,27 @@ impl Browser {
         self.send(id, ViewCommand::TraverseToStep(step));
     }
 
+    fn link_source(&self, tab: &crate::tab::Tab) -> Option<TabId> {
+        let source = self.tab(tab.link_source?)?;
+        (!tab.is_internal() && !tab.can_go_back && source.in_space(tab.space()))
+            .then_some(source.id())
+    }
+
+    pub(crate) fn can_go_back(&self, tab: &crate::tab::Tab) -> bool {
+        tab.can_go_back || self.link_source(tab).is_some()
+    }
+
+    pub(crate) fn take_link_back(&mut self) -> Option<(TabId, TabId)> {
+        let id = self.pending_link_back.take()?;
+        let tab = self.active_tab().filter(|tab| tab.id() == id)?;
+        Some((id, self.link_source(tab)?))
+    }
+
     pub(crate) fn go_back(&mut self, id: TabId) {
+        if self.tab(id).and_then(|tab| self.link_source(tab)).is_some() {
+            self.pending_link_back = Some(id);
+            return;
+        }
         if self.step_internal(id, -1) || self.back_into_internal(id) {
             return;
         }

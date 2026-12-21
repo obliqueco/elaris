@@ -21,6 +21,7 @@ pub(crate) enum HistoryEvent {
 pub(crate) enum HistoryMutation {
     /// Removes every visit to each of these addresses.
     Remove(Vec<String>),
+    RemoveArchived(Vec<String>),
     Clear,
     /// Removes entries last visited at or after this many microseconds since the Unix epoch.
     ClearSince(i64),
@@ -33,6 +34,18 @@ pub(crate) struct HistoryHandle {
 }
 
 impl HistoryHandle {
+    pub(crate) fn archive(
+        &self,
+        tabs: Vec<elaris_core::history::ArchivedTab>,
+        done: Option<std::sync::mpsc::Sender<bool>>,
+    ) -> Result<(), String> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros() as i64;
+        self.send(Command::Archive(tabs, now, done))
+    }
+
     pub(crate) fn record_visit(&self, url: &str, title: &str) -> Result<(), String> {
         self.send(Command::RecordVisit(url.to_owned(), title.to_owned()))
     }
@@ -132,12 +145,24 @@ impl HistoryHandle {
             .revision
     }
 
+    #[cfg(test)]
     pub(crate) fn request_page(
         &self,
         window: u64,
         revision: u64,
         query: &str,
         after: Option<Cursor>,
+    ) -> Result<(), String> {
+        self.request_list(window, revision, query, after, false)
+    }
+
+    pub(crate) fn request_list(
+        &self,
+        window: u64,
+        revision: u64,
+        query: &str,
+        after: Option<Cursor>,
+        archive: bool,
     ) -> Result<(), String> {
         self.shared
             .page_revisions
@@ -154,6 +179,7 @@ impl HistoryHandle {
             revision,
             query.to_owned(),
             after,
+            archive,
         ))
     }
 

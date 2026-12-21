@@ -61,6 +61,7 @@ pub(crate) fn context_menu(
             .on_close(|state: &mut AppState| state.dismiss_page_menu()),
         tab,
         theme,
+        tab.can_go_back,
     );
 
     let mut sections: Vec<Vec<MenuItem>> = Vec::new();

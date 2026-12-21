@@ -21,6 +21,7 @@ pub(crate) enum HistoryConfirm {
 
 #[derive(Default)]
 pub(crate) struct HistoryPage {
+    pub(crate) archive: bool,
     pub(crate) input: TextEdit,
     pub(crate) page: Option<Page>,
     pub(crate) loading: bool,
@@ -81,11 +82,12 @@ impl AppState {
         let result = self.storage.as_ref().is_some_and(|storage| {
             storage
                 .history()
-                .request_page(
+                .request_list(
                     self.window_id,
                     revision,
                     &history.input.text,
                     history.previous.last().cloned(),
+                    history.archive,
                 )
                 .is_ok()
         });
@@ -96,6 +98,14 @@ impl AppState {
                 Err("Browsing history is unavailable.".into()),
             ));
         }
+    }
+
+    pub(crate) fn toggle_archive(&mut self, tx: &mut Tx) {
+        if self.browser.private || self.history_page.writing {
+            return;
+        }
+        self.history_page.archive = !self.history_page.archive;
+        self.clear_history_search(tx);
     }
 
     pub(crate) fn history_search_changed(&mut self, tx: &mut Tx) {
@@ -148,6 +158,12 @@ impl AppState {
         }
         self.history_page.confirming = None;
         self.history_page.action_error = None;
+        let mutation = match mutation {
+            HistoryMutation::Remove(urls) if self.history_page.archive => {
+                HistoryMutation::RemoveArchived(urls)
+            }
+            other => other,
+        };
         self.history_page.writing = self
             .storage
             .as_ref()
@@ -184,6 +200,19 @@ impl AppState {
                     self.activate(opened);
                 }
             })
+        } else if self.history_page.archive {
+            let destination = self
+                .history_page
+                .page
+                .as_ref()
+                .and_then(|page| page.entries.iter().find(|row| row.entry.url == url))
+                .and_then(|row| row.space.as_deref())
+                .and_then(|name| self.browser.spaces().all().iter().find(|s| s.name == name))
+                .map(|space| space.id);
+            if let Some(id) = destination {
+                self.switch_space(id, tx);
+            }
+            self.open_tab_in_front(url).map(|_| ())
         } else {
             self.browser.navigate(tab, url)
         };
@@ -228,7 +257,9 @@ impl AppState {
                                 self.toasts.show(tx, "Browsing history cleared");
                             }
                         }
-                        Ok(HistoryMutation::Remove(urls)) => {
+                        Ok(
+                            HistoryMutation::Remove(urls) | HistoryMutation::RemoveArchived(urls),
+                        ) => {
                             if let Some(page) = &mut self.history_page.page {
                                 page.entries.retain(|row| !urls.contains(&row.entry.url));
                             }
@@ -237,7 +268,9 @@ impl AppState {
                             }
                             self.request_history_page();
                             tx.animated();
-                            let message = if urls.len() == 1 {
+                            let message = if self.history_page.archive {
+                                "Removed from tab archive"
+                            } else if urls.len() == 1 {
                                 "History entry removed"
                             } else {
                                 "History entries removed"

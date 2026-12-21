@@ -118,8 +118,130 @@ fn a_link_opens_in_another_window_split_view_or_peek_and_saves() {
 }
 
 #[test]
+fn visible_background_links_do_not_need_a_switch_toast() {
+    let (mut runtime, fake, source) = window(false);
+    fake.updates
+        .send(Update::NewTab(
+            source,
+            "https://target.example/".into(),
+            1,
+            false,
+        ))
+        .unwrap();
+    runtime.update_if(|state, tx| crate::app::poll(state, 0.1, tx));
+    runtime.frame(0.11);
+    runtime.update_if(|state, tx| crate::app::poll(state, 0.12, tx));
+    assert_eq!(runtime.state.browser.tabs().len(), 2);
+    assert_eq!(runtime.state.browser.active_tab().unwrap().id(), source);
+    assert!(runtime.state.toasts.shown.is_empty());
+}
+
+#[test]
+fn offscreen_background_links_still_offer_a_switch() {
+    let (mut runtime, fake, source) = window(false);
+    runtime.update(|state, _| {
+        for _ in 0..40 {
+            state.browser.open_tab("another.example").unwrap();
+        }
+        state.activate(source);
+    });
+    runtime.frame(0.05);
+    fake.updates
+        .send(Update::NewTab(
+            source,
+            "https://target.example/".into(),
+            1,
+            false,
+        ))
+        .unwrap();
+    runtime.update_if(|state, tx| crate::app::poll(state, 0.1, tx));
+    runtime.frame(0.11);
+    runtime.update_if(|state, tx| crate::app::poll(state, 0.12, tx));
+    assert_eq!(runtime.state.toasts.shown.len(), 1);
+}
+
+#[test]
+fn back_from_a_link_checks_for_unsaved_changes_before_returning_to_source() {
+    let (mut runtime, fake, source) = window(false);
+    fake.updates
+        .send(Update::NewTab(
+            source,
+            "https://target.example/".into(),
+            1,
+            true,
+        ))
+        .unwrap();
+    runtime.update_if(|state, tx| crate::app::poll(state, 0.1, tx));
+    let child = runtime.state.browser.active_tab().unwrap().id();
+    assert_ne!(source, child);
+    for (index, allow) in [false, true].into_iter().enumerate() {
+        let clock = 0.2 + index as f64;
+        runtime.update(|state, _| {
+            assert!(
+                state
+                    .browser
+                    .can_go_back(state.browser.active_tab().unwrap())
+            );
+            state.browser.go_back(child);
+        });
+        runtime.update_if(|state, tx| crate::app::poll(state, clock, tx));
+        assert!(
+            fake.commands
+                .try_iter()
+                .any(|command| command == Command::PreflightClose(child))
+        );
+        fake.updates
+            .send(Update::CloseDecision(child, allow))
+            .unwrap();
+        runtime.update_if(|state, tx| crate::app::poll(state, clock + 0.1, tx));
+        assert_eq!(
+            runtime.state.browser.active_tab().unwrap().id(),
+            if allow { source } else { child }
+        );
+        assert_eq!(runtime.state.browser.tab(child).is_none(), allow);
+    }
+}
+
+#[test]
+fn page_history_takes_priority_and_back_does_not_close_an_orphan() {
+    let (mut runtime, fake, source) = window(false);
+    fake.updates
+        .send(Update::NewTab(
+            source,
+            "https://target.example/".into(),
+            1,
+            true,
+        ))
+        .unwrap();
+    runtime.update_if(|state, tx| crate::app::poll(state, 0.1, tx));
+    runtime.update(|state, _| {
+        let browser = &mut state.browser;
+        let child = browser.active_tab().unwrap().id();
+        browser
+            .tab_mut(child)
+            .unwrap()
+            .update(crate::engine::TabUpdate::History {
+                back: true,
+                forward: false,
+            });
+        browser.go_back(child);
+        assert!(browser.take_link_back().is_none());
+        browser.close_tab(source);
+        browser
+            .tab_mut(child)
+            .unwrap()
+            .update(crate::engine::TabUpdate::History {
+                back: false,
+                forward: true,
+            });
+        assert!(!browser.can_go_back(browser.tab(child).unwrap()));
+    });
+}
+
+#[test]
 fn only_background_links_show_a_toast_that_switches_tabs() {
     let (mut runtime, fake, source) = window(false);
+    runtime.update(|state, _| state.sidebar.collapsed = true);
     let url = "https://target.example/";
     fake.updates
         .send(Update::NewTab(source, url.into(), 1, false))
@@ -194,6 +316,7 @@ fn tab_to_toast(runtime: &mut Runtime<AppState>, clock: &mut f64) -> Option<Stri
 #[test]
 fn the_switch_toast_takes_tab_space_and_return_but_status_toasts_do_not() {
     let (mut runtime, fake, source) = window(false);
+    runtime.update(|state, _| state.sidebar.collapsed = true);
     let mut clock = 0.1;
     let open = |runtime: &mut Runtime<AppState>, n: u64, clock: f64| {
         fake.updates
@@ -536,6 +659,7 @@ fn closing_history_drops_entries_and_rejects_replies_from_older_menus() {
 #[test]
 fn a_switch_toast_for_a_closed_tab_offers_no_switch() {
     let (mut runtime, fake, source) = window(false);
+    runtime.update(|state, _| state.sidebar.collapsed = true);
     let mut clock = 0.1;
     fake.updates
         .send(Update::NewTab(

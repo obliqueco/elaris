@@ -32,7 +32,12 @@ pub(super) enum Command {
     RecordVisit(String, String),
     UpdateTitle(String, String),
     Search(String),
-    HistoryPage(u64, u64, String, Option<Cursor>),
+    HistoryPage(u64, u64, String, Option<Cursor>, bool),
+    Archive(
+        Vec<elaris_core::history::ArchivedTab>,
+        i64,
+        Option<Sender<bool>>,
+    ),
     HistoryMutation(u64, HistoryMutation),
     SaveSessions(
         Vec<Session>,
@@ -207,7 +212,25 @@ pub(super) fn run_worker(
             Command::Search(query) => {
                 update_search_cache(history.as_ref(), &shared, query);
             }
-            Command::HistoryPage(window, revision, query, after) => {
+            Command::Archive(tabs, time, done) => {
+                let saved = history
+                    .as_ref()
+                    .is_some_and(|db| db.archive(&tabs, time).is_ok());
+                if saved {
+                    let mut snapshot = shared
+                        .snapshot
+                        .write()
+                        .expect("history snapshot lock poisoned");
+                    snapshot.revision = snapshot.revision.wrapping_add(1);
+                } else {
+                    elaris_core::log::warn!("storage", "could not save tab archive");
+                }
+                if let Some(done) = done {
+                    let _ = done.send(saved);
+                }
+                notify(&shared);
+            }
+            Command::HistoryPage(window, revision, query, after, archive) => {
                 if shared
                     .page_revisions
                     .lock()
@@ -225,7 +248,7 @@ pub(super) fn run_worker(
                 }
                 let result = history
                     .as_ref()
-                    .and_then(|history| history.page(&query, after.as_ref()).ok())
+                    .and_then(|history| history.list_page(&query, after.as_ref(), archive).ok())
                     .ok_or_else(|| "Could not load browsing history.".to_owned());
                 if shared
                     .page_revisions
@@ -241,6 +264,7 @@ pub(super) fn run_worker(
                 let result = history.as_ref().and_then(|history| {
                     let result = match &mutation {
                         HistoryMutation::Remove(urls) => history.remove_all(urls),
+                        HistoryMutation::RemoveArchived(urls) => history.remove_archived(urls),
                         HistoryMutation::Clear => history.clear(),
                         HistoryMutation::ClearSince(since) => history.clear_since(*since),
                     };
@@ -260,6 +284,9 @@ pub(super) fn run_worker(
                 });
                 let message = match mutation {
                     HistoryMutation::Remove(_) => "Could not remove these addresses from history.",
+                    HistoryMutation::RemoveArchived(_) => {
+                        "Could not remove links from the archive."
+                    }
                     HistoryMutation::Clear | HistoryMutation::ClearSince(_) => {
                         "Could not clear browsing history."
                     }

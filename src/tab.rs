@@ -204,6 +204,7 @@ pub(crate) struct Tab {
     pub(crate) navigation_items: Vec<elaris::engine_api::NavigationItem>,
     pub(crate) navigation_request: u64,
     pub(crate) can_go_back: bool,
+    pub(crate) link_source: Option<TabId>,
     pub(crate) can_go_forward: bool,
     /// The query and latest acknowledged Ladybird result for this tab.
     pub(crate) find: FindState,
@@ -426,6 +427,7 @@ impl Tab {
             navigation_items: Vec::new(),
             navigation_request: 0,
             can_go_back: false,
+            link_source: None,
             can_go_forward: false,
             find: FindState::default(),
             surface: Surface::default(),
@@ -491,6 +493,9 @@ impl Tab {
     /// pinned on its current page; one going back to the list forgets its pinned page.
     pub(crate) fn set_section(&mut self, section: TabSection) {
         self.section = section;
+        if section != TabSection::Regular {
+            self.link_source = None;
+        }
         if section == TabSection::Regular {
             self.set_pinned_page(None);
         } else if self.pinned_page.is_none() {
@@ -581,6 +586,40 @@ impl Tab {
     /// The tab's name as the interface shows it: the user's name for it, else the page's title.
     pub(crate) fn display_title(&self) -> &str {
         self.custom_title.as_deref().unwrap_or(&self.title)
+    }
+
+    pub(crate) fn sidebar_title(&self) -> &str {
+        let title = self.label();
+        if self.custom_title.is_some() || self.title.trim().is_empty() {
+            return title;
+        }
+        let Some((name, site)) = [" - ", " – ", " · "]
+            .into_iter()
+            .filter_map(|separator| title.rsplit_once(separator))
+            .max_by_key(|(name, _)| name.len())
+        else {
+            return title;
+        };
+        let domain = match site {
+            "Wikipedia" => "wikipedia.org",
+            "Figma" => "figma.com",
+            "YouTube" => "youtube.com",
+            "GitHub" => "github.com",
+            "Google Docs" | "Google Sheets" | "Google Slides" => "docs.google.com",
+            "Notion" => "notion.so",
+            "Stack Overflow" => "stackoverflow.com",
+            _ => return title,
+        };
+        if !name.trim().is_empty()
+            && elaris_core::permissions::PermissionStore::host(&self.url).is_some_and(|host| {
+                host.strip_suffix(domain)
+                    .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
+            })
+        {
+            name.trim_end()
+        } else {
+            title
+        }
     }
 
     /// What the sidebar calls the tab: its name, or its site until it has one.

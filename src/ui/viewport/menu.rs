@@ -123,7 +123,7 @@ fn link_to_highlight(url: &str, selection: &str) -> Option<String> {
         return None;
     }
 
-    let mut result = url.split('#').next()?.to_owned();
+    let mut result = crate::clean_link::for_copy(url.split('#').next()?);
     result.push_str("#:~:text=");
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
@@ -158,11 +158,11 @@ fn item(id: TabId, label: &str, action: impl Fn(&mut AppState, &mut Tx) + 'stati
 
 /// Adds the page's mark, title and host above `menu`'s rows, and Back, Forward and Reload
 /// buttons leading them. A platform menu has no band, so it leads with the three as rows.
-pub(crate) fn with_header(menu: Menu, tab: &Tab, theme: &Theme) -> Menu {
+pub(crate) fn with_header(menu: Menu, tab: &Tab, theme: &Theme, back: bool) -> Menu {
     if native_menus() {
         let id = tab.id();
         return menu
-            .item(item(id, "Back", move |s, _| s.browser.go_back(id)).disabled(!tab.can_go_back))
+            .item(item(id, "Back", move |s, _| s.browser.go_back(id)).disabled(!back))
             .item(
                 item(id, "Forward", move |s, _| s.browser.go_forward(id))
                     .disabled(!tab.can_go_forward),
@@ -170,7 +170,7 @@ pub(crate) fn with_header(menu: Menu, tab: &Tab, theme: &Theme) -> Menu {
             .item(item(id, "Reload", move |s, _| s.browser.reload(id)))
             .separator();
     }
-    menu.header(identity(tab, theme), navigation(tab, theme))
+    menu.header(identity(tab, theme), navigation(tab, theme, back))
 }
 
 fn identity(tab: &Tab, theme: &Theme) -> El {
@@ -208,7 +208,7 @@ fn identity(tab: &Tab, theme: &Theme) -> El {
         .child(labels)
 }
 
-fn navigation(tab: &Tab, theme: &Theme) -> El {
+fn navigation(tab: &Tab, theme: &Theme, back: bool) -> El {
     let id = tab.id();
     row()
         .key(format!("{KEY}-navigation"))
@@ -217,7 +217,7 @@ fn navigation(tab: &Tab, theme: &Theme) -> El {
         .child(nav_button(
             "Back",
             &icons::BACK,
-            tab.can_go_back,
+            back,
             theme,
             act(id, move |s, _| s.browser.go_back(id)),
         ))
@@ -409,20 +409,18 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>, window_
         if !info.copyable_image && !state.browser.private {
             menu = menu.separator();
         }
-        menu = menu.item(
-            item(
-                id,
-                if info.image {
-                    "Copy Image Address"
-                } else {
-                    "Copy Link Address"
-                },
-                move |_, tx| tx.copy(&url),
-            )
-            .icon(&icons::LINK),
-        );
+        let (label, address) = if info.image {
+            ("Copy Image Address", url.clone())
+        } else {
+            ("Copy Link Address", crate::clean_link::for_copy(&url))
+        };
+        let cleaned = address != url;
+        menu = menu.item(item(id, label, move |_, tx| tx.copy(&address)).icon(&icons::LINK));
+        if cleaned {
+            menu = menu.item(item(id, "Copy Original Link", move |_, tx| tx.copy(&url)));
+        }
     } else if info.media.is_none() {
-        menu = with_header(menu, tab, theme)
+        menu = with_header(menu, tab, theme, state.browser.can_go_back(tab))
             .separator()
             .item(item(id, "Reload Without Cache", move |s, _| {
                 s.browser.reload_bypassing_cache(id)

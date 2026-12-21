@@ -5,7 +5,7 @@
 use elaris_core::history::{Page, PageEntry};
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{El, GrowthSpec, Key, Transition, col, el, icon, row, text};
-use elaris_ui_kit::{Button, ButtonVariant, Checkbox, Dialog, Kit};
+use elaris_ui_kit::{Button, ButtonVariant, Checkbox, Dialog, Kit, SegmentedControl};
 
 use crate::app::{AppState, HistoryConfirm};
 use crate::storage::HistoryMutation;
@@ -50,7 +50,7 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
     let (state, theme, kit) = (cx.state, cx.theme, &cx.kit);
     let history = &state.history_page;
     if let Some(confirm) = history.confirming {
-        confirmation(confirm, theme, cx.overlays);
+        confirmation(confirm, history.archive, theme, cx.overlays);
     }
     if let Some(dialog) = state.clear_data {
         clear_data::dialog(dialog, theme, cx.overlays);
@@ -64,22 +64,41 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
         .center_y()
         .justify_end()
         .children(actions(state, theme, kit, has_entries));
-    let toolbar = if cx.compact {
+    let switch = (!state.browser.private).then(|| {
+        SegmentedControl::new(
+            &["Visits", "Tab archive"],
+            Some(usize::from(history.archive)),
+        )
+        .label("History view")
+        .width(Some(210.0))
+        .on_pick(|state: &mut AppState, index, tx| {
+            if state.history_page.archive != (index == 1) {
+                state.toggle_archive(tx);
+            }
+        })
+        .build(kit)
+        .key("history-archive-toggle")
+    });
+    let tools = if cx.compact {
         col()
             .w_full()
             .gap(space::S2)
             .child(search(state, theme))
-            .child(actions.w_full())
+            .children((!history.archive || !history.selected.is_empty()).then(|| actions.w_full()))
     } else {
         row()
             .w_full()
-            .gap(theme::PAGE_GROUP_PADDING)
+            .gap(space::S2)
             .center_y()
-            .justify_between()
             .child(search(state, theme))
-            .child(actions)
-    }
-    .key("history-header");
+            .child(actions.grow(1.0))
+    };
+    let toolbar = col()
+        .key("history-header")
+        .w_full()
+        .gap(space::S3)
+        .children(switch)
+        .child(tools);
     let mut results = col()
         .key("history-results")
         .w_full()
@@ -104,7 +123,17 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
     }
     if let Some(error) = &history.load_error {
         results = results.child(
-            empty(&icons::INFO, "History unavailable", error, theme).child(
+            empty(
+                &icons::INFO,
+                if history.archive {
+                    "Tab archive unavailable"
+                } else {
+                    "History unavailable"
+                },
+                error,
+                theme,
+            )
+            .child(
                 Button::new("Try Again")
                     .variant(ButtonVariant::Ghost)
                     .on_press(|state: &mut AppState| state.request_history_page())
@@ -112,12 +141,23 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
             ),
         );
     } else if history.page.is_none() || (history.loading && !has_entries) {
-        results = results.child(widgets::loading("Loading history…", theme));
+        results = results.child(widgets::loading(
+            if history.archive {
+                "Loading archived tabs…"
+            } else {
+                "Loading history…"
+            },
+            theme,
+        ));
     } else if !has_entries {
         results = results.child(if !history.input.text.trim().is_empty() {
             empty(
                 &icons::SEARCH,
-                "No matching history",
+                if history.archive {
+                    "No matching tabs"
+                } else {
+                    "No matching history"
+                },
                 "Try another search.",
                 theme,
             )
@@ -132,6 +172,13 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
                 &icons::HISTORY,
                 "No older entries",
                 "Go back to see more recent history.",
+                theme,
+            )
+        } else if history.archive {
+            empty(
+                &icons::HISTORY,
+                "No archived tabs yet",
+                "Close a regular web tab to find it here. Private tabs aren’t saved.",
                 theme,
             )
         } else {
@@ -149,13 +196,20 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
         &icons::HISTORY,
         results.children(pagination(state, kit)),
     )
-    .description("Pages you have visited, newest first.")
+    .description(if history.archive {
+        "Reopen a closed tab in its original Space. The archive keeps your last 2,000 unique links."
+    } else {
+        "Pages you have visited, newest first."
+    })
     .toolbar(toolbar)
 }
 
 /// The header's trailing controls: selection actions while any row is ticked, otherwise Clear.
 fn actions(state: &AppState, theme: &Theme, kit: &Kit, has_entries: bool) -> Vec<El> {
     let history = &state.history_page;
+    if history.archive && history.selected.is_empty() {
+        return Vec::new();
+    }
     if history.selected.is_empty() {
         return vec![
             Button::new("Clear History")
@@ -205,7 +259,11 @@ fn search(state: &AppState, theme: &Theme) -> El {
         theme,
         &state.history_page.input,
         HISTORY_SEARCH,
-        "Search history",
+        if state.history_page.archive {
+            "Search tabs, websites, Spaces or dates"
+        } else {
+            "Search history"
+        },
         |state| &mut state.history_page.input,
     )
     .on_input_change(AppState::history_search_changed)
@@ -407,6 +465,11 @@ fn entry_row(
         &entry.title
     };
     let address = compact_address(&entry.url);
+    let with_space = row_entry
+        .space
+        .as_ref()
+        .map(|name| format!("{name} · {address}"));
+    let address = with_space.as_deref().unwrap_or(address);
     let selected = state.history_page.selected.contains(&entry.url);
     let favicon = state
         .browser
@@ -475,7 +538,16 @@ fn entry_row(
         }))
         .child(el().child(favicon).a11y_hidden())
         .child(copy(title, address, &row_entry.time, compact, theme));
-    let label = format!("Remove all visits to {}", entry.url);
+    let help = if state.history_page.archive {
+        "Remove from tab archive"
+    } else {
+        "Remove all visits to this address"
+    };
+    let label = if state.history_page.archive {
+        format!("Remove {} from tab archive", entry.url)
+    } else {
+        format!("Remove all visits to {}", entry.url)
+    };
     let remove = controls::icon_button(
         &format!("history-remove:{}", entry.url),
         &label,
@@ -483,7 +555,7 @@ fn entry_row(
         theme::ICON_BUTTON,
         theme,
     )
-    .help("Remove all visits to this address")
+    .help(help)
     .group_opacity(0.0, 1.0)
     .focusable(!state.history_page.writing)
     .disabled(state.history_page.writing)
@@ -561,14 +633,20 @@ fn empty(glyph: &'static elaris_ui::Icon, title: &str, detail: &str, theme: &The
     widgets::message(glyph, title, detail, theme).key("history-empty")
 }
 
-fn confirmation(confirm: HistoryConfirm, theme: &Theme, overlays: &mut Vec<El>) {
+fn confirmation(confirm: HistoryConfirm, archive: bool, theme: &Theme, overlays: &mut Vec<El>) {
     let kit = theme.kit(theme.overlay_panel);
     let (title, detail, label, key) = match confirm {
         HistoryConfirm::Clear => (
             "Clear browsing history?",
-            "This will remove your saved browsing history from this device.",
+            "This will remove your browsing history and tab archive from this device.",
             "Clear History",
             "history-confirm-clear",
+        ),
+        HistoryConfirm::Delete if archive => (
+            "Remove selected archived tabs?",
+            "Your browsing history will not change.",
+            "Remove",
+            "history-confirm-delete",
         ),
         HistoryConfirm::Delete => (
             "Delete selected history?",

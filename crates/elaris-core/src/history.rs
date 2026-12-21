@@ -22,6 +22,23 @@ const INITIAL_SCHEMA: &str = "
     CREATE INDEX IF NOT EXISTS history_frequent ON history(visit_count DESC, last_visited DESC);
 ";
 
+const ARCHIVE_SCHEMA: &str = "
+    CREATE TABLE tab_archive (
+        url TEXT PRIMARY KEY NOT NULL,
+        title TEXT NOT NULL,
+        space TEXT NOT NULL,
+        last_visited INTEGER NOT NULL
+    );
+    CREATE INDEX archive_page ON tab_archive(last_visited DESC, url DESC);
+";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchivedTab {
+    pub url: String,
+    pub title: String,
+    pub space: String,
+}
+
 /// One locally recorded page address and its latest visit details.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -46,6 +63,7 @@ pub struct Cursor {
 #[derive(Debug)]
 pub struct PageEntry {
     pub entry: Entry,
+    pub space: Option<String>,
     pub date: String,
     pub time: String,
 }
@@ -87,7 +105,7 @@ impl History {
             FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
             |context| Ok(context.get::<String>(0)?.to_lowercase()),
         )?;
-        elaris_migrator::migrate_sqlite(&mut connection, &[INITIAL_SCHEMA])?;
+        elaris_migrator::migrate_sqlite(&mut connection, &[INITIAL_SCHEMA, ARCHIVE_SCHEMA])?;
         Ok(Self { connection })
     }
 
@@ -161,6 +179,47 @@ impl History {
 
     /// Reads the next batch in latest-visit order. Search matches literal title and URL substrings.
     pub fn page(&self, query: &str, after: Option<&Cursor>) -> rusqlite::Result<Page> {
+        self.list_page(query, after, false)
+    }
+
+    pub fn archive(&self, tabs: &[ArchivedTab], closed_at: i64) -> rusqlite::Result<()> {
+        let transaction = self.connection.unchecked_transaction()?;
+        {
+            let mut insert = transaction.prepare_cached(
+                "INSERT OR REPLACE INTO tab_archive(url,title,space,last_visited) VALUES (?1,?2,?3,?4)"
+            )?;
+            for tab in tabs.iter().filter(|tab| is_history_url(&tab.url)) {
+                insert.execute(params![tab.url, tab.title, tab.space, closed_at])?;
+            }
+        }
+        transaction.execute("DELETE FROM tab_archive WHERE url IN (SELECT url FROM tab_archive ORDER BY last_visited DESC, url DESC LIMIT -1 OFFSET 2000)", [])?;
+        transaction.commit()
+    }
+
+    pub fn remove_archived(&self, urls: &[String]) -> rusqlite::Result<()> {
+        let transaction = self.connection.unchecked_transaction()?;
+        for url in urls {
+            transaction.execute("DELETE FROM tab_archive WHERE url = ?1", [url])?;
+        }
+        transaction.commit()
+    }
+
+    pub fn list_page(
+        &self,
+        query: &str,
+        after: Option<&Cursor>,
+        archive: bool,
+    ) -> rusqlite::Result<Page> {
+        let (table, count, space, extra) = if archive {
+            (
+                "tab_archive",
+                "1",
+                "space",
+                "OR fold_case(space) LIKE ?1 ESCAPE '\\' OR date(last_visited / 1000000, 'unixepoch', 'localtime') LIKE ?1 ESCAPE '\\'",
+            )
+        } else {
+            ("history", "visit_count", "NULL", "")
+        };
         // Separate the initial query so SQLite can seek directly into the index for older pages.
         let boundary = if after.is_some() {
             "AND (last_visited, url) < (?2, ?3)"
@@ -168,11 +227,11 @@ impl History {
             ""
         };
         let mut statement = self.connection.prepare_cached(&format!(
-            "SELECT url, title, last_visited, visit_count,
+            "SELECT url, title, last_visited, {count},
                     coalesce(date(last_visited / 1000000, 'unixepoch', 'localtime'), ''),
-                    coalesce(strftime('%H:%M', last_visited / 1000000, 'unixepoch', 'localtime'), '')
-             FROM history
-             WHERE (?1 IS NULL OR fold_case(url) LIKE ?1 ESCAPE '\\' OR fold_case(title) LIKE ?1 ESCAPE '\\')
+                    coalesce(strftime('%H:%M', last_visited / 1000000, 'unixepoch', 'localtime'), ''), {space}
+             FROM {table}
+             WHERE (?1 IS NULL OR fold_case(url) LIKE ?1 ESCAPE '\\' OR fold_case(title) LIKE ?1 ESCAPE '\\' {extra})
                {boundary}
              ORDER BY last_visited DESC, url DESC LIMIT {}",
             PAGE_SIZE + 1
@@ -195,6 +254,7 @@ impl History {
                 entry: entry_from_row(row)?,
                 date: row.get(4)?,
                 time: row.get(5)?,
+                space: row.get(6)?,
             });
         }
         let (today, yesterday, next_midnight): (String, String, i64) = self.connection.query_row(
@@ -221,6 +281,7 @@ impl History {
             let mut statement = transaction.prepare_cached("DELETE FROM history WHERE url = ?1")?;
             for url in urls {
                 statement.execute([url])?;
+                transaction.execute("DELETE FROM tab_archive WHERE url = ?1", [url])?;
             }
         }
         transaction.commit()
@@ -228,23 +289,27 @@ impl History {
 
     /// Removes the entry for `url`, returning whether a row was deleted.
     pub fn remove(&self, url: &str) -> rusqlite::Result<bool> {
-        Ok(self
-            .connection
-            .execute("DELETE FROM history WHERE url = ?1", [url])?
-            > 0)
+        let transaction = self.connection.unchecked_transaction()?;
+        transaction.execute("DELETE FROM tab_archive WHERE url = ?1", [url])?;
+        let removed = transaction.execute("DELETE FROM history WHERE url = ?1", [url])?;
+        transaction.commit()?;
+        Ok(removed > 0)
     }
 
     /// Removes every saved history entry.
     pub fn clear(&self) -> rusqlite::Result<()> {
-        self.connection.execute("DELETE FROM history", [])?;
-        Ok(())
+        let transaction = self.connection.unchecked_transaction()?;
+        transaction.execute("DELETE FROM history", [])?;
+        transaction.execute("DELETE FROM tab_archive", [])?;
+        transaction.commit()
     }
 
     /// Removes entries last visited at or after `since` microseconds since the Unix epoch.
     pub fn clear_since(&self, since: i64) -> rusqlite::Result<()> {
-        self.connection
-            .execute("DELETE FROM history WHERE last_visited >= ?1", [since])?;
-        Ok(())
+        let transaction = self.connection.unchecked_transaction()?;
+        transaction.execute("DELETE FROM history WHERE last_visited >= ?1", [since])?;
+        transaction.execute("DELETE FROM tab_archive WHERE last_visited >= ?1", [since])?;
+        transaction.commit()
     }
 
     fn query(&self, sql: &str, limit: usize) -> rusqlite::Result<Vec<Entry>> {
@@ -284,7 +349,7 @@ fn escape_like(query: &str) -> String {
         .replace('_', "\\_")
 }
 
-fn is_history_url(url: &str) -> bool {
+pub fn is_history_url(url: &str) -> bool {
     if url
         .chars()
         .any(|character| character.is_control() || character.is_whitespace())

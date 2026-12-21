@@ -5,6 +5,108 @@ use crate::storage::HistoryMutation;
 use elaris_ui::Mods;
 
 #[test]
+fn archive_persists_searches_reopens_in_space_and_clears_with_history() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = storage::Paths::for_profile_root(root.path());
+    let store = std::sync::Arc::new(Storage::open(paths.clone()).unwrap());
+    let mut state = AppState::new(Some("elaris://history"));
+    state.storage = Some(store.clone());
+    let mut tx = Tx::default();
+    let home = state.browser.active_space();
+    let work = state.browser.create_space("Work", None, None).unwrap();
+    state.switch_space(work, &mut tx);
+    let id = state.browser.open_tab("docs.example").unwrap();
+    state.browser.tab_mut(id).unwrap().title = "Überblick".into();
+    state.close_now(id);
+    state.switch_space(home, &mut tx);
+    store.flush_on_close().unwrap();
+    let db = elaris_core::history::History::open(&paths.history_file).unwrap();
+    let page = db.list_page("ÜBER", None, true).unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(
+        db.list_page(&page.entries[0].date, None, true)
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    state.toggle_archive(&mut tx);
+    state.history_page.input.replace_text("work");
+    state.history_search_changed(&mut tx);
+    store.flush_on_close().unwrap();
+    state.poll_history_page(&mut tx, false);
+    store.flush_on_close().unwrap();
+    state.poll_history_page(&mut tx, false);
+    let url = state.history_page.page.as_ref().unwrap().entries[0]
+        .entry
+        .url
+        .clone();
+    state.open_history_entry(&url, false, &mut tx);
+    assert_eq!(state.browser.active_space(), work);
+    assert_eq!(state.browser.active_tab().unwrap().url, url);
+    db.clear().unwrap();
+    assert!(db.list_page("", None, true).unwrap().entries.is_empty());
+}
+
+#[test]
+fn auto_archive_waits_for_storage_and_rechecks_visible_and_busy_tabs() {
+    use std::time::{Duration, Instant};
+    let root = tempfile::tempdir().unwrap();
+    let paths = storage::Paths::for_profile_root(root.path());
+    let mut state = AppState::new(Some("active.example"));
+    let store = std::sync::Arc::new(Storage::open(paths.clone()).unwrap());
+    state.storage = Some(store.clone());
+    let mut tx = Tx::default();
+    let active = state.browser.active_tab().unwrap().id();
+    let idle = state.browser.open_tab("idle.example").unwrap();
+    let music = state.browser.open_tab("music.example").unwrap();
+    let resumed = state.browser.open_tab("resumed.example").unwrap();
+    let pin = state.browser.open_tab("pin.example").unwrap();
+    state
+        .browser
+        .move_tab_to(pin, TabSection::Pinned, 0)
+        .unwrap();
+    state.activate(active);
+    for id in [active, idle, music, resumed, pin] {
+        let tab = state.browser.tab_mut(id).unwrap();
+        tab.loading = false;
+        tab.last_seen = Instant::now() - Duration::from_secs(90000);
+    }
+    state.browser.tab_mut(music).unwrap().playing_audio = true;
+    state.poll_archive(&mut tx);
+    assert_eq!(state.browser.tabs().len(), 5);
+    state.set_archive_hours(24);
+    state.poll_archive(&mut tx);
+    assert_eq!(state.browser.tabs().len(), 5);
+    state.activate(resumed);
+    store.flush_on_close().unwrap();
+    state.poll_archive(&mut tx);
+    assert!(state.browser.tab(idle).is_none());
+    for id in [active, music, resumed, pin] {
+        assert!(state.browser.tab(id).is_some());
+    }
+    let db = elaris_core::history::History::open(&paths.history_file).unwrap();
+    assert_eq!(
+        db.list_page("idle.example", None, true)
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    let mut state = AppState::new_private_window();
+    state.storage = Some(store.clone());
+    let private = state.browser.open_tab("secret.example").unwrap();
+    state.close_now(private);
+    store.flush_on_close().unwrap();
+    assert!(
+        db.list_page("secret", None, true)
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+}
+
+#[test]
 fn history_shortcut_restores_native_tab_and_keyboard_opens_a_result() {
     use crate::engine::Command;
 

@@ -56,6 +56,17 @@ const FOLDER_DELETE: Entry = Entry::new(
     "Delete Folder asks first when the folder holds tabs. An empty folder always goes at once.",
 )
 .keywords(&["folder", "delete", "confirm", "close"]);
+const AUTO_ARCHIVE: Entry = Entry::new(
+    "auto-archive",
+    "Automatically archive inactive tabs",
+    "Find closed tabs in History → Tab archive. Pinned tabs, folders, splits and tabs playing audio stay open.",
+).keywords(&["automatic", "cleanup", "idle", "history"]);
+pub(super) const LINK_ROUTES: Entry = Entry::new(
+    "link-routes",
+    "Default for links from other apps",
+    "Use this destination when no website rule matches. The first matching rule wins.",
+)
+.keywords(&["routing", "rules", "spaces", "mini", "domain"]);
 const SPACE_NAME: Entry = Entry::new(
     "show-space-name",
     "Show current space name",
@@ -112,6 +123,8 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &LAYOUT,
     &NEW_TAB_BUTTON,
     &FOLDER_DELETE,
+    &AUTO_ARCHIVE,
+    &LINK_ROUTES,
     &PINNED_CLOSE,
     &PINNED_RESTORE,
     &PINNED_NEW_TAB,
@@ -125,7 +138,13 @@ pub(super) const ENTRIES: &[&Entry] = &[
 ];
 
 pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
-    vec![tabs(cx), pinned_tabs(cx), sidebar(cx), split_view(cx)]
+    vec![
+        tabs(cx),
+        super::link_routes::view(cx),
+        pinned_tabs(cx),
+        sidebar(cx),
+        split_view(cx),
+    ]
 }
 
 /// The layout presets, then the new-tab button and folder choices.
@@ -175,6 +194,19 @@ fn tabs(cx: &mut PageContext) -> El {
         |s| s.settings.confirm_folder_delete,
         AppState::set_confirm_folder_delete,
     ));
+    let archive = Dropdown::new("archive-hours", AUTO_ARCHIVE.title)
+        .options([
+            (0, "Off"),
+            (12, "After 12 hours"),
+            (24, "After 1 day"),
+            (72, "After 3 days"),
+            (168, "After 1 week"),
+            (720, "After 30 days"),
+        ])
+        .current(settings.archive_hours)
+        .on_choose(AppState::set_archive_hours)
+        .build(state, theme, cx.overlays);
+    rows.push(setting(cx, &AUTO_ARCHIVE, archive));
     section("Tabs", theme, rows)
 }
 

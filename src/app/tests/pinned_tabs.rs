@@ -482,6 +482,22 @@ fn closing_again_while_ladybird_decides_on_sleep_waits_for_its_answer() {
 }
 
 #[test]
+fn typed_www_host_does_not_replace_a_pin() {
+    let (mut state, _, pinned, _) = window(false);
+    state.open_omnibox(omnibox::Mode::Current);
+    state
+        .omnibox
+        .input
+        .replace_text("https://www.home.example/other".to_owned());
+    state.submit_omnibox();
+    assert_eq!(state.browser.tab(pinned).unwrap().url, DEEP);
+    assert_eq!(
+        state.browser.active_tab().unwrap().section(),
+        TabSection::Regular
+    );
+}
+
+#[test]
 fn another_site_typed_into_a_pinned_tab_opens_beside_it() {
     let (mut state, _, pinned, _) = window(false);
     state.settings.pinned_other_sites_in_new_tab = true;

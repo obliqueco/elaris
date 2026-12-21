@@ -145,6 +145,10 @@ impl AppState {
                     .join("\n"),
             );
         }
+        let launch_link = start
+            .filter(|_| restore && !settings.link_routes.is_empty())
+            .and_then(super::mini::web_address);
+        let start = start.filter(|_| launch_link.is_none());
         let initial_session = sessions.first().cloned();
         let restored_windows =
             if restore && start.is_none() && settings.startup != StartupMode::BlankWindow {
@@ -241,6 +245,7 @@ impl AppState {
             tab_selection: Vec::new(),
             tab_drag: crate::ui::TabDragState::default(),
             settings_search: TextEdit::default(),
+            route_editor: Default::default(),
             site_filter: TextEdit::default(),
             spaces_ui: Default::default(),
             profile_editor: false,
@@ -281,6 +286,7 @@ impl AppState {
             saved_session_revision: 0,
             mini: false,
             mini_start: None,
+            launch_link,
             #[cfg(feature = "ladybird-bridge")]
             profile_dir: _profile_dir,
             config_file,
@@ -295,6 +301,7 @@ impl AppState {
             restored_windows,
             history_revision: 0,
             history_page: HistoryPage::default(),
+            archive: Default::default(),
             downloads_page: Default::default(),
             task_manager: Default::default(),
             extensions_page: Default::default(),

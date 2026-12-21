@@ -6,6 +6,7 @@ mod engine;
 mod input;
 mod omnibox;
 use elaris::page_accessibility;
+mod clean_link;
 mod passkey;
 mod platform;
 mod profiles;

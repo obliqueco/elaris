@@ -6,10 +6,12 @@
 #[cfg(all(target_os = "linux", feature = "linux-updates"))]
 pub(crate) mod linux_updates;
 
+mod archive;
 mod construction;
 pub(crate) mod downloads_page;
 mod history;
 mod idle;
+mod link_routes;
 mod linux_frame;
 mod registry;
 mod shared;

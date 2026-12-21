@@ -17,6 +17,7 @@ mod general;
 mod keyboard;
 
 mod layout;
+mod link_routes;
 mod memory;
 mod nav;
 mod privacy;
