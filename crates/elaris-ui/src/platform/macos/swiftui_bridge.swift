@@ -81,11 +81,16 @@ private struct ElarisButton: View {
         }
         .disabled(!enabled)
 
+        // Liquid Glass requires the SwiftUI SDK shipped with Xcode 26.
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             button.buttonStyle(.glass)
         } else {
             button.buttonStyle(.bordered)
         }
+        #else
+        button.buttonStyle(.bordered)
+        #endif
     }
 }
 
