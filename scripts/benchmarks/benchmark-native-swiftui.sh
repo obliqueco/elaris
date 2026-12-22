@@ -6,7 +6,7 @@
 # run also saves `/usr/bin/time -l` CPU time and peak resident memory for each sample.
 set -eu
 
-repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$repo_root"
 
 duration=${ELARIS_BENCH_SECONDS:-30}

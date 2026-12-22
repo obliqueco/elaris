@@ -36,7 +36,7 @@ def main():
     data = root / "data"
     root.mkdir()
     data.mkdir()
-    fixture = Path(__file__).with_name("scroll.html").resolve()
+    fixture = Path(__file__).resolve().parents[1] / "pages" / "scroll.html"
     if args.input:
         # Keep the same alternating rows but remove the autonomous scroll loop.
         rows, marker, _ = fixture.read_text().partition("let step =")

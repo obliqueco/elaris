@@ -182,7 +182,7 @@ ELARIS_LADYBIRD_PROFILE_DIR="$data_dir/profile" \
 ./elaris run https://example.com
 ```
 
-Plain `cargo run` also builds the interface only. `./elaris hot` supports compatible UI function-body edits under `src/ui/` without restarting the process. It needs Dioxus CLI 0.7.10 (`dx`) and Python 3.11+; use `--patch 'src/app.rs'` to include another file.
+Plain `cargo run` also builds the interface only. `./elaris hot` supports compatible UI function-body edits under `src/ui/` without restarting the process. It needs Dioxus CLI 0.7.10 (`dx`) and Python 3.11+; use `--patch 'src/app/mod.rs'` to include another file.
 
 See the [bridge guide](bridge/README.md) for C++ and engine checks, or the [release guide](docs/release.md) for packaging.
 

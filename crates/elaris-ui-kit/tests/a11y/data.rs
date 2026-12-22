@@ -324,7 +324,7 @@ fn custom_header_diff(s: &App, _: &mut Cx<App>) -> El {
 #[test]
 fn custom_file_header_and_edge_whitespace_diff_reach_the_accessibility_tree() {
     let file = FileDiff::from_texts_with(
-        "src/app.rs",
+        "src/app/mod.rs",
         "   keep\n  old\n",
         "\tkeep\n  new\n",
         DiffOptions::new().ignore_edge_whitespace(true),
@@ -336,8 +336,8 @@ fn custom_file_header_and_edge_whitespace_diff_reach_the_accessibility_tree() {
         rt.frame(1.0 / 60.0);
     }
     let tree = rt.accessibility_json();
-    assert_eq!(with_role(&tree, "heading")[0]["name"], "src/app.rs, 1 added, 1 removed");
-    let toggle = named(&tree, "Collapse src/app.rs")[0];
+    assert_eq!(with_role(&tree, "heading")[0]["name"], "src/app/mod.rs, 1 added, 1 removed");
+    let toggle = named(&tree, "Collapse src/app/mod.rs")[0];
     assert!(has(toggle, "expanded") && can(toggle, "collapse"));
     // Split context row exposes each side's original text in its accessible name.
     let items = with_role(&tree, "list-item");
@@ -347,7 +347,7 @@ fn custom_file_header_and_edge_whitespace_diff_reach_the_accessibility_tree() {
     assert!(rt.accessibility_action("custom-toggle", Action::Click, None));
     settle(&mut rt);
     let tree = rt.accessibility_json();
-    let collapsed = named(&tree, "Expand src/app.rs")[0];
+    let collapsed = named(&tree, "Expand src/app/mod.rs")[0];
     assert!(has(collapsed, "collapsed"));
     assert!(with_role(&tree, "list-item").is_empty());
 }

@@ -541,7 +541,7 @@ def main():
     parser.add_argument(
         "--out", required=True, help="empty directory for the profile and results"
     )
-    parser.add_argument("--sites", default=here / "many-tabs-sites.txt")
+    parser.add_argument("--sites", default=here.parent / "data" / "many-tabs-sites.txt")
     parser.add_argument(
         "--tabs",
         type=int,
