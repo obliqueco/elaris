@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 spec = importlib.util.spec_from_file_location("native_bench", Path(__file__).with_name("native_bench.py"))
 bench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bench)
-converter = runpy.run_path(str(bench.ROOT / "tools/perf/frame_capture.py"))
+converter = runpy.run_path(str(bench.ROOT / "tools/benchmarks/frame_capture.py"))
 
 class NativeBenchTests(unittest.TestCase):
     def test_rejects_unsupported_count_and_defaults_idle(self):

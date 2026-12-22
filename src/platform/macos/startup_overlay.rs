@@ -172,7 +172,8 @@ fn start_music() -> Option<mpsc::Sender<()>> {
         .name("first-launch-music".into())
         .spawn(move || {
             autoreleasepool(|_| {
-                let data = NSData::with_bytes(include_bytes!("../../../assets/first-launch.m4a"));
+                let data =
+                    NSData::with_bytes(include_bytes!("../../../assets/audio/first-launch.m4a"));
                 let Some(sound) = NSSound::initWithData(NSSound::alloc(), &data) else {
                     return;
                 };

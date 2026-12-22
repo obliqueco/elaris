@@ -8,7 +8,7 @@ They never create a Ladybird view or process.
 | Concern | Location |
 | --- | --- |
 | Route grammar, page registry, titles, sections | `crates/elaris-session/src/internal.rs` |
-| Per-tab page history (Back/Forward) | `src/tab.rs` (`Trail`), `src/browser/navigation.rs` |
+| Per-tab page history (Back/Forward) | `src/browser/tab.rs` (`Trail`), `src/browser/navigation.rs` |
 | Page renderers and the shared frame | `src/ui/internal/` (`mod.rs` registry, `layout.rs` frame) |
 | Shared page widgets (sections, groups, rows, search, empty states) | `src/ui/components/widgets.rs` |
 | Page icons | `ui::internal::page_icon`, the one table every tab strip reads |

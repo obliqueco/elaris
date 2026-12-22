@@ -143,8 +143,8 @@
              if !FIRST_UI_FRAME_DRAWN.swap(true, Ordering::Relaxed) {
                  startup_perf::mark_once("first_ui_frame_drawn");
              }
---- a/src/profiles.rs
-+++ b/src/profiles.rs
+--- a/src/runtime/profiles/mod.rs
++++ b/src/runtime/profiles/mod.rs
 @@ -120,6 +120,11 @@ impl Profiles {
  
  static HOST: OnceLock<Result<Profiles, String>> = OnceLock::new();

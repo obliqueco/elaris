@@ -32,7 +32,7 @@ Build the Rust browser bundle using the existing Ladybird bridge and bundle, the
 
 ```sh
 ./elaris build --rust
-xcrun swiftc benchmarks/startup.swift -o /tmp/elaris-startup
+xcrun swiftc benchmarks/native/startup.swift -o /tmp/elaris-startup
 /tmp/elaris-startup \
   "$PWD/build/ElarisDev.app" \
   "$PWD/build/cpp-ladybird/bin/Ladybird.app" \

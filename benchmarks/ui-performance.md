@@ -22,7 +22,7 @@ Start and stop recording in the Performance Inspector for each measured phase, t
 Convert the raw snapshot with explicit baseline metadata. Use the pinned Ladybird submodule commit from `vendor/ladybird`; record the display refresh actually used by the window.
 
 ```sh
-python3 tools/perf/frame_capture.py \
+python3 tools/benchmarks/frame_capture.py \
   --scenario static_idle --build-configuration release \
   --ladybird-revision "$(git -C vendor/ladybird rev-parse HEAD)" \
   --backend Metal --display-refresh-hz 60 \
@@ -59,7 +59,7 @@ Perform every interaction in the full native browser, not a headless runtime. Ke
 
 Retain the capture with per-frame CPU stage timings, request-to-processing delay, refresh interval, presentation targets and feedback, GPU command-buffer and render-pass spans where supported, animation and invalidation details, shared-device resource snapshots, and per-window layer-target churn. The converter provides count, mean, median, p95, p99, min, max, and sample variance for each duration. Report available values only; a missing GPU timestamp is not zero.
 
-Sample process CPU and memory separately with `benchmarks/sample-processes.py`. Keep the Elaris PID and Ladybird helper rows separate; helper RSS may share mappings and must not be summed as unique memory. For idle CPU, record a settled 60-second interval with capture off, basic recording on, GPU timing/resource sampling on, inspector visible with active capture, inspector visible with display updates paused, and inspector closed with capture active. Repeat each condition three times using the same binary, profile, display, and page fixture. Record capture-retained bytes and query-slot count alongside RSS so recorder and outstanding-readback storage are visible.
+Sample process CPU and memory separately with `benchmarks/scripts/sample-processes.py`. Keep the Elaris PID and Ladybird helper rows separate; helper RSS may share mappings and must not be summed as unique memory. For idle CPU, record a settled 60-second interval with capture off, basic recording on, GPU timing/resource sampling on, inspector visible with active capture, inspector visible with display updates paused, and inspector closed with capture active. Repeat each condition three times using the same binary, profile, display, and page fixture. Record capture-retained bytes and query-slot count alongside RSS so recorder and outstanding-readback storage are visible.
 
 Recording is opt-in at runtime. In the no-recording condition, keep the inspector closed and do not set `RUNE_PERF_CAPTURE`. For the basic-recording comparison, use the Resources section to disable GPU diagnostics while leaving frame recording active. Re-enable it for the GPU/resource condition. Do not claim zero instrumentation cost.
 

@@ -55,7 +55,7 @@ Each lists the places a change touches, found by following an existing example.
 
 **A component.** Add it under `src/ui/components/` (shared controls) or beside the surface that owns it. Take colours, sizes and fonts from `src/ui/theme.rs`, `src/ui/theme/tokens.rs` and the Elaris UI kit, never literal values. Add a `section` to `src/ui/gallery.rs` with one row per state, then check it with `./elaris run --ui --gallery` and `./elaris shots --gallery`.
 
-**A keyboard command.** In `crates/elaris-commands/src/lib.rs`, add a `Shortcut` variant, its default in `DEFAULTS`, its menu title in `GROUPS` and its `config.toml` name in `NAMES`. Handle it in the `match shortcut` in `src/shortcuts.rs`. The crate's tests cover conflicts and the settings list; add the native menu item under `src/platform/macos/menu/` only if macOS needs one.
+**A keyboard command.** In `crates/elaris-commands/src/lib.rs`, add a `Shortcut` variant, its default in `DEFAULTS`, its menu title in `GROUPS` and its `config.toml` name in `NAMES`. Handle it in the `match shortcut` in `src/browser/shortcuts.rs`. The crate's tests cover conflicts and the settings list; add the native menu item under `src/platform/macos/menu/` only if macOS needs one.
 
 **A setting.** Follow `reduce_motion`. Add the field and its default to `Settings` in `crates/elaris-core/src/settings.rs`, a `SettingsChange` variant, the key in `config/load.rs` and `config/write.rs` (and `DEFAULT_CONFIG` in `config/mod.rs`), a setter on `AppState` in `src/app/settings_actions.rs`, and the control in the matching file under `src/ui/internal/settings/`. Describe the key in [docs/configuration.md](docs/configuration.md). Settings that need a restart or touch the engine say so in their row.
 

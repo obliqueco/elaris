@@ -22,7 +22,7 @@ Two trees reach the operating system as one.
         │                                                 │
         │                                           src/ladybird/  AccessibilityEvent
         │                                                 │
-        │                                           src/page_accessibility.rs
+        │                                           src/runtime/page_accessibility.rs
         │                                             per-tab tree, whole + delta → TreeUpdate
         │                                                 │
         │            El::accessibility_graft(tree)  ◄─────┘   (src/ui/viewport/page.rs)
@@ -37,7 +37,7 @@ Two trees reach the operating system as one.
   (`crates/elaris-ui/src/a11y/`, `crates/elaris-ui/README.md`). Platform adapters are the vendored,
   patched `accesskit_macos`, `accesskit_unix` and `accesskit_windows` (see `vendor/*.patch`).
 - **Web content.** Ladybird builds the page's accessibility tree in WebContent. The bridge forwards
-  whole trees and numbered deltas as JSON; `src/page_accessibility.rs` keeps one tree per tab and turns
+  whole trees and numbered deltas as JSON; `src/runtime/page_accessibility.rs` keeps one tree per tab and turns
   them into AccessKit updates. Rune grafts that tree under the page's `Web page` element, so
   a screen reader sees one continuous tree: toolbar, sidebar, then the page's own landmarks
   and headings. Page trees are requested only while an AT client is reading the window

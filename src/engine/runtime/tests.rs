@@ -43,7 +43,10 @@ fn hidden_frames_keep_two_recent_views_and_restore_idle_tabs() {
         std::env::temp_dir().join(format!("elaris-frame-eviction-{}", std::process::id()));
     let (mut runtime, _) = Runtime::start(profile.clone(), None).unwrap();
     runtime.hidden_order = Some(Vec::new());
-    let url = format!("file://{}/benchmarks/idle.html", env!("CARGO_MANIFEST_DIR"));
+    let url = format!(
+        "file://{}/benchmarks/pages/idle.html",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let tabs: Vec<_> = (1..=5)
         .map(|id| (TabId::from_raw(id), Surface::default()))
         .collect();

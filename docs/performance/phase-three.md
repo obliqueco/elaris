@@ -36,10 +36,10 @@ After [building the native release](windowed-scroll.md), run on the unobstructed
 
 ```sh
 out=$(mktemp -d)
-swiftc -parse-as-library -O benchmarks/window-motion.swift -o "$out/probe"
-python3 -B benchmarks/window-scroll.py target/release/elaris "$out/wheel" \
+swiftc -parse-as-library -O benchmarks/native/window-motion.swift -o "$out/probe"
+python3 -B benchmarks/scripts/window-scroll.py target/release/elaris "$out/wheel" \
   --probe "$out/probe" --input wheel
-python3 -B benchmarks/window-scroll.py target/release/elaris "$out/paced" \
+python3 -B benchmarks/scripts/window-scroll.py target/release/elaris "$out/paced" \
   --probe "$out/probe" --input paced-warm --check-pacing
 python3 -B -m unittest discover -s benchmarks -p test_pacing.py
 ```

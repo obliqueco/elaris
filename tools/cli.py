@@ -14,7 +14,7 @@ if sys.version_info < (3, 9):
     raise SystemExit("elaris: Python 3.9 or newer is required")
 
 def run_bench(args: argparse.Namespace) -> None:
-    script = Path(__file__).resolve().parent.parent / "scripts/perf/native_bench.py"
+    script = Path(__file__).resolve().parent.parent / "benchmarks/scripts/native_bench.py"
     command = [sys.executable, str(script), *args.workloads, "--count", str(args.count),
                "--runs", str(args.runs), "--idle-seconds", str(args.idle_seconds),
                "--output", str(args.output)]

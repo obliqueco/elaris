@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// swiftc -parse-as-library -O benchmarks/window-motion.swift -o /tmp/window-motion
+// swiftc -parse-as-library -O benchmarks/native/window-motion.swift -o /tmp/window-motion
 // /tmp/window-motion PID seconds [wheel|burst|paced|paced-warm] > motion.csv
 import AppKit
 import ScreenCaptureKit

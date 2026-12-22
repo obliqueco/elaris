@@ -45,7 +45,7 @@ converter (`ordinary` and `native` use `native_control_scaling`, `mixed` uses
 `native_glass_grouped`):
 
 ```sh
-python3 tools/perf/frame_capture.py --scenario native_control_scaling \
+python3 tools/benchmarks/frame_capture.py --scenario native_control_scaling \
   --build-configuration release --backend Metal --display-refresh-hz "$REFRESH_HZ" \
   captures/native-10-1.raw.json captures/native-10-1.json
 ```
@@ -62,7 +62,7 @@ counts, and available Elaris CPU/GPU timings. Missing timings remain unavailable
 For browser workloads, use `downloads_panel_transitions` and the Omnibox open/close path
 from the main browser. Repeat the same five-run procedure. Do not compare those browser
 captures with the UI-only example. Sample process CPU and memory with
-`python3 benchmarks/sample-processes.py <elaris-pid> <scenario> --samples 61 --interval 1`
+`python3 benchmarks/scripts/sample-processes.py <elaris-pid> <scenario> --samples 61 --interval 1`
 and use Instruments Time Profiler / Allocations for work
 outside Elaris and WindowServer. Elaris render-pass timestamps are not total system GPU
 time.

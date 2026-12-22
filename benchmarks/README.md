@@ -14,7 +14,7 @@ For memory and CPU with dozens of real sites open, see the [many-tabs benchmark]
 Pages for measuring how smoothly Elaris shows web content. Run one with timing on:
 
 ```sh
-ELARIS_PERF=1 ./elaris run "file://$PWD/benchmarks/scroll.html"
+ELARIS_PERF=1 ./elaris run "file://$PWD/benchmarks/pages/scroll.html"
 ```
 
 Every 5 seconds Elaris prints timings to the terminal, separately for the UI thread (`main`) and
@@ -34,7 +34,7 @@ Passkeys need a secure context, so serve `passkeys.html` instead of opening it a
 
 ```sh
 python3 -m http.server 8123 --directory benchmarks
-./elaris run http://localhost:8123/passkeys.html
+./elaris run http://localhost:8123/pages/passkeys.html
 ```
 
 Real sites are worth checking too, by scrolling them with a touchpad. `https://slaterlabs.dev` (a
@@ -49,7 +49,7 @@ Run with an isolated data directory so restored tabs and browsing data do not af
 ```sh
 audit_dir=$(mktemp -d)
 ELARIS_DATA_DIR="$audit_dir/profile" ELARIS_PERF=1 \
-  ./elaris run "file://$PWD/benchmarks/idle.html" 2>"$audit_dir/perf.log"
+  ./elaris run "file://$PWD/benchmarks/pages/idle.html" 2>"$audit_dir/perf.log"
 ```
 
 In a second terminal, find the actual Elaris PID with `ps -ax -o pid,ppid,comm`.
@@ -57,7 +57,7 @@ Use the PID of the Elaris binary, excluding the launcher and Cargo. Set `audit_d
 to the path created above and `elaris_pid` to that PID. Sample each phase into its own CSV.
 
 ```sh
-python3 benchmarks/sample-processes.py "$elaris_pid" idle_1 \
+python3 benchmarks/scripts/sample-processes.py "$elaris_pid" idle_1 \
   >"$audit_dir/idle_1.csv"
 ```
 

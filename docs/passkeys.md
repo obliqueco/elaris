@@ -54,7 +54,7 @@ This is from memory of Apple's rules, not checked against their documentation. V
 
 ## Testing
 
-`benchmarks/passkeys.html` times `create()` and `get()` and shows feature support. Serve it over localhost (see
+`benchmarks/pages/passkeys.html` times `create()` and `get()` and shows feature support. Serve it over localhost (see
 `benchmarks/README.md`); `file://` pages get an opaque origin and fail with
 `NotAllowedError: An opaque origin cannot use public key credentials`.
 

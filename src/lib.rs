@@ -2,4 +2,5 @@
 
 pub mod engine_api;
 pub mod ladybird;
+#[path = "runtime/page_accessibility.rs"]
 pub mod page_accessibility;

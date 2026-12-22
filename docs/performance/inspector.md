@@ -21,7 +21,7 @@ The inspector refreshes at a modest timer interval only while visible and displa
 
 Graph budgets follow each frame's reported refresh interval; unknown refresh values remain unknown. Intentional idle gaps are not classified as missed frames. Presentation classifications require matching target and feedback timestamps. Read [the frame lifecycle and timing semantics](ui-pipeline.md) before comparing overlapping CPU stages or presentation measurements.
 
-Capture export is local and contains only allow-listed scalar diagnostics. It excludes URLs, page contents, browsing history, typed input, cookies and credentials. Schema version 4 extends versions 1–3; [the Python converter](../../tools/perf/frame_capture.py) accepts the versioned JSON and legacy JSONL formats.
+Capture export is local and contains only allow-listed scalar diagnostics. It excludes URLs, page contents, browsing history, typed input, cookies and credentials. Schema version 4 extends versions 1–3; [the Python converter](../../tools/benchmarks/frame_capture.py) accepts the versioned JSON and legacy JSONL formats.
 
 ## Validation status
 

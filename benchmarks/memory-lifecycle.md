@@ -4,7 +4,7 @@ Release builds from baseline `993c081d9` and the three lifecycle changes, with p
 
 ## Loaded tabs
 
-The table shows the second completed pair of runs with the saved release test binaries, after compilation finished. A temporary harness using `Engine::start` and `Browser` selected each local `benchmarks/idle.html` page and waited for its title, frame and load completion. It used 1280 × 720 bitmap frames without a window renderer. Each checkpoint settled for three seconds, then used the median of five RSS samples 100 ms apart from `sample-processes.py`. Descendant RSS sums can count shared pages multiple times.
+The table shows the second completed pair of runs with the saved release test binaries, after compilation finished. A temporary harness using `Engine::start` and `Browser` selected each local `benchmarks/pages/idle.html` page and waited for its title, frame and load completion. It used 1280 × 720 bitmap frames without a window renderer. Each checkpoint settled for three seconds, then used the median of five RSS samples 100 ms apart from `sample-processes.py`. Descendant RSS sums can count shared pages multiple times.
 
 | Phase | Elaris MiB before → after | Ladybird descendants MiB before → after |
 |---|---:|---:|

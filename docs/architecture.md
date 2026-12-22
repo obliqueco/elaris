@@ -65,7 +65,7 @@ The current profile paths and private browsing mode define the existing storage 
 There is no independent workspace or container model to persist. Private windows bypass launch
 snapshots. Bookmarks belong to the profile, while favourites are tabs with a saved pinned page.
 
-A key event enters `src/shortcuts.rs`, which extracts the typed command chord. The command crate
+A key event enters `src/browser/shortcuts.rs`, which extracts the typed command chord. The command crate
 normalizes the key, resolves bindings and conflicts, and returns a shortcut. Keyboard and native
 menu actions converge in the app dispatcher. The editor, native menu and platform key event types
 stay outside the command crate.
@@ -96,13 +96,13 @@ See the [architecture review, captures and measurements](refinement/README.md).
 | `src/main.rs` | Builds the Elaris UI app and installs its lifecycle hooks. |
 | `src/app.rs` and `src/app/` | `AppState`, construction and startup policy, window registry and per-window helpers; `lifecycle/poll.rs` coordinates per-frame updates. |
 | `src/browser.rs` and `src/browser/` | Ordered web and native tabs, section ordering, selection, navigation, find, lifecycle, engine connection and display state; download commands, engine polling and synchronization, input routing, Peek and Split View. |
-| `src/tab.rs` | Per-tab address, committed address, title, favicon, section, page state, native route, engine state and transient find query/results. |
+| `src/browser/tab.rs` | Per-tab address, committed address, title, favicon, section, page state, native route, engine state and transient find query/results. |
 | `crates/elaris-commands/` | Shortcut identities, catalogue, keymap and chord resolution. |
-| `src/shortcuts.rs` | Window-level routing and command execution. |
-| `src/omnibox.rs` | Local suggestion ranking and typed actions. |
-| `src/omnibox/editor.rs` | Editing state, scopes, inline completion and selection. |
+| `src/browser/shortcuts.rs` | Window-level routing and command execution. |
+| `src/runtime/omnibox/mod.rs` | Local suggestion ranking and typed actions. |
+| `src/runtime/omnibox/editor.rs` | Editing state, scopes, inline completion and selection. |
 | `src/app/history.rs` | Native History search, pagination, mutation acknowledgements and navigation. |
-| `src/storage.rs` and `src/storage/` | Asynchronous history and configuration API, the storage worker and its command protocol, session file access and atomic replacement, and storage regressions. |
+| `src/runtime/storage/mod.rs` and `src/runtime/storage/` | Asynchronous history and configuration API, the storage worker and its command protocol, session file access and atomic replacement, and storage regressions. |
 | `src/app/transfer.rs` and `transfer/transit.rs` | The window handoff state machine, then the pages, positions and split state needed for commit and rollback. |
 | `src/platform/desktop_drag.rs` | Window hit testing and placement. The app chooses eligible windows; only the platform layer knows native pointer coordinates. |
 | `src/ui/window.rs` | Assembles chrome and viewport, gathers transient overlays, then decides which foreground panel may host native glass. |
@@ -114,7 +114,7 @@ See the [architecture review, captures and measurements](refinement/README.md).
 | `src/ui/sidebar/tabs.rs` and `tabs/` | Tab section rendering and sidebar tab context actions. |
 | `src/ui/components/` | Shared controls: icon buttons and rows, menus and popovers, the hover highlight, animated icons, the hairline rule, page building blocks and the grain texture. |
 | `src/ui/icons/` | One module per interface icon, plus the search providers' brand marks. |
-| `src/input.rs` | Translates Elaris UI pointer, wheel and key input into Ladybird input. |
+| `src/runtime/input.rs` | Translates Elaris UI pointer, wheel and key input into Ladybird input. |
 | `src/ui/` | Elaris UI views for the toolbar, sidebar, omnibox, floating find and site permissions popovers, viewport, native pages and shared theme. |
 | `src/ladybird/` (library) | Safe Rust wrappers around the bridge's C ABI, split into `ffi`, `app`, `view` and `callback` modules. Plain event, frame and input types build without the bridge feature. |
 | `bridge/` | The C++ bridge and its headless Ladybird views. |

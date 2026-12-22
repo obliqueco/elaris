@@ -128,7 +128,7 @@ The older `RUNE_FRAME_LOG` JSONL profiler remains available. It may contain loca
 
 ```sh
 RUNE_FRAME_LOG=/tmp/elaris-frames.jsonl cargo run --features elaris-ui/frame-profile
-python3 tools/perf/frame_capture.py /tmp/elaris-frames.jsonl /tmp/elaris-capture.json --backend Metal
+python3 tools/benchmarks/frame_capture.py /tmp/elaris-frames.jsonl /tmp/elaris-capture.json --backend Metal
 ```
 
 ## Platform limits and measurements

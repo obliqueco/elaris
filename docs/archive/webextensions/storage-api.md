@@ -8,7 +8,7 @@ Where the code lives:
 
 | Piece | Where |
 | --- | --- |
-| The store: areas, quotas, access levels, persistence | `crates/elaris-extensions/src/storage.rs` |
+| The store: areas, quotas, access levels, persistence | `crates/elaris-extensions/src/runtime/storage/mod.rs` |
 | Its lifecycle (policy from grants, session ends, removal) | `crates/elaris-extensions/src/controller.rs` |
 | The browser-process router that checks each call and fans out changes | `bridge/src/extensions/message_router.cpp` (`storage_request`) |
 | The renderer binding: Chrome's value conversion, argument rules, errors | `bridge/src/extensions/chrome_api.cpp` |
@@ -98,7 +98,7 @@ The 114 results of the Chromium 159 probe are in `tools/extension-compat/storage
 
 | What | Where |
 | --- | --- |
-| The store: areas, quotas, errors, access, persistence, corruption, path safety | `crates/elaris-extensions/src/storage.rs` |
+| The store: areas, quotas, errors, access, persistence, corruption, path safety | `crates/elaris-extensions/src/runtime/storage/mod.rs` |
 | Policy and lifecycle | `crates/elaris-extensions/src/controller.rs` |
 | Permission gate, untrusted callers, forged trust and context ids, malformed and over-deep requests, change fan-out and the closed-area gate, waking a sleeping worker, a stale generation | `bridge/tests/extension_messaging.cpp` |
 | Same behaviour as Chromium, through the real engine and the real store | `examples/ladybird_extension_storage.rs` |

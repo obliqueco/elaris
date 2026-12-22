@@ -3,20 +3,15 @@
 mod app;
 mod browser;
 mod engine;
-mod input;
-mod omnibox;
 use elaris::page_accessibility;
-mod clean_link;
-mod passkey;
 mod platform;
-mod profiles;
-mod shortcuts;
-mod site_controls;
-mod startup_perf;
-mod storage;
-mod tab;
-mod toast;
+mod runtime;
 mod ui;
+
+pub(crate) use browser::{shortcuts, site_controls, tab};
+pub(crate) use runtime::{
+    clean_link, input, omnibox, passkey, profiles, startup_perf, storage, toast,
+};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

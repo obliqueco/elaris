@@ -58,7 +58,7 @@ On an isolated macOS desktop with an existing Ladybird build, run matched
 release captures using the repository runner:
 
 ```sh
-python3 scripts/perf/native_bench.py ordinary mixed glass-independent --count 10 --runs 5 --refresh-hz <display-hz>
+python3 benchmarks/scripts/native_bench.py ordinary mixed glass-independent --count 10 --runs 5 --refresh-hz <display-hz>
 ```
 
 Record the actual display mode and diagnostics configuration. Compare the

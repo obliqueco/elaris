@@ -11,7 +11,7 @@ no account. Open it from **Settings → About → Your Passport**.
 | Stamp catalogue | `crates/elaris-core/src/passport/stamps.rs` |
 | Stamp artwork (bundled into the binary) | `assets/elaris-passport-stamps/0*.png` |
 | Card, placement and collection model | `crates/elaris-core/src/passport/card.rs` |
-| Persistence (`passport.json` in the profile) | `src/storage/store.rs`, `src/storage/worker.rs` |
+| Persistence (`passport.json` in the profile) | `src/runtime/storage/store.rs`, `src/runtime/storage/worker.rs` |
 | Shared state, editor, export jobs | `src/app/passport.rs` |
 | Rendering, dialogs, PNG export | `src/ui/passport/` |
 | Colours and light | `src/ui/passport/style.rs` |

@@ -90,7 +90,7 @@ mkdir -p "$profile_dir/home" "$profile_dir/data" "$profile_dir/ladybird" "$profi
 For equivalent main-versus-PR measurement, use the repeated-run helper below with release executables from each revision and identical Ladybird libraries. This single-launch command is for owner-side phase diagnosis; one run is not a median or p95 result.
 
 ```sh
-xcrun swiftc benchmarks/startup-compare.swift -o /tmp/elaris-startup-compare
+xcrun swiftc benchmarks/native/startup-compare.swift -o /tmp/elaris-startup-compare
 
 # Use the same existing Ladybird build for both worktrees.
 git worktree add --detach /tmp/elaris-main origin/main
@@ -144,7 +144,7 @@ Replace `120` with the actual display refresh rate. Do not treat that UI-only ca
 - `cargo clippy --locked -- -D warnings`: passed.
 - `cargo test --locked`: passed: 520 Elaris application tests, 1 bridge parser test, 120 core tests, and 11 memory-saver tests; one GPU-backed Passport export test remains ignored.
 - Optimized release tests passed: both startup trace writer tests and all 26 `browser::tests::engine` lifecycle tests, including navigation before first view creation, restored split panes, engine restart, and deferred-tab transfer.
-- `swiftc -typecheck benchmarks/startup-compare.swift`: passed.
+- `swiftc -typecheck benchmarks/native/startup-compare.swift`: passed.
 - Linux x86_64 cross-check did not reach Elaris compilation: the host lacks `x86_64-linux-gnu-gcc`. Linux ARM64 cross-compilation and runtime were not tested.
 
 All validation was headless. No native windows or optimized app launch timings were collected. Interactive timing still requires owner-side measurement with the optimized native browser and the existing Ladybird build.

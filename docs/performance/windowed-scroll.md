@@ -14,12 +14,12 @@ After the native build described in SETUP.md, run from the repository root. Use 
 export ELARIS_LADYBIRD_LIB_DIR="$PWD/build/cpp-ladybird/lib"
 export ELARIS_LADYBIRD_RESOURCE_DIR="$PWD/build/cpp-ladybird/bin/Ladybird.app/Contents/Resources"
 cargo build --release --locked --features ladybird-bridge
-swiftc -parse-as-library -O benchmarks/window-motion.swift -o /tmp/window-motion
+swiftc -parse-as-library -O benchmarks/native/window-motion.swift -o /tmp/window-motion
 out=$(mktemp -d)
-python3 benchmarks/window-scroll.py target/release/elaris "$out/scroll"
-python3 benchmarks/window-scroll.py target/release/elaris "$out/split" --split
-python3 benchmarks/window-scroll.py target/release/elaris "$out/wheel" --input wheel
-python3 benchmarks/window-scroll.py target/release/elaris "$out/burst" --input burst
+python3 benchmarks/scripts/window-scroll.py target/release/elaris "$out/scroll"
+python3 benchmarks/scripts/window-scroll.py target/release/elaris "$out/split" --split
+python3 benchmarks/scripts/window-scroll.py target/release/elaris "$out/wheel" --input wheel
+python3 benchmarks/scripts/window-scroll.py target/release/elaris "$out/burst" --input burst
 ```
 
 The harness seeds a disposable profile. It retains raw host timestamps, Rune frame logs, browser diagnostics and parent CPU samples. The initial experiments used equivalent temporary scripts. The input trials opened the local fixture directly after removing the automatic scroll loop, waited four seconds and captured the next 45 or 540 events. The consolidated harness waits five seconds and uses session restore to control the number of windows. The original probe timestamp preceded its foreground check. The final helper timestamps immediately before posting. Keep the same helper across an A/B pair.
@@ -28,7 +28,7 @@ For the renderer comparison I built a separate optimized diagnostic binary with 
 
 ## Measurement boundaries
 
-- ScreenCaptureKit samples the target window and compares the middle half of a pixel column at 75% width. The alternating rows in benchmarks/scroll.html give a motion signal even in a split. Only the right pane is sampled. Capture timestamps include WindowServer and capture scheduling. A gap above 25 ms is a long interval at 60 Hz, not proof of a dropped display refresh. In burst mode it can also reflect input spacing.
+- ScreenCaptureKit samples the target window and compares the middle half of a pixel column at 75% width. The alternating rows in benchmarks/pages/scroll.html give a motion signal even in a split. Only the right pane is sampled. Capture timestamps include WindowServer and capture scheduling. A gap above 25 ms is a long interval at 60 Hz, not proof of a dropped display refresh. In burst mode it can also reflect input spacing.
 - The automatic workload scrolls four CSS pixels per animation callback. The comparison used a loopback copy with an extra requestAnimationFrame recorder posting timestamps after warmup. The input workload disables that loop. Isolated injections use 32 pixels approximately every 200 ms. Bursts request four pixels every 15 ms plus scheduling and foreground checks. The first changed sample after each isolated injection estimates input-to-window latency. It excludes hardware input and physical scanout.
 - Rune timestamps are host nanoseconds. Count nonzero view entries as builds. For input, include frames from 10 ms before the first injection to 150 ms after the last. CPU is the logged frame thread time. Total is elapsed host frame work. Neither measures GPU completion. Percentiles use nearest rank unless specified. Logging, capture and ambient machine load introduce noise. The samples are short and correlated.
 

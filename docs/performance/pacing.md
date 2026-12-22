@@ -9,9 +9,9 @@
 Use the release build and permissions in [the original instructions](windowed-scroll.md). Recompile the helper and keep the target frontmost on a 60 Hz main display. These trials post wheel input to the window. Avoid interacting during the run.
 
 ```sh
-swiftc -parse-as-library -O benchmarks/window-motion.swift -o /tmp/window-motion
+swiftc -parse-as-library -O benchmarks/native/window-motion.swift -o /tmp/window-motion
 out=$(mktemp -d)
-python3 -B benchmarks/window-scroll.py target/release/elaris "$out/paced" \
+python3 -B benchmarks/scripts/window-scroll.py target/release/elaris "$out/paced" \
   --input paced --check-pacing
 python3 -B -m unittest discover -s benchmarks -p test_pacing.py
 ```
@@ -63,7 +63,7 @@ This removes growth during long gestures and avoids repeated platform preference
 
 ## Matched workload and energy proxies
 
-The manual fixture uses the alternating rows of benchmarks/scroll.html with the automatic loop removed. Each run posted 1,200 deltas over ten seconds. Native browser window sizes were left at defaults. The Elaris run order was changed, baseline, baseline, changed. Standalone used the same local Ladybird executable and manual file. Different viewport sizes, background load and capture overhead limit comparisons. CPU seconds below are deltas of ps process time over nine seconds inside the active window, including surviving descendants and excluding WindowServer and capture. These are observations, including trials that the new input guard would reject.
+The manual fixture uses the alternating rows of benchmarks/pages/scroll.html with the automatic loop removed. Each run posted 1,200 deltas over ten seconds. Native browser window sizes were left at defaults. The Elaris run order was changed, baseline, baseline, changed. Standalone used the same local Ladybird executable and manual file. Different viewport sizes, background load and capture overhead limit comparisons. CPU seconds below are deltas of ps process time over nine seconds inside the active window, including surviving descendants and excluding WindowServer and capture. These are observations, including trials that the new input guard would reject.
 
 | Release run | Input max ms | Motion p95 / p99 / max ms | Over 25 ms | Parent / tree CPU seconds |
 |---|---:|---:|---:|---:|

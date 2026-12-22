@@ -26,7 +26,7 @@ What differs between the macOS and Linux interfaces today, and what has and has 
 
 | Where | What | Blocker |
 | --- | --- | --- |
-| `src/ui/viewport`, `src/shortcuts.rs` | macOS-only page edit and redo routing | Already narrow; left as is |
+| `src/ui/viewport`, `src/browser/shortcuts.rs` | macOS-only page edit and redo routing | Already narrow; left as is |
 | `src/engine/gpu.rs`, `runtime.rs` | Heavy `cfg(target_os)` use | Rendering internals, out of scope |
 
 ## Verification

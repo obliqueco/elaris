@@ -15,6 +15,7 @@
 ## How Elaris works
 
 - [Architecture](architecture.md): code map, browser threads, and local storage.
+- [Repository layout](repository-layout.md): where source, tooling, benchmarks, assets, and documentation belong.
 - [UI design and checks](ui-design.md): layout, controls, and graphical verification.
 - [Accessibility](accessibility.md): how the chrome and pages reach assistive technology, what is verified, what is not, and how to build accessible UI.
 - [Private browsing](private-browsing.md) and [downloads](downloads.md): behavior, boundaries, and tests.

@@ -12,7 +12,7 @@ origins, or every shutdown path.
 
 | Owner | Findings and constraints |
 | --- | --- |
-| src/storage/store.rs, elaris-core/paths, elaris-session | PROCESS_STORAGE caches the first open. Config watcher, history, bookmarks including favourites, Passport, downloads and ordinary window snapshots use one path set. Session restore, pins and internal pages assume one profile. Dev/release and explicit Ladybird roots can differ. Keep OS credentials, passkeys, autofill, site settings and internal page actions bound to the originating profile before enabling another. |
+| src/runtime/storage/store.rs, elaris-core/paths, elaris-session | PROCESS_STORAGE caches the first open. Config watcher, history, bookmarks including favourites, Passport, downloads and ordinary window snapshots use one path set. Session restore, pins and internal pages assume one profile. Dev/release and explicit Ladybird roots can differ. Keep OS credentials, passkeys, autofill, site settings and internal page actions bound to the originating profile before enabling another. |
 | src/engine/runtime, ladybird/bridge, bridge/src/bridge.cpp | One owner thread, Application, callback queue and view map. Events, prompts, popup adoption, cache reloads and sleeping state use tab/request IDs. Prepared loads compare session IDs. Discarded state previously used only tab ID. Downloads use application observers and native IDs split by privacy. Permission writes and clearing include default-session APIs. Private decisions overlay ordinary restrictions. |
 | LibWebView/Application, BrowsingSession, IndexedDBRegistry | session_for_new_view selects default or weakly cached private. Default database setup and clearing are application-specific. Private gets distinct cookie, storage, HSTS, file system and blob stores. IndexedDB backends key by session ID (older private investigation predates this). Separate store objects alone do not prove disk separation or cleanup. |
 | Application::create_web_content_client, RequestServerManager | WebContent launch, permission snapshot and network bindings receive a session. RequestServer instances match session and optionally site. Elaris carries private server retirement. Audit spare processes, redirects, speculative loads, worker launches and reconnect paths before admitting additional sessions. Require distinct cache roots and pools. |
@@ -333,7 +333,7 @@ Remaining filesystem sites, reviewed against the threat model (a malicious page 
 
 ### Reproducible desktop sample
 
-Run `python3 benchmarks/session-desktop.py --runs 3` with the native test build and an interactive desktop. The script archives HEAD into a temporary directory, applies the instrumentation there and builds a separate release binary linked to the probe bridge. Never distribute this binary. The loopback fixture restores one active tab per window. Samples below used the desktop source at `5a90bb51f` with native probes at `ba935e8f0`, repeated with `--reuse` after builds finished. Fresh means an empty profile with uncontrolled OS caches. Warm reuses the idle profile. Memory includes helper processes three seconds after launch. Each entry is median (minimum–maximum) across three runs on Apple Silicon.
+Run `python3 benchmarks/scripts/session-desktop.py --runs 3` with the native test build and an interactive desktop. The script archives HEAD into a temporary directory, applies the instrumentation there and builds a separate release binary linked to the probe bridge. Never distribute this binary. The loopback fixture restores one active tab per window. Samples below used the desktop source at `5a90bb51f` with native probes at `ba935e8f0`, repeated with `--reuse` after builds finished. Fresh means an empty profile with uncontrolled OS caches. Warm reuses the idle profile. Memory includes helper processes three seconds after launch. Each entry is median (minimum–maximum) across three runs on Apple Silicon.
 
 | Workload | Processes | RSS MiB | Physical footprint MiB | Launch to first draw ms |
 | --- | ---: | ---: | ---: | ---: |
@@ -350,7 +350,7 @@ For one, shared and separate, the slowest request-to-ready interval per run was 
 
 ### Final Stage 4 desktop sample
 
-Reproduced after the remediation with `python3 benchmarks/session-desktop.py --runs 3`. The harness now builds a disposable `bench-session` profile (optimised, inheriting dev, because the build script refuses probe builds in the release profile) and opens its second profile through the engine's own path: registry, lease, `bind`, `retire_idle`. Apple Silicon, medians of three runs, three seconds after launch.
+Reproduced after the remediation with `python3 benchmarks/scripts/session-desktop.py --runs 3`. The harness now builds a disposable `bench-session` profile (optimised, inheriting dev, because the build script refuses probe builds in the release profile) and opens its second profile through the engine's own path: registry, lease, `bind`, `retire_idle`. Apple Silicon, medians of three runs, three seconds after launch.
 
 | Workload | Processes | RSS MiB | Footprint MiB | First draw ms | Session open ms | Retire ms | After retirement (procs / RSS MiB) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |

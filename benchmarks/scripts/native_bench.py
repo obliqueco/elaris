@@ -135,7 +135,7 @@ def main(argv=None):
                 "idle_cpu_percent_mean": statistics.mean(s["cpu_percent"] for s in idle_samples) if idle_samples else None,
                 "idle_rss_kib_p95": percentile([s["rss_kib"] for s in idle_samples], .95)}
             process_path.write_text(json.dumps(process, indent=2) + "\n", encoding="utf-8")
-            cmd = [sys.executable, str(ROOT / "tools/perf/frame_capture.py"), str(raw), str(normalized), "--scenario", SCENARIOS[workload], "--build-configuration", "release", "--backend", "Metal" if sys.platform == "darwin" else "wgpu"]
+            cmd = [sys.executable, str(ROOT / "tools/benchmarks/frame_capture.py"), str(raw), str(normalized), "--scenario", SCENARIOS[workload], "--build-configuration", "release", "--backend", "Metal" if sys.platform == "darwin" else "wgpu"]
             if args.refresh_hz: cmd += ["--display-refresh-hz", str(args.refresh_hz)]
             try:
                 source = json.loads(raw.read_text(encoding="utf-8"))

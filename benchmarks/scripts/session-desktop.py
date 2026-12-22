@@ -16,10 +16,10 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "build/cpp-ladybird/lib"
 TARGET = ROOT / "target/session-bench"
-SAMPLER = runpy.run_path(str(ROOT / "benchmarks/sample-processes.py"))
+SAMPLER = runpy.run_path(str(ROOT / "benchmarks/scripts/sample-processes.py"))
 CASES = {"fresh": 0, "warm": 0, "one": 1, "dormant": 1, "shared": 2, "separate": 2, "containers": 3}
 EXTRA = {"separate": "BENCH_SECOND", "dormant": "BENCH_DORMANT", "containers": "BENCH_CONTAINERS"}
 PAGE = b"""<!doctype html><style>
@@ -36,7 +36,7 @@ def build():
             subprocess.run(["tar", "-xf", "-"], stdin=archive.stdout, cwd=src, check=True)
             if archive.wait():
                 raise RuntimeError("git archive failed")
-        subprocess.run(["patch", "-p1", "-i", ROOT / "benchmarks/session-desktop.diff"],
+        subprocess.run(["patch", "-p1", "-i", ROOT / "benchmarks/data/session-desktop.diff"],
                        cwd=src, check=True)
         env = dict(os.environ, ELARIS_LADYBIRD_LIB_DIR=str(LIB), ELARIS_SESSION_PROBES="1",
                    CARGO_TARGET_DIR=str(TARGET))

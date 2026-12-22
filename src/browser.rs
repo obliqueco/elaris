@@ -31,11 +31,14 @@ mod lifecycle;
 mod navigation;
 pub(crate) mod peek;
 mod selection;
+pub(crate) mod shortcuts;
+pub(crate) mod site_controls;
 mod sleep;
 mod spaces;
 pub(crate) mod split;
 mod state;
 pub(crate) mod swipe;
+pub(crate) mod tab;
 mod tabs;
 
 pub(crate) use error::Error;

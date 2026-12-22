@@ -79,7 +79,7 @@ which is the path the frame copy change is on. Since then they come as GPU frame
 shared-bitmap copy entirely, so only compare runs that took the same path.
 
 ```sh
-python3 benchmarks/many-tabs.py --binary target/release/elaris \
+python3 benchmarks/scripts/many-tabs.py --binary target/release/elaris \
   --library-path "$LADYBIRD_LIBS" --out /tmp/many-tabs-run --tabs 24 --memory-saver balanced
 ```
 
