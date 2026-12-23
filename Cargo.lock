@@ -1111,7 +1111,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "elaris"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "block2 0.5.1",
@@ -1149,7 +1149,7 @@ dependencies = [
 
 [[package]]
 name = "elaris-bookmark-import"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "elaris-core",
  "elaris-session",
@@ -1165,14 +1165,14 @@ dependencies = [
 
 [[package]]
 name = "elaris-commands"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "elaris-core",
 ]
 
 [[package]]
 name = "elaris-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "adblock",
  "elaris-memory-saver",
@@ -1188,11 +1188,11 @@ dependencies = [
 
 [[package]]
 name = "elaris-memory-saver"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "elaris-migrator"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "libc",
  "rusqlite",
@@ -1201,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "elaris-session"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "elaris-updater"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
