@@ -1,0 +1,29 @@
+name: Flatpak package fixture
+
+on:
+  pull_request:
+    paths:
+      - 'packaging/linux/flatpak/**'
+      - '.github/workflows/flatpak-fixture.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Flatpak fixture (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flatpak and metadata tools
+        run: sudo apt-get update && sudo apt-get install -y flatpak desktop-file-utils
+      - name: Check desktop entry
+        run: desktop-file-validate packaging/linux/org.elarisbrowser.Elaris.desktop
+      - name: Build, install and launch a test bundle
+        run: packaging/linux/flatpak/smoke-fixture.sh
