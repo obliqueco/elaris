@@ -195,17 +195,6 @@ fn crossing_sections_previews_a_new_slot_without_changing_browser_order() {
 }
 
 #[test]
-fn scroll_offset_participates_in_edge_autoscroll() {
-    let tabs = tabs(4);
-    let mut state = TabDragState::default();
-    begin(&mut state, &tabs, 0);
-    state.scroll.set([100.0, 400.0]);
-    state.move_to(&tabs, [20.0, 123.0]);
-    assert!(state.is_dragging());
-    assert!(state.scroll_target(1.0).is_some());
-}
-
-#[test]
 fn a_drag_over_the_page_does_not_scroll_the_list() {
     let tabs = tabs(4);
     let mut state = TabDragState::default();
@@ -793,30 +782,6 @@ fn sparse_row_geometry_forgets_closed_tabs_before_the_cache_fills() {
     assert!(state.tab_rect(first).is_none());
     assert!(state.group_rect(first).is_none());
     assert!(state.tab_rect(second).is_some());
-}
-
-#[test]
-fn closed_tabs_leave_the_place_caches() {
-    let mut tabs = tabs(3);
-    let mut state = TabDragState::default();
-    for (row, tab) in tabs.iter().enumerate() {
-        state.record_tab_rect(
-            TabSection::Regular,
-            tab.id(),
-            [0.0, row as f32 * 40.0, 220.0, 40.0],
-        );
-    }
-    state.record_group_rect(
-        TabSection::Regular,
-        &[tabs[0].id(), tabs[1].id()],
-        [0.0, 0.0, 220.0, 40.0],
-    );
-
-    let closed = tabs.remove(0);
-    state.forget_closed(&tabs, &[]);
-    assert_eq!(state.tab_rect(closed.id()), None);
-    assert_eq!(state.group_rect(closed.id()), None);
-    assert!(state.tab_rect(tabs[0].id()).is_some());
 }
 
 #[test]

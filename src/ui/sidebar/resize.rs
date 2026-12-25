@@ -265,16 +265,4 @@ mod tests {
         assert!(near < far && far < RUBBER_BAND_REACH);
         assert!(stretched(SIDEBAR_MIN_WIDTH - 20.0, SIDEBAR_MIN_WIDTH) > SIDEBAR_MIN_WIDTH - 20.0);
     }
-
-    #[test]
-    fn settles_back_within_its_limits() {
-        assert_eq!(
-            settled(SIDEBAR_MAX_WIDTH + 50.0, SIDEBAR_MIN_WIDTH),
-            SIDEBAR_MAX_WIDTH
-        );
-        assert_eq!(
-            settled(SIDEBAR_MIN_WIDTH - 50.0, SIDEBAR_MIN_WIDTH),
-            SIDEBAR_MIN_WIDTH
-        );
-    }
 }

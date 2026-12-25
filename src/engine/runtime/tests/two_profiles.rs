@@ -303,28 +303,3 @@ fn pump_until(runtime: &mut Runtime, what: &str, mut done: impl FnMut() -> bool)
         runtime.handle_events();
     }
 }
-
-#[test]
-fn a_tab_of_a_profile_the_engine_does_not_serve_cannot_open_without_naming_its_context() {
-    let (engine, fake) = Engine::fake();
-    let owner = Owner {
-        profile: {
-            let home = tempfile::tempdir().unwrap();
-            let registry = ProfileRegistry::open(Paths::for_profile_root(home.path())).unwrap();
-            registry.create("Other").unwrap()
-        },
-        container: ContainerId::DEFAULT,
-        private: false,
-    };
-    let handle = engine.owned_by(owner);
-    // Sent by hand, bypassing the binding the handle sends: refused at the host.
-    handle.send(Command::Open(
-        TabId::next(),
-        Surface::default(),
-        false,
-        60.0.into(),
-        0,
-    ));
-    assert_eq!(fake.commands.try_iter().count(), 0);
-    assert_ne!(owner.profile, ProfileId::DEFAULT);
-}

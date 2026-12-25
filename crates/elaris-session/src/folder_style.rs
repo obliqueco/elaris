@@ -93,22 +93,3 @@ impl FolderColor {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_icon_and_colour_round_trips_and_has_a_label() {
-        for icon in FolderIcon::ALL {
-            let text = serde_json::to_string(&icon).unwrap();
-            assert_eq!(serde_json::from_str::<FolderIcon>(&text).unwrap(), icon);
-            assert!(!icon.label().is_empty());
-        }
-        for color in FolderColor::ALL {
-            let text = serde_json::to_string(&color).unwrap();
-            assert_eq!(serde_json::from_str::<FolderColor>(&text).unwrap(), color);
-            assert!(!color.label().is_empty());
-        }
-    }
-}

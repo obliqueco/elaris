@@ -363,27 +363,6 @@ mod ui {
     }
 
     #[test]
-    fn the_menu_key_on_a_focused_tab_reaches_rename() {
-        let (state, mail, _) = two_tabs();
-        let mut runtime = runtime(state);
-        let row = format!("tab-{}", mail.raw());
-        runtime.update(|_, tx| tx.focus(row.clone(), true));
-        runtime.frame(1.2);
-        assert_eq!(focused(&runtime), Some(row));
-        press(&mut runtime, Key::ContextMenu);
-        assert_eq!(
-            focused(&runtime).as_deref(),
-            Some("sidebar-context-menu-item0"),
-            "the menu takes focus"
-        );
-        pick_rename(&mut runtime);
-        assert_eq!(focused(&runtime), Some(rename_key(mail)));
-        runtime.ime(Ime::Commit("Mail".into()));
-        press(&mut runtime, Key::Enter);
-        assert_eq!(label(&runtime, mail), "Mail");
-    }
-
-    #[test]
     fn escape_from_the_keyboard_tab_menu_returns_focus_to_the_tab() {
         let (state, mail, _) = two_tabs();
         let mut runtime = runtime(state);

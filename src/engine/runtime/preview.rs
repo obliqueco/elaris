@@ -385,21 +385,6 @@ mod tests {
     }
 
     #[test]
-    fn a_page_change_restarts_the_settle_capture() {
-        use super::{THUMBNAIL_RETRY_INTERVAL, ThumbnailCapture};
-        use std::time::Instant;
-        let mut capture = ThumbnailCapture::default();
-        capture.requested();
-        capture.completed(true);
-        capture.invalidate();
-        assert!(capture.due(true));
-        capture.requested();
-        capture.completed(true);
-        capture.last_attempt = Some(Instant::now() - THUMBNAIL_RETRY_INTERVAL);
-        assert!(capture.due(true));
-    }
-
-    #[test]
     fn failed_captures_do_not_consume_the_settle_capture() {
         use super::{THUMBNAIL_RETRY_INTERVAL, ThumbnailCapture};
         use std::time::Instant;

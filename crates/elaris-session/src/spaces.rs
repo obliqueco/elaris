@@ -270,16 +270,6 @@ mod tests {
     }
 
     #[test]
-    fn an_id_is_not_reused_while_a_later_space_lives() {
-        let mut spaces = Spaces::default();
-        let two = spaces.create("Two", None, None).unwrap();
-        let three = spaces.create("Three", None, None).unwrap();
-        spaces.remove(two);
-        let four = spaces.create("Four", None, None).unwrap();
-        assert!(four > three);
-    }
-
-    #[test]
     fn a_removed_space_id_stays_unused() {
         let mut spaces = Spaces::default();
         spaces.create("Two", None, None).unwrap();

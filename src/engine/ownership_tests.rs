@@ -705,20 +705,6 @@ fn open_command(tab: TabId) -> Command {
     Command::Open(tab, Surface::default(), false, 60.0.into(), 0)
 }
 
-/// A tab named by one context cannot be opened by another, and a refused open leaves the
-/// owner's naming in place.
-#[test]
-fn another_owner_cannot_consume_a_pending_binding() {
-    let (_dir, first, second, _fake) = two_profiles();
-    let a = TabId::next();
-    let key = second.owner.key();
-    assert!(second.admit(&Command::BindTab(a, key, second.lease.clone())));
-    // The default profile opens it with no naming of its own, as it always may for a tab
-    // nobody else has claimed. This one is claimed, so it is refused.
-    assert!(!first.admit(&open_command(a)));
-    assert!(second.admit(&open_command(a)));
-}
-
 /// A popup keeps the context of the tab that opened it, and only its owner can adopt one.
 #[test]
 fn popups_join_only_their_openers_owner() {

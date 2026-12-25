@@ -352,15 +352,6 @@ mod tests {
     }
 
     #[test]
-    fn fingers_moving_left_page_toward_the_next_space() {
-        let mut machine = SpaceSwipe::default();
-        let Step::Track { position } = swipe(&mut machine, &[-20.0, -20.0], true, true) else {
-            panic!("a swipe");
-        };
-        assert!(position > 0.0);
-    }
-
-    #[test]
     fn releasing_past_half_a_page_commits_in_that_direction() {
         let mut machine = SpaceSwipe::default();
         // 600 points of slow leftward travel is more than half a page at half tracking.

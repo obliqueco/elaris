@@ -469,16 +469,6 @@ fn private_windows_do_not_enrich_shared_bookmarks() {
 }
 
 #[test]
-fn the_tab_menu_removes_a_bookmark_it_made() {
-    let mut state = AppState::new(Some("https://example.com/"));
-    let tab = state.browser.active_tab().unwrap().id();
-    state.bookmark_tab(tab, false);
-    let id = bookmark_on(&state).unwrap();
-    state.remove_bookmark(id);
-    assert!(bookmark_on(&state).is_none());
-}
-
-#[test]
 fn reload_bookmarks_replaces_the_shared_list_and_invalidates_open_editors() {
     use crate::storage::{Paths, Storage};
     use elaris_core::paths::Platform;

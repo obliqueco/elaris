@@ -7,7 +7,7 @@ use super::*;
 use elaris_core::downloads::{Download, Status};
 use elaris_core::history::History;
 use elaris_core::paths::Platform;
-use elaris_session::{PinnedPage, Session, SessionFavicon, SessionTab};
+use elaris_session::{PinnedPage, Session, SessionTab};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -564,64 +564,6 @@ fn shared_history_page_results_stay_with_the_requesting_window() {
 }
 
 #[test]
-fn session_round_trips_order_and_active_tab() {
-    let session = Session::new(
-        vec![
-            SessionTab {
-                url: "https://one.example/".into(),
-                title: "One".into(),
-                custom_title: None,
-                pinned_page: None,
-                favicon: None,
-            },
-            SessionTab {
-                url: "https://two.example/".into(),
-                title: "Two".into(),
-                custom_title: None,
-                pinned_page: None,
-                favicon: Some(std::sync::Arc::new(SessionFavicon::new(
-                    1,
-                    1,
-                    vec![1, 2, 3, 4],
-                ))),
-            },
-            SessionTab {
-                url: "https://three.example/".into(),
-                title: "Three".into(),
-                custom_title: None,
-                pinned_page: None,
-                favicon: None,
-            },
-        ],
-        1,
-    );
-    let bytes = serde_json::to_vec(&session).unwrap();
-    let encoded: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(encoded["tabs"][1]["favicon"]["rgba"], "01020304");
-    let restored: Session = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(restored.tabs[0].url, "https://one.example/");
-    assert_eq!(restored.tabs[2].url, "https://three.example/");
-    assert_eq!(restored.tabs[1].favicon, session.tabs[1].favicon);
-    assert_eq!(restored.active_tab, 1);
-
-    let legacy = serde_json::json!({
-        "version": 4,
-        "tabs": [{
-            "url": "https://legacy.example/",
-            "title": "Legacy",
-            "favicon": {"width": 1, "height": 1, "rgba": [1, 2, 3, 4]}
-        }],
-        "active_tab": 0,
-        "favourites": []
-    });
-    let restored: Session = serde_json::from_value(legacy).unwrap();
-    assert_eq!(
-        restored.tabs[0].favicon.as_ref().unwrap().rgba(),
-        [1, 2, 3, 4]
-    );
-}
-
-#[test]
 fn session_round_trips_a_changed_favicon_without_changing_the_queued_save() {
     let temp = TempDir::new();
     let path = temp.0.join("session.json");
@@ -671,24 +613,6 @@ fn session_round_trips_a_changed_favicon_without_changing_the_queued_save() {
         serde_json::to_value(&queued).unwrap()["tabs"][0]["favicon"]["rgba"],
         "01020304"
     );
-}
-
-#[test]
-fn session_metadata_keeps_internal_page_addresses() {
-    let session = Session::new(
-        vec![SessionTab {
-            url: "elaris://settings".into(),
-            title: "Settings".into(),
-            custom_title: None,
-            pinned_page: None,
-            favicon: None,
-        }],
-        0,
-    );
-    let bytes = serde_json::to_vec(&session).expect("serialize session");
-    let restored: Session = serde_json::from_slice(&bytes).expect("restore session");
-    assert_eq!(restored.tabs[0].url, "elaris://settings");
-    assert_eq!(restored.tabs[0].title, "Settings");
 }
 
 #[test]

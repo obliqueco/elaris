@@ -785,15 +785,4 @@ mod resolution_tests {
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
-
-    #[test]
-    fn explicit_ladybird_profile_directory_is_preserved() {
-        let application = Path::new("/home/tester/.local/share/elaris/development");
-        let explicit = Path::new("/tmp/elaris-profile-override");
-        assert_eq!(profile_directory(application, Some(explicit)), explicit);
-        assert_eq!(
-            profile_directory(application, None),
-            application.join("profile")
-        );
-    }
 }

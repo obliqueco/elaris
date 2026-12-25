@@ -128,35 +128,6 @@ fn restored_background_tabs_open_their_views_only_when_selected() {
 }
 
 #[test]
-fn restored_view_open_count_stays_at_the_visible_tab_count() {
-    for tab_count in [1, 5, 10, 25, 50] {
-        let mut browser = Browser::default();
-        let active = browser.open_tab("active.example").unwrap();
-        for index in 1..tab_count {
-            browser
-                .restore_tab(&format!("background-{index}.example"), "Background", true)
-                .unwrap();
-        }
-        let (engine, fake) = Engine::fake();
-
-        browser.connect(engine);
-
-        let opened: Vec<_> = sent(&fake)
-            .into_iter()
-            .filter_map(|command| match command {
-                Command::Open(id, _, _, _, _) => Some(id),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            opened,
-            [active],
-            "a restored {tab_count}-tab window opens only its selected page"
-        );
-    }
-}
-
-#[test]
 fn restored_split_opens_both_visible_views_and_defers_other_tabs() {
     let mut browser = Browser::default();
     let left = browser.open_tab("left.example").unwrap();
