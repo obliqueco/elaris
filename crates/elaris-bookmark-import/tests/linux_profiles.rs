@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use elaris_bookmark_import::{Error, Source};
 
-const CHILD: &str = "ELARIS_TEST_ZEN_IMPORT";
+const CHILD: &str = "ELARIS_TEST_LINUX_IMPORT";
 const FLATPAK: &str = ".var/app/app.zen_browser.zen";
 
 fn write_profile(profile: &Path) -> rusqlite::Connection {
@@ -174,4 +174,55 @@ fn zen_does_not_fill_missing_categories_from_another_profile() {
         "zen",
         "zen_does_not_fill_missing_categories_from_another_profile",
     );
+}
+
+#[test]
+fn firefox_and_librewolf_import_from_the_config_directory() {
+    if let Ok(desktop) = std::env::var(CHILD) {
+        let source = match desktop.as_str() {
+            "firefox" => Source::Firefox,
+            _ => Source::LibreWolf,
+        };
+        assert!(source.is_available());
+        assert_eq!(source.load_tabs().unwrap()[0].url, "https://tab.test/");
+        assert_eq!(
+            source.load_history().unwrap()[0].url,
+            "https://visited.test/"
+        );
+        assert_eq!(
+            source.load().unwrap().bar[0].url.as_deref(),
+            Some("https://visited.test/")
+        );
+        return;
+    }
+
+    for (desktop, legacy, config) in [
+        ("firefox", ".mozilla/firefox", "mozilla/firefox"),
+        ("librewolf", ".librewolf", "librewolf/librewolf"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let check = |dir: Option<&Path>| {
+            check_import(
+                home,
+                dir,
+                desktop,
+                "firefox_and_librewolf_import_from_the_config_directory",
+            );
+        };
+        // A legacy directory without a profile doesn't hide the new one.
+        fs::create_dir_all(home.join(legacy).join("unrelated")).unwrap();
+        let current = home.join(".config").join(config).join("current");
+        drop(write_profile(&current));
+        check(None);
+        fs::rename(home.join(".config"), home.join("custom")).unwrap();
+        check(Some(&home.join("custom")));
+
+        // One with a profile is still in use, even if the new one was touched later.
+        let current = home.join("custom").join(config).join("current");
+        fs::rename(&current, home.join(legacy).join("current")).unwrap();
+        fs::create_dir_all(&current).unwrap();
+        fs::write(current.join("places.sqlite"), "").unwrap();
+        check(Some(&home.join("custom")));
+    }
 }
