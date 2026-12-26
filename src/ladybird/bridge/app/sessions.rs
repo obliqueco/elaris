@@ -260,6 +260,40 @@ impl Ladybird {
         Ok(id)
     }
 
+    /// Asks a search engine's suggestion address from `key`'s session, sending and keeping no
+    /// cookies and caching nothing. The answer arrives as [`Event::SearchSuggestions`].
+    pub fn fetch_search_suggestions(
+        &mut self,
+        key: ContextKey,
+        url: &str,
+        request_id: u64,
+    ) -> Result<(), String> {
+        // Zero is the engine's own session.
+        let session = if key == ContextKey::DEFAULT {
+            0
+        } else {
+            self.native_of(key)?.0.get()
+        };
+        let url = CString::new(url).map_err(|_| "URL contains an interior NUL byte".to_owned())?;
+        // SAFETY: Owner thread, live bridge and a borrowed string.
+        status_result(unsafe {
+            elaris_ladybird_fetch_search_suggestions(
+                self.owner.raw.as_ptr(),
+                session,
+                url.as_ptr(),
+                request_id,
+            )
+        })
+    }
+
+    /// Stops a request for search suggestions, which then reports nothing.
+    pub fn cancel_search_suggestions(&mut self, request_id: u64) {
+        // SAFETY: Owner thread and live bridge. A request that has finished is ignored.
+        unsafe {
+            elaris_ladybird_cancel_search_suggestions(self.owner.raw.as_ptr(), request_id);
+        }
+    }
+
     /// Force dark for one session's pages. The engine's own setting is another profile's.
     pub fn set_context_force_dark(
         &mut self,

@@ -5,7 +5,7 @@
 
 #[cfg(feature = "ladybird-bridge")]
 use super::QuitCleanupReply;
-use super::{ClearReply, Surface};
+use super::{ClearReply, SuggestionRequest, Surface};
 use crate::tab::TabId;
 use elaris::engine_api::{KeyEvent, MediaAction, MouseEvent};
 use elaris_core::downloads::{DownloadId, Request as DownloadRequest};
@@ -88,6 +88,8 @@ pub(crate) enum Command {
     SetForceDark(bool, Vec<(String, bool)>),
     /// Clears engine data last used at or after the Unix millisecond time, or for all time.
     ClearBrowsingData(Option<i64>, elaris::engine_api::BrowsingData, ClearReply),
+    /// Asks the search engine for suggestions, without cookies, in the engine's own session.
+    SearchSuggestions(SuggestionRequest),
     /// Clears the HTTP cache and reloads the tab without cached resources when it completes.
     ClearCacheAndReload(TabId),
     /// What each profile clears at quit: its native session, or the engine's own when `None`.
@@ -202,6 +204,8 @@ pub(crate) enum SessionCommand {
     Shields(crate::shields::Policy),
     /// Clears this session's data, and no other's. Opens the session if it is not open.
     ClearBrowsingData(Option<i64>, elaris::engine_api::BrowsingData, ClearReply),
+    /// Asks the search engine for suggestions, without cookies. Opens the session if it is not open.
+    SearchSuggestions(SuggestionRequest),
     /// Whether sites with no decision are blocked from this permission in this session.
     PermissionDefault(PermissionKind, bool),
     /// One site's decision for this session.

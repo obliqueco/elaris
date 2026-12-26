@@ -20,6 +20,35 @@ static bool private_partial(std::filesystem::path const& downloads_dir, uintmax_
     return false;
 }
 
+// Search suggestions are fetched while the ordinary session holds this site's cookie. The request must not carry it, a
+// cookie the answer sets must not replace it, and a redirect, a refused address or a cancelled request gives no answer.
+static bool test_search_suggestions(ElarisLadybird* bridge, HttpFixture const& fixture, Events& events) {
+    auto fetch = [&](uint64_t request, char const* route) {
+        return check(elaris_ladybird_fetch_search_suggestions(bridge, 0, fixture.url(route).c_str(), request),
+                     "fetch search suggestions");
+    };
+    if (elaris_ladybird_fetch_search_suggestions(bridge, 0, "file:///etc/hosts", 9) == 0 ||
+        elaris_ladybird_fetch_search_suggestions(bridge, 12345, fixture.url("/privacy/token").c_str(), 9) == 0) {
+        std::cerr << "search suggestions accepted a file address or an unknown session\n";
+        return false;
+    }
+    if (!fetch(1, "/privacy/token") || !fetch(2, "/privacy/private") || !fetch(3, "/privacy/redirect") ||
+        !fetch(4, "/privacy/token"))
+        return false;
+    elaris_ladybird_cancel_search_suggestions(bridge, 4);
+    if (!pump_until(bridge, [&] { return events.suggestions.size() >= 3; }))
+        return false;
+    auto deadline = std::chrono::steady_clock::now() + 250ms;
+    if (!pump_until(bridge, [&] { return std::chrono::steady_clock::now() >= deadline; }))
+        return false;
+    if (events.suggestions.size() != 3 || events.suggestions[1] != "empty" || events.suggestions[2].empty() ||
+        !events.suggestions[3].empty() || events.suggestions.contains(4)) {
+        std::cerr << "search suggestions sent a cookie, followed a redirect or answered a cancelled request\n";
+        return false;
+    }
+    return true;
+}
+
 static bool test_private_session(ElarisLadybird* bridge, HttpFixture const& fixture, Events& events,
                                  std::filesystem::path const& downloads_dir) {
     using View = std::unique_ptr<ElarisLadybirdView, decltype(&elaris_ladybird_destroy_view)>;
@@ -46,6 +75,9 @@ static bool test_private_session(ElarisLadybird* bridge, HttpFixture const& fixt
 
     auto normal = create(201, false);
     if (!load(normal, 201, "/privacy/normal", "empty:normal:normal") ||
+        !load(normal, 201, "/privacy/read", "normal:normal:normal"))
+        return false;
+    if (!test_search_suggestions(bridge, fixture, events) ||
         !load(normal, 201, "/privacy/read", "normal:normal:normal"))
         return false;
     auto first = create(202, true);

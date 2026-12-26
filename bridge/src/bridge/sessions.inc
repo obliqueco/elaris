@@ -281,6 +281,77 @@ extern "C" int32_t elaris_ladybird_pause_session_download(ElarisLadybird* bridge
     return succeed();
 }
 
+static void report_search_suggestions(ElarisLadybird const& bridge, uint64_t request_id, std::string const& body) {
+    if (!bridge.callback)
+        return;
+    ElarisLadybirdEvent event{};
+    event.kind = ELARIS_LADYBIRD_SEARCH_SUGGESTIONS;
+    event.request_id = request_id;
+    event.text = body.c_str();
+    bridge.callback(bridge.context, &event);
+}
+
+extern "C" int32_t elaris_ladybird_fetch_search_suggestions(ElarisLadybird* bridge, uint64_t session_id,
+                                                            char const* input_url, uint64_t request_id) {
+    if (!bridge || !on_owner_thread(bridge) || bridge->suggestion_fetches.contains(request_id))
+        return fail("invalid search suggestions request");
+    auto* session = session_id ? active_download_session(bridge, session_id) : &WebView::Application::default_session();
+    URL::URL url{};
+    if (!session || !http_url(input_url, url))
+        return fail("invalid search suggestions request");
+    auto instance = WebView::Application::request_server_manager().browser_instance(*session);
+    if (instance.is_error() || !instance.value()->ui_client().is_open())
+        return fail("the network service is unavailable");
+    auto headers = HTTP::HeaderList::create();
+    headers->set({"User-Agent"sv, Web::default_user_agent});
+    auto request =
+        instance.value()->ui_client().start_request("GET"sv, url, HTTP::Cookie::SameSiteContext::same_site(), *headers,
+                                                    {}, HTTP::CacheMode::NoStore, HTTP::Cookie::IncludeCredentials::No);
+    if (!request)
+        return fail("could not request search suggestions");
+    request->set_buffered_request_finished_callback(
+        [bridge, request_id](u64, Requests::RequestTimingInfo const&,
+                             Optional<Requests::NetworkError> const& network_error, HTTP::HeaderList const&,
+                             Optional<u32> response_code, Optional<String> const&, Requests::CacheState,
+                             Core::ImmutableBytes payload) {
+            auto fetch = bridge->suggestion_fetches.find(request_id);
+            if (fetch == bridge->suggestion_fetches.end())
+                return;
+            // A request cannot be destroyed inside its own callback.
+            Core::deferred_invoke([request = fetch->second.request] {});
+            bridge->suggestion_fetches.erase(fetch);
+            // An answer is about a kilobyte. Anything far larger is not one.
+            constexpr size_t maximum_size = 64 * KiB;
+            auto bytes = payload.bytes();
+            std::string body;
+            if (!network_error.has_value() && response_code == 200u && bytes.size() <= maximum_size)
+                body.assign(reinterpret_cast<char const*>(bytes.data()), bytes.size());
+            report_search_suggestions(*bridge, request_id, body);
+        });
+    bridge->suggestion_fetches.emplace(
+        request_id, ElarisLadybird::SuggestionFetch{.session = session_id, .request = request.release_nonnull()});
+    return succeed();
+}
+
+// Stops the requests that match. They report nothing.
+template <typename Matches> static void stop_search_suggestions(ElarisLadybird& bridge, Matches const& matches) {
+    auto& fetches = bridge.suggestion_fetches;
+    for (auto fetch = fetches.begin(); fetch != fetches.end();) {
+        if (!matches(fetch->first, fetch->second)) {
+            ++fetch;
+            continue;
+        }
+        auto request = fetch->second.request;
+        fetch = fetches.erase(fetch);
+        request->stop();
+    }
+}
+
+extern "C" void elaris_ladybird_cancel_search_suggestions(ElarisLadybird* bridge, uint64_t request_id) {
+    if (bridge && on_owner_thread(bridge))
+        stop_search_suggestions(*bridge, [&](uint64_t id, auto const&) { return id == request_id; });
+}
+
 extern "C" int32_t elaris_ladybird_close_session(ElarisLadybird* bridge, uint64_t id) {
     if (!bridge || !on_owner_thread(bridge) || !bridge->sessions.contains(id))
         return fail("unknown session");
@@ -293,6 +364,7 @@ extern "C" int32_t elaris_ladybird_close_session(ElarisLadybird* bridge, uint64_
     auto& session = *bridge->sessions.at(id);
     if (session.file_downloader().has_active_downloads() || !session.pending_download_fetches.is_empty())
         return fail("session still owns downloads");
+    stop_search_suggestions(*bridge, [&](uint64_t, auto const& fetch) { return fetch.session == id; });
     if (!session.retired()) {
         bridge->closing_children.emplace(id, network_children(session));
         WebView::Application::request_server_manager().retire_session(session);

@@ -1,4 +1,6 @@
 #include <LibGamepad/SDLGamepadSource.h>
+#include <LibRequests/Request.h>
+#include <LibRequests/RequestClient.h>
 #include <LibRequests/RequestControlClient.h>
 #include <LibWebView/GamepadManager.h>
 #include <LibWebView/RequestServerManager.h>
@@ -56,12 +58,14 @@
 #include <LibGfx/SharedImageBuffer.h>
 #include <LibGfx/SystemTheme.h>
 #include <LibHTTP/Header.h>
+#include <LibHTTP/HeaderList.h>
 #include <LibURL/Parser.h>
 #include <LibURL/URL.h>
 #include <LibUnicode/DisplayNames.h>
 #include <LibWebCommon/HTML/ColorPickerUpdateState.h>
 #include <LibWebCommon/Loader/ContentBlocking.h>
 #include <LibWebCommon/Loader/DownloadFilename.h>
+#include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibWebCommon/PixelUnits.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
@@ -184,6 +188,12 @@ struct ElarisLadybird {
     std::unique_ptr<ElarisDownloadObserver> download_observer;
     // A delayed reply must never match a replacement view reusing the host tab ID.
     uint64_t next_request{};
+    // Running requests for search suggestions, by the host's number for them.
+    struct SuggestionFetch {
+        uint64_t session{};
+        NonnullRefPtr<Requests::Request> request;
+    };
+    std::map<uint64_t, SuggestionFetch> suggestion_fetches{};
     bool permissions_initialized{};
     // Elaris's browser defaults. Ladybird only prompts when a site has no decision, so a blocked default
     // turns that prompt into a silent refusal and leaves explicit site exceptions in charge.
@@ -656,6 +666,7 @@ extern "C" void elaris_ladybird_destroy(ElarisLadybird* bridge) {
     if (s_application->reports_extension_windows)
         WebView::ExtensionTabs::set_ui_window_request_handler({});
     (void)elaris_ladybird_suspend_downloads(bridge);
+    stop_search_suggestions(*bridge, [](uint64_t, auto const&) { return true; });
     s_application->set_media_session_platform_backend(nullptr);
     bridge->download_observer.reset();
 #if defined(AK_OS_MACOS)

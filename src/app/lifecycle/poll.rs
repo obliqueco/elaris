@@ -339,6 +339,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     if history_changed {
         state.complete_pending_omnibox();
     }
+    polled.changed |= state.poll_search_suggestions(std::time::Instant::now(), tx);
     state.note_tab_memory(&polled);
     let task_manager_changed = state.poll_task_manager(&mut polled, tx);
     let extensions_changed = state.poll_extensions(&mut polled);

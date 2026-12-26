@@ -11,6 +11,7 @@
 //! - `thread`: starting the thread, its loop, and finishing it as the process exits.
 //! - `runtime`: Ladybird and its views, which only the engine thread touches.
 //! - `frames`: which of Ladybird's frames are worth showing.
+//! - `suggestions`: a window's request for search suggestions, answered to that window alone.
 
 #[cfg(feature = "ladybird-bridge")]
 mod backend;
@@ -23,6 +24,7 @@ mod gpu;
 mod owner;
 #[cfg(feature = "ladybird-bridge")]
 mod runtime;
+mod suggestions;
 #[cfg(feature = "ladybird-bridge")]
 mod thread;
 #[cfg(any(test, feature = "ladybird-bridge"))]
@@ -39,6 +41,7 @@ use updates::hold;
 pub(crate) use updates::{TabUpdate, Update, update_tab};
 
 pub(crate) use owner::Owner;
+pub(crate) use suggestions::{SuggestionReply, SuggestionRequest};
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -594,6 +597,7 @@ impl Engine {
             }
             #[cfg(feature = "ladybird-bridge")]
             Command::SetPermissions(store) => SessionCommand::Permissions(store),
+            Command::SearchSuggestions(request) => SessionCommand::SearchSuggestions(request),
             other => return other,
         };
         Command::InSession(scope, setting)

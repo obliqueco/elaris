@@ -121,6 +121,7 @@ fn settings_screenshots() {
                 "mini-private",
                 "commands",
                 "omnibox-links",
+                "omnibox-suggestions",
                 "commands-inline",
                 "split",
                 "folders",
@@ -483,12 +484,27 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         "form-suggestions" | "extension-sidebar" => "example.com",
         "peek" | "extension-popup" | "extension-opening" | "extension-install" | "address-idle"
         | "address-loading" => "example.com",
-        "private" | "transfers" | "commands" | "omnibox-links" | "commands-inline" | "folders"
-        | "folders-nested" | "folders-unloaded" | "folders-panel" | "folders-search"
-        | "folders-split" | "tab-name-card" | "folders-style" | "spaces" | "spaces-new"
-        | "spaces-edit" | "spaces-delete" | "spaces-swipe" | "spaces-pull" | "spaces-pull-part" => {
-            "elaris://newtab"
-        }
+        "private"
+        | "transfers"
+        | "commands"
+        | "omnibox-links"
+        | "omnibox-suggestions"
+        | "commands-inline"
+        | "folders"
+        | "folders-nested"
+        | "folders-unloaded"
+        | "folders-panel"
+        | "folders-search"
+        | "folders-split"
+        | "tab-name-card"
+        | "folders-style"
+        | "spaces"
+        | "spaces-new"
+        | "spaces-edit"
+        | "spaces-delete"
+        | "spaces-swipe"
+        | "spaces-pull"
+        | "spaces-pull-part" => "elaris://newtab",
         _ => "elaris://settings",
     };
     // Running the whole suite must show the same layout and data as --only. Seeded
@@ -940,6 +956,27 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             state.open_omnibox(crate::omnibox::Mode::New);
             state.omnibox.input.replace_text("https://www.youtube.com/");
             state.omnibox.selection_moved = true;
+        }
+        "omnibox-suggestions" => {
+            use elaris_core::bookmarks::BookmarkId;
+            state
+                .change_bookmarks(|bookmarks| {
+                    let url = "https://doc.rust-lang.org/book/";
+                    bookmarks.add_link(BookmarkId::BAR, "The Rust Programming Language", url, 0)?;
+                    Ok(())
+                })
+                .unwrap();
+            state.settings.search_suggestions = true;
+            state.open_omnibox(crate::omnibox::Mode::New);
+            state.omnibox.input.replace_text("rust");
+            state.omnibox_edited();
+            state.show_search_suggestions(&[
+                "rust",
+                "rust programming language",
+                "rust game",
+                "rust removal from cast iron",
+                "rust book",
+            ]);
         }
         "commands" | "commands-inline" => {
             if key == "commands-inline" {

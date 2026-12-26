@@ -144,6 +144,7 @@ groups! {
         ; apart { sidebar_width, }
     }
     Search {
+        SearchSuggestions => search_suggestions,
         ; apart { search_engine, custom_search_engines, built_in_keywords, }
     }
     Performance {

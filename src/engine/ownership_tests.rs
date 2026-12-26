@@ -632,6 +632,49 @@ fn only_the_default_sessions_application_handle_can_set_the_spare_renderer() {
     );
 }
 
+/// What is typed goes out from the asking window's own profile, and never from a private window.
+#[test]
+fn search_suggestions_are_asked_for_in_the_windows_own_session() {
+    let (dir, first, second, fake) = two_profiles();
+    let registry = ProfileRegistry::open(Paths::for_profile_root(dir.path())).unwrap();
+    let lease = registry.acquire(second.owner.profile).unwrap();
+    let second = second.leased_by(Some(Arc::new(lease)));
+    let reply = crate::engine::SuggestionReply::default();
+    let ask = |id| {
+        Command::SearchSuggestions(crate::engine::SuggestionRequest {
+            id,
+            url: Some("https://search.example/?q=x".into()),
+            reply: reply.clone(),
+        })
+    };
+    for handle in [&first, &second] {
+        let private = handle.in_mode(true);
+        private.send(ask(1));
+        private.application().send(ask(1));
+    }
+    assert!(fake.commands.try_recv().is_err(), "no private window may");
+    first.send(ask(2));
+    second.send(ask(3));
+    let sent: Vec<_> = fake.commands.try_iter().collect();
+    assert_eq!(sent[0], ask(2));
+    assert!(matches!(
+        &sent[1],
+        Command::InSession(scope, SessionCommand::SearchSuggestions(request))
+            if scope.key == second.session_scope().unwrap().key && request.id == 3
+    ));
+}
+
+#[test]
+fn a_suggestion_reply_gives_an_answer_once_and_only_for_its_request() {
+    let reply = crate::engine::SuggestionReply::default();
+    reply.put(1, "old".into());
+    assert_eq!(reply.take(2), None);
+    reply.put(2, "new".into());
+    assert_eq!(reply.take(2).as_deref(), Some("new"));
+    assert_eq!(reply.take(2), None);
+    assert!(!format!("{reply:?}").contains("new"));
+}
+
 #[test]
 fn only_the_default_profiles_application_handle_reports_and_answers_for_windows() {
     let (_dir, first, second, fake) = two_profiles();

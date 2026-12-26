@@ -51,6 +51,10 @@ impl Runtime {
                 self.forget_private_downloads(profile);
                 Some(Update::PrivateDownloadsForgotten(profile))
             }
+            Command::SearchSuggestions(request) => {
+                self.request_suggestions(None, request);
+                None
+            }
             Command::SetSpareRenderer(enabled) => self
                 .ladybird
                 .set_spare_renderer(enabled)
@@ -416,6 +420,7 @@ impl Runtime {
             | Command::SetDownloadDirectory(_)
             | Command::SetSpareRenderer(_)
             | Command::ClearBrowsingData(..)
+            | Command::SearchSuggestions(_)
             | Command::ClearOnQuit(..)
             | Command::SetAutoplay(..)
             | Command::SetForceDark(..)

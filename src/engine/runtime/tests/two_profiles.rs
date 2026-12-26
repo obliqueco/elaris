@@ -9,6 +9,7 @@ mod processes;
 mod restoration;
 mod settings;
 mod site_containers;
+mod suggestions;
 use cache_reload::{session_cache_reload, session_dormant_cache_clear};
 use downloads::{page_downloads, session_downloads};
 use host_downloads::session_host_downloads;
@@ -17,6 +18,7 @@ use policies::session_policies;
 use processes::session_processes;
 use restoration::session_restoration;
 use settings::session_settings;
+use suggestions::session_suggestions;
 
 use super::*;
 use crate::engine::{Engine, Owner, SessionScope};
@@ -160,6 +162,7 @@ fn views_open_in_their_own_profiles_session_and_never_the_default() {
         &registry,
     );
     session_lifecycle(&mut runtime, &engine, &fake, &registry);
+    session_suggestions(&mut runtime, &engine, &fake, &registry);
     session_downloads(&mut runtime, &engine, &fake, &registry, &base);
     session_settings(&mut runtime, &engine, &fake, &registry);
     session_policies(&mut runtime, &engine, &fake, &registry);

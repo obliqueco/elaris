@@ -393,6 +393,37 @@ url = "https://docs.rs/releases/search?query=%s"
 Custom engines follow the built-in ones in menus, in the order they appear in the file. They show a
 generic search glyph instead of a brand mark.
 
+## Search suggestions
+
+**Settings → Search → Search suggestions** adds up to five suggestions from the search engine below
+the address bar's other results. It is off by default:
+
+```toml
+[search]
+suggestions = true
+```
+
+When it is on, what you type is sent to the engine the address bar searches with, before you press
+Enter, once you pause for a moment. The engine can also see your IP address. Elaris sends and stores
+no cookies with these requests and doesn't cache the answers.
+
+Nothing is sent:
+
+- from a private window
+- for text that looks like a web address, or that has a `/`, `\`, `@` or a colon inside a word, as
+  addresses, file paths and account names do
+- for text over 100 characters
+- while you search only bookmarks or commands
+- for a custom search engine
+
+Each profile has its own switch, shared with the rest of Search when you share those settings. A tab
+follows its own profile, even in a space of another one.
+
+The start of an address, such as `git` in `github.com`, looks like a search until you type the dot,
+so it can be sent. Enter still does what it did before; a suggestion is used only when you pick it.
+
+Suggestions need a build with Ladybird. Without it the setting has no effect.
+
 ## Search keywords
 
 Type an engine's keyword and a space in the address bar to search with that engine once: `k rust`

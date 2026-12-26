@@ -202,6 +202,7 @@ impl AppState {
             gallery: Default::default(),
             bookmark_hint_cache: std::cell::RefCell::new(None),
             suggestion_cache: std::cell::RefCell::new(None),
+            search_suggestions: Default::default(),
             page_guards: Default::default(),
             fullscreen: Default::default(),
             #[cfg(target_os = "linux")]

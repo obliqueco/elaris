@@ -247,6 +247,30 @@ fn page_style_defaults_to_card_and_round_trips() {
 }
 
 #[test]
+fn search_suggestions_are_opt_in_and_round_trip_as_a_boolean() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    assert!(!parse("").unwrap().settings.search_suggestions);
+    assert!(
+        !parse("[search]\nengine = 'google'")
+            .unwrap()
+            .settings
+            .search_suggestions
+    );
+    for enabled in [true, false] {
+        write_change(&path, &SettingsChange::SearchSuggestions(enabled)).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(&format!("suggestions = {enabled}")), "{text}");
+        let loaded = parse(&text).unwrap();
+        assert!(loaded.issues.is_empty());
+        assert_eq!(loaded.settings.search_suggestions, enabled);
+    }
+    let invalid = parse("[search]\nsuggestions = 'yes'").unwrap();
+    assert!(!invalid.settings.search_suggestions);
+    assert_eq!(invalid.issues.len(), 1);
+}
+
+#[test]
 fn spare_renderer_is_opt_in_and_round_trips_as_a_boolean() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");

@@ -144,6 +144,9 @@ fn result_row(
                 suggestion.detail,
                 caps.join(" ")
             )
+        } else if suggestion.section == Section::SearchSuggestions {
+            let engine = state.omnibox_engine_name();
+            format!("{}, {engine} suggestion", suggestion.title)
         } else if suggestion.detail.is_empty() {
             suggestion.title.clone()
         } else {
@@ -262,7 +265,11 @@ fn result_row(
             1.0,
         )
         .focusable(true)
-        .on_press(move |state: &mut AppState| state.remove_history_address(url.clone()));
+        .on_press(move |state: &mut AppState| {
+            state.remove_history_address(url.clone());
+            // The next row moves up into this one's place without having been picked for Enter.
+            state.omnibox.selected = 0;
+        });
         if !stacked && detail.is_empty() {
             content = content.child(el().grow(1.0).min_w(0.0));
         }
@@ -342,7 +349,6 @@ pub(super) fn glyph_for(state: &AppState, suggestion: &Suggestion, theme: &Theme
 mod tests {
     use super::*;
     use elaris_ui::{Cx, Env, Runtime};
-    use std::sync::OnceLock;
 
     #[test]
     fn visible_results_end_on_a_complete_option() {
@@ -387,31 +393,36 @@ mod tests {
         );
     }
 
-    static RECENT_SUGGESTION: OnceLock<Suggestion> = OnceLock::new();
+    fn row_at(state: &AppState, suggestion: &Suggestion, index: usize) -> El {
+        let theme = theme::for_settings(&state.settings, true);
+        let height = theme::OMNIBOX_ROW_HEIGHT;
+        result_row(state, suggestion, index, height, false, &theme)
+    }
 
     fn recent_row(state: &AppState, _cx: &mut Cx<AppState>) -> El {
-        let theme = theme::for_settings(&state.settings, true);
-        result_row(
-            state,
-            RECENT_SUGGESTION.get().expect("recent suggestion is set"),
-            0,
-            theme::OMNIBOX_ROW_HEIGHT,
-            false,
-            &theme,
-        )
+        let recent = Suggestion {
+            section: Section::Recent,
+            title: "Elaris Browser".to_owned(),
+            detail: "www.elarisbrowser.com".to_owned(),
+            glyph: Glyph::History,
+            action: Action::VisitRecent("https://www.elarisbrowser.com/".to_owned()),
+        };
+        row_at(state, &recent, 2)
+    }
+
+    fn suggested_row(state: &AppState, _cx: &mut Cx<AppState>) -> El {
+        let suggested = Suggestion {
+            section: Section::SearchSuggestions,
+            title: "rust language".to_owned(),
+            detail: String::new(),
+            glyph: Glyph::Search,
+            action: Action::Search("rust language".to_owned()),
+        };
+        row_at(state, &suggested, 0)
     }
 
     #[test]
     fn recent_search_removal_sits_at_the_row_trailing_inset() {
-        RECENT_SUGGESTION
-            .set(Suggestion {
-                section: Section::Recent,
-                title: "Elaris Browser".to_owned(),
-                detail: "www.elarisbrowser.com".to_owned(),
-                glyph: Glyph::History,
-                action: Action::VisitRecent("https://www.elarisbrowser.com/".to_owned()),
-            })
-            .unwrap();
         let state = AppState::new(None);
         let mut runtime = Runtime::new(state, recent_row, (960.0, 640.0), Env::new(false, 1.0));
         runtime.frame(0.0);
@@ -424,9 +435,35 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing {key}"))
                 .rect
         };
-        let row = rect("omnibox-result-0");
-        let remove = rect("omnibox-remove:0");
+        let row = rect("omnibox-result-2");
+        let remove = rect("omnibox-remove:2");
         let trailing_inset = row[0] + row[2] - remove[0] - remove[2];
         assert_eq!(trailing_inset, theme::ROW_PADDING);
+
+        // Removing the row leaves Enter with the first result, not with the row that takes its place.
+        let (x, y) = (remove[0] + remove[2] / 2.0, remove[1] + remove[3] / 2.0);
+        runtime.pointer_move(x, y);
+        runtime.frame(0.0);
+        assert_eq!(runtime.state.omnibox.selected, 2);
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        runtime.frame(0.0);
+        assert_eq!(runtime.state.omnibox.selected, 0);
+    }
+
+    #[test]
+    fn a_search_suggestion_says_what_it_is() {
+        let state = AppState::new(None);
+        let mut runtime = Runtime::new(state, suggested_row, (960.0, 640.0), Env::new(false, 1.0));
+        runtime.frame(0.0);
+        let row = runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("omnibox-result-0"))
+            .expect("the row is shown");
+        assert_eq!(
+            row.label.as_deref(),
+            Some("rust language, Google suggestion")
+        );
     }
 }

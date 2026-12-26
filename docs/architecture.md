@@ -100,6 +100,7 @@ See the [architecture review, captures and measurements](refinement/README.md).
 | `crates/elaris-commands/` | Shortcut identities, catalogue, keymap and chord resolution. |
 | `src/browser/shortcuts.rs` | Window-level routing and command execution. |
 | `src/runtime/omnibox/mod.rs` | Local suggestion ranking and typed actions. |
+| `src/app/search_suggestions.rs` | When to ask the search engine for suggestions, and its last answer. |
 | `src/runtime/omnibox/editor.rs` | Editing state, scopes, inline completion and selection. |
 | `src/app/history.rs` | Native History search, pagination, mutation acknowledgements and navigation. |
 | `src/runtime/storage/mod.rs` and `src/runtime/storage/` | Asynchronous history and configuration API, the storage worker and its command protocol, session file access and atomic replacement, and storage regressions. |
@@ -205,7 +206,8 @@ Elaris stores:
 The storage worker owns the database connection. It serves recent and frequent snapshots and
 search results to the UI from memory; searches are sent to SQLite off the UI thread. The local
 history API supports recording visits, title updates, recent/frequent lists, search, individual
-deletion and clearing. No remote autocomplete requests, telemetry or analytics are used.
+deletion and clearing. No telemetry or analytics are used, and remote autocomplete requests are made
+only when the user turns on [search suggestions](#search-suggestions).
 
 Session metadata does not include scroll position, form state, cookies or Ladybird's internal
 per-view navigation stack.
@@ -222,6 +224,7 @@ Restored background tabs are created in order but are not laid out or loaded unt
 - `runtime.rs`: Ladybird view ownership, commands and event dispatch. Views stay on the engine
   thread and are neither `Send` nor `Sync`.
 - `runtime/downloads.rs`: engine-owned download lifecycle and operating-system file actions.
+- `suggestions.rs` and `runtime/suggestions.rs`: a window's request for search suggestions and its reply.
 - `runtime/presentation.rs`: copied frames, frame timing and hidden-frame fallback policy. Frame
   eviction is on; a development build with `ELARIS_EVICT_HIDDEN_FRAMES=0` turns it off.
 - `runtime/tests.rs`: bridge-backed runtime smoke tests.
@@ -260,6 +263,26 @@ site in history, bookmarks or open tabs whose host starts with at least two type
 The completed site leads the suggestions, so Enter opens it; Tab, → or End accept it as typed.
 Completion reads only the in-memory snapshots, so a site completes once it has been visited,
 bookmarked or opened, and no server is asked.
+
+### Search suggestions
+
+With `[search].suggestions` on, `src/app/search_suggestions.rs` asks the built-in search engine for
+suggestions. It decides on every frame what may be asked: nothing in a private window, for text that
+reads as an address, a file path or an account name, for a custom engine, or outside the everything
+and search engine scopes. A request waits for a 150 ms pause in typing and replaces the window's
+earlier one.
+
+The setting and the engine are those of the profile the address bar opens pages with, which is the
+tab's and not always the window's. Text left in the bar when it moves to another profile, or that an
+input method began composing in another space, is not sent until the next edit.
+
+`Command::SearchSuggestions` carries the address and a reply that only the asking window holds, so no
+other window or profile receives the answer. Ladybird makes the request in that profile's own session,
+also for a tab in a site container, without cookies, redirects or caching. The engine handle refuses
+the command from a private window as well.
+
+The omnibox reads the last answer from memory and lists it after every local row, so a late answer
+moves nothing. An answer that arrives while one of the earlier suggestions is chosen is dropped.
 
 ### Native History
 

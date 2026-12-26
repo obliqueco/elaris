@@ -206,6 +206,16 @@ unsafe extern "C" {
     );
     pub(super) fn elaris_ladybird_load(view: *mut RawView, url: *const c_char) -> i32;
     pub(super) fn elaris_ladybird_display_address(url: *const c_char, compact: i32) -> *mut c_char;
+    pub(super) fn elaris_ladybird_fetch_search_suggestions(
+        bridge: *mut RawBridge,
+        session_id: u64,
+        url: *const c_char,
+        request_id: u64,
+    ) -> i32;
+    pub(super) fn elaris_ladybird_cancel_search_suggestions(
+        bridge: *mut RawBridge,
+        request_id: u64,
+    );
     pub(super) fn elaris_ladybird_check_search_host(
         view: *mut RawView,
         input: *const c_char,

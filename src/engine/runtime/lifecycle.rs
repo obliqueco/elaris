@@ -121,9 +121,9 @@ impl Runtime {
         Ok(key)
     }
 
-    /// Closes the native sessions no view uses. A session a download still holds, or one that
-    /// fails to close, stays open with its lease, so its profile cannot be deleted under it, and
-    /// is tried again at the next pass.
+    /// Closes the native sessions nothing uses: no view, and no window waiting for search
+    /// suggestions. A session a download still holds, or one that fails to close, stays open with
+    /// its lease, so its profile cannot be deleted under it, and is tried again at the next pass.
     pub(super) fn retire_idle(&mut self) {
         let wanted = |key: ContextKey| {
             let ContextKey::Persistent(profile, container) = key else {
@@ -139,6 +139,10 @@ impl Runtime {
                     .native_download_ids
                     .keys()
                     .any(|(session, _)| *session == Some(key))
+                || self
+                    .suggestions
+                    .values()
+                    .any(|(session, reply)| *session == key && reply.is_awaited())
         };
         let idle: Vec<ContextKey> = self
             .sessions
@@ -172,6 +176,8 @@ impl Runtime {
         {
             self.session_settings.remove(&key);
         }
+        // Closing it stopped these without an answer.
+        self.suggestions.retain(|_, (session, _)| *session != key);
         // A reopened session numbers its transfers again from the start.
         self.native_download_ids
             .retain(|(session, _), _| *session != Some(key));

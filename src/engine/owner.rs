@@ -69,8 +69,8 @@ enum Scope {
     Diagnostic,
     /// Application controls exclusive to the default profile's ordinary windows.
     DefaultApplication,
-    /// A setting, permission or data of the default profile's own session. Only that profile's
-    /// ordinary windows may change it.
+    /// A setting, permission or data of the default profile's own session, or a request sent from
+    /// it. Only that profile's ordinary windows may do either.
     DefaultSession,
     /// An action on a transfer of the engine's own sessions, ordinary or private.
     Transfer,
@@ -97,6 +97,7 @@ impl Command {
             | Self::SetAutoplay(..)
             | Self::SetForceDark(..)
             | Self::ClearBrowsingData(..)
+            | Self::SearchSuggestions(_)
             | Self::SetPermissionDefault(..)
             | Self::SetPermission(..) => Scope::DefaultSession,
             #[cfg(feature = "ladybird-bridge")]

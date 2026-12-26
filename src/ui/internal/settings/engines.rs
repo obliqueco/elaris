@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Search: the address bar's engine, every engine's keyword, and the user's own engines.
+//! Search: the address bar's engine and suggestions, every engine's keyword, and the user's engines.
 
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{El, col, row, text};
@@ -9,7 +9,9 @@ use elaris_ui_kit::{Button, ButtonVariant};
 use crate::app::AppState;
 use crate::ui::components::controls;
 use crate::ui::components::menu::Dropdown;
-use crate::ui::components::widgets::{actions, row_title, setting_with, text_field};
+use crate::ui::components::widgets::{
+    actions, inline_preference, row_title, setting_with, text_field,
+};
 use crate::ui::icons;
 use crate::ui::internal::PageContext;
 use crate::ui::theme;
@@ -25,6 +27,12 @@ const ENGINE: Entry = Entry::new(
     "Used for searches from the address bar.",
 )
 .keywords(&["google", "duckduckgo", "bing", "brave", "provider"]);
+const SUGGESTIONS: Entry = Entry::new(
+    "search-suggestions",
+    "Search suggestions",
+    "Sends your search engine what you type, as you type. Never from private windows, and not for engines you add.",
+)
+.keywords(&["autocomplete", "privacy", "predictions"]);
 const KEYWORDS: Entry = Entry::new(
     "search-keywords",
     "Search keywords",
@@ -38,13 +46,18 @@ const ADD_ENGINE: Entry = Entry::new(
 )
 .keywords(&["custom", "kagi", "url"]);
 
-pub(super) const ENTRIES: &[&Entry] = &[&ENGINE, &KEYWORDS, &ADD_ENGINE];
+pub(super) const ENTRIES: &[&Entry] = &[&ENGINE, &SUGGESTIONS, &KEYWORDS, &ADD_ENGINE];
 
 pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
-    vec![address_bar(cx), keywords(cx), custom_engines(cx)]
+    vec![
+        default_engine(cx),
+        address_bar(cx),
+        keywords(cx),
+        custom_engines(cx),
+    ]
 }
 
-fn address_bar(cx: &mut PageContext) -> El {
+fn default_engine(cx: &mut PageContext) -> El {
     const BUILT_IN: [SearchEngine; 4] = [
         SearchEngine::DuckDuckGo,
         SearchEngine::Google,
@@ -64,6 +77,26 @@ fn address_bar(cx: &mut PageContext) -> El {
         .on_choose(AppState::set_search_engine)
         .build(cx.state, cx.theme, cx.overlays);
     super::settings_rows(cx.theme, [setting(cx, &ENGINE, select)])
+}
+
+fn address_bar(cx: &mut PageContext) -> El {
+    let suggestions = cx.switch(
+        SUGGESTIONS.id,
+        SUGGESTIONS.title,
+        |state| state.settings.search_suggestions,
+        |state, next, _| state.set_search_suggestions(next),
+    );
+    let suggestions = marked(
+        cx,
+        SUGGESTIONS.key(),
+        inline_preference(
+            cx,
+            SUGGESTIONS.title,
+            SUGGESTIONS.description,
+            suggestions.description(SUGGESTIONS.description),
+        ),
+    );
+    section("Address bar", cx.theme, [suggestions])
 }
 
 fn keywords(cx: &PageContext) -> El {

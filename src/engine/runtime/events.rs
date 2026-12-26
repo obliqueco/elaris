@@ -101,6 +101,10 @@ impl Runtime {
                 updates.extend(self.session_download_update(session, update));
                 continue;
             }
+            if let Event::SearchSuggestions { request, body } = event {
+                self.suggestions_arrived(request, body);
+                continue;
+            }
             if let Event::BrowsingDataCleared { request, cleared } = event {
                 if let Some((_, reply)) = self.data_clears.remove(&request) {
                     reply.answer(if cleared {
@@ -379,6 +383,7 @@ impl Runtime {
                     unreachable!("download events are handled above")
                 }
                 Event::BrowsingDataCleared { .. }
+                | Event::SearchSuggestions { .. }
                 | Event::WindowRequest(..)
                 | Event::ExtensionBindings(_) => {
                     unreachable!("browser-level events are handled above")

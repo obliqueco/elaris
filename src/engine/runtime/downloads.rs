@@ -125,6 +125,10 @@ impl Runtime {
                 self.clear_data(Some(scope), since, data, reply);
                 None
             }
+            SessionCommand::SearchSuggestions(request) => {
+                self.request_suggestions(Some(scope), request);
+                None
+            }
             setting @ (SessionCommand::RestoreSessionCookies
             | SessionCommand::ForceDark(..)
             | SessionCommand::Autoplay(..)
