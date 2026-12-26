@@ -156,11 +156,8 @@ VSYNC timestamp and nonzero interval only for `CLOCK_MONOTONIC` and the view's c
 Ladybird's timer keeps running without feedback, including on discarded frames and variable-rate
 outputs that report no interval. Feedback never releases a backing store.
 
-Settings → Advanced → **Draw pages in Rune** switches live to Rune's GPU drawing path instead
-of the Wayland layer. This is useful when the layer path misbehaves; both paths still use dmabuf
-frames, so it does not work around a failure to import them into Rune.
-
-**X11**, and Peek cards anywhere (they scale the page, which a subsurface can't follow): the engine
+**Pages under translucent chrome** and Peek cards (they scale the page, which a subsurface can't
+follow) stay in Rune's GPU path. X11 copies frames through the CPU. In Rune's path the engine
 caches one Rune `DmabufBuffer` per store and pushes a `Dmabuf` per frame. Rune copies it into a
 texture of its own and calls back when it has read it; until then the bridge holds the store,
 since the Compositor would otherwise paint into it (`ElarisWebView::release_backing_store`). A
