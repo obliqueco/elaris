@@ -50,7 +50,8 @@ pub struct Request {
     pub destination: Option<PathBuf>,
 }
 
-fn web(url: &str) -> bool {
+/// Whether `url` has a scheme a direct download can fetch: HTTP or HTTPS.
+pub fn web(url: &str) -> bool {
     ["http://", "https://"].iter().any(|scheme| {
         url.get(..scheme.len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
