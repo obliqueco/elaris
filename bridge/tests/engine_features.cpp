@@ -1,5 +1,5 @@
 // Checks engine behaviours that Elaris relies on: the bundled site compatibility rules load and override the user agent
-// for the sites they name, a PDF opens in Ladybird's pdf.js viewer instead of downloading, and Shields uses
+// for the sites they name, a PDF opens in Ladybird's pdf.js viewer and saves on request, and Shields uses
 // isolated session rules without starting Ladybird's legacy list downloads.
 
 #include <elaris_ladybird.h>
@@ -17,10 +17,13 @@
 #include <LibWebView/ViewImplementation.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <memory>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -36,7 +39,8 @@ namespace {
 struct Events {
     std::string title;
     bool saw_viewer_title = false;
-    bool downloaded = false;
+    int32_t download_status{};
+    std::string destination;
     uint64_t serial{};
     uint64_t popup{};
     uint64_t sidebar{};
@@ -131,8 +135,10 @@ void on_event(void* context, ElarisLadybirdEvent const* event) {
         else if (event->view_id == 2)
             events.picker_copied = expected;
     }
-    if (event->kind == ELARIS_LADYBIRD_DOWNLOAD)
-        events.downloaded = true;
+    if (event->kind == ELARIS_LADYBIRD_DOWNLOAD) {
+        events.download_status = event->download_status;
+        events.destination = event->destination ? event->destination : "";
+    }
     if (event->kind == ELARIS_LADYBIRD_PEEK)
         ++events.peeks;
     if (event->kind != ELARIS_LADYBIRD_TITLE)
@@ -197,27 +203,62 @@ bool site_compatibility_loads() {
     return true;
 }
 
-bool pdf_opens_in_viewer(ElarisLadybird* bridge, Events& events, std::string const& url) {
-    ElarisLadybirdView* view = nullptr;
-    if (!check(elaris_ladybird_create_view(bridge, 1, &view), "create view") ||
-        !check(elaris_ladybird_resize(view, 800, 600, 1), "resize view") ||
-        !check(elaris_ladybird_load(view, url.c_str()), "load PDF"))
+bool pdf_opens_and_saves(ElarisLadybird* bridge, Events& events, std::filesystem::path const& fixture,
+                         std::filesystem::path const& downloads) {
+    auto original = downloads / "sample.pdf";
+    std::filesystem::copy_file(fixture, original);
+    ElarisLadybirdView* raw = nullptr;
+    if (!check(elaris_ladybird_create_view(bridge, 1, &raw), "create view"))
+        return false;
+    using View = std::unique_ptr<ElarisLadybirdView, decltype(&elaris_ladybird_destroy_view)>;
+    View view(raw, elaris_ladybird_destroy_view);
+    if (!check(elaris_ladybird_resize(view.get(), 1280, 800, 1), "resize view") ||
+        !check(elaris_ladybird_load(view.get(), ("file://" + original.string()).c_str()), "load PDF"))
         return false;
 
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!(events.saw_viewer_title && events.title == "sample.pdf") && std::chrono::steady_clock::now() < deadline) {
-        if (!check(elaris_ladybird_pump(bridge), "pump"))
-            break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    elaris_ladybird_destroy_view(view);
-
-    if (events.downloaded) {
-        std::cerr << "the PDF downloaded instead of opening in the viewer\n";
+    auto wait = [&](auto ready) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!ready()) {
+            if (std::chrono::steady_clock::now() >= deadline || !check(elaris_ladybird_pump(bridge), "pump"))
+                return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return true;
+    };
+    if (!wait([&] { return events.saw_viewer_title && events.title == "sample.pdf"; }) || events.download_status) {
+        std::cerr << "expected the PDF viewer without a download; last title '" << events.title << "'\n";
         return false;
     }
-    if (!events.saw_viewer_title || events.title != "sample.pdf") {
-        std::cerr << "the PDF viewer did not open the document; last title '" << events.title << "'\n";
+    // The viewer sets its title before it has read any bytes. Wait for Ladybird's first rendered page marker.
+    WebView::ViewImplementation::for_each_view([](WebView::ViewImplementation& viewer) {
+        viewer.run_javascript(R"js(
+            addEventListener("unhandledrejection", e => document.title = String(e.reason));
+            addEventListener("click", e => {
+                if (e.target.matches("a[download]"))
+                    setTimeout(() => document.title = "Download requested: " + e.target.protocol, 0);
+            }, true);
+            const save = () => {
+                if (!document.documentElement.hasAttribute("data-ladybird-page-rendered"))
+                    return requestAnimationFrame(save);
+                document.title = "Saving PDF";
+                document.getElementById("downloadButton").click();
+            };
+            save();
+        )js"_string);
+        return IterationDecision::Break;
+    });
+    if (!wait([&] { return events.download_status == ELARIS_LADYBIRD_DOWNLOAD_COMPLETED; })) {
+        std::cerr << "PDF Save failed; status " << events.download_status << ", title '" << events.title << "'\n";
+        return false;
+    }
+    auto bytes = [](auto const& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    auto expected = bytes(fixture);
+    if (events.destination != downloads / "sample (1).pdf" || expected.empty() || bytes(original) != expected ||
+        bytes(events.destination) != expected) {
+        std::cerr << "PDF Save did not preserve the original and save an identical copy\n";
         return false;
     }
     return true;
@@ -942,6 +983,12 @@ int main(int argc, char** argv) {
     metadata.close();
     if (!metadata)
         return 1;
+    // Exercise Ladybird's default destination in a fresh folder even after an interrupted run.
+    auto downloads = profile_dir + "/Downloads-XXXXXX";
+    if (!mkdtemp(downloads.data()) || setenv("XDG_DOWNLOAD_DIR", downloads.c_str(), 1) != 0) {
+        std::cerr << "could not isolate the default Downloads directory\n";
+        return 1;
+    }
     if (!check(elaris_ladybird_create(argv[1], profile_dir.c_str(), on_event, &events, &bridge), "initialize"))
         return 1;
     // The fixture package is unsigned, and the pinned engine rejects those unless this is on. The setting is
@@ -949,12 +996,11 @@ int main(int argc, char** argv) {
     constexpr auto unsigned_extensions = WebView::ConfigVariableID::AllowUnsignedExtensions;
     WebView::Application::settings().set_config_variable(unsigned_extensions, JsonValue{true});
 
-    auto pdf_url = "file://" + std::filesystem::absolute(argv[3]).string();
     auto installed = WebView::Application::extension_registry().installed();
     bool restored = installed.size() == 1 && !installed.first().enabled && !installed.first().is_loaded;
     if (!restored)
         std::cerr << "the disabled extension was not restored safely\n";
-    bool passed = restored && site_compatibility_loads() && pdf_opens_in_viewer(bridge, events, pdf_url) &&
+    bool passed = restored && site_compatibility_loads() && pdf_opens_and_saves(bridge, events, argv[3], downloads) &&
                   content_blocker_settings_apply(bridge) && custom_content_blocker_filters_apply(bridge) &&
                   shared_filters_match_rules(bridge, events, profile_dir) &&
                   extension_lifecycle(bridge, events, argv[4], argv[1], profile_dir);
