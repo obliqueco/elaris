@@ -1,0 +1,43 @@
+# Maintainer: Elaris Browser <https://github.com/elarisbrowser>
+pkgname=elaris-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Elaris browser, built on the Ladybird engine'
+arch=('x86_64')
+url='https://www.elarisbrowser.com'
+license=('GPL-3.0-only')
+depends=('alsa-lib' 'ca-certificates' 'fontconfig' 'gcc-libs' 'glibc'
+         'libdrm' 'libglvnd' 'libpulse' 'libx11' 'libxcb' 'libxcursor'
+         'libxi' 'libxkbcommon' 'libxrandr' 'vulkan-icd-loader' 'wayland')
+optdepends=('vulkan-driver: Vulkan hardware acceleration'
+            'vulkan-swrast: software Vulkan implementation')
+provides=("elaris=$pkgver")
+conflicts=('elaris')
+options=('!debug' '!strip')
+source_x86_64=('@SOURCE@')
+sha256sums_x86_64=('@SHA256@')
+
+package() {
+    local prefix="$srcdir/Elaris"
+    local destination="$pkgdir/usr/lib/elaris"
+    local app=org.elarisbrowser.Elaris
+    local directory icon
+
+    install -d "$destination/share" "$pkgdir/usr/bin"
+    cp -r -- "$prefix/bin" "$prefix/lib" "$prefix/libexec" "$destination/"
+    cp -r -- "$prefix/share/Lagom" "$destination/share/"
+    if [[ -d "$prefix/share/licenses" ]]; then
+        cp -r -- "$prefix/share/licenses" "$destination/share/"
+    fi
+    ln -s ../lib/elaris/bin/elaris "$pkgdir/usr/bin/elaris"
+
+    install -Dm644 "$prefix/share/applications/$app.desktop" \
+        "$pkgdir/usr/share/applications/$app.desktop"
+    for directory in "$prefix"/share/icons/hicolor/*/apps; do
+        for icon in "$directory/$app.png" "$directory/$app.svg"; do
+            [[ -f "$icon" ]] || continue
+            install -Dm644 "$icon" "$pkgdir/usr/share/icons/hicolor/${icon#"$prefix"/share/icons/hicolor/}"
+        done
+    done
+    test -f "$pkgdir/usr/share/icons/hicolor/512x512/apps/$app.png"
+}
