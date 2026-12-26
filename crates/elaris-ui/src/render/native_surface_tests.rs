@@ -67,6 +67,34 @@ fn preview_placement_on(gpu: Gpu) {
     }
 }
 
+/// A layer under the window shows only through a punched frame, so the window must hear when the
+/// punch compiles and must not rest on the frame it drew before.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_window_waits_for_the_punch_and_is_woken_for_it() {
+    let Some(gpu) = Gpu::test_headless_wgpu() else { return };
+    let surface = NativeSurface::new();
+    let mut rt = Runtime::new(surface, |s, _| el().size(8.0, 8.0).native_surface(s, SurfaceFit::Fill), (8.0, 8.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+    let (woken, wakes) = std::sync::mpsc::channel();
+    let (resume, resumed) = std::sync::mpsc::channel::<()>();
+    // The first wake holds the compiling thread, so the punch can't be ready in the frame after it.
+    renderer.build_surfaces(&gpu.device, &rt.surfaces, move || {
+        woken.send(()).ok();
+        resumed.recv().ok();
+    });
+    let wait = std::time::Duration::from_secs(60);
+    wakes.recv_timeout(wait).expect("woken for the surfaces");
+    renderer.prepare_surfaces(&gpu.device, &gpu.queue, &rt.surfaces, (8, 8));
+    assert!(!renderer.surface_punch_ready());
+    assert!(renderer.surfaces_pending(), "a frame drawn without the punch doesn't rest");
+    drop(resume);
+    wakes.recv_timeout(wait).expect("woken for the punch");
+    assert!(renderer.surface_punch_ready());
+    assert!(!renderer.surfaces_pending());
+}
+
 #[test]
 fn the_element_carries_its_placement_to_the_draw() {
     type State = (NativeSurface, bool);

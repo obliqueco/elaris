@@ -73,7 +73,7 @@ impl<S: 'static> Runtime<S> {
     }
 
     #[inline(always)]
-    pub(crate) fn live_notifier(&self) -> impl FnOnce() + Send + 'static { self.core().live_notifier() }
+    pub(crate) fn live_notifier(&self) -> impl Fn() + Send + 'static { self.core().live_notifier() }
 
     #[inline(always)]
     pub(crate) fn live_visible(&self) -> bool { self.core().live_visible() }
