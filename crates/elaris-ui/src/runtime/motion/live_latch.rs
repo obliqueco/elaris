@@ -552,7 +552,7 @@ impl RuntimeCore {
     }
     /// What asks for this runtime's next frame as a live value does, from any thread.
     #[inline]
-    pub(crate) fn live_notifier(&self) -> impl FnOnce() + Send + 'static {
+    pub(crate) fn live_notifier(&self) -> impl Fn() + Send + 'static {
         let wake = self.frame.live.waker().clone();
         move || wake.notify()
     }

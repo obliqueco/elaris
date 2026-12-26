@@ -492,18 +492,22 @@ impl Renderer {
 
     /// A window's or overlay's first native surface: its renderer's pipeline compiles on a thread
     /// of its own, and `done` runs once it's ready (the window's live wake, so the next frame
-    /// draws it). Until then `prepare_surfaces` draws no surface: a clip that's opening has no
-    /// picture yet anyway. Without this call, `prepare_surfaces` compiles in place.
-    pub(crate) fn build_surfaces(&mut self, device: &wgpu::Device, draws: &[crate::native_surface::SurfaceDraw], done: impl FnOnce() + Send + 'static) {
+    /// draws it) and again once it can punch (`surface_punch_ready`). Until it's ready
+    /// `prepare_surfaces` draws no surface: a clip that's opening has no picture yet anyway. Without this call, `prepare_surfaces` compiles in place.
+    pub(crate) fn build_surfaces(&mut self, device: &wgpu::Device, draws: &[crate::native_surface::SurfaceDraw], done: impl Fn() + Send + 'static) {
         if draws.is_empty() || self.surfaces.is_some() || self.surfaces_building.is_some() { return; }
         self.surfaces_building = Some(crate::native_surface::SurfaceRenderer::build(device, self.format, Box::new(done)));
     }
 
-    /// Whether the native-surface pipeline is still compiling (`build_surfaces`), so the frame
-    /// skipped drawing surfaces and must not be recorded as a presented resting frame.
+    /// Whether a native-surface pipeline is still compiling (`build_surfaces`), so the frame
+    /// skipped drawing surfaces, or covered one it should have punched out, and must not be
+    /// recorded as a presented resting frame.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn surfaces_pending(&self) -> bool {
-        self.surfaces.is_none() && self.surfaces_building.is_some()
+        match &self.surfaces {
+            Some(surfaces) => surfaces.punch_pending(),
+            None => self.surfaces_building.is_some(),
+        }
     }
 
     /// Punches these native surfaces' places out of the window's pixels from the next

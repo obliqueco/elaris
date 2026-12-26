@@ -560,10 +560,10 @@ impl SurfaceRenderer {
     }
 
     /// Starts compiling the renderer's pipeline on a thread of its own, and runs `done` once
-    /// it's ready. The shader compiler takes hundreds of milliseconds (FXC on Windows), which
-    /// on the UI thread froze a window's input and held the first picture back.
+    /// it's ready, and again once the punch pipeline is (`punch_pending`). The shader compiler
+    /// takes hundreds of milliseconds (FXC on Windows), which on the UI thread froze a window's input and held the first picture back.
     #[doc(hidden)]
-    pub fn build(device: &wgpu::Device, format: wgpu::TextureFormat, done: Box<dyn FnOnce() + Send>) -> Building {
+    pub fn build(device: &wgpu::Device, format: wgpu::TextureFormat, done: Box<dyn Fn() + Send>) -> Building {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = device;
@@ -582,7 +582,10 @@ impl SurfaceRenderer {
                 // A layer under the UI (a Windows clip's, a macOS or Wayland surface's) needs the punch; it
                 // compiles once the pictures can show.
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-                punch_sender.send(Self::pipeline_with(&device_for, &layout_for, format, PUNCH)).ok();
+                {
+                    punch_sender.send(Self::pipeline_with(&device_for, &layout_for, format, PUNCH)).ok();
+                    done();
+                }
                 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
                 drop(punch_sender);
             });
@@ -948,6 +951,14 @@ impl SurfaceRenderer {
             self.punch_building = None;
         }
         self.punch.is_some()
+    }
+
+    /// The punch pipeline is still compiling, so a layer under the window may be covered by the
+    /// frame just drawn.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[doc(hidden)]
+    pub fn punch_pending(&self) -> bool {
+        self.punch_building.is_some()
     }
 }
 
