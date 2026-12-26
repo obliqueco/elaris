@@ -410,13 +410,9 @@ default. Settings refuses one a built-in engine still has, so clear that engine'
 
 ## Linux page rendering
 
-On Wayland, Elaris normally presents each page in a separate compositor layer. To draw pages through
-Rune's GPU path instead, turn on **Draw pages in Rune** in Settings → Advanced, or set:
-
-```toml
-[linux]
-rune_compositor = true
-```
+On Wayland, Elaris presents each page in a separate compositor layer. With see-through chrome
+(`glass` under `[appearance]`), it draws the page in the window through the GPU instead, so the page
+can't show through the chrome. A fullscreen page always gets its own layer.
 
 Elaris shows frames through the CPU instead, with no GPU sharing, when no Wayland compositor
 answers. With the proprietary NVIDIA driver installed, it also does so unless it finds which GPU the

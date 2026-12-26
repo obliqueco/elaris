@@ -185,8 +185,8 @@ fn show_bitmap(
 }
 
 /// Shows the view's newest frame from GPU memory: a copy Rune draws on macOS, and on Linux the
-/// dmabuf itself in the tab's own Wayland subsurface. On Linux, Ladybird can also return a bitmap
-/// when it cannot share a dmabuf.
+/// dmabuf itself, in the tab's own Wayland subsurface or drawn by Rune. On Linux, Ladybird can
+/// also return a bitmap when it cannot share a dmabuf.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn show_gpu_frame(view: &mut View, skipped: u64, frame: GpuFrame) -> Result<(), String> {
     let Some(gpu) = view.surface.gpu.as_ref() else {
@@ -204,8 +204,9 @@ fn show_gpu_frame(view: &mut View, skipped: u64, frame: GpuFrame) -> Result<(), 
     }
     use super::super::gpu::Shown;
     let redraws_window = match perf::time(Stage::Set, || gpu.show(frame))? {
-        #[cfg(target_os = "macos")]
         Shown::Rune => true,
+        #[cfg(target_os = "linux")]
+        Shown::RuneWaiting => true,
         // The page's subsurface commits itself, so only the first frame needs the window.
         #[cfg(target_os = "linux")]
         Shown::Subsurface => view.surface.frames() == 0,

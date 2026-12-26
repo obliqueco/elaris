@@ -10,9 +10,10 @@
 //!
 //! Linux: each frame is the dmabuf of Ladybird's backing store. Under Wayland a tab's frames go to
 //! a subsurface of its own under the window (`wayland`), which the desktop's compositor shows as
-//! they are committed; it releases each buffer once it no longer reads it. When a native
-//! subsurface cannot be used, the view switches to Ladybird's bitmap frames rather than handing
-//! the page dmabuf to the Rune window renderer.
+//! they are committed; it releases each buffer once it no longer reads it. Under translucent
+//! chrome, for a Peek card, and when the desktop refuses the subsurface's buffers, Rune copies the
+//! dmabuf into a texture of its own the first time it draws it, and then tells the engine it has
+//! read it. Ladybird paints into a store again only after that.
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::sync::Arc;
@@ -193,20 +194,23 @@ pub(crate) struct GpuSurface {
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 struct Linux {
-    /// Frame releases from Wayland and bitmap presentation, combined across a live handoff.
+    /// Frame releases from Rune and Wayland, combined across a live handoff.
     completion: Arc<Completion>,
     /// The subsurface the frames show in under Wayland, made the first time the tab is hosted.
     page: OnceLock<Option<Arc<super::wayland::PageSurface>>>,
-    /// Frames go to `page` rather than the window renderer.
+    /// Frames go to `page` rather than to Rune.
     hosted: std::sync::atomic::AtomicBool,
-    /// The window shows `page` in place of its own drawing. Set only once a frame has been
-    /// committed to it, so the window never cuts a hole for a subsurface the compositor has
-    /// nothing in.
+    /// Rune shows `page` in place of its own drawing. Set only once a frame has been committed
+    /// to it, so the window never cuts a hole for a subsurface the compositor has nothing in.
     attached: std::sync::atomic::AtomicBool,
-    /// The compositor refused the page's frames, so the view uses bitmaps from then on.
+    /// The compositor refused the page's frames, which Rune shows from then on.
     refused: std::sync::atomic::AtomicBool,
-    /// The view is showing a bitmap rather than a native GPU surface.
+    /// The view is showing a bitmap in Rune rather than a native GPU surface.
     bitmap: std::sync::atomic::AtomicBool,
+    /// Rune failed to import a frame after accepting its buffer, so the view needs bitmaps.
+    rune_failed: std::sync::atomic::AtomicBool,
+    /// Each backing store's buffer as Rune imported it, which it does once per buffer.
+    buffers: Mutex<std::collections::HashMap<RuneBufferKey, Arc<DmabufBuffer>>>,
     pending_buffer: Mutex<Option<BufferKey>>,
 }
 
@@ -250,8 +254,10 @@ impl ViewFrames {
     }
 }
 
-/// Tracks which presentation path has finished with each Linux dmabuf frame. A frame is done with
-/// once every path it went to has finished it.
+/// Tracks which renderer has finished with each Linux dmabuf frame. A frame is done with once
+/// every renderer it went to has finished it, whichever renderer shows the page now: a frame
+/// Rune drew while a subsurface buffer was still being made must not wait for Wayland, which
+/// never saw it.
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 pub(super) struct Completion {
@@ -268,7 +274,7 @@ struct CompletionState {
     /// Frames up to this one can no longer show. It covers frames taken from Ladybird that were
     /// dropped before any renderer was given them, which no renderer reports as finished.
     superseded: u64,
-    bitmap: Held,
+    rune: Held,
     wayland: Held,
 }
 
@@ -285,6 +291,15 @@ impl Held {
     fn submit(&mut self, serial: u64) {
         *self.pending.entry(serial).or_default() += 1;
         self.submitted = self.submitted.max(serial);
+    }
+
+    fn finish(&mut self, serial: u64) {
+        if let Some(uses) = self.pending.get_mut(&serial) {
+            *uses -= 1;
+            if *uses == 0 {
+                self.pending.remove(&serial);
+            }
+        }
     }
 
     /// Finishes every frame up to `serial`, for a renderer that reports how far it is done.
@@ -353,6 +368,13 @@ impl Completion {
         true
     }
 
+    #[cfg(test)]
+    fn clear_displayed(&self) {
+        let mut state = self.state();
+        state.displayed = None;
+        self.advance(state);
+    }
+
     /// Releases every frame before `latest`, Ladybird's newest, once the renderers still reading
     /// them are done. Only for a view with none of those frames on show or still to show.
     #[cfg(any(test, feature = "ladybird-bridge"))]
@@ -369,10 +391,22 @@ impl Completion {
         self.state().displayed.is_some_and(|shown| shown < latest)
     }
 
+    pub(super) fn rune_submitted(&self, serial: u64) {
+        let mut state = self.state();
+        state.rune.submit(serial);
+        self.advance(state);
+    }
+
     pub(super) fn wayland_submitted(&self, serial: u64) {
         let mut state = self.state();
         state.wayland.submit(serial);
         self.advance(state);
+    }
+
+    fn rune_finished(&self, serial: u64) -> bool {
+        let mut state = self.state();
+        state.rune.finish(serial);
+        self.advance(state)
     }
 
     /// The compositor is done with every frame up to `serial`.
@@ -386,21 +420,48 @@ impl Completion {
 #[cfg(target_os = "linux")]
 impl CompletionState {
     fn finished_through(&self) -> u64 {
-        let (bitmap_held, bitmap_newest) = self.bitmap.state();
+        let (rune_held, rune_newest) = self.rune.state();
         let (wayland_held, wayland_newest) = self.wayland.state();
-        let done = match (bitmap_held, wayland_held) {
-            (Some(bitmap), Some(wayland)) => bitmap.min(wayland),
+        let done = match (rune_held, wayland_held) {
+            (Some(rune), Some(wayland)) => rune.min(wayland),
             (Some(held), None) | (None, Some(held)) => held,
-            (None, None) => bitmap_newest.max(wayland_newest).max(self.superseded),
+            (None, None) => rune_newest.max(wayland_newest).max(self.superseded),
         };
         self.displayed
             .map_or(done, |serial| done.min(serial.saturating_sub(1)))
     }
 }
 
+/// Tells `completion` Rune is done with frame `serial` when dropped. The frame's read callback owns
+/// it, so it runs whether Rune reads the frame or replaces it unread, which drops the callback.
+#[cfg(target_os = "linux")]
+struct RuneFrame {
+    linux: Arc<Linux>,
+    serial: u64,
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for RuneFrame {
+    fn drop(&mut self) {
+        if !self.linux.completion.rune_finished(self.serial) {
+            self.linux.completion.wake();
+        }
+    }
+}
+
 /// A backing store's dmabuf allocation and import layout.
 #[cfg(target_os = "linux")]
 type BufferKey = super::wayland::BufferKey;
+
+#[cfg(target_os = "linux")]
+type RuneBufferKey = (BufferKey, [u32; 2]);
+
+#[cfg(target_os = "linux")]
+use elaris_ui::native_surface::linux::{Dmabuf, DmabufBuffer, DmabufPlane};
+
+/// A backing store is rarely more than a handful; this only bounds a resize's leftovers.
+#[cfg(target_os = "linux")]
+const KEPT_BUFFERS: usize = 32;
 
 impl GpuSurface {
     #[cfg(target_os = "linux")]
@@ -461,6 +522,11 @@ impl GpuSurface {
     #[cfg(all(target_os = "linux", any(test, feature = "ladybird-bridge")))]
     pub(super) fn trim_buffers(&self) {
         let linux = self.linux();
+        linux
+            .buffers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         if let Some(Some(page)) = linux.page.get() {
             page.trim_buffers();
         }
@@ -471,7 +537,7 @@ impl GpuSurface {
         // The bitmap copy is finished, but older GPU frames can still have readers.
         let linux = self.linux();
         let mut state = linux.completion.state();
-        state.bitmap.submitted = state.bitmap.submitted.max(serial);
+        state.rune.submitted = state.rune.submitted.max(serial);
         state.displayed = None;
         linux.completion.advance(state);
     }
@@ -576,6 +642,11 @@ impl GpuSurface {
         let linux = self.linux();
         let outdated = linux.completion.displays_older_than(latest);
         let keeps = linux.attached.load(Ordering::Acquire) && !outdated;
+        linux
+            .buffers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         if !keeps {
             *linux
                 .pending_buffer
@@ -631,8 +702,8 @@ impl GpuSurface {
             .clone()
     }
 
-    /// Shows `frame` in the tab's subsurface. If the compositor cannot accept it, the caller
-    /// switches the view to Ladybird's bitmap frames. False when the frame has to wait for the
+    /// Shows `frame`: in the tab's subsurface as soon as it is committed, or in Rune's next draw,
+    /// replacing any frame it has not drawn yet. False when the frame has to wait, for the
     /// subsurface's buffer to be made; the engine is woken to show it again.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
@@ -646,12 +717,17 @@ impl GpuSurface {
             self.native.push(buffer, self.frames.id(frame.serial))?;
         }
         #[cfg(target_os = "linux")]
-        return self.show_dmabuf(frame);
-        #[cfg(target_os = "macos")]
+        match self.show_dmabuf(frame)? {
+            Shown::Rune => {}
+            Shown::RuneWaiting => {
+                super::wake_all_windows();
+                return Ok(Shown::RuneWaiting);
+            }
+            other => return Ok(other),
+        }
         // `Pixels::set` wakes the window for a new frame; pushing a surface frame does not, and
         // without it the page only redraws when something else, such as the pointer, does.
         super::wake_all_windows();
-        #[cfg(target_os = "macos")]
         Ok(Shown::Rune)
     }
 
@@ -661,6 +737,8 @@ impl GpuSurface {
         use std::os::unix::fs::MetadataExt;
 
         let linux = self.linux();
+        let mut waiting = false;
+
         let GpuFrame {
             dmabuf,
             bitmap_id,
@@ -716,21 +794,79 @@ impl GpuSurface {
                     }
                     return Ok(Shown::Subsurface);
                 }
-                // Keep waiting if Wayland has accepted the frame but has not made its buffer.
+                // Wayland may accept a tiled layout that Rune cannot import.
                 super::wayland::Presented::Pending if attached || dmabuf.modifier != 0 => {
                     return Ok(Shown::Waiting);
                 }
-                // Keep the previous subsurface frame until the compositor makes this buffer.
-                super::wayland::Presented::Pending => return Ok(Shown::Waiting),
+                // Until the compositor makes the buffer, Rune keeps showing the page, so a
+                // compositor that never answers can't leave it blank or hold its stores.
+                super::wayland::Presented::Pending => waiting = true,
+                // Rune shows this frame and those after it.
                 super::wayland::Presented::Failed => {
                     linux.refused.store(true, Ordering::Release);
                     self.set_hosted(false);
                 }
             }
         }
-        // Linux never hands a page dmabuf to Rune. X11, failed Wayland imports and deliberately
-        // unhosted pages all use Ladybird's CPU bitmap path instead.
-        Ok(Shown::NeedsBitmap)
+        let key = (key, [width, height]);
+        let buffer = {
+            let mut buffers = linux
+                .buffers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if buffers.len() >= KEPT_BUFFERS && !buffers.contains_key(&key) {
+                buffers.clear();
+            }
+            match buffers.get(&key) {
+                Some(buffer) => Arc::clone(buffer),
+                None => {
+                    let plane = DmabufPlane {
+                        fd,
+                        offset: dmabuf.offset,
+                        stride: dmabuf.stride,
+                        modifier: dmabuf.modifier,
+                    };
+                    // If Rune cannot import the buffer, request bitmap frames.
+                    let Ok(buffer) = DmabufBuffer::new_cropped(
+                        plane,
+                        dmabuf.size,
+                        dmabuf.format,
+                        [width, height],
+                    )
+                    .inspect_err(|error| {
+                        elaris_core::log::warn!("engine", "Rune cannot import a GPU frame: {error}")
+                    }) else {
+                        return Ok(Shown::NeedsBitmap);
+                    };
+                    let buffer = Arc::new(buffer);
+                    buffers.insert(key, Arc::clone(&buffer));
+                    buffer
+                }
+            }
+        };
+        if !linux.completion.display(serial) {
+            return Ok(Shown::Rune);
+        }
+        linux.completion.rune_submitted(serial);
+        let frame = RuneFrame {
+            linux: Arc::clone(&linux),
+            serial,
+        };
+        let read = Dmabuf::new(buffer).on_read(move |result| {
+            if let Err(error) = result {
+                // The frame never shows, but the store must still go back to Ladybird. Dropping
+                // `frame` wakes the engine, which then switches the view to bitmaps.
+                elaris_core::log::warn!("engine", "a GPU frame could not be shown: {error}");
+                frame.linux.rune_failed.store(true, Ordering::Release);
+            }
+            drop(frame);
+        });
+        self.native.push_dmabuf(read, serial)?;
+        Ok(if waiting {
+            Shown::RuneWaiting
+        } else {
+            Shown::Rune
+        })
     }
 }
 
@@ -842,46 +978,484 @@ mod nvidia_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod completion_tests {
-    use super::{Completion, GpuFrame, GpuSurface, Shown};
+    use super::Completion;
 
-    fn frame(serial: u64) -> GpuFrame {
+    fn resized_surface() -> super::GpuSurface {
+        let gpu = super::GpuSurface::new();
+        send_frames(&gpu, 1..=20);
+        gpu
+    }
+
+    fn send_frames(gpu: &super::GpuSurface, serials: std::ops::RangeInclusive<u64>) {
+        for serial in serials {
+            let file = tempfile::tempfile().unwrap();
+            file.set_len(4096).unwrap();
+            let frame = super::GpuFrame {
+                dmabuf: elaris::ladybird::DmabufPlane {
+                    fd: file.into(),
+                    offset: 0,
+                    stride: 128,
+                    format: u32::from_le_bytes(*b"AR24"),
+                    modifier: 0,
+                    size: [32, 32],
+                },
+                bitmap_id: serial as i32,
+                width: 12 + serial as u32,
+                height: 32,
+                scale: 1.0,
+                serial,
+            };
+            assert!(matches!(gpu.show_dmabuf(frame), Ok(super::Shown::Rune)));
+        }
+    }
+
+    #[test]
+    fn hiding_releases_old_imports_but_keeps_the_last_frame_for_replay() {
+        let gpu = resized_surface();
+        let linux = gpu.linux();
+        let buffers: Vec<_> = linux
+            .buffers
+            .lock()
+            .unwrap()
+            .values()
+            .map(std::sync::Arc::downgrade)
+            .collect();
+        let current = gpu.native().latest().unwrap();
+        gpu.trim_buffers();
+        assert!(std::sync::Arc::ptr_eq(
+            &current,
+            &gpu.native().latest().unwrap()
+        ));
+        assert_eq!(buffers.iter().filter(|b| b.strong_count() != 0).count(), 1);
+        assert_eq!(gpu.completed(), 19);
+        drop(current);
+        assert_eq!(buffers.iter().filter(|b| b.strong_count() != 0).count(), 1);
+        gpu.begin_view();
+        assert!(buffers.iter().all(|b| b.strong_count() == 0));
+    }
+
+    #[test]
+    fn only_a_replaced_bitmap_is_discarded_on_hide_and_its_reader_can_finish() {
+        let surface = super::super::Surface {
+            gpu: Some(super::GpuSurface::new()),
+            ..Default::default()
+        };
+        let gpu = surface.gpu.as_ref().unwrap();
+        let size = (1920, 1080);
+        surface
+            .pixels
+            .set(size.0, size.1, vec![12; 1920 * 1080 * 4]);
+        surface.trim_hidden_buffers();
+        assert_eq!(surface.pixels.size(), size);
+        gpu.set_bitmap(true);
+        gpu.complete_bitmap(1);
+        surface.trim_hidden_buffers();
+        assert_eq!(surface.pixels.size(), size);
+        send_frames(gpu, 2..=20);
+        gpu.set_bitmap(false);
+        assert_eq!(surface.pixels.size(), size);
+        let current = gpu.native().latest().unwrap();
+        surface
+            .pixels
+            .with_rgba(|w, h, rgba| {
+                surface.trim_hidden_buffers();
+                assert_eq!(surface.pixels.size(), (0, 0));
+                assert_eq!((w, h), size);
+                assert_eq!(rgba.len(), 1920 * 1080 * 4);
+                assert_eq!(rgba[rgba.len() - 1], 12);
+            })
+            .unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            &current,
+            &gpu.native().latest().unwrap()
+        ));
+    }
+
+    #[test]
+    fn switching_to_bitmaps_drops_resize_buffers_and_waits_only_for_real_readers() {
+        for reading in [false, true] {
+            let gpu = resized_surface();
+            let reader = reading.then(|| gpu.native().latest().unwrap());
+            let buffers: Vec<_> = gpu
+                .linux()
+                .buffers
+                .lock()
+                .unwrap()
+                .values()
+                .map(std::sync::Arc::downgrade)
+                .collect();
+            gpu.set_bitmap(true);
+            gpu.complete_bitmap(21);
+            assert_eq!(gpu.completed(), if reading { 19 } else { 21 });
+            assert_eq!(
+                buffers.iter().filter(|b| b.strong_count() > 0).count(),
+                usize::from(reading)
+            );
+            drop(reader);
+            assert_eq!(gpu.completed(), 21);
+            assert!(buffers.iter().all(|b| b.strong_count() == 0));
+        }
+    }
+
+    #[test]
+    fn unhosted_tiled_frames_use_rune_and_validate_the_crop() {
+        let gpu = super::GpuSurface::new();
         let file = tempfile::tempfile().unwrap();
         file.set_len(4096).unwrap();
-        GpuFrame {
+        let frame = |width, serial| super::GpuFrame {
             dmabuf: elaris::ladybird::DmabufPlane {
-                fd: file.into(),
+                fd: file.try_clone().unwrap().into(),
                 offset: 0,
                 stride: 128,
                 format: u32::from_le_bytes(*b"AR24"),
-                modifier: 0,
+                modifier: 1,
                 size: [32, 32],
             },
-            bitmap_id: serial as i32,
-            width: 32,
-            height: 32,
+            bitmap_id: 1,
+            width,
+            height: 16,
+            scale: 1.0,
+            serial,
+        };
+        assert!(matches!(
+            gpu.show_dmabuf(frame(16, 1)),
+            Ok(super::Shown::Rune)
+        ));
+        assert!(matches!(
+            gpu.show_dmabuf(frame(33, 2)),
+            Ok(super::Shown::NeedsBitmap)
+        ));
+    }
+
+    fn rune_frame(file: &std::fs::File, bitmap_id: i32, serial: u64) -> super::GpuFrame {
+        super::GpuFrame {
+            dmabuf: elaris::ladybird::DmabufPlane {
+                fd: file.try_clone().unwrap().into(),
+                offset: 0,
+                stride: 128,
+                format: u32::from_le_bytes(*b"AR24"),
+                modifier: 1,
+                size: [32, 32],
+            },
+            bitmap_id,
+            width: 16,
+            height: 16,
             scale: 1.0,
             serial,
         }
     }
 
     #[test]
-    fn unhosted_linux_gpu_frames_require_a_native_subsurface() {
-        let gpu = GpuSurface::new();
-        assert!(matches!(gpu.show_dmabuf(frame(1)), Ok(Shown::NeedsBitmap)));
-        assert!(gpu.native().latest().is_none());
+    fn an_evicted_idle_view_replays_the_same_frame() {
+        let gpu = super::GpuSurface::new();
+        let file = tempfile::tempfile().unwrap();
+        file.set_len(4096).unwrap();
+        gpu.show_dmabuf(rune_frame(&file, 1, 1)).unwrap();
+        gpu.show_dmabuf(rune_frame(&file, 2, 2)).unwrap();
+        assert_eq!(gpu.linux().buffers.lock().unwrap().len(), 2);
+
+        assert!(gpu.evict(2));
+        assert!(gpu.native.latest().is_none());
+        assert!(gpu.linux().buffers.lock().unwrap().is_empty());
+        // Released, frame 2 could never show again.
+        assert_eq!(gpu.completed(), 1);
+
+        gpu.show_dmabuf(rune_frame(&file, 2, 2)).unwrap();
+        assert_eq!(gpu.native.latest().unwrap().id, 2);
     }
 
     #[test]
-    fn bitmap_presentation_does_not_retire_a_wayland_buffer_still_being_read() {
+    fn an_evicted_view_returns_its_store_once_the_page_paints_again() {
+        let gpu = super::GpuSurface::new();
+        let file = tempfile::tempfile().unwrap();
+        file.set_len(4096).unwrap();
+        gpu.show_dmabuf(rune_frame(&file, 1, 1)).unwrap();
+        gpu.show_dmabuf(rune_frame(&file, 2, 2)).unwrap();
+        assert!(gpu.evict(2));
+
+        gpu.release_outdated(2);
+        assert_eq!(gpu.completed(), 1);
+        gpu.release_outdated(3);
+        assert_eq!(gpu.completed(), 2);
+
+        gpu.show_dmabuf(rune_frame(&file, 1, 3)).unwrap();
+        assert_eq!(gpu.native.latest().unwrap().id, 3);
+    }
+
+    #[test]
+    fn evicting_a_view_that_waits_for_a_buffer_returns_the_waiting_store() {
+        use std::sync::atomic::Ordering;
+        let gpu = super::GpuSurface::new();
+        let file = tempfile::tempfile().unwrap();
+        file.set_len(4096).unwrap();
+        gpu.show_dmabuf(rune_frame(&file, 1, 1)).unwrap();
+        // What `Shown::Waiting` leaves for frame 2: taken from Ladybird, given to no renderer.
+        let linux = gpu.linux();
+        linux.attached.store(true, Ordering::Release);
+        *linux.pending_buffer.lock().unwrap() = Some((2, 0, 0, [32, 32], 0, 128, 1, 0));
+
+        assert!(gpu.evict(2));
+        assert!(linux.pending_buffer.lock().unwrap().is_none());
+        assert_eq!(gpu.completed(), 1);
+        gpu.release_outdated(2);
+        assert_eq!(gpu.completed(), 1);
+        gpu.release_outdated(3);
+        assert_eq!(gpu.completed(), 2);
+
+        gpu.show_dmabuf(rune_frame(&file, 1, 3)).unwrap();
+        assert_eq!(gpu.native.latest().unwrap().id, 3);
+        assert_eq!(gpu.completed(), 2);
+    }
+
+    #[test]
+    fn superseded_frames_wait_for_the_renderers_still_reading() {
+        let completion = Completion::default();
+        assert!(completion.display(1));
+        completion.rune_submitted(1);
+        completion.wayland_submitted(1);
+        completion.supersede(3);
+        assert_eq!(completion.completed(), 0);
+        completion.rune_finished(1);
+        assert_eq!(completion.completed(), 0);
+        completion.wayland_finished(1);
+        assert_eq!(completion.completed(), 2);
+        assert!(completion.display(3));
+    }
+
+    #[test]
+    fn evicting_an_outdated_frame_returns_its_store() {
+        let gpu = super::GpuSurface::new();
+        let file = tempfile::tempfile().unwrap();
+        file.set_len(4096).unwrap();
+        gpu.show_dmabuf(rune_frame(&file, 1, 1)).unwrap();
+        assert!(gpu.evict(4));
+        assert_eq!(gpu.completed(), 3);
+        gpu.show_dmabuf(rune_frame(&file, 2, 4)).unwrap();
+        assert_eq!(gpu.native.latest().unwrap().id, 4);
+    }
+
+    #[cfg(not(feature = "ladybird-bridge"))]
+    #[test]
+    fn bitmap_frames_do_not_trigger_the_cpu_notice() {
+        let gpu = super::GpuSurface::new();
+        gpu.set_bitmap(true);
+        assert!(gpu.shows_bitmap());
+        assert!(!super::cpu_fallback());
+    }
+
+    #[test]
+    fn replacing_or_clearing_a_released_display_wakes_the_engine() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        };
+        let completion = Arc::new(Completion::default());
+        let wakes = Arc::new(AtomicU64::new(0));
+        let counted = wakes.clone();
+        let weak = Arc::downgrade(&completion);
+        *completion.wake.lock().unwrap() = Some(Arc::new(move || {
+            // A wake can read completion again without taking a held lock.
+            weak.upgrade().unwrap().completed();
+            counted.fetch_add(1, Ordering::Relaxed);
+        }));
+        assert!(completion.display(1));
+        completion.wayland_submitted(1);
+        completion.wayland_finished(1);
+        assert_eq!(wakes.load(Ordering::Relaxed), 0);
+        assert!(completion.display(2));
+        assert_eq!(completion.completed(), 1);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        completion.wayland_submitted(2);
+        completion.wayland_finished(2);
+        completion.clear_displayed();
+        assert_eq!(completion.completed(), 2);
+        assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn reattached_wayland_store_stays_held_after_the_display_changes() {
+        let completion = Completion::default();
+        assert!(completion.display(7));
+        completion.wayland_submitted(7);
+        completion.wayland_finished(7);
+        // A resize attaches the compositor-released current buffer again.
+        completion.wayland_submitted(7);
+        assert!(completion.display(8));
+        completion.rune_submitted(8);
+        completion.rune_finished(8);
+        assert_eq!(completion.completed(), 6);
+        completion.wayland_finished(7);
+        assert_eq!(completion.completed(), 7);
+    }
+
+    #[test]
+    fn reopened_view_ignores_old_frame_callbacks() {
+        let surface = super::GpuSurface::new();
+        let ui = surface.clone();
+        let old = surface.linux();
+        old.completion.rune_submitted(100);
+        let callback = super::RuneFrame {
+            linux: old.clone(),
+            serial: 100,
+        };
+        surface.begin_view();
+        assert!(!std::sync::Arc::ptr_eq(&old, &surface.linux()));
+        drop(callback);
+        assert_eq!(old.completion.completed(), 100);
+        assert_eq!(ui.completed(), 0);
+        ui.linux().completion.rune_submitted(1);
+        assert_eq!(surface.completed(), 0);
+    }
+
+    #[test]
+    fn displayed_store_survives_handoff_after_rune_finishes() {
+        let completion = Completion::default();
+        assert!(completion.display(7));
+        completion.rune_submitted(7);
+        completion.rune_finished(7);
+        assert_eq!(completion.completed(), 6);
+        assert!(completion.display(7));
+        completion.wayland_submitted(7);
+        assert!(completion.display(8));
+        completion.rune_submitted(8);
+        completion.rune_finished(8);
+        assert_eq!(completion.completed(), 6);
+        completion.wayland_finished(7);
+        assert_eq!(completion.completed(), 7);
+        assert!(!completion.display(7));
+    }
+
+    #[test]
+    fn duplicate_rune_reads_each_hold_the_store() {
+        let completion = Completion::default();
+        completion.rune_submitted(7);
+        completion.rune_submitted(7);
+        completion.rune_finished(7);
+        assert_eq!(completion.completed(), 6);
+        completion.rune_finished(7);
+        assert_eq!(completion.completed(), 7);
+    }
+
+    #[test]
+    fn concurrent_renderer_releases_cannot_pass_a_held_frame() {
+        let completion = std::sync::Arc::new(Completion::default());
+        completion.rune_submitted(1);
+        std::thread::scope(|scope| {
+            for serial in 2..=32 {
+                let completion = &completion;
+                scope.spawn(move || {
+                    completion.wayland_submitted(serial);
+                    completion.wayland_finished(serial);
+                    assert_eq!(completion.completed(), 0);
+                });
+            }
+        });
+        completion.rune_finished(1);
+        assert_eq!(completion.completed(), 32);
+    }
+
+    #[test]
+    fn bitmap_fallback_does_not_retire_a_wayland_buffer_still_being_read() {
         let completion = Completion::default();
         completion.wayland_submitted(7);
-        let mut state = completion.state();
-        state.bitmap.submitted = 8;
-        state.displayed = None;
-        completion.advance(state);
+        completion.rune_submitted(8);
+        completion.rune_finished(8);
         assert_eq!(completion.completed(), 6);
         completion.wayland_finished(7);
         assert_eq!(completion.completed(), 8);
+    }
+
+    /// The compositor may release buffers out of order. Its watermark still covers every frame
+    /// below it, including ones whose own release reported an older watermark.
+    #[test]
+    fn an_out_of_order_wayland_release_retires_every_older_frame() {
+        let completion = Completion::default();
+        for serial in 5..=7 {
+            completion.wayland_submitted(serial);
+        }
+        completion.wayland_finished(5);
+        completion.wayland_finished(5);
+        completion.wayland_finished(7);
+        assert_eq!(completion.completed(), 7);
+    }
+
+    #[test]
+    fn switching_from_a_layer_waits_for_both_renderers() {
+        let completion = Completion::default();
+        completion.wayland_submitted(7);
+        completion.rune_submitted(7);
+        completion.rune_finished(7);
+        assert_eq!(completion.completed(), 6);
+
+        completion.rune_submitted(8);
+        completion.rune_finished(8);
+        assert_eq!(completion.completed(), 6);
+
+        completion.wayland_finished(7);
+        assert_eq!(completion.completed(), 8);
+    }
+
+    #[test]
+    fn switching_to_a_layer_waits_for_its_first_frame_release() {
+        let completion = Completion::default();
+        completion.rune_submitted(4);
+        completion.rune_finished(4);
+        assert_eq!(completion.completed(), 4);
+
+        completion.rune_submitted(5);
+        completion.wayland_submitted(5);
+        completion.wayland_finished(5);
+        assert_eq!(completion.completed(), 4);
+        completion.rune_finished(5);
+        assert_eq!(completion.completed(), 5);
+    }
+
+    /// The subsurface's first frame is the only one Wayland holds, so it must not hold back the
+    /// frames before it, which Rune drew.
+    #[test]
+    fn a_layer_holding_its_first_frame_holds_none_older() {
+        let completion = Completion::default();
+        completion.rune_submitted(1);
+        completion.rune_finished(1);
+        completion.rune_submitted(2);
+        completion.wayland_submitted(3);
+        completion.rune_finished(2);
+        assert_eq!(completion.completed(), 2);
+    }
+
+    /// Rune drops a newer frame unread while an older one is still being copied. The older frame
+    /// is still in use, so the newer one finishing must not release it.
+    #[test]
+    fn a_newer_frame_finishing_first_does_not_release_an_older_one() {
+        let completion = Completion::default();
+        completion.rune_submitted(1);
+        completion.rune_finished(1);
+        completion.rune_submitted(2);
+        completion.rune_submitted(3);
+        completion.rune_finished(3);
+        assert_eq!(completion.completed(), 1);
+
+        completion.rune_finished(2);
+        assert_eq!(completion.completed(), 3);
+    }
+
+    /// While a subsurface buffer is being made, Rune draws the page's frames; Wayland never sees
+    /// them, so it must not hold them back.
+    #[test]
+    fn frames_rune_drew_alone_complete_without_wayland() {
+        let completion = Completion::default();
+        for serial in 1..=3 {
+            completion.rune_submitted(serial);
+            completion.rune_finished(serial);
+            assert_eq!(completion.completed(), serial);
+        }
+
+        completion.wayland_submitted(4);
+        completion.wayland_finished(3);
+        assert_eq!(completion.completed(), 3);
+        completion.wayland_submitted(5);
+        completion.wayland_finished(4);
+        assert_eq!(completion.completed(), 4);
     }
 }
 
@@ -891,14 +1465,16 @@ pub(super) enum Shown {
     /// To the tab's subsurface, which needs no frame of the window's.
     #[cfg(target_os = "linux")]
     Subsurface,
-    /// To the macOS native surface, which draws it in the window's next frame.
-    #[cfg(target_os = "macos")]
+    /// To Rune, which draws it in the window's next frame.
     Rune,
+    /// Rune draws this frame while its first Wayland buffer is being made.
+    #[cfg(target_os = "linux")]
+    RuneWaiting,
     /// Nowhere yet: its subsurface buffer is still being made, and the subsurface keeps showing
     /// the previous frame.
     #[cfg(target_os = "linux")]
     Waiting,
-    /// The native layer cannot show this buffer.
+    /// Neither Rune nor the native layer can show this buffer.
     #[cfg(target_os = "linux")]
     NeedsBitmap,
 }

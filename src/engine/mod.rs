@@ -150,7 +150,7 @@ impl Default for Surface {
 }
 
 impl Surface {
-    #[cfg(all(target_os = "linux", feature = "ladybird-bridge"))]
+    #[cfg(all(target_os = "linux", any(test, feature = "ladybird-bridge")))]
     fn trim_hidden_buffers(&self) {
         if let Some(gpu) = &self.gpu {
             gpu.trim_buffers();
