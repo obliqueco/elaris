@@ -39,7 +39,7 @@ impl GlassStyle {
     }
 }
 /// The interface accent used for focus, selection and emphasized controls.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AccentColor {
     #[default]
     Blue,

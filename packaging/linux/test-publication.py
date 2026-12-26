@@ -320,6 +320,30 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symlinks"):
             publish_sparkle.reject_update_symlinks(self.site)
 
+    def test_new_sparkle_feeds_must_identify_only_the_production_app(self):
+        feed = self.directory / "appcast.xml"
+
+        def write(*identifiers):
+            binding = "".join(f"<s:bundleIdentifier>{value}</s:bundleIdentifier>" for value in identifiers)
+            feed.write_text(
+                '<rss xmlns:s="http://www.andymatuschak.org/xml-namespaces/sparkle">'
+                f"<channel>{binding}<item><s:version>3.0.99</s:version>"
+                "<s:shortVersionString>0.2.0</s:shortVersionString><enclosure/></item></channel></rss>"
+            )
+
+        write("org.elarisbrowser.Elaris")
+        expected = ((3, 0, 99), "0.2.0", {})
+        self.assertEqual(publish_sparkle.feed_entry(feed), expected)
+        write()
+        with self.assertRaisesRegex(ValueError, "bundle identifier"):
+            publish_sparkle.feed_entry(feed)
+        self.assertEqual(publish_sparkle.feed_entry(feed, previous=True), expected)
+        for identifiers in [("org.example.Other",), ("org.elarisbrowser.Elaris", "org.example.Other")]:
+            write(*identifiers)
+            for previous in (True, False):
+                with self.assertRaisesRegex(ValueError, "bundle identifier"):
+                    publish_sparkle.feed_entry(feed, previous=previous)
+
     def test_sparkle_signing_key_matches_the_configured_appcast_public_key(self):
         private_key = self.directory / "sparkle-test-private-key"
         seed = bytes(range(32))

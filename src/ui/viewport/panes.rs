@@ -4,7 +4,7 @@
 
 use crate::app::AppState;
 use crate::browser::Browser;
-use crate::browser::split::{self, PaneDrop};
+use crate::browser::split::PaneDrop;
 use crate::tab::TabId;
 use crate::ui::VIEWPORT;
 
@@ -15,11 +15,7 @@ pub(crate) fn focus_key(browser: &Browser) -> &'static str {
 pub(crate) fn page_focus_key(browser: &Browser) -> &'static str {
     if browser.peek.is_some() {
         crate::ui::peek::PAGE
-    } else if browser
-        .extension_sidebar
-        .as_ref()
-        .is_some_and(|panel| panel.visible && panel.focused)
-    {
+    } else if browser.shown_sidebar().is_some_and(|panel| panel.focused) {
         crate::ui::extension_sidebar::PAGE
     } else {
         focus_key(browser)
@@ -150,7 +146,7 @@ fn drop_side(state: &AppState, id: TabId, point: [f32; 2]) -> Option<usize> {
     // it and only its edges add a pane.
     let [x, y, width, height] = current.pane_rect(state.split_rect, side);
     let edge = PaneDrop::at([(point[0] - x) / width, (point[1] - y) / height]) != PaneDrop::Swap;
-    if panes.len() < state.browser.split_view_limit.min(split::MAX_PANES)
+    if panes.len() < state.browser.split_limit(current.tabs())
         && !panes.contains(&Some(id))
         && !panes.contains(&None)
         && edge

@@ -82,7 +82,7 @@ impl<'a> Panel<'a> {
             .transition(elaris_ui::Transition::none());
         let surface = tab
             .filter(|tab| !tab.is_internal() && !tab.page_covered)
-            .map(|tab| &tab.surface);
+            .map(|tab| &*tab.surface);
         let corners = self.corners;
         let (mut pane, continuous) =
             pane_content(pane.corners(corners), child, surface, corners, theme);
@@ -124,7 +124,7 @@ fn pane_content(
     corners: [f32; 4],
     theme: &Theme,
 ) -> (El, bool) {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(test, target_os = "macos", target_os = "linux"))]
     // The surface cuts a hole in the pane, so it waits for the first frame; until then the
     // pane's own fill shows rather than the window behind it.
     if let Some(gpu) = surface
@@ -148,7 +148,7 @@ fn pane_content(
     }
     let pane = pane.continuous_corners().clip_corners(corners);
     let content = match surface {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(test, target_os = "macos", target_os = "linux"))]
         Some(surface) if surface.gpu.as_ref().is_some_and(|gpu| !gpu.shows_bitmap()) => {
             pane.child(child)
         }

@@ -3,6 +3,7 @@
 //! The process-wide registry of Rune windows, their handles, privacy and profiles.
 
 use super::AppState;
+use super::extension_windows;
 use super::is_mini_window;
 use super::mini;
 use std::cell::RefCell;
@@ -87,6 +88,8 @@ pub(crate) fn register_window(id: u64, handle: elaris_ui::WindowHandle) {
         .insert(id, handle);
 }
 
+/// The profile each window has selected: the one its settings and storage come from. It changes
+/// when another space comes on screen with a different default profile.
 static WINDOW_PROFILES: OnceLock<Mutex<HashMap<u64, elaris_core::context::ProfileId>>> =
     OnceLock::new();
 
@@ -98,8 +101,9 @@ pub(super) fn note_window_profile(id: u64, profile: elaris_core::context::Profil
         .insert(id, profile);
 }
 
-/// The open ordinary windows of `profile`: not private, not mini, and showing a native window.
-pub(crate) fn open_windows_of(profile: elaris_core::context::ProfileId) -> usize {
+/// How many ordinary windows of `profile`, or of any profile, are open: not private, not mini, and
+/// showing a native window.
+fn ordinary_windows(profile: Option<elaris_core::context::ProfileId>) -> usize {
     let (Some(windows), Some(owners)) = (WINDOW_REGISTRY.get(), WINDOW_PROFILES.get()) else {
         return 0;
     };
@@ -108,22 +112,26 @@ pub(crate) fn open_windows_of(profile: elaris_core::context::ProfileId) -> usize
     windows
         .keys()
         .filter(|&&id| {
-            owners.get(&id) == Some(&profile) && !is_mini_window(id) && !is_private_window(id)
+            owners
+                .get(&id)
+                .is_some_and(|owner| profile.is_none_or(|profile| *owner == profile))
+                && !is_mini_window(id)
+                && !is_private_window(id)
         })
         .count()
 }
 
-static PRIVATE_WINDOWS: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
-
-pub(super) fn has_private_window(profile: elaris_core::context::ProfileId) -> bool {
-    WINDOW_PROFILES.get().is_some_and(|owners| {
-        owners
-            .lock()
-            .expect("window profile registry poisoned")
-            .iter()
-            .any(|(&id, &owner)| owner == profile && is_private_window(id))
-    })
+/// How many ordinary windows of `profile` are open.
+pub(crate) fn open_windows_of(profile: elaris_core::context::ProfileId) -> usize {
+    ordinary_windows(Some(profile))
 }
+
+/// How many ordinary windows of any profile are open.
+pub(crate) fn open_ordinary_windows() -> usize {
+    ordinary_windows(None)
+}
+
+static PRIVATE_WINDOWS: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
 
 pub(super) fn mark_private_window(id: u64) {
     PRIVATE_WINDOWS
@@ -133,13 +141,15 @@ pub(super) fn mark_private_window(id: u64) {
         .insert(id);
 }
 
-/// How many private windows are open.
-pub(crate) fn private_window_count() -> usize {
-    PRIVATE_WINDOWS.get().map_or(0, |windows| {
-        windows
+/// How many private windows of `profile` are open. A private window keeps its profile for good.
+pub(crate) fn private_windows_of(profile: elaris_core::context::ProfileId) -> usize {
+    WINDOW_PROFILES.get().map_or(0, |owners| {
+        owners
             .lock()
-            .expect("private window registry poisoned")
-            .len()
+            .expect("window profile registry poisoned")
+            .iter()
+            .filter(|&(&id, owner)| *owner == profile && is_private_window(id))
+            .count()
     })
 }
 
@@ -155,6 +165,7 @@ pub(crate) fn is_private_window(id: u64) -> bool {
 
 pub(crate) fn unregister_window(id: u64) {
     mini::forget(id);
+    extension_windows::forget(id);
     if let Some(owners) = WINDOW_PROFILES.get() {
         owners
             .lock()

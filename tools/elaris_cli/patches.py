@@ -2,9 +2,11 @@
 
 import argparse
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -13,6 +15,7 @@ from . import ui
 from .common import ENGINE, ROOT, require
 
 PATCH_DIR = ROOT / "bridge" / "patches"
+PORT_PATCHES = tuple(ROOT / "bridge" / "vcpkg" / f"{name}.patch" for name in ("expat", "pcre2", "spirv-tools"))
 UPSTREAM_BRANCH = "master"
 _TARGET = re.compile(r"^\+\+\+ b/(\S+)", re.MULTILINE)
 
@@ -57,12 +60,34 @@ def _apply(patch: Path, staging: Path, dry_run: bool) -> subprocess.CompletedPro
     return subprocess.run(command, cwd=staging, capture_output=True, text=True, check=False)
 
 
+def stage_dependencies(staging: Path, vcpkg: Path) -> Path:
+    """Prepare Ladybird's dependency build without editing its checkout or the shared vcpkg registry."""
+    def apply(patch: Path, root: Path) -> None:
+        result = _patch_result(patch, _apply(patch, root, dry_run=False))
+        if result.status != "clean":
+            raise SystemExit(f"elaris: cannot apply {patch.name}: {result.detail}")
+
+    for directory in ("Meta/CMake", "Meta/Utils"):
+        shutil.copytree(ENGINE / directory, staging / directory, ignore=shutil.ignore_patterns("__pycache__"))
+    for source in ("Meta/ladybird.py", "vcpkg.json", "vcpkg-configuration.json"):
+        shutil.copy2(ENGINE / source, staging / source)
+    apply(PATCH_DIR / "native-dependencies.patch", staging)
+    overlays = staging / "Meta/CMake/vcpkg/overlay-ports"
+    for patch in PORT_PATCHES:
+        shutil.copytree(vcpkg / "ports" / patch.stem, overlays / patch.stem)
+        apply(patch, overlays)
+    return staging / "Meta/ladybird.py"
+
+
 def check_patch(patch: Path, ref: Optional[str]) -> Result:
     with tempfile.TemporaryDirectory() as staging:
         missing = _stage(patch, ref, Path(staging))
         if missing:
             return Result(patch.stem, "conflict", f"{missing} no longer exists")
-        result = _apply(patch, Path(staging), dry_run=True)
+        return _patch_result(patch, _apply(patch, Path(staging), dry_run=True))
+
+
+def _patch_result(patch: Path, result: subprocess.CompletedProcess) -> Result:
     output = result.stdout + result.stderr
     # Some `patch` builds exit 0 after skipping a reversed or already-applied section.
     failed = [line.strip() for line in output.splitlines() if re.search(r"failed|reversed|ignored", line, re.I)]
@@ -91,7 +116,8 @@ def refresh_patch(patch: Path) -> None:
 
 
 def check_all(ref: Optional[str] = None) -> list:
-    return [check_patch(patch, ref) for patch in sorted(PATCH_DIR.glob("*.patch"))]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(lambda patch: check_patch(patch, ref), sorted(PATCH_DIR.glob("*.patch"))))
 
 
 def report(results: list, revision: str) -> bool:

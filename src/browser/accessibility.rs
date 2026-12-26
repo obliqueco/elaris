@@ -55,7 +55,11 @@ impl Browser {
         let mut live = HashSet::new();
         let mut reload = Vec::new();
         if self.accessibility {
-            let default_zoom = self.default_zoom;
+            let defaults: Vec<_> = self
+                .zoom
+                .iter()
+                .map(|(profile, zoom)| (*profile, zoom.default))
+                .collect();
             for tab in self
                 .tabs
                 .iter_mut()
@@ -63,7 +67,11 @@ impl Browser {
             {
                 let id = tab.id();
                 let tree = tree_id(id.raw());
-                let scale = f32::from(tab.zoom_override.unwrap_or(default_zoom)) / 100.0;
+                let default = defaults
+                    .iter()
+                    .find(|(profile, _)| *profile == tab.profile())
+                    .map_or(100, |(_, zoom)| *zoom);
+                let scale = f32::from(tab.zoom_override.unwrap_or(default)) / 100.0;
                 live.insert(tree);
                 for event in std::mem::take(&mut tab.accessibility_events) {
                     if tab.accessibility.apply(tree, event, scale) == Applied::NeedsWholeTree {

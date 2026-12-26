@@ -107,7 +107,9 @@ fn verify_download_lease(engine: &mut Ladybird, a: NativeSessionId, profile: &Pa
     let mut one = engine.session_view(a, 904).unwrap();
     let destination = profile.canonicalize().unwrap().join("Downloads");
     std::fs::create_dir_all(&destination).unwrap();
-    engine.set_download_directory(&destination).unwrap();
+    engine
+        .set_native_download_directory(a, Some(&destination))
+        .unwrap();
     let fixture = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     fixture.set_nonblocking(true).unwrap();
     one.load(&format!(
@@ -194,12 +196,15 @@ fn two_profiles_keep_native_website_data_apart_and_across_restarts() {
     let second = registry.create("Second").unwrap();
     let default_lease = registry.acquire(ProfileId::DEFAULT).unwrap();
     let second_lease = registry.acquire(second).unwrap();
-    let key_a = ContextKey::Persistent(ProfileId::DEFAULT, ContainerId::from_raw(2).unwrap());
+    let extra = default_lease.create_container("Research", "blue").unwrap();
+    let container = default_lease.in_container(extra).unwrap();
+    let sibling = default_lease.create_container("Personal", "green").unwrap();
+    let sibling_lease = default_lease.in_container(sibling).unwrap();
+    let key_c = ContextKey::Persistent(ProfileId::DEFAULT, sibling);
+    let roots_c = sibling_lease.native_roots(sibling).unwrap().unwrap();
+    let key_a = ContextKey::Persistent(ProfileId::DEFAULT, extra);
     let key_b = ContextKey::Persistent(second, ContainerId::DEFAULT);
-    let roots_a = default_lease
-        .native_roots(ContainerId::from_raw(2).unwrap())
-        .unwrap()
-        .unwrap();
+    let roots_a = container.native_roots(extra).unwrap().unwrap();
     let roots_b = second_lease
         .native_roots(ContainerId::DEFAULT)
         .unwrap()
@@ -214,11 +219,12 @@ fn two_profiles_keep_native_website_data_apart_and_across_restarts() {
     assert!(engine.create_view_in(700, 60.0, key_b).is_err());
     engine.open_context(key_a, &roots_a).unwrap();
     engine.open_context(key_b, &roots_b).unwrap();
+    engine.open_context(key_c, &roots_c).unwrap();
     assert!(
         engine.open_context(key_b, &roots_b).is_err(),
         "already open"
     );
-    for roots in [&roots_a, &roots_b] {
+    for roots in [&roots_a, &roots_b, &roots_c] {
         assert!(roots.data.is_dir() && roots.cache.is_dir());
     }
 
@@ -228,9 +234,12 @@ fn two_profiles_keep_native_website_data_apart_and_across_restarts() {
     };
     let one = engine.create_view_in(701, 60.0, key_a).unwrap();
     let two = engine.create_view_in(702, 60.0, key_b).unwrap();
+    let three = engine.create_view_in(705, 60.0, key_c).unwrap();
     assert_ne!(one.context, two.context);
     assert!(seed(&one, 1, true));
     assert!(seed(&two, 2, true));
+    assert!(seed(&three, 0, false));
+    assert!(seed(&three, 2, true));
     // Each profile reads its own value and finds nothing of the other's.
     assert!(seed(&one, 1, false) && !seed(&one, 2, false));
     assert!(seed(&two, 2, false) && !seed(&two, 1, false));
@@ -244,7 +253,9 @@ fn two_profiles_keep_native_website_data_apart_and_across_restarts() {
     engine.open_context(key_a, &roots_a).unwrap();
     let again = engine.create_view_in(704, 60.0, key_a).unwrap();
     assert!(seed(&again, 1, false) && !seed(&again, 2, false));
-    drop((again, two));
+    assert!(seed(&three, 2, false) && !seed(&three, 1, false));
+    drop((again, two, three));
+    engine.close_context(key_c).unwrap();
     engine.close_context(key_a).unwrap();
     engine.close_context(key_b).unwrap();
 }

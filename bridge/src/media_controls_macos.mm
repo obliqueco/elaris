@@ -58,8 +58,12 @@ MediaControls::~MediaControls() {
     });
 }
 
-void MediaControls::set_now_playing(std::string const& title, bool playing) {
-    NSString* name = [NSString stringWithUTF8String:title.c_str()];
+void MediaControls::set_now_playing(AK::String const& title, bool playing) {
+    NSString* name = [[NSString alloc] initWithBytes:title.bytes().data()
+                                             length:title.bytes().size()
+                                           encoding:NSUTF8StringEncoding];
+    if (!name)
+        name = @"Elaris";
     run_on_main(^{
         MPNowPlayingInfoCenter* center = MPNowPlayingInfoCenter.defaultCenter;
         center.nowPlayingInfo = @{

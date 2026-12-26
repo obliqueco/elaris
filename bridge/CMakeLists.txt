@@ -5,6 +5,28 @@ set(ELARIS_BRIDGE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 include("${ELARIS_BRIDGE_DIR}/Peek.cmake")
 
+set(ELARIS_RUST_DIR "${CMAKE_BINARY_DIR}/elaris-rust-dependencies")
+file(GLOB_RECURSE compositor_sources CONFIGURE_DEPENDS RELATIVE "${CMAKE_SOURCE_DIR}"
+    "${CMAKE_SOURCE_DIR}/Services/Compositor/Rust/*.rs"
+    "${CMAKE_SOURCE_DIR}/Services/Compositor/Rust/*.toml")
+elaris_stage_ladybird("${ELARIS_RUST_DIR}"
+    "Cargo.lock;Cargo.toml;Meta/CMake/rust_crate.cmake;Meta/CMake/licenses.cmake;${compositor_sources}"
+    rust-dependencies compact-tile-surfaces)
+file(GLOB rust_peers RELATIVE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/Services/*" "${CMAKE_SOURCE_DIR}/Meta/*")
+list(REMOVE_ITEM rust_peers Services/Compositor Meta/CMake)
+foreach(peer IN ITEMS AK Libraries Tests Utilities ${rust_peers})
+    if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/${peer}")
+        file(CREATE_LINK "${CMAKE_SOURCE_DIR}/${peer}" "${ELARIS_RUST_DIR}/compiled/${peer}" SYMBOLIC)
+    endif()
+endforeach()
+set(ELARIS_LADYBIRD_LOCKFILE "${ELARIS_RUST_DIR}/compiled/Cargo.lock")
+set(ELARIS_RUST_MODULES "${ELARIS_RUST_DIR}/compiled/Meta/CMake")
+foreach(helper IN ITEMS run_quiet.cmake sync_rust_ffi_header.cmake start_sccache_server.cmake
+        RustCrateInit.cpp.in rust_crate_symbols.map)
+    configure_file("${CMAKE_SOURCE_DIR}/Meta/CMake/${helper}" "${ELARIS_RUST_MODULES}/${helper}" COPYONLY)
+endforeach()
+list(PREPEND CMAKE_MODULE_PATH "${ELARIS_RUST_MODULES}")
+
 # Links LibFetch against Elaris's build of its Rust archive, which can save and restore a content blocker.
 function(elaris_replace_fetch_archive)
     get_target_property(fetch_binary_dir LibFetch BINARY_DIR)
@@ -64,7 +86,8 @@ function(elaris_add_ladybird_bridge)
     # Reports name the Elaris version that sent them.
     file(STRINGS "${ELARIS_BRIDGE_DIR}/../Cargo.toml" elaris_version_line REGEX "^version = " LIMIT_COUNT 1)
     string(REGEX REPLACE "^version = \"([^\"]+)\".*" "\\1" elaris_version "${elaris_version_line}")
-    target_compile_definitions(LibWebView PRIVATE "ELARIS_APPLICATION_VERSION=\"${elaris_version}\"")
+    set_property(SOURCE "${CMAKE_BINARY_DIR}/elaris-disable-reporting/compiled/Libraries/LibWebView/ReportSubmission.cpp"
+        TARGET_DIRECTORY LibWebView APPEND PROPERTY COMPILE_DEFINITIONS "ELARIS_APPLICATION_VERSION=\"${elaris_version}\"")
     target_include_directories(LibWebView PRIVATE "${ELARIS_BRIDGE_DIR}/src")
     elaris_patch_ladybird(private-request-servers
         Libraries/LibWebView/Application.cpp
@@ -77,7 +100,7 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/BrowsingSession.h
         Libraries/LibWebView/FileDownloader.cpp
         Libraries/LibWebView/FileDownloader.h
-        THEN renderer-session persistent-session session-permissions session-downloader session-policies extension-registry application-restart)
+        THEN renderer-session persistent-session session-permissions session-downloader session-policies session-download-path extension-registry application-restart)
     elaris_patch_ladybird(session-filter-loader
         Libraries/LibFetch/Loader/ContentBlocker.h
         Libraries/LibFetch/Fetch/Engine/NetworkLoader.h
@@ -100,6 +123,9 @@ function(elaris_add_ladybird_bridge)
         Services/WebContent/ConnectionFromClient.h
         Services/WebContent/WebContentServer.ipc
         THEN filter-snapshots-renderer)
+    elaris_patch_ladybird(private-session-blocks
+        Libraries/LibWebView/PermissionManager.cpp
+        Libraries/LibWebView/PermissionManager.h)
     if(TARGET harfbuzz AND ELARIS_VCPKG_PREFIX)
         # The installed vcpkg config incorrectly publishes `//include/harfbuzz`.
         set_property(TARGET harfbuzz PROPERTY INTERFACE_INCLUDE_DIRECTORIES
@@ -209,6 +235,10 @@ function(elaris_add_ladybird_bridge)
         add_executable(elaris_snapshot_test "${ELARIS_BRIDGE_DIR}/tests/snapshot.cpp")
         target_compile_features(elaris_snapshot_test PRIVATE cxx_std_20)
         add_test(NAME elaris_snapshot_test COMMAND elaris_snapshot_test)
+        add_executable(elaris_media_keys_test "${ELARIS_BRIDGE_DIR}/tests/media_keys.cpp")
+        target_compile_features(elaris_media_keys_test PRIVATE cxx_std_20)
+        target_link_libraries(elaris_media_keys_test PRIVATE AK LibWebView LibWebCommon LibGfx)
+        add_test(NAME elaris_media_keys_test COMMAND elaris_media_keys_test)
         # Keep test-only identity creation and child termination out of runtime artifacts.
         elaris_add_bridge(elaris_session_probes)
         set_target_properties(elaris_session_probes PROPERTIES
@@ -334,7 +364,7 @@ function(elaris_add_ladybird_bridge)
 
         add_executable(elaris_ladybird_engine_features "${ELARIS_BRIDGE_DIR}/tests/engine_features.cpp")
         target_compile_features(elaris_ladybird_engine_features PRIVATE cxx_std_20)
-        target_link_libraries(elaris_ladybird_engine_features PRIVATE elaris_ladybird AK LibWebView LibWebCommon LibURL)
+        target_link_libraries(elaris_ladybird_engine_features PRIVATE elaris_ladybird AK LibWebView LibWebCommon LibIPC LibURL)
         if(ELARIS_VCPKG_PREFIX)
             set_property(TARGET elaris_ladybird_engine_features APPEND PROPERTY BUILD_RPATH "${ELARIS_VCPKG_PREFIX}/lib")
             target_link_options(elaris_ladybird_engine_features PRIVATE "-Wl,-rpath,${ELARIS_VCPKG_PREFIX}/lib")

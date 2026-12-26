@@ -138,7 +138,9 @@ fn a_resting_pointer_leaves_the_downloads_panel_to_the_keys() {
     let tab = state.browser.active_tab().unwrap().id();
     for index in 0..6 {
         let path = std::path::PathBuf::from(format!("/tmp/{index}.png"));
-        state.browser.add_saved_file(tab, Ok(path));
+        state
+            .browser
+            .add_saved_file(tab, elaris_core::context::ProfileId::DEFAULT, Ok(path));
     }
     let mut window = window(state, 640.0);
     let row = |window: &Runtime<AppState>, index: usize| {

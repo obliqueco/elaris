@@ -12,11 +12,7 @@ use crate::ui::{icons, peek, viewport};
 pub(super) const PAGE: &str = "extension-sidebar-page";
 
 pub(super) fn view(state: &AppState, theme: &Theme) -> Option<El> {
-    let panel = state
-        .browser
-        .extension_sidebar
-        .as_ref()
-        .filter(|p| p.visible)?;
+    let panel = state.browser.shown_sidebar()?;
     let id = panel.page.id();
     let available = super::window::size(state)[0]
         - if state.horizontal_tabs() || state.sidebar.collapsed {

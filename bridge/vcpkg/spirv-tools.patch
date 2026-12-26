@@ -1,0 +1,29 @@
+--- a/spirv-tools/portfile.cmake
++++ b/spirv-tools/portfile.cmake
+@@ -1,3 +1,8 @@
++vcpkg_download_distfile(folding_patch
++    URLS "https://github.com/KhronosGroup/SPIRV-Tools/commit/9e470e2dd60ede8cbf2222cbe0e3a05e139ecf88.patch"
++    FILENAME "spirv-tools-9e470e2dd60ede8cbf2222cbe0e3a05e139ecf88.patch"
++    SHA512 560367a072b9a46dfdf248fa5caca338a148ba97aa10453ca57aaa9561d2f396e5d512b0d042d202ca3f0e9bdb8312b3e17fc44a9e11f8229ccd8098a82297bf
++)
+ vcpkg_from_github(
+     OUT_SOURCE_PATH SOURCE_PATH
+     REPO KhronosGroup/SPIRV-Tools
+@@ -7,6 +12,7 @@
+         cmake-config-dir.diff
+         spirv-tools-shared.diff
+         fix-tool-deps.diff
++        "${folding_patch}"
+ )
+ 
+ vcpkg_find_acquire_program(PYTHON3)
+--- a/spirv-tools/vcpkg.json
++++ b/spirv-tools/vcpkg.json
+@@ -1,6 +1,7 @@
+ {
+   "name": "spirv-tools",
+   "version": "1.4.363.0",
++  "port-version": 1,
+   "description": "API and commands for processing SPIR-V modules",
+   "homepage": "https://github.com/KhronosGroup/SPIRV-Tools",
+   "license": "Apache-2.0",

@@ -233,7 +233,10 @@ fn resize_release_starts_at_the_dragged_width_and_a_new_drag_can_cancel_it() {
 #[test]
 fn space_heading_opens_actions_and_can_be_hidden() {
     let mut state = AppState::new(Some("one.example"));
-    let work = state.browser.create_space("Work", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, state.browser.active_profile())
+        .unwrap();
     state.browser.focus_space(work);
     let mut window = elaris_ui::Runtime::new(
         state,

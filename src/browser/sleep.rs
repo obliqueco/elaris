@@ -84,7 +84,7 @@ impl Browser {
     /// checks once more that nothing would break unless `force`, and answers through
     /// [`Self::finish_sleep`].
     pub(crate) fn sleep_tab(&mut self, id: TabId, memory_pressure: bool, force: bool) -> bool {
-        let Some(engine) = self.engine.clone() else {
+        let Some(engine) = self.tab_engine(id) else {
             return false;
         };
         let Some(tab) = self
@@ -108,7 +108,7 @@ impl Browser {
     /// user came back to meanwhile, or whose page is asking whether it may leave, stays awake and
     /// counts as just seen, so it isn't asked about again until it has been idle as long once more.
     pub(super) fn finish_sleep(&mut self, id: TabId, kept: bool, blockers: u32) -> bool {
-        let Some(engine) = self.engine.clone() else {
+        let Some(engine) = self.tab_engine(id) else {
             return false;
         };
         let visible =
@@ -158,24 +158,8 @@ impl Browser {
         self.close_all_sidebars();
         self.dismiss_peek();
         self.forget_all_keys();
-        let engine = self.engine.clone();
         for tab in &mut self.tabs {
-            tab.extension_prompt = None;
-            tab.extension_review = None;
-            if tab.is_internal() {
-                continue;
-            }
-            if let Some(engine) = &engine {
-                engine.discard_tab_updates(tab.id());
-                if tab.engine.restore || tab.engine.sleep_requested {
-                    engine.send(Command::ForgetSleep(tab.id()));
-                }
-            }
-            tab.pending_view_reset = None;
-            tab.crash = None;
-            // The page asked whether it may leave is gone, so the close it was asked for is off.
-            tab.awaiting_close = false;
-            tab.close_view(false);
+            tab.lose_view(tab.handle(&self.engines).as_ref());
         }
     }
 }
@@ -199,6 +183,27 @@ fn request_sleep(engine: &Engine, tab: &mut Tab, memory_pressure: bool, force: b
 }
 
 impl Tab {
+    /// Forgets everything an engine that is gone had of this tab, whose window reaches the new one
+    /// through `engine`. The page loads its current address once shown.
+    pub(super) fn lose_view(&mut self, engine: Option<&Engine>) {
+        self.extension_prompt = None;
+        self.extension_review = None;
+        if self.is_internal() {
+            return;
+        }
+        if let Some(engine) = engine {
+            engine.discard_tab_updates(self.id());
+            if self.engine.restore || self.engine.sleep_requested {
+                engine.send(Command::ForgetSleep(self.id()));
+            }
+        }
+        self.pending_view_reset = None;
+        self.crash = None;
+        // The page asked whether it may leave is gone, so the close it was asked for is off.
+        self.awaiting_close = false;
+        self.close_view(false);
+    }
+
     /// Forgets the view the engine had for this tab, which is closed or gone, so the page loads
     /// again when the tab is next shown, from Ladybird's kept history if `restore`.
     pub(super) fn close_view(&mut self, restore: bool) {

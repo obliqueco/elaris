@@ -7,65 +7,19 @@ use super::sidebar::hover::{self, FADE_DURATION};
 use super::{icons, theme::Theme};
 use crate::app::AppState;
 use crate::engine::THUMBNAIL_ASPECT;
-use crate::tab::{Tab, TabSection};
+use crate::tab::Tab;
+#[cfg(test)]
+use crate::tab::TabSection;
 use crate::ui::components::surface;
 use elaris_core::address::host_for_address;
 
-const WIDTH: f32 = 266.0;
-const MIN_WIDTH: f32 = 250.0;
 const LABELS: f32 = 34.0;
 const PADDING: f32 = space::S2;
-const EDGE: f32 = space::S3;
 const GAP: f32 = space::S2;
 
-fn placement(window: [f32; 2], sidebar_right: f32, anchor: [f32; 4]) -> [f32; 4] {
-    let [window_w, window_h] = window;
-    let [row_x, row_y, row_w, row_h] = anchor;
-    let right = sidebar_right.max(row_x + row_w) + GAP;
-    let right_width = window_w - EDGE - right;
-    let available = if right_width >= MIN_WIDTH {
-        right_width
-    } else {
-        window_w - 2.0 * EDGE
-    };
-    let width = WIDTH.min(available.max(0.0));
-    let aspect = THUMBNAIL_ASPECT.0 as f32 / THUMBNAIL_ASPECT.1 as f32;
-    let media = ((width - 2.0 * PADDING).max(0.0) / aspect)
-        .min((window_h - 2.0 * EDGE - 2.0 * PADDING - GAP - LABELS).max(0.0));
-    let height = media + 2.0 * PADDING + GAP + LABELS;
-    let left = row_x - GAP - width;
-    let max_x = (window_w - EDGE - width).max(EDGE);
-    let max_y = (window_h - EDGE - height).max(EDGE);
-    let aligned_y = (row_y + (row_h - height) / 2.0).clamp(EDGE, max_y);
-    let (x, y) = if width <= right_width {
-        (right, aligned_y)
-    } else if left >= EDGE {
-        (left, aligned_y)
-    } else {
-        let below = row_y + row_h + GAP;
-        let above = row_y - GAP - height;
-        let y = if (EDGE..=max_y).contains(&below) {
-            below
-        } else if (EDGE..=max_y).contains(&above) {
-            above
-        } else {
-            aligned_y
-        };
-        (max_x, y)
-    };
-    [x, y, width, media]
-}
-
-fn horizontal_placement(window: [f32; 2], anchor: [f32; 4]) -> [f32; 4] {
-    let width = WIDTH.min((window[0] - 2.0 * EDGE).max(0.0));
-    let x =
-        (anchor[0] + (anchor[2] - width) / 2.0).clamp(EDGE, (window[0] - EDGE - width).max(EDGE));
-    let y = anchor[1] + anchor[3] + GAP;
-    let aspect = THUMBNAIL_ASPECT.0 as f32 / THUMBNAIL_ASPECT.1 as f32;
-    let media = ((width - 2.0 * PADDING).max(0.0) / aspect)
-        .min((window[1] - y - EDGE - 2.0 * PADDING - GAP - LABELS).max(0.0));
-    [x, y, width, media]
-}
+mod placement;
+#[cfg(test)]
+mod scroll_tests;
 
 fn address(tab: &Tab) -> &str {
     if tab.is_internal() {
@@ -110,26 +64,7 @@ pub(super) fn view(
         return None;
     }
     let tab = state.browser.tab(id)?;
-    let window: [f32; 2] = cx.window_size().into();
-    let [x, y, width, media_height] = if state.horizontal_tabs() {
-        let anchor = cx.window_layout(&super::horizontal_tabs::key(id))?;
-        let clip = cx.window_layout(super::horizontal_tabs::SCROLL)?;
-        let left = anchor[0].max(clip[0]);
-        let right = (anchor[0] + anchor[2]).min(clip[0] + clip[2]);
-        if left >= right {
-            return None;
-        }
-        horizontal_placement(window, [left, anchor[1], right - left, anchor[3]])
-    } else {
-        let prefix = if tab.section() == TabSection::Favourite {
-            "favourite"
-        } else {
-            "tab"
-        };
-        let anchor = cx.window_layout(&format!("{prefix}-{}", id.raw()))?;
-        let sidebar = cx.window_layout("sidebar")?;
-        placement(window, sidebar[0] + sidebar[2], anchor)
-    };
+    let placement = placement::Placement::for_tab(state, cx, tab)?;
     let label = |value: &str, secondary: bool| {
         text(value)
             .font(if secondary { type_::LABEL } else { type_::BODY })
@@ -143,7 +78,9 @@ pub(super) fn view(
     };
     let media = el()
         .w_full()
-        .h(media_height)
+        .h(placement.media_height)
+        .min_h(0.0)
+        .shrink()
         .center()
         .fill(theme.address_field)
         .radius(radius::MD)
@@ -162,7 +99,7 @@ pub(super) fn view(
         )
     };
     Some(
-        el().key("tab-preview-layer")
+        el().key(format!("tab-preview-layer-{}", id.raw()))
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
@@ -170,10 +107,16 @@ pub(super) fn view(
             .transition(Transition::none())
             .a11y_hidden()
             .child(
-                surface::popover(el(), state.chrome_radius(), theme.overlay_panel, theme)
+                placement
+                    .place(surface::popover(
+                        el(),
+                        state.chrome_radius(),
+                        theme.overlay_panel,
+                        theme,
+                    ))
                     .key("tab-preview")
-                    .absolute(x, y)
-                    .w(width)
+                    .matched("tab-preview")
+                    .matched_in_place()
                     .opacity(if fading { 0.0 } else { 1.0 })
                     .opacity_motion(if reduced {
                         Anim::INSTANT
@@ -293,7 +236,10 @@ mod tests {
         for side in [SidebarSide::Left, SidebarSide::Right] {
             let mut state = AppState::new(Some("one.example"));
             state.settings.sidebar_side = side;
-            let work = state.browser.create_space("Work", None, None).unwrap();
+            let work = state
+                .browser
+                .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+                .unwrap();
             state.browser.focus_space(work);
             state.browser.open_tab("elaris://extensions").unwrap();
             let tab = state.browser.open_tab("two.example").unwrap();

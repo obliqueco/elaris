@@ -6,8 +6,7 @@ pub(super) struct Backdrop {
     pub(super) format: wgpu::TextureFormat,
     pub(super) texture: wgpu::Texture,
     pub(super) view: wgpu::TextureView,
-    /// Where its first texel sits in the window, in device pixels: `[0, 0]` for a copy of the
-    /// whole target, the corner of the frame's blurred regions for one that holds only those.
+    /// Top left of the frame's reads. Each blur can move the copy to its own region.
     pub(super) origin: [u32; 2],
 }
 
@@ -217,9 +216,10 @@ impl<'a, 'p> ActivePass<'a, 'p> {
                     let hi = hi.ceil().min(o + src as f32).min((at + dst) as f32);
                     (lo, (hi - lo).max(0.0) as u32)
                 };
-                let (x, w) = span(r[0], r[2], origin[0], size[0].min(src_tex.width()), bd.origin[0], vw);
-                let (y, h) = span(r[1], r[3], origin[1], size[1].min(src_tex.height()), bd.origin[1], vh);
-                ((x - origin[0].ceil()) as u32, (y - origin[1].ceil()) as u32, x as u32 - bd.origin[0], y as u32 - bd.origin[1], w, h)
+                let at = bd.blur_origin(r);
+                let (x, w) = span(r[0], r[2], origin[0], size[0].min(src_tex.width()), at[0], vw);
+                let (y, h) = span(r[1], r[3], origin[1], size[1].min(src_tex.height()), at[1], vh);
+                ((x - origin[0].ceil()) as u32, (y - origin[1].ceil()) as u32, x as u32 - at[0], y as u32 - at[1], w, h)
             }
         };
         if copy_w > 0 && copy_h > 0 {

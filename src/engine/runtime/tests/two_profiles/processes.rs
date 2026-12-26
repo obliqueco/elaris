@@ -38,9 +38,22 @@ pub(super) fn session_processes(
         page_owner.send(Command::View(tab, ViewCommand::Load(server.url(page))));
     }
     assert!(deliver(runtime, fake).is_empty());
-    pump_until(runtime, "both pages", || {
-        server.hits("px") == 1 && server.hits("pd") == 1
-    });
+    // A request reaching the server does not mean the renderer has committed it.
+    let mut pending = std::collections::HashSet::from([tx, td]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !pending.is_empty() {
+        assert!(Instant::now() < deadline, "pages did not finish loading");
+        runtime
+            .ladybird
+            .wait(Some(Duration::from_millis(10)))
+            .unwrap();
+        for update in runtime.handle_events() {
+            if let Update::Tab(tab, TabUpdate::Loading(false)) = update {
+                pending.remove(&tab);
+            }
+        }
+    }
+    assert_eq!((server.hits("px"), server.hits("pd")), (1, 1));
 
     let list = |runtime: &mut Runtime| {
         let app = handle.application();

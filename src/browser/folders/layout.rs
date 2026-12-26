@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{
-    Browser, Folder, FolderId, HashMap, HashSet, MAX_FOLDER_DEPTH, Node, SpaceId, TREE_SECTIONS,
-    Tab, TabId, TabSection, root_index,
+    Browser, Folder, FolderId, HashMap, MAX_FOLDER_DEPTH, Node, SpaceId, TREE_SECTIONS, TabId,
+    TabSection, root_index,
 };
 
 impl Browser {
@@ -29,24 +29,16 @@ impl Browser {
             .into_iter()
             .map(|folder| (folder.id, folder))
             .collect();
-        let mut kept_folders = Vec::new();
-        let mut tracked = HashSet::new();
+        let mut kept_folders = Vec::with_capacity(pool.len());
+        let mut tracked = vec![false; self.tabs.len()];
         for space in &space_ids {
-            let live: HashMap<TabId, TabSection> = self
-                .tabs
-                .iter()
-                .filter(|tab| tab.section() != TabSection::Favourite && tab.space() == *space)
-                .map(|tab| (tab.id(), tab.section()))
-                .collect();
             let space_roots = roots.entry(*space).or_default();
             for section in TREE_SECTIONS {
                 let index = root_index(section).unwrap_or_default();
-                let root = std::mem::take(&mut space_roots[index]);
-                space_roots[index] = clean(
-                    root,
-                    section,
+                self.clean_folder_nodes(
+                    &mut space_roots[index],
+                    (section, *space),
                     1,
-                    &live,
                     &mut pool,
                     &mut tracked,
                     &mut kept_folders,
@@ -66,50 +58,30 @@ impl Browser {
             self.folders[at].peeking = kept;
         }
 
-        let order: Vec<(TabId, TabSection, SpaceId)> = self
-            .tabs
-            .iter()
-            .map(|tab| (tab.id(), tab.section(), tab.space()))
-            .collect();
-        for (position, (id, section, space)) in order.iter().enumerate() {
-            let Some(root) = root_index(*section) else {
+        let mut flat = Vec::with_capacity(self.tabs.len());
+        for (position, tab) in self.tabs.iter().enumerate() {
+            let Some(root) = root_index(tab.section()) else {
+                flat.push((tab.id(), None));
                 continue;
             };
-            if tracked.contains(id) {
+            if tracked[position] {
                 continue;
             }
-            let previous = order[..position]
+            let previous = self.tabs[..position]
                 .iter()
                 .rev()
-                .find(|(other, other_section, other_space)| {
-                    other_section == section && other_space == space && tracked.contains(other)
-                })
-                .map(|(other, _, _)| *other);
-            let space_roots = roots.entry(*space).or_default();
+                .find(|other| other.section() == tab.section() && other.space() == tab.space());
+            let space_roots = roots.entry(tab.space()).or_default();
             let at = previous
                 .and_then(|previous| {
                     space_roots[root]
                         .iter()
-                        .position(|node| self.node_holds(*node, previous))
+                        .rposition(|node| self.node_holds(*node, previous.id()))
                 })
                 .map_or(0, |at| at + 1);
-            space_roots[root].insert(at, Node::Tab(*id));
-            tracked.insert(*id);
+            space_roots[root].insert(at, Node::Tab(tab.id()));
         }
 
-        let mut tabs: HashMap<TabId, Tab> = std::mem::take(&mut self.tabs)
-            .into_iter()
-            .map(|tab| (tab.id(), tab))
-            .collect();
-        let mut flat: Vec<Tab> = order
-            .iter()
-            .filter(|(_, section, _)| *section == TabSection::Favourite)
-            .filter_map(|(id, _, _)| tabs.remove(id))
-            .map(|mut tab| {
-                tab.set_folder(None);
-                tab
-            })
-            .collect();
         // The active space comes first, then the others in switcher order.
         let ranked = std::iter::once(&active).chain(space_ids.iter().filter(|id| **id != active));
         for space in ranked {
@@ -118,12 +90,14 @@ impl Browser {
             };
             for section in TREE_SECTIONS {
                 let index = root_index(section).unwrap_or_default();
-                self.flatten(&space_roots[index], None, &mut tabs, &mut flat);
+                self.flatten(&space_roots[index], None, &mut flat);
             }
         }
-        self.tabs = flat;
+        self.apply_tab_order(flat.into_iter());
         self.folder_roots = roots.remove(&active).unwrap_or_default();
         self.parked_roots = roots;
+        // Favourites of the profile on screen lead; the others wait behind every tab.
+        self.resort();
     }
 
     /// [`Self::relayout`] for a window with no folders: the roots are just the flat list, so
@@ -134,37 +108,41 @@ impl Browser {
             root.clear();
         }
         self.parked_roots.clear();
-        for tab in &self.tabs {
-            let Some(root) = root_index(tab.section()) else {
-                continue;
-            };
-            let roots = if tab.space() == self.active_space {
-                &mut self.folder_roots
-            } else {
-                self.parked_roots.entry(tab.space()).or_default()
-            };
-            roots[root].push(Node::Tab(tab.id()));
+        for slot in 0..self.tabs.len() {
+            let tab = &self.tabs[slot];
+            self.append_root_tab(tab.id(), tab.section(), tab.space());
         }
+    }
+
+    pub(in crate::browser) fn append_root_tab(
+        &mut self,
+        id: TabId,
+        section: TabSection,
+        space: SpaceId,
+    ) {
+        let Some(root) = root_index(section) else {
+            return;
+        };
+        let roots = if space == self.active_space {
+            &mut self.folder_roots
+        } else {
+            self.parked_roots.entry(space).or_default()
+        };
+        roots[root].push(Node::Tab(id));
     }
 
     fn flatten(
         &self,
         nodes: &[Node],
         folder: Option<FolderId>,
-        tabs: &mut HashMap<TabId, Tab>,
-        flat: &mut Vec<Tab>,
+        flat: &mut Vec<(TabId, Option<FolderId>)>,
     ) {
         for node in nodes {
             match node {
-                Node::Tab(id) => {
-                    if let Some(mut tab) = tabs.remove(id) {
-                        tab.set_folder(folder);
-                        flat.push(tab);
-                    }
-                }
+                Node::Tab(id) => flat.push((*id, folder)),
                 Node::Folder(id) => {
                     if let Some(inner) = self.folder(*id) {
-                        self.flatten(&inner.children, Some(*id), tabs, flat);
+                        self.flatten(&inner.children, Some(*id), flat);
                     }
                 }
             }
@@ -182,42 +160,44 @@ impl Browser {
             }),
         }
     }
-}
 
-/// Keeps the entries of `nodes` that still belong in `section` at `depth`, moving each kept
-/// folder from `pool` to `kept` so none is visited twice.
-fn clean(
-    nodes: Vec<Node>,
-    section: TabSection,
-    depth: usize,
-    live: &HashMap<TabId, TabSection>,
-    pool: &mut HashMap<FolderId, Folder>,
-    tracked: &mut HashSet<TabId>,
-    kept: &mut Vec<Folder>,
-) -> Vec<Node> {
-    let mut out = Vec::with_capacity(nodes.len());
-    for node in nodes {
-        match node {
+    /// Keeps the entries of `nodes` that still belong in `root` at `depth`, moving each kept
+    /// folder from `pool` to `kept` so none is visited twice.
+    fn clean_folder_nodes(
+        &self,
+        nodes: &mut Vec<Node>,
+        root: (TabSection, SpaceId),
+        depth: usize,
+        pool: &mut HashMap<FolderId, Folder>,
+        tracked: &mut [bool],
+        kept: &mut Vec<Folder>,
+    ) {
+        nodes.retain(|&node| match node {
             Node::Tab(id) => {
-                if live.get(&id) == Some(&section) && tracked.insert(id) {
-                    out.push(node);
+                let Some(slot) = self.tab_slot(id) else {
+                    return false;
+                };
+                let tab = &self.tabs[slot];
+                if tracked[slot] || (tab.section(), tab.space()) != root {
+                    return false;
                 }
+                tracked[slot] = true;
+                true
             }
             Node::Folder(id) => {
                 let Some(mut folder) = pool.remove(&id) else {
-                    continue;
+                    return false;
                 };
-                if folder.section != section || depth > MAX_FOLDER_DEPTH {
-                    continue;
+                if folder.section != root.0 || depth > MAX_FOLDER_DEPTH {
+                    return false;
                 }
-                let children = std::mem::take(&mut folder.children);
+                let mut children = std::mem::take(&mut folder.children);
                 let slot = kept.len();
                 kept.push(folder);
-                let children = clean(children, section, depth + 1, live, pool, tracked, kept);
+                self.clean_folder_nodes(&mut children, root, depth + 1, pool, tracked, kept);
                 kept[slot].children = children;
-                out.push(node);
+                true
             }
-        }
+        });
     }
-    out
 }

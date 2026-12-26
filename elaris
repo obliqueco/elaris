@@ -17,4 +17,9 @@ if ! "$ELARIS_PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 9))'; then
     exit 1
 fi
 
+if [ -x /usr/bin/xcrun ] && [ "$(command -v "$ELARIS_PYTHON")" = /usr/bin/python3 ] &&
+    [ -z "${SDKROOT+x}${CPATH+x}${LIBRARY_PATH+x}" ]; then
+    export _ELARIS_XCRUN_DEFAULTS=1
+fi
+
 exec "$ELARIS_PYTHON" "$(dirname "$0")/tools/cli.py" "$@"

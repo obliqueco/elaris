@@ -37,7 +37,8 @@ use preview::{Previews, ThumbnailCapture};
 #[cfg(test)]
 mod tests;
 use super::{
-    Command, FindResult, PrivateForceDarkChange, Surface, TabUpdate, Thumbnail, Update, ViewCommand,
+    ClearReply, Command, FindResult, PrivateForceDarkChange, Surface, TabUpdate, Thumbnail, Update,
+    ViewCommand, ViewContext,
 };
 use crate::tab::TabId;
 use elaris::engine_api::{Key, MouseKind};
@@ -78,9 +79,6 @@ pub(super) struct Runtime {
     /// Declared before `ladybird`, so views are destroyed before the application.
     views: HashMap<TabId, View>,
     ladybird: Ladybird,
-    /// The context each tab was told to open its view in, or why it cannot. A tab with no entry
-    /// is the engine's own: the default session, or the private one for the default profile.
-    bindings: HashMap<TabId, Result<ContextKey, String>>,
     /// Contexts whose native session this runtime opened, so each opens once and on demand, with
     /// the lease that keeps the profile's storage from deletion while native resources exist. A
     /// session leaves this map only once Ladybird has closed it.
@@ -93,7 +91,9 @@ pub(super) struct Runtime {
     events: Rc<RefCell<Vec<(u64, Event)>>>,
     /// A cache clear that should reload its originating tab on completion.
     cache_reloads: HashMap<u64, TabId>,
-    next_cache_clear_request: u64,
+    /// Clears a window asked for and waits on, by request, with the session each is in.
+    data_clears: HashMap<u64, (ContextKey, ClearReply)>,
+    next_clear_request: u64,
     /// Each running request for search suggestions: the session it runs in and the window it answers.
     suggestions: HashMap<u64, (ContextKey, super::SuggestionReply)>,
     /// Ladybird identifiers are private to the engine; browser IDs stay stable across commands.
@@ -103,9 +103,19 @@ pub(super) struct Runtime {
     native_ids_by_download: HashMap<DownloadId, NativeDownload>,
     /// Where each session's downloads are saved, as its profile set it.
     download_dirs: HashMap<ContextKey, PathBuf>,
+    cookie_sessions: super::backend::CookieSessions,
+    interrupted: super::backend::Interrupted,
+    /// Sessions that opened since the last pass. Opening one queues a report of every transfer it
+    /// restored, so the next pass has seen them all.
+    restoring: Vec<ContextKey>,
     /// What each profile chose for its own session, applied whenever that session opens.
     session_settings: HashMap<ContextKey, session_settings::SessionSettings>,
     downloads: HashMap<DownloadId, Download>,
+    /// The profile the private session last opened for, which its transfers belong to for as long
+    /// as Ladybird reports them. `None` once that profile's private windows are gone.
+    private_owner: Option<ProfileId>,
+    /// Who each unfinished private transfer belongs to, by Ladybird's number.
+    private_transfers: HashMap<u64, Option<ProfileId>>,
     previews: Previews,
     bitmap_spare: BitmapSpare,
     // Oldest hidden view first. Absent when the experiment is disabled.
@@ -172,7 +182,9 @@ impl Backend for Runtime {
         let super::backend::Startup {
             profile,
             download_directory,
-            restore_session_cookies,
+            options,
+            cookie_sessions,
+            interrupted,
         } = startup;
         // Ladybird finds its resources beside its helper processes unless a path overrides them.
         let resources = std::env::var_os("ELARIS_LADYBIRD_RESOURCE_DIR").map(PathBuf::from);
@@ -186,10 +198,10 @@ impl Backend for Runtime {
         let sink = Rc::clone(&events);
         #[cfg(target_os = "linux")]
         elaris::ladybird::request_gpu_frames(super::gpu::enabled());
-        let mut ladybird = Ladybird::new_with_session(
+        let mut ladybird = Ladybird::new_with_options(
             resources.as_deref(),
             profile,
-            *restore_session_cookies,
+            *options,
             move |view, event| {
                 sink.borrow_mut().push((view, event));
             },
@@ -202,18 +214,23 @@ impl Backend for Runtime {
             Self {
                 views: HashMap::new(),
                 ladybird,
-                bindings: HashMap::new(),
                 sessions: Default::default(),
                 retiring: Default::default(),
                 events,
                 cache_reloads: HashMap::new(),
-                next_cache_clear_request: 2,
+                data_clears: HashMap::new(),
+                next_clear_request: 1,
                 suggestions: HashMap::new(),
                 native_download_ids: HashMap::new(),
                 native_ids_by_download: HashMap::new(),
                 download_dirs: HashMap::new(),
+                cookie_sessions: cookie_sessions.clone(),
+                interrupted: interrupted.clone(),
+                restoring: vec![ContextKey::DEFAULT],
                 session_settings: HashMap::new(),
                 downloads: HashMap::new(),
+                private_owner: None,
+                private_transfers: HashMap::new(),
                 previews: Previews::default(),
                 bitmap_spare: BitmapSpare::default(),
                 hidden_order: eviction_enabled(
@@ -267,6 +284,9 @@ impl Backend for Runtime {
 
     fn handle_events(&mut self) -> Vec<Update> {
         let updates = self.collect_updates();
+        for key in self.restoring.drain(..) {
+            self.interrupted.settle(key);
+        }
         self.retire_idle();
         updates
     }
@@ -317,41 +337,6 @@ impl Runtime {
         eprintln!(
             "[perf surfaces] visible={visible} hidden={hidden} visible_rgba_bytes={visible_rgba_bytes} hidden_rgba_bytes={hidden_rgba_bytes} fallback_rgba_bytes={fallback_rgba_bytes} spare_rgba_bytes={spare_rgba_bytes}"
         );
-    }
-
-    /// The context a transfer of the engine's own sessions belongs to: the default profile's
-    /// ordinary session, or the one private session, which is whichever profile's private views
-    /// are open.
-    fn engine_download_origin(&self, private: bool) -> ContextKey {
-        if !private {
-            return ContextKey::DEFAULT;
-        }
-        let profile = self
-            .views
-            .values()
-            .find_map(|view| match view.view.context() {
-                BrowsingContextId::Ephemeral(profile, _) => Some(profile),
-                BrowsingContextId::Persistent(..) => None,
-            });
-        ContextKey::Private(profile.unwrap_or(ProfileId::DEFAULT))
-    }
-
-    /// An action on a transfer of the engine's own sessions. A private window reaches only
-    /// private transfers and an ordinary one only ordinary ones, whichever identifier it names.
-    fn engine_download_action(
-        &mut self,
-        id: DownloadId,
-        action: super::DownloadAction,
-        private: bool,
-    ) -> Result<(), String> {
-        if self
-            .downloads
-            .get(&id)
-            .is_some_and(|download| download.private != private)
-        {
-            return Err("download belongs to another session".to_owned());
-        }
-        self.download_action(None, id, action)
     }
 
     /// The browsing contexts of the tabs a process hosts, without repeats.
@@ -410,13 +395,7 @@ impl Runtime {
                     .reload_bypassing_cache();
             }
         };
-        let request = loop {
-            let request = self.next_cache_clear_request;
-            self.next_cache_clear_request = self.next_cache_clear_request.wrapping_add(1).max(2);
-            if !self.cache_reloads.contains_key(&request) {
-                break request;
-            }
-        };
+        let request = self.next_clear_request();
         self.cache_reloads.insert(request, tab);
         let cache = elaris::engine_api::BrowsingData {
             cache: true,

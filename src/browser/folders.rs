@@ -201,15 +201,17 @@ impl Browser {
                 }
                 tabs.push(tab);
             }
-            let at = self.block_end(section, self.active_space);
+            let at = self.block_end(section, self.active_space, self.active_profile());
+            self.tab_slots.take();
             self.tabs.splice(at..at, tabs);
         }
-        self.bump_tab_membership_revision();
+        self.sync_tab_membership();
         self.mark_session_changed();
     }
 
     fn incoming_tab(&self, section: TabSection, page: &OpenTab) -> Tab {
         let mut tab = Tab::new(TabId::next(), page.url.clone());
+        tab.set_profile(self.active_profile());
         tab.title.clone_from(&page.title);
         tab.set_custom_title(page.custom_title.as_deref());
         tab.set_favicon(page.favicon.clone());
@@ -228,6 +230,9 @@ impl Browser {
         }
         tab.set_section(section);
         tab.set_space(self.active_space);
+        if section == TabSection::Favourite {
+            self.keep_favourite_in(&mut tab, self.active_space);
+        }
         tab
     }
 }

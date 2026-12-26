@@ -1,13 +1,12 @@
-"""Builds the current C++ bridge tests against a tested runtime, without a configured CMake tree.
+"""Builds the current C++ bridge and tests against a tested runtime, without reconfiguring Ladybird.
 
-CI runs this after `.github/actions/bridge-runtime` restores a runtime, and after a full build so that a change here is
-tested before the next cache hit. The files it rebuilds, or that the tests read from the checkout, are exactly the ones
-`release_engine.TEST_ONLY` leaves out of the bridge workflows' key, so extend both together. Any other changed file
-under `bridge/` misses the cache and takes the full `./elaris engine build`.
+CI always rebuilds the tests in `release_engine.TEST_ONLY`. On a partial match it also recompiles bridge.cpp,
+once for the shipping library and once with the private session probes, before building the tests.
 """
 
 import argparse
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -19,10 +18,44 @@ from . import cpp
 from .common import CPP_BUILD_DIR, ROOT, VCPKG_INSTALLED, vcpkg_triplet
 
 TESTS = ROOT / "bridge" / "tests"
+BRIDGE = ROOT / "bridge" / "src" / "bridge.cpp"
 SOURCES = {
     "elaris_ladybird_smoke": TESTS / "smoke.cpp",
     "elaris_ladybird_download_smoke": TESTS / "download_smoke.cpp",
 }
+
+
+def rebuild_bridge(database: list[dict]) -> None:
+    """Replay only the two compile and link edges from the matching CMake build."""
+    suffix = "dylib" if sys.platform == "darwin" else "so"
+    libraries = {
+        "elaris_ladybird": f"lib/libelaris_ladybird.{suffix}",
+        "elaris_session_probes": f"probes/libelaris_session_probes.{suffix}",
+    }
+    for library in libraries.values():
+        (CPP_BUILD_DIR / library).unlink(missing_ok=True)
+    commands = [shlex.split(entry["command"]) for entry in database if Path(entry["file"]) == BRIDGE]
+
+    def rebuild(target: str) -> None:
+        library = libraries[target]
+        compile_command, = [cmd for cmd in commands if f"-D{target}_EXPORTS" in cmd]
+        obj = compile_command[compile_command.index("-o") + 1]
+        probes = "-DELARIS_BUILD_SMOKE_TESTS" in compile_command
+        if (not obj.startswith(f"CMakeFiles/{target}.dir/") or not obj.endswith("/bridge.cpp.o")
+                or probes != (target == "elaris_session_probes") or compile_command[-2:] != ["-c", str(BRIDGE)]):
+            raise SystemExit(f"elaris: unexpected compile command for {target}")
+        (CPP_BUILD_DIR / obj).unlink(missing_ok=True)
+        link = shlex.split(subprocess.check_output(
+            ["ninja", "-t", "commands", "-s", library], cwd=CPP_BUILD_DIR, text=True,
+        ))
+        if (link[:2] != [":", "&&"] or link[-2:] != ["&&", ":"] or obj not in link
+                or link[link.index("-o") + 1] != library):
+            raise SystemExit(f"elaris: unexpected link command for {target}")
+        subprocess.run(compile_command, cwd=CPP_BUILD_DIR, check=True)
+        subprocess.run(link[2:-2], cwd=CPP_BUILD_DIR, check=True)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(rebuild, libraries))
 
 
 def build_command(target: str, database: list[dict]) -> list[str]:
@@ -50,14 +83,17 @@ def extension_files() -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tidy", action="store_true", help="run clang-tidy on the rebuilt tests instead")
+    relink = os.environ.get("ELARIS_RELINK_BRIDGE") == "true"
     if parser.parse_args().tidy:
-        cpp.tidy_sources(list(SOURCES.values()))
+        cpp.tidy_sources(([BRIDGE] if relink else []) + list(SOURCES.values()))
         return
     # Whatever fails below, ctest must not find an executable or fixture from an earlier build.
     fixture = CPP_BUILD_DIR / "elaris-fixture.xpi"
     for output in (fixture, *(CPP_BUILD_DIR / "bin" / target for target in SOURCES)):
         output.unlink(missing_ok=True)
     database = json.loads((CPP_BUILD_DIR / "compile_commands.json").read_text())
+    if relink:
+        rebuild_bridge(database)
     (CPP_BUILD_DIR / "bin").mkdir(exist_ok=True)
     commands = [build_command(target, database) for target in SOURCES]
     if sys.platform == "darwin":

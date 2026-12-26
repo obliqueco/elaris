@@ -471,11 +471,9 @@ impl Renderer {
         let layers_kept = self.uploads.patched && self.cycle_leaves_layers();
         if !layers_kept { self.prepare_layers(device, queue, if has_layers { instances } else { &[] }, viewport); }
         self.sync_resident_caches(&mut atlas.resident_caches);
-        self.backdrop_used = self.effects.iter().any(|(_, i)| i.params[0] != 0.0 || i.kind() == Some(Kind::BackdropBlur));
-        if self.backdrop_used {
-            // Every pooled copy holds the same part of the window, so a backdrop reads the same
-            // texels whichever format its pass draws in.
-            let (origin, size) = self.backdrop_frame(viewport);
+        let backdrop = self.backdrop_frame(viewport);
+        self.backdrop_used = backdrop.is_some();
+        if let Some((origin, size)) = backdrop {
             self.ensure_backdrop(device, self.format, origin, size);
             for index in 0..self.extra.len() {
                 self.ensure_backdrop(device, self.extra[index].0, origin, size);

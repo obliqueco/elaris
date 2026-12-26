@@ -1,13 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use elaris_ui::tok::space;
-use elaris_ui::{El, Icon, el, icon, row};
+use elaris_ui::tok::{space, type_};
+use elaris_ui::{El, Icon, el, icon, row, text};
 
 use crate::app::AppState;
 use crate::ui::icons;
 use crate::ui::theme::{self, Theme};
 
-/// The icons profiles and spaces may use, with the token the registry stores and the name shown to people.
+pub(in crate::ui) fn monogram(name: &str, size: f32, theme: &Theme) -> El {
+    let initial = name
+        .trim()
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_uppercase()
+        .to_string();
+    let font = if size >= theme::ICON_TILE {
+        theme::PAGE_CATEGORY_TITLE
+    } else {
+        type_::TITLE
+    };
+    row()
+        .size(size, size)
+        .center()
+        .radius(size / 4.0)
+        .continuous_corners()
+        .fill(theme.accent.alpha(theme::PAGE_HIGHLIGHT_ALPHA))
+        .child(
+            text(initial)
+                .font(font)
+                .color(theme.window_accent_ink())
+                .single_line()
+                .truncate(),
+        )
+        .a11y_hidden()
+}
+
+/// The icons profiles may use, with the token the registry stores and the name shown to people.
 const ICONS: [(&str, &str, &Icon); 8] = [
     ("person", "Person", &icons::PERSON),
     ("star", "Star", &icons::STAR),

@@ -88,7 +88,7 @@ fn identities_are_never_reused_after_deletion() {
 }
 
 #[test]
-fn deletion_waits_for_every_lease_and_fences_new_ones() {
+fn deletion_waits_for_every_lease_and_leaves_a_used_profile_usable() {
     let dir = tempfile::tempdir().unwrap();
     let registry = registry(dir.path());
     let doomed = registry.create("Doomed").unwrap();
@@ -101,13 +101,12 @@ fn deletion_waits_for_every_lease_and_fences_new_ones() {
     let error = registry.delete(doomed).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
     assert!(root.is_dir(), "nothing is removed while a lease is held");
-    assert_eq!(registry.get(doomed).unwrap().state, ProfileState::Deleting);
-    assert!(
-        registry.acquire(doomed).is_err(),
-        "the fence refuses leases"
-    );
+    assert_eq!(registry.get(doomed).unwrap().state, ProfileState::Active);
+    let second = registry
+        .acquire(doomed)
+        .expect("a profile in use stays usable");
 
-    drop(lease);
+    drop((lease, second));
     registry.delete(doomed).unwrap();
     assert!(!root.exists());
     assert!(registry.get(doomed).is_err());
@@ -354,14 +353,27 @@ fn every_container_of_every_profile_has_native_roots_of_its_own() {
     let other = registry.create("Other").unwrap();
     let default = registry.acquire(ProfileId::DEFAULT).unwrap();
     let second = registry.acquire(other).unwrap();
-    let extra = ContainerId::from_raw(2).unwrap();
+    let extra = default.create_container("Work", "blue").unwrap();
+    for (name, color) in [
+        ("Work", "pink"),
+        (" work ", "blue"),
+        ("Default", "gray"),
+        ("", "blue"),
+        ("Home", "invalid"),
+    ] {
+        assert!(default.create_container(name, color).is_err());
+    }
+    assert_eq!(second.create_container("Work", "blue").unwrap(), extra);
+    assert!(default.native_roots(extra).is_err());
+    let first_site = default.in_container(extra).unwrap();
+    let other_site = second.in_container(extra).unwrap();
 
     // The default container of the default profile is the engine's own session on the legacy layout.
     assert_eq!(default.native_roots(ContainerId::DEFAULT).unwrap(), None);
     let roots = [
-        default.native_roots(extra).unwrap().unwrap(),
+        first_site.native_roots(extra).unwrap().unwrap(),
         second.native_roots(ContainerId::DEFAULT).unwrap().unwrap(),
-        second.native_roots(extra).unwrap().unwrap(),
+        other_site.native_roots(extra).unwrap().unwrap(),
     ];
     for (index, one) in roots.iter().enumerate() {
         assert!(one.data.is_absolute() && one.cache.is_absolute());
@@ -377,25 +389,35 @@ fn every_container_of_every_profile_has_native_roots_of_its_own() {
             .data
             .starts_with(registry.paths(other).application_dir)
     );
+    assert_eq!(
+        default.delete_container(extra).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    fs::create_dir(&roots[0].data).unwrap();
+    fs::create_dir(&roots[2].data).unwrap();
+    drop(first_site);
+    default.delete_container(extra).unwrap();
+    assert!(!roots[0].data.exists());
+    assert!(roots[2].data.exists());
+    assert!(default.in_container(extra).is_err());
+    assert_ne!(default.create_container("Work", "blue").unwrap(), extra);
+    assert!(second.delete_container(ContainerId::DEFAULT).is_err());
 }
 
 #[test]
-fn a_lease_held_through_a_failed_deletion_cannot_open_native_storage() {
+fn a_lease_held_through_a_failed_deletion_keeps_its_native_storage() {
     let dir = tempfile::tempdir().unwrap();
     let registry = registry(dir.path());
     let id = registry.create("Other").unwrap();
     let lease = registry.acquire(id).unwrap();
     let container = crate::context::ContainerId::DEFAULT;
     assert!(lease.native_roots(container).unwrap().is_some());
-    // The lease blocks removal, and the fence it leaves refuses new native storage.
+    // The lease blocks removal and leaves the profile as it was.
     assert_eq!(
         registry.delete(id).unwrap_err().kind(),
         io::ErrorKind::WouldBlock
     );
-    assert_eq!(
-        lease.native_roots(container).unwrap_err().kind(),
-        io::ErrorKind::NotFound
-    );
+    assert!(lease.native_roots(container).unwrap().is_some());
     drop(lease);
     registry.delete(id).unwrap();
 }

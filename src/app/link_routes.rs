@@ -2,6 +2,7 @@
 
 use super::AppState;
 use crate::ui::viewport::focus_key;
+use elaris_core::context::ProfileId;
 use elaris_core::settings::SettingsChange;
 use elaris_ui::Tx;
 
@@ -15,7 +16,7 @@ pub(crate) struct RouteEditor {
 }
 
 impl AppState {
-    fn persist_routes(&mut self) {
+    pub(super) fn persist_routes(&mut self) {
         self.save_setting(SettingsChange::LinkRoutes(
             self.settings.link_routes.clone(),
         ));
@@ -163,20 +164,27 @@ impl AppState {
             self.route_editor = Default::default();
         }
         self.persist_routes();
+        let owner = self.window_profile();
         self.toasts.show(
             tx,
             crate::toast::Toast::new("Link rule removed").action("Undo", move |state, _| {
-                let routes = &mut state.settings.link_routes;
-                if !routes.iter().any(|(key, _)| *key == rule.0) {
-                    let end = routes
-                        .iter()
-                        .position(|(key, _)| key == "*")
-                        .unwrap_or(routes.len());
-                    routes.insert(index.min(end), rule);
-                    state.persist_routes();
-                }
+                state.restore_route(owner, index, rule);
             }),
         );
+    }
+
+    /// Puts a removed rule back in `owner`'s settings, whichever profile is on screen by then.
+    fn restore_route(&mut self, owner: ProfileId, index: usize, rule: (String, String)) {
+        if owner == self.window_profile() {
+            if insert_route(&mut self.settings.link_routes, index, rule) {
+                self.persist_routes();
+            }
+            return;
+        }
+        self.change_profile_settings(owner, |settings| {
+            insert_route(&mut settings.link_routes, index, rule)
+                .then(|| SettingsChange::LinkRoutes(settings.link_routes.clone()))
+        });
     }
 
     pub(super) fn link_destination(&self, url: &str) -> Option<&str> {
@@ -226,6 +234,20 @@ impl AppState {
     }
 }
 
+/// Inserts `rule` near `index`, before the rule for every other site. False when its site already
+/// has a rule.
+fn insert_route(routes: &mut Vec<(String, String)>, index: usize, rule: (String, String)) -> bool {
+    if routes.iter().any(|(key, _)| *key == rule.0) {
+        return false;
+    }
+    let end = routes
+        .iter()
+        .position(|(key, _)| key == "*")
+        .unwrap_or(routes.len());
+    routes.insert(index.min(end), rule);
+    true
+}
+
 fn valid_domain(domain: &str) -> bool {
     domain.len() <= 253
         && domain.split('.').all(|label| {
@@ -245,7 +267,10 @@ mod tests {
     #[test]
     fn routes_external_web_links_by_order_and_exact_domain_boundaries() {
         let mut state = AppState::new(Some("start.example"));
-        let work = state.browser.create_space("Work", None, None).unwrap();
+        let work = state
+            .browser
+            .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+            .unwrap();
         let mut tx = elaris_ui::Tx::default();
         assert!(!state.route_external("https://github.com/", &mut tx));
         for (host, space, scope) in [

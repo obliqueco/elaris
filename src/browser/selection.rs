@@ -35,10 +35,9 @@ impl Browser {
         id: TabId,
         wanted: impl Fn(&Tab) -> bool,
     ) -> Option<TabId> {
-        let index = self.tabs.iter().position(|tab| tab.id() == id)?;
+        let index = self.tab_slot(id)?;
         let group = self.split_members(id);
-        let active = self.active_space;
-        let fits = |tab: &Tab| !group.contains(&tab.id()) && tab.in_space(active) && wanted(tab);
+        let fits = |tab: &Tab| !group.contains(&tab.id()) && self.shows(tab) && wanted(tab);
         self.tabs[index + 1..]
             .iter()
             .find(|tab| fits(tab))
@@ -86,9 +85,14 @@ impl Browser {
         self.selection.ordered(self.space_tabs().map(Tab::id))
     }
 
-    /// Shows the tab in the viewport and gives it the page's input.
+    /// Shows the tab in the viewport and gives it the page's input. A favourite no space can show
+    /// stays hidden, except while its page is asked whether it may close, as it may need an
+    /// answer on screen.
     pub(crate) fn activate_tab(&mut self, id: TabId) {
-        if self.tab(id).is_none() {
+        if !self
+            .tab(id)
+            .is_some_and(|tab| tab.awaiting_close || self.home_space(tab).is_some())
+        {
             return;
         }
         self.reveal_space_of(id);

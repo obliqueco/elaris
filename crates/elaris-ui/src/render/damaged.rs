@@ -291,6 +291,17 @@ impl Renderer {
         d.clear_retained();
     }
 
+    fn draws_surfaces(&self) -> bool {
+        self.surfaces.as_ref().is_some_and(|s| !s.draws_nothing())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn release_damage_for_surfaces(&mut self) -> bool {
+        if !self.draws_surfaces() { return false; }
+        self.release_damage_retained();
+        true
+    }
+
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn has_retained_damage(&self) -> bool {
         lock(&self.damage).retained.is_some()
@@ -514,7 +525,7 @@ impl Renderer {
         if self.has_backdrop_blur() { return Err("backdrop blur"); }
         if self.springs.is_some() { return Err("springs"); }
         if !self.layers.in_place() { return Err("layer"); }
-        if self.surfaces.as_ref().is_some_and(|s| !s.draws_nothing()) { return Err("surface"); }
+        if self.draws_surfaces() { return Err("surface"); }
         Ok(())
     }
 

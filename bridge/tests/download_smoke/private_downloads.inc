@@ -56,6 +56,8 @@ static bool test_private_session(ElarisLadybird* bridge, HttpFixture const& fixt
         ElarisLadybirdView* raw = nullptr;
         auto factory = private_view ? elaris_ladybird_test_create_private_view : elaris_ladybird_create_view;
         check(factory(bridge, id, &raw), "create privacy test view");
+        if (private_view)
+            check(elaris_ladybird_set_private_download_directory(bridge, downloads_dir.c_str()), "private downloads");
         return View(raw, elaris_ladybird_destroy_view);
     };
     auto load = [&](View const& view, uint64_t id, char const* route, char const* expected) {
@@ -137,6 +139,17 @@ static bool test_private_session(ElarisLadybird* bridge, HttpFixture const& fixt
     }
     if (!permission(second, "microphone", -1, 0) || !permission(first, "microphone", 1, 1)) {
         std::cerr << "Private site permission stored a grant while the ordinary block was active\n";
+        return false;
+    }
+    // A private session given a profile's list honors only its blocks, not its grants or the ordinary session's blocks.
+    auto profile_list = [&](std::string const& json) {
+        return check(elaris_ladybird_set_session_site_permissions(bridge, 0, json.c_str()), "private site blocks");
+    };
+    auto const profile_choices = "[[\"" + site + "\",\"microphone\",2],[\"" + site + "\",\"camera\",1]]";
+    if (!permission(first, "microphone", 0, 0) || !ordinary_permission(2) || !profile_list(profile_choices) ||
+        !permission(first, "microphone", 1, 2) || !permission(second, "camera", -1, 0) || !profile_list("[]") ||
+        !permission(second, "microphone", -1, 0) || !ordinary_permission(0) || !permission(first, "microphone", 1, 1)) {
+        std::cerr << "Private site permissions did not follow the given profile's blocks\n";
         return false;
     }
     if (elaris_ladybird_test_reset_private_session(bridge) == 0) {
@@ -303,7 +316,8 @@ static bool test_private_transfers(ElarisLadybird* bridge, HttpFixture const& fi
             return check(elaris_ladybird_test_start_private_download(raw, fixture.url(route).c_str(), name),
                          "start private transfer");
         };
-        passed = check(elaris_ladybird_set_download_directory(bridge, other->c_str()), "move downloads off device");
+        passed =
+            check(elaris_ladybird_set_private_download_directory(bridge, other->c_str()), "move downloads off device");
 
         // Completion across filesystems leaves one finished file and no partial on either side.
         passed = passed && begin("/small", "device.bin") && settled("device.bin", ELARIS_LADYBIRD_DOWNLOAD_COMPLETED) &&
@@ -343,7 +357,8 @@ static bool test_private_transfers(ElarisLadybird* bridge, HttpFixture const& fi
             auto locked = *other / "locked";
             fs::create_directory(locked);
             fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_exec);
-            passed = check(elaris_ladybird_set_download_directory(bridge, locked.c_str()), "refuse destination");
+            passed =
+                check(elaris_ladybird_set_private_download_directory(bridge, locked.c_str()), "refuse destination");
             bool started = passed && elaris_ladybird_test_start_private_download(raw, fixture.url("/small").c_str(),
                                                                                  "refused.bin") == 0;
             passed = passed && (!started || settled("refused.bin", ELARIS_LADYBIRD_DOWNLOAD_FAILED)) &&
@@ -355,7 +370,6 @@ static bool test_private_transfers(ElarisLadybird* bridge, HttpFixture const& fi
                           << " error=" << elaris_ladybird_last_error() << '\n';
         }
     }
-    (void)elaris_ladybird_set_download_directory(bridge, downloads_dir.c_str());
     if (raw)
         elaris_ladybird_destroy_view(raw);
     bool reset = check(elaris_ladybird_test_reset_private_session(bridge), "reset after transfers");

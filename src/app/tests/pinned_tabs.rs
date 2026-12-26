@@ -1215,3 +1215,103 @@ fn a_link_followed_from_a_pinned_page_that_loads_where_asked_leaves_it() {
     state.browser.poll();
     assert!(state.browser.tab(pinned).unwrap().left_pinned_page());
 }
+
+/// A close or a Space's profile change whose page shows its leave prompt, read for longer than a
+/// page may take to answer, then answered with the button `label`.
+fn answered_leave_prompt(
+    profile: bool,
+    label: &str,
+) -> (elaris_ui::Runtime<AppState>, FakeEngine, TabId) {
+    let mut state = AppState::new(Some("https://form.example/"));
+    let asking = state.browser.active_tab().unwrap().id();
+    let work = crate::profiles::other_profile_id();
+    state.browser.add_profile(work, None);
+    state
+        .browser
+        .open_tab_as("https://other.example/", work)
+        .unwrap();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.browser.tab_mut(asking).unwrap().engine.pending_load = None;
+    if profile {
+        state.switch_to_profile(work, &mut Tx::default());
+    } else {
+        state.close_now(asking);
+    }
+    show_leave_prompt(&mut state, &fake, asking);
+    state.closing_tabs[0].asked -= std::time::Duration::from_secs(10);
+    let mut runtime = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (960.0, 640.0),
+        elaris_ui::Env::new(false, 1.0),
+    );
+    super::settle(&mut runtime);
+    let [x, y, w, h] = runtime
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element.role == "button" && element.label.as_deref() == Some(label) && !element.exiting
+        })
+        .unwrap()
+        .rect;
+    runtime.pointer_move(x + w / 2.0, y + h / 2.0);
+    runtime.pointer_down(x + w / 2.0, y + h / 2.0);
+    runtime.pointer_up(x + w / 2.0, y + h / 2.0);
+    runtime.frame(0.0);
+    let tab = runtime.state.browser.tab(asking).unwrap();
+    assert!(tab.page_dialog.is_none(), "{label} answers the prompt");
+    poll_close(&mut runtime.state);
+    assert_eq!(
+        runtime.state.closing_tabs.len(),
+        1,
+        "the page gets time to act on {label}"
+    );
+    assert!(runtime.state.browser.tab(asking).is_some());
+    (runtime, fake, asking)
+}
+
+fn poll_close(state: &mut AppState) {
+    let polled = state.browser.poll();
+    state.poll_tab_close(&polled, &mut Tx::default());
+}
+
+#[test]
+fn a_leave_prompt_read_for_long_still_does_what_was_answered() {
+    for profile in [false, true] {
+        for leave in [false, true] {
+            let label = if leave { "Leave" } else { "Stay" };
+            let (mut runtime, fake, asking) = answered_leave_prompt(profile, label);
+            fake.updates
+                .send(Update::CloseDecision(asking, leave))
+                .unwrap();
+            let state = &mut runtime.state;
+            poll_close(state);
+            assert!(state.closing_tabs.is_empty());
+            assert_eq!(state.browser.tab(asking).is_none(), leave);
+            assert_eq!(
+                state.browser.active_profile() != elaris_core::context::ProfileId::DEFAULT,
+                profile && leave
+            );
+        }
+    }
+}
+
+#[test]
+fn a_page_silent_after_its_leave_prompt_times_out_without_overruling_stay() {
+    for (profile, label, closes) in [
+        (false, "Leave", true),
+        (false, "Stay", false),
+        (true, "Leave", false),
+    ] {
+        let (mut runtime, _fake, asking) = answered_leave_prompt(profile, label);
+        let state = &mut runtime.state;
+        state.closing_tabs[0].asked -= std::time::Duration::from_secs(10);
+        poll_close(state);
+        assert!(state.closing_tabs.is_empty());
+        assert_eq!(state.browser.tab(asking).is_none(), closes);
+        if let Some(tab) = state.browser.tab(asking) {
+            assert!(!tab.awaiting_close);
+        }
+    }
+}

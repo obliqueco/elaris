@@ -217,6 +217,74 @@ fn content_blocking_settings_keep_the_enabled_lists() {
 }
 
 #[test]
+fn shields_exceptions_are_visible_when_disabled_but_not_in_private_windows() {
+    for private in [false, true] {
+        let mut state = AppState::new(Some("elaris://settings/privacy"));
+        state.settings.content_blocking.enabled = false;
+        state
+            .settings
+            .content_blocking
+            .disabled_sites
+            .insert("example.com".into());
+        state.browser.private = private;
+        let mut runtime = elaris_ui::Runtime::new(
+            state,
+            crate::ui::view,
+            (1280.0, 1200.0),
+            elaris_ui::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        let elements = runtime.elements();
+        let has_section = |key: &str| {
+            elements
+                .iter()
+                .any(|element| element.key.as_deref() == Some(key))
+        };
+        assert_eq!(
+            has_section("settings-section-Sites without protection"),
+            !private
+        );
+        assert!(!has_section("settings-section-What to block"));
+    }
+}
+
+#[test]
+fn imported_filter_lists_do_not_offer_an_update_button() {
+    use elaris::engine_api::CustomContentBlockerList;
+
+    for url in [None, Some("https://example.com/filters.txt".to_owned())] {
+        let mut state = AppState::new(Some("elaris://settings/privacy"));
+        let subscription = url.is_some();
+        state
+            .custom_content_blocker_lists
+            .push(CustomContentBlockerList {
+                identifier: "test-list".into(),
+                name: "Test list".into(),
+                url,
+            });
+        let mut runtime = elaris_ui::Runtime::new(
+            state,
+            crate::ui::view,
+            (1280.0, 2000.0),
+            elaris_ui::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        let buttons = runtime.elements();
+        assert!(
+            buttons
+                .iter()
+                .any(|e| e.role == "button" && e.label.as_deref() == Some("Remove"))
+        );
+        assert_eq!(
+            buttons
+                .iter()
+                .any(|e| e.role == "button" && e.label.as_deref() == Some("Update")),
+            subscription
+        );
+    }
+}
+
+#[test]
 fn internal_pages_open_a_context_menu_with_page_actions() {
     let state = AppState::new(Some("elaris://settings"));
     let mut runtime = elaris_ui::Runtime::new(

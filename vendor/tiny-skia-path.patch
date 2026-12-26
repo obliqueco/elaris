@@ -52,7 +52,7 @@ index e80a70c..41700ba 100644
      // check if we're not finite, or we're zero-length
      if !x.is_finite() || !y.is_finite() || (x == 0.0 && y == 0.0) {
 diff --git a/src/path.rs b/src/path.rs
-index a72d06d..52491df 100644
+index a72d06d..7396820 100644
 --- a/src/path.rs
 +++ b/src/path.rs
 @@ -21,6 +21,8 @@ pub enum PathVerb {
@@ -120,18 +120,17 @@ index a72d06d..52491df 100644
          }
      }
  }
-@@ -181,6 +194,10 @@ impl core::fmt::Debug for Path {
+@@ -181,6 +194,9 @@ impl core::fmt::Debug for Path {
                      "C {} {} {} {} {} {} ",
                      p0.x, p0.y, p1.x, p1.y, p2.x, p2.y
                  ))?,
-+                PathSegment::ConicTo(p0, p1, w) => s.write_fmt(format_args!(
-+                    "K {} {} {} {} {} ",
-+                    p0.x, p0.y, p1.x, p1.y, w
-+                ))?,
++                PathSegment::ConicTo(p0, p1, w) => {
++                    s.write_fmt(format_args!("K {} {} {} {} {} ", p0.x, p0.y, p1.x, p1.y, w))?
++                }
                  PathSegment::Close => s.write_fmt(format_args!("Z "))?,
              }
          }
-@@ -249,6 +266,8 @@ pub enum PathSegment {
+@@ -249,6 +265,8 @@ pub enum PathSegment {
      LineTo(Point),
      QuadTo(Point, Point),
      CubicTo(Point, Point, Point),
@@ -140,7 +139,7 @@ index a72d06d..52491df 100644
      Close,
  }
  
-@@ -259,6 +278,7 @@ pub struct PathSegmentsIter<'a> {
+@@ -259,6 +277,7 @@ pub struct PathSegmentsIter<'a> {
      path: &'a Path,
      verb_index: usize,
      points_index: usize,
@@ -148,7 +147,7 @@ index a72d06d..52491df 100644
  
      is_auto_close: bool,
      last_move_to: Point,
-@@ -297,7 +317,7 @@ impl<'a> PathSegmentsIter<'a> {
+@@ -297,7 +316,7 @@ impl<'a> PathSegmentsIter<'a> {
  
                      return true;
                  }
@@ -157,7 +156,7 @@ index a72d06d..52491df 100644
                      if iter.last_point == p1 && iter.last_point == p2 {
                          continue;
                      }
-@@ -368,6 +388,16 @@ impl<'a> Iterator for PathSegmentsIter<'a> {
+@@ -368,6 +387,16 @@ impl<'a> Iterator for PathSegmentsIter<'a> {
                          self.last_point,
                      ))
                  }
@@ -175,7 +174,7 @@ index a72d06d..52491df 100644
                      let seg = self.auto_close();
                      self.last_point = self.last_move_to;
 diff --git a/src/path_builder.rs b/src/path_builder.rs
-index 275f528..47c2e09 100644
+index 275f528..b632ad2 100644
 --- a/src/path_builder.rs
 +++ b/src/path_builder.rs
 @@ -30,6 +30,13 @@ pub struct PathBuilder {
@@ -251,7 +250,7 @@ index 275f528..47c2e09 100644
          // check for <= 0 or NaN with this test
          if !(weight > 0.0) {
              self.line_to(x, y);
-@@ -188,15 +213,23 @@ impl PathBuilder {
+@@ -188,15 +213,27 @@ impl PathBuilder {
              self.line_to(x, y);
          } else if weight == 1.0 {
              self.quad_to(x1, y1, x, y);
@@ -265,7 +264,11 @@ index 275f528..47c2e09 100644
              self.inject_move_to_if_needed();
  
              let last = self.last_point().unwrap();
-+            let tolerance = if self.conic_tolerance > 0.0 { self.conic_tolerance } else { 0.25 };
++            let tolerance = if self.conic_tolerance > 0.0 {
++                self.conic_tolerance
++            } else {
++                0.25
++            };
              let quadder = path_geometry::AutoConicToQuads::compute(
                  last,
                  Point::from_xy(x1, y1),
@@ -275,7 +278,7 @@ index 275f528..47c2e09 100644
              );
              if let Some(quadder) = quadder {
                  // Points are ordered as: 0 - 1 2 - 3 4 - 5 6 - ..
-@@ -341,6 +374,7 @@ impl PathBuilder {
+@@ -341,6 +378,7 @@ impl PathBuilder {
  
          self.verbs.extend_from_slice(&other.verbs);
          self.points.extend_from_slice(&other.points);
@@ -283,7 +286,7 @@ index 275f528..47c2e09 100644
      }
  
      pub(crate) fn push_path_builder(&mut self, other: &PathBuilder) {
-@@ -354,6 +388,7 @@ impl PathBuilder {
+@@ -354,6 +392,7 @@ impl PathBuilder {
  
          self.verbs.extend_from_slice(&other.verbs);
          self.points.extend_from_slice(&other.points);
@@ -291,7 +294,7 @@ index 275f528..47c2e09 100644
      }
  
      /// Appends, in a reverse order, the first contour of path ignoring path's last point.
-@@ -390,6 +425,13 @@ impl PathBuilder {
+@@ -390,6 +429,13 @@ impl PathBuilder {
                      points_offset -= 3;
                      self.cubic_to(pt1.x, pt1.y, pt2.x, pt2.y, pt3.x, pt3.y);
                  }
@@ -305,7 +308,7 @@ index 275f528..47c2e09 100644
                  PathVerb::Close => {}
              }
          }
-@@ -401,6 +443,7 @@ impl PathBuilder {
+@@ -401,6 +447,7 @@ impl PathBuilder {
      pub fn clear(&mut self) {
          self.verbs.clear();
          self.points.clear();
@@ -313,7 +316,7 @@ index 275f528..47c2e09 100644
          self.last_move_to_index = 0;
          self.move_to_required = true;
      }
-@@ -424,6 +467,7 @@ impl PathBuilder {
+@@ -424,6 +471,7 @@ impl PathBuilder {
              bounds,
              verbs: self.verbs,
              points: self.points,
@@ -322,7 +325,7 @@ index 275f528..47c2e09 100644
      }
  }
 diff --git a/src/path_geometry.rs b/src/path_geometry.rs
-index 1bb631c..d0e3f27 100644
+index 1bb631c..ad94264 100644
 --- a/src/path_geometry.rs
 +++ b/src/path_geometry.rs
 @@ -629,9 +629,8 @@ impl Conic {
@@ -337,7 +340,7 @@ index 1bb631c..d0e3f27 100644
      }
  
      // Chop this conic into N quads, stored continuously in pts[], where
-@@ -865,15 +864,16 @@ fn between(a: f32, b: f32, c: f32) -> bool {
+@@ -865,15 +864,22 @@ fn between(a: f32, b: f32, c: f32) -> bool {
      (a - b) * (c - b) <= 0.0
  }
  
@@ -350,7 +353,13 @@ index 1bb631c..d0e3f27 100644
  
  impl AutoConicToQuads {
 -    pub fn compute(pt0: Point, pt1: Point, pt2: Point, weight: f32) -> Option<Self> {
-+    pub fn compute(pt0: Point, pt1: Point, pt2: Point, weight: f32, tolerance: f32) -> Option<Self> {
++    pub fn compute(
++        pt0: Point,
++        pt1: Point,
++        pt2: Point,
++        weight: f32,
++        tolerance: f32,
++    ) -> Option<Self> {
          let conic = Conic::new(pt0, pt1, pt2, weight);
 -        let pow2 = conic.compute_quad_pow2(0.25)?;
 +        let pow2 = conic.compute_quad_pow2(tolerance)?;
@@ -358,7 +367,7 @@ index 1bb631c..d0e3f27 100644
          let len = conic.chop_into_quads_pow2(pow2, &mut points);
          Some(AutoConicToQuads { points, len })
 diff --git a/src/stroker.rs b/src/stroker.rs
-index 6a6aa55..ceccc05 100644
+index 6a6aa55..47b6a8d 100644
 --- a/src/stroker.rs
 +++ b/src/stroker.rs
 @@ -127,6 +127,7 @@ impl Default for LineJoin {
@@ -401,7 +410,7 @@ index 6a6aa55..ceccc05 100644
          SwappableBuilders {
              inner: &mut self.inner,
              outer: &mut self.outer,
-@@ -551,6 +561,127 @@ impl PathStroker {
+@@ -551,6 +561,185 @@ impl PathStroker {
          self.post_join_to(p2, normal_bc, unit_bc);
      }
  
@@ -434,12 +443,29 @@ index 6a6aa55..ceccc05 100644
 +        }
 +
 +        let mut quad_points = QuadConstruct::default();
-+        self.init_quad(StrokeType::Outer, NormalizedF32::ZERO, NormalizedF32::ONE, &mut quad_points);
++        self.init_quad(
++            StrokeType::Outer,
++            NormalizedF32::ZERO,
++            NormalizedF32::ONE,
++            &mut quad_points,
++        );
 +        self.conic_stroke(&conic, weight, &mut quad_points);
-+        self.init_quad(StrokeType::Inner, NormalizedF32::ZERO, NormalizedF32::ONE, &mut quad_points);
++        self.init_quad(
++            StrokeType::Inner,
++            NormalizedF32::ZERO,
++            NormalizedF32::ONE,
++            &mut quad_points,
++        );
 +        self.conic_stroke(&conic, weight, &mut quad_points);
 +
-+        let ok = set_normal_unit_normal(conic[1], conic[2], self.res_scale, self.radius, &mut normal_bc, &mut unit_bc);
++        let ok = set_normal_unit_normal(
++            conic[1],
++            conic[2],
++            self.res_scale,
++            self.radius,
++            &mut normal_bc,
++            &mut unit_bc,
++        );
 +        if !ok {
 +            normal_bc = normal_ab;
 +            unit_bc = unit_ab;
@@ -448,11 +474,25 @@ index 6a6aa55..ceccc05 100644
 +        self.post_join_to(p2, normal_bc, unit_bc);
 +    }
 +
-+    fn conic_stroke(&mut self, conic: &[Point; 3], weight: f32, quad_points: &mut QuadConstruct) -> bool {
++    fn conic_stroke(
++        &mut self,
++        conic: &[Point; 3],
++        weight: f32,
++        quad_points: &mut QuadConstruct,
++    ) -> bool {
 +        let result_type = self.compare_quad_conic(conic, weight, quad_points);
 +        if result_type == ResultType::Quad {
-+            let path = if self.stroke_type == StrokeType::Outer { &mut self.outer } else { &mut self.inner };
-+            path.quad_to(quad_points.quad[1].x, quad_points.quad[1].y, quad_points.quad[2].x, quad_points.quad[2].y);
++            let path = if self.stroke_type == StrokeType::Outer {
++                &mut self.outer
++            } else {
++                &mut self.inner
++            };
++            path.quad_to(
++                quad_points.quad[1].x,
++                quad_points.quad[1].y,
++                quad_points.quad[2].x,
++                quad_points.quad[2].y,
++            );
 +            return true;
 +        }
 +
@@ -495,15 +535,34 @@ index 6a6aa55..ceccc05 100644
 +        true
 +    }
 +
-+    fn compare_quad_conic(&mut self, conic: &[Point; 3], weight: f32, quad_points: &mut QuadConstruct) -> ResultType {
++    fn compare_quad_conic(
++        &mut self,
++        conic: &[Point; 3],
++        weight: f32,
++        quad_points: &mut QuadConstruct,
++    ) -> ResultType {
 +        if !quad_points.start_set {
 +            let mut start = Point::zero();
-+            self.conic_perp_ray(conic, weight, quad_points.start_t, &mut start, &mut quad_points.quad[0], Some(&mut quad_points.tangent_start));
++            self.conic_perp_ray(
++                conic,
++                weight,
++                quad_points.start_t,
++                &mut start,
++                &mut quad_points.quad[0],
++                Some(&mut quad_points.tangent_start),
++            );
 +            quad_points.start_set = true;
 +        }
 +        if !quad_points.end_set {
 +            let mut end = Point::zero();
-+            self.conic_perp_ray(conic, weight, quad_points.end_t, &mut end, &mut quad_points.quad[2], Some(&mut quad_points.tangent_end));
++            self.conic_perp_ray(
++                conic,
++                weight,
++                quad_points.end_t,
++                &mut end,
++                &mut quad_points.quad[2],
++                Some(&mut quad_points.tangent_end),
++            );
 +            quad_points.end_set = true;
 +        }
 +
@@ -518,7 +577,15 @@ index 6a6aa55..ceccc05 100644
 +        self.stroke_close_enough(&quad_points.quad.clone(), &[ray0, ray1], quad_points)
 +    }
 +
-+    fn conic_perp_ray(&self, conic: &[Point; 3], weight: f32, t: NormalizedF32, tp: &mut Point, on_p: &mut Point, tangent: Option<&mut Point>) {
++    fn conic_perp_ray(
++        &self,
++        conic: &[Point; 3],
++        weight: f32,
++        t: NormalizedF32,
++        tp: &mut Point,
++        on_p: &mut Point,
++        tangent: Option<&mut Point>,
++    ) {
 +        *tp = conic_eval(conic, weight, t.get());
 +        let mut dxy = conic_eval_tangent(conic, weight, t.get());
 +        if dxy.is_zero() {
@@ -529,7 +596,7 @@ index 6a6aa55..ceccc05 100644
      fn cubic_to(&mut self, pt1: Point, pt2: Point, pt3: Point) {
          let cubic = [self.prev_pt, pt1, pt2, pt3];
          let mut reduction = [Point::zero(); 3];
-@@ -677,7 +808,10 @@ impl PathStroker {
+@@ -677,7 +866,10 @@ impl PathStroker {
  
          self.recursion_depth += 1;
          if self.recursion_depth > RECURSIVE_LIMITS[self.found_tangents as usize] {
@@ -541,24 +608,23 @@ index 6a6aa55..ceccc05 100644
          }
  
          let mut half = QuadConstruct::default();
-@@ -1019,18 +1153,33 @@ impl PathStroker {
+@@ -1019,18 +1211,33 @@ impl PathStroker {
              return true;
          }
  
--        self.recursion_depth += 1;
--        if self.recursion_depth > RECURSIVE_LIMITS[QUAD_RECURSIVE_LIMIT] {
 +        if !quad_points.quad[2].x.is_finite() || !quad_points.quad[2].y.is_finite() {
-             return false; // just abort if projected quad isn't representable
-         }
- 
-+        self.recursion_depth += 1;
-+        if self.recursion_depth > RECURSIVE_LIMITS[QUAD_RECURSIVE_LIMIT] {
++            return false; // just abort if projected quad isn't representable
++        }
++
+         self.recursion_depth += 1;
+         if self.recursion_depth > RECURSIVE_LIMITS[QUAD_RECURSIVE_LIMIT] {
+-            return false; // just abort if projected quad isn't representable
 +            // As Skia now does: when it stops making progress, a line, and on.
 +            self.add_degenerate_line(quad_points);
 +            self.recursion_depth -= 1;
 +            return true;
-+        }
-+
+         }
+
          let mut half = QuadConstruct::default();
 -        half.init_with_start(quad_points);
 +        if !half.init_with_start(quad_points) {
@@ -579,7 +645,7 @@ index 6a6aa55..ceccc05 100644
          if !self.quad_stroke(quad, &mut half) {
              return false;
          }
-@@ -1098,9 +1247,9 @@ impl PathStroker {
+@@ -1098,9 +1305,9 @@ impl PathStroker {
          on_p.x = tp.x + axis_flip * dxy.y;
          on_p.y = tp.y - axis_flip * dxy.x;
  
@@ -591,7 +657,7 @@ index 6a6aa55..ceccc05 100644
          }
      }
  
-@@ -1191,8 +1340,8 @@ impl PathStroker {
+@@ -1191,8 +1398,8 @@ impl PathStroker {
      ) -> ResultType {
          let start = quad_points.quad[0];
          let end = quad_points.quad[2];
@@ -602,7 +668,7 @@ index 6a6aa55..ceccc05 100644
  
          // Slopes match when denom goes to zero:
          //                   axLen / ayLen ==                   bxLen / byLen
-@@ -1214,8 +1363,8 @@ impl PathStroker {
+@@ -1214,8 +1421,8 @@ impl PathStroker {
  
              // if the perpendicular distances from the quad points to the opposite tangent line
              // are small, a straight line is good enough
@@ -613,7 +679,7 @@ index 6a6aa55..ceccc05 100644
              if dist1.max(dist2) <= self.inv_res_scale_squared {
                  return ResultType::Degenerate;
              }
-@@ -1231,10 +1380,8 @@ impl PathStroker {
+@@ -1231,10 +1438,8 @@ impl PathStroker {
              if intersect_ray_type == IntersectRayType::CtrlPt {
                  // the intersection of the tangents need not be on the tangent segment
                  // so 0 <= numerA <= 1 is not necessarily true
@@ -626,7 +692,7 @@ index 6a6aa55..ceccc05 100644
              }
  
              return ResultType::Quad;
-@@ -1733,8 +1880,8 @@ fn fn_ptr_eq(f1: CapProc, f2: CapProc) -> bool {
+@@ -1733,8 +1938,8 @@ fn fn_ptr_eq(f1: CapProc, f2: CapProc) -> bool {
  struct QuadConstruct {
      // The state of the quad stroke under construction.
      quad: [Point; 3],       // the stroked quad parallel to the original curve
@@ -637,7 +703,7 @@ index 6a6aa55..ceccc05 100644
      start_t: NormalizedF32, // a segment of the original curve
      mid_t: NormalizedF32,
      end_t: NormalizedF32,
-@@ -1819,6 +1966,53 @@ fn check_quad_linear(quad: &[Point; 3]) -> (Point, ReductionType) {
+@@ -1819,6 +2024,56 @@ fn check_quad_linear(quad: &[Point; 3]) -> (Point, ReductionType) {
      )
  }
  
@@ -666,7 +732,10 @@ index 6a6aa55..ceccc05 100644
 +    let (p0, p1, p2) = (conic[0], conic[1], conic[2]);
 +    let p1w = Point::from_xy(p1.x * weight, p1.y * weight);
 +    let a = Point::from_xy(p2.x - (p1w.x + p1w.x) + p0.x, p2.y - (p1w.y + p1w.y) + p0.y);
-+    let b = Point::from_xy((p1w.x - p0.x) + (p1w.x - p0.x), (p1w.y - p0.y) + (p1w.y - p0.y));
++    let b = Point::from_xy(
++        (p1w.x - p0.x) + (p1w.x - p0.x),
++        (p1w.y - p0.y) + (p1w.y - p0.y),
++    );
 +    let db = (weight - 1.0) + (weight - 1.0);
 +    let da = 0.0 - db;
 +    let numer = Point::from_xy((a.x * t + b.x) * t + p0.x, (a.y * t + b.y) * t + p0.y);
@@ -691,7 +760,7 @@ index 6a6aa55..ceccc05 100644
  fn degenerate_vector(v: Point) -> bool {
      !v.can_normalize()
  }
-@@ -1855,6 +2049,20 @@ fn quad_in_line(quad: &[Point; 3]) -> bool {
+@@ -1855,6 +2110,20 @@ fn quad_in_line(quad: &[Point; 3]) -> bool {
      pt_to_line(quad[mid], quad[outer1], quad[outer2]) <= line_slop
  }
  

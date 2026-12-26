@@ -52,6 +52,35 @@ class CheckPatchTests(unittest.TestCase):
         self.assertEqual(result.status, "conflict")
         self.assertIn("no longer exists", result.detail)
 
+    def test_dependency_changes_are_isolated_from_both_checkouts(self) -> None:
+        root = self.engine.parent
+        staging = root / "staged"
+        registry = root / "registry"
+        (self.engine / "Meta/Utils").mkdir(parents=True)
+        (self.engine / "Meta/CMake/vcpkg/overlay-ports").mkdir(parents=True)
+        (self.engine / "Meta/ladybird.py").touch()
+        (self.engine / "vcpkg-configuration.json").touch()
+        (registry / "ports/expat").mkdir(parents=True)
+        original = "one\ntwo\nthree\n"
+        (self.engine / "vcpkg.json").write_text(original)
+        (registry / "ports/expat/portfile.cmake").write_text(original)
+        (root / "native-dependencies.patch").write_text(PATCH.replace("Libraries/Lib/File.cpp", "vcpkg.json"))
+        port_patch = root / "expat.patch"
+        port_patch.write_text(PATCH.replace("Libraries/Lib/File.cpp", "expat/portfile.cmake"))
+        with mock.patch.multiple(patches, PATCH_DIR=root, PORT_PATCHES=(port_patch,)):
+            script = patches.stage_dependencies(staging, registry)
+        self.assertEqual(script, staging / "Meta/ladybird.py")
+        self.assertEqual((staging / "vcpkg.json").read_text(), "one\nTWO\nthree\n")
+        port = "Meta/CMake/vcpkg/overlay-ports/expat/portfile.cmake"
+        self.assertEqual((staging / port).read_text(), "one\nTWO\nthree\n")
+        self.assertFalse((self.engine / port).exists())
+        self.assertEqual((self.engine / "vcpkg.json").read_text(), original)
+        self.assertEqual((registry / "ports/expat/portfile.cmake").read_text(), original)
+        (registry / "ports/expat/portfile.cmake").write_text("extra\n" + original)
+        with mock.patch.multiple(patches, PATCH_DIR=root, PORT_PATCHES=(port_patch,)):
+            with self.assertRaisesRegex(SystemExit, "expat.patch.*offset"):
+                patches.stage_dependencies(root / "offset", registry)
+
     def test_offset(self) -> None:
         self.write_source("zero\nzero\nzero\nzero\none\ntwo\nthree\n")
         self.assertEqual(patches.check_patch(self.patch, None).status, "fuzzy")

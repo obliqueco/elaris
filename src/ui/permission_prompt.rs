@@ -190,9 +190,7 @@ fn card(state: &AppState, tab: &Tab, theme: &Theme, origin: [f32; 2]) -> Option<
         .page_guards
         .armed(id, PromptKind::Permission, request_id);
     let answer = move |state: &mut AppState, choice| {
-        state
-            .browser
-            .send(id, ViewCommand::ReplyToPermission { request_id, choice });
+        state.answer_permission(id, request_id, choice);
     };
     let kit = theme.kit(theme.overlay_panel);
     let site = if prompt.requesting_origin == prompt.origin {

@@ -141,7 +141,7 @@ jobs:
           shared-key: browser-tests
           save-if: false
       - name: Refresh workspace lockfile version
-        run: cargo update --workspace
+        run: python3 -c 'from tools.elaris_cli.version import sync_workspace_lockfile; sync_workspace_lockfile()'
       - name: Install Linux system libraries
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev pkg-config
       - name: Check formatting, Clippy and tests

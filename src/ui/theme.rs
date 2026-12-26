@@ -11,7 +11,6 @@ mod tests;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use elaris_ui::tok::radius;
 use elaris_ui::{Color, oklch, oklcha};
 use elaris_ui_kit::{
     ButtonMetrics, Kit, PaletteFocus, PaletteSeed, SegmentedLook, SegmentedMetrics,
@@ -25,8 +24,6 @@ const HUE: f32 = 265.0;
 const OVERLAY_GLASS_ALPHA: f32 = 0.45;
 /// Maximum tint over macOS glass; the frost material supplies the rest.
 const GLASS_MAX_TINT: f32 = 0.55;
-/// Wayland blur is untinted. Leave some backdrop visible even at maximum tint.
-const WAYLAND_MAX_TINT: f32 = 0.85;
 /// Native internal pages sit just above the window tint while still letting glass show through.
 const INTERNAL_PAGE_OPACITY_BOOST: f32 = 0.08;
 /// The most opaque the selected tab and the address field get over glass, at full blur.
@@ -42,15 +39,21 @@ thread_local! {
     /// Whether the system asks for more contrast. The preference is the user's, not a window's,
     /// so the view records it once per build and every theme derived after reads it.
     static INCREASED_CONTRAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Whether the window's compositor blurs what is behind it (Wayland `ext_background_effect_v1`
-    /// or KDE blur). It can change while running, so the view records it once per build.
+    /// Whether the compositor advertises Wayland `ext_background_effect_v1` blur or KDE blur.
+    /// This can change while running and does not guarantee that blur is switched on.
     static COMPOSITOR_BLUR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static REDUCED_TRANSPARENCY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-pub(super) fn follow_system(cx: &elaris_ui::Cx<crate::app::AppState>) {
+pub(super) fn follow_system(
+    _state: &crate::app::AppState,
+    cx: &elaris_ui::Cx<crate::app::AppState>,
+) {
     follow_system_contrast(cx.system_increased_contrast());
-    follow_compositor_blur(cx.window_backdrop_supported(elaris_ui::WindowBackdrop::Blur));
+    let blur = cx.window_backdrop_supported(elaris_ui::WindowBackdrop::Blur);
+    #[cfg(target_os = "linux")]
+    let blur = blur && !_state.blur.disabled;
+    follow_compositor_blur(blur);
     REDUCED_TRANSPARENCY.set(cx.system_reduced_transparency());
 }
 
@@ -311,10 +314,32 @@ impl Theme {
             .alpha(1.0)
             .mix(c.text_base.alpha(1.0), if kit.dark { 0.14 } else { 0.13 });
         kit.metrics.dialog = Some(elaris_ui_kit::DialogMetrics {
-            radius: radius::LG,
+            radius: DIALOG_RADIUS,
             padding: DIALOG_INSET,
             title: Some(DIALOG_TITLE),
         });
+        kit
+    }
+
+    pub(crate) fn dialog_well(&self) -> Color {
+        self.overlay_panel
+            .mix(self.text, if self.dark { 0.012 } else { 0.075 })
+    }
+
+    pub(crate) fn dialog_kit(&self) -> Kit {
+        let mut kit = self.kit(self.overlay_panel);
+        if let Some(buttons) = &mut kit.metrics.button {
+            buttons.regular.radius = ACTION_HEIGHT / 2.0;
+        }
+        kit.c.layer_01 = self.overlay_panel;
+        kit.c.bg_accent = ink_on(self.accent, &[Color::WHITE], 4.5);
+        kit.c.bg_icon_button_contrast = kit.c.bg_accent;
+        kit.c.submit_fg = Color::WHITE;
+        kit.c.submit_icon = Color::WHITE;
+        kit.c.bg_button_neutral = self
+            .overlay_panel
+            .mix(self.text, if self.dark { 0.018 } else { 0.11 });
+        kit.c.scrim = Color::BLACK.alpha(if self.dark { 0.48 } else { 0.28 });
         kit
     }
 }
@@ -333,11 +358,26 @@ pub(crate) fn palette(dark: bool, glass_enabled: bool, tint_opacity: u8) -> Them
 pub(crate) fn for_settings(settings: &Settings, system_dark: bool) -> Theme {
     let mut theme = tinted(
         system_dark,
-        panel_alpha(settings),
+        panel_alpha(settings, system_dark),
         panel_glass(settings),
         settings.accent(),
     );
-    theme.window = theme.window.alpha(window_alpha(settings));
+    if !glass(settings) {
+        theme.window = theme.window.alpha(1.0);
+    }
+    #[cfg(target_os = "linux")]
+    if theme.window.a < 1.0 {
+        // Linear blending gives the brightest backdrop, encoded sRGB the darkest.
+        let pressed = if system_dark {
+            paint(theme.press, paint(theme.window, Color::WHITE))
+        } else {
+            srgb_over(theme.press, srgb_over(theme.window, Color::BLACK))
+        };
+        // Sleeping tabs fade to 90%. On a light surface that costs more contrast.
+        let minimum = if system_dark { 5.0 } else { 7.5 };
+        theme.text_muted = ink_on(theme.text_muted, &[pressed], minimum);
+        theme.focus = ink_on(theme.focus, &[pressed], 3.0);
+    }
     if INCREASED_CONTRAST.get() {
         theme.with_increased_contrast()
     } else {
@@ -350,8 +390,7 @@ pub(crate) fn toolbar_theme(look: &Settings, background: Color) -> Theme {
     let dark = background.to_oklab()[0] < DARK_BELOW_LIGHTNESS;
     for_settings(look, dark)
 }
-/// Whether the window draws glass: available on macOS, and on Linux where the compositor blurs
-/// behind the window. Elsewhere the window stays opaque whatever the setting says.
+/// Whether native glass or a compositor blur protocol is available.
 pub(crate) fn glass_supported() -> bool {
     cfg!(elaris_ui = "macos") || COMPOSITOR_BLUR.get()
 }
@@ -399,20 +438,18 @@ impl Theme {
     }
 }
 
-/// How much of the window's tint covers the glass behind it.
-pub(crate) fn window_alpha(look: &Settings) -> f32 {
-    if glass(look) { panel_alpha(look) } else { 1.0 }
-}
-
-fn panel_alpha(look: &Settings) -> f32 {
+pub(super) fn panel_alpha(look: &Settings, dark: bool) -> f32 {
     if !panel_glass(look) {
         return 1.0;
     }
     let tint = f32::from(look.tint_opacity.min(100)) / 100.0;
-    if cfg!(elaris_ui = "linux") {
-        // Reduce visual noise sooner on compositors with a light blur, without losing clear glass
-        // at zero. The protocol controls the region, not the blur radius.
-        WAYLAND_MAX_TINT * tint * (2.0 - tint)
+    if cfg!(target_os = "linux") {
+        // A compositor can accept a blur region yet leave every wallpaper pixel sharp.
+        // Bound the light that can reach the tab titles even at maximum transparency.
+        let minimum = if dark { 0.92 } else { 0.82 };
+        minimum + (1.0 - minimum) * tint
+    } else if cfg!(elaris_ui = "linux") {
+        0.85 * tint * (2.0 - tint)
     } else {
         tint * GLASS_MAX_TINT
     }
@@ -632,4 +669,13 @@ fn contrast(foreground: Color, background: Color) -> f32 {
 /// `foreground` drawn source-over on the opaque `background`. Rune colours are linear sRGB.
 fn paint(foreground: Color, background: Color) -> Color {
     background.mix(foreground.alpha(1.0), foreground.a)
+}
+
+/// Source-over on an opaque background in encoded sRGB.
+#[cfg(target_os = "linux")]
+fn srgb_over(top: Color, bottom: Color) -> Color {
+    use elaris_ui::color::{over, srgb_decode};
+    let [r, g, b, a] = over(top.premul_srgb(1.0), bottom.premul_srgb(1.0));
+    let [r, g, b] = [r, g, b].map(srgb_decode);
+    Color { r, g, b, a }
 }

@@ -12,6 +12,7 @@ For native browser-chrome profiling, use the [Elaris UI performance-run guide](u
 For what each part of a frame costs, offscreen and in a window, and for comparing two builds, see the [renderer baseline](../docs/benchmarks/renderer-performance.md).
 For what one tab costs to open and keep with content blocking, see the [tab cost benchmark](tab-cost.md).
 For memory and CPU with dozens of real sites open, see the [many-tabs benchmark](many-tabs.md).
+For navigation, search and video playback in Elaris and stock Ladybird, see [site tasks](#site-tasks).
 
 Pages for measuring how smoothly Elaris shows web content. Run one with timing on:
 
@@ -43,6 +44,56 @@ Real sites are worth checking too, by scrolling them with a touchpad. `https://s
 Next.js site) was used for the measurements in the performance notes.
 
 Keep the window in front while measuring: Rune stops drawing a covered window.
+
+## Site tasks
+
+Use a [full Elaris build](../SETUP.md) and a separate, clean [Ladybird build](https://github.com/LadybirdBrowser/ladybird/blob/master/Documentation/BuildInstructionsLadybird.md)
+at the same engine revision. The bridge build includes Elaris patches. Set `STOCK` to the
+unmodified checkout. Verify its revision and working tree **before building**; the runner
+cannot establish the provenance of a binary. Record both revisions, OS and date with results.
+
+```sh
+git rev-parse HEAD HEAD:vendor/ladybird
+git -C "$STOCK" rev-parse HEAD   # must match the second hash above
+git -C "$STOCK" status --porcelain   # must be empty
+```
+
+Run on a desktop or under Xvfb. Pass the actual executables (inside the app bundles on
+macOS). Example for a Linux x64 source build, from the Elaris root:
+
+```sh
+libs="$PWD/build/cpp-ladybird/lib:$PWD/vendor/ladybird/Build/release/vcpkg_installed/x64-linux-dynamic/lib"
+LD_LIBRARY_PATH="$libs" python3 tools/site_tasks.py target/debug/elaris \
+  "$STOCK/Build/release/bin/ladybird" > local.json
+```
+
+The runner launches one browser at a time with a fresh temporary profile, clears the library
+path override for Ladybird and waits for the UI and Hub to exit before removing the
+profile. If it cannot verify shutdown with `ps`, it stops and prints the retained
+profile path.
+
+The default run serves its fixtures on loopback. It disables content blocking, Elaris automatic update checks and
+downloads, and Ladybird background networking in the temporary profiles. These settings
+do not enforce network isolation. Use an external network restriction if you need that
+guarantee. Live runs keep the browsers' defaults.
+
+The local page follows a link and submits a search containing spaces and `&` into
+separate frames, checks each destination's heading, and requires a muted H.264 clip to advance
+and end. The fixture doesn't check keyboard input, visible pixels or audio output.
+CI tests the runner and HTTP exchange with stand-in clients; running the actual comparison
+requires both browsers.
+
+For an optional interactive run, add `--live` before the redirection and save to `live.json`.
+Stay signed out. Wait for each prompt; the runner discards queued input before showing it.
+Follow the instructions on GitHub, Wikipedia and YouTube, then enter
+`pass` for a completed task or `fail` for an observed failure.
+Use `consent` for a consent wall without accepting it, and `inconclusive` for a login prompt,
+challenge, outage or uncertain result. Early exits and autoplay denials are inconclusive.
+Missing results after `--timeout` seconds per launch (default 60) are `timeout`.
+
+JSON pairs the two observations per task. Exit 0 means all passed, 1 means at least one
+failed, and 2 means incomplete evidence or a usage error. Repeat a difference in fresh
+profiles before attributing it to Elaris. Keep live checks out of required CI.
 
 ## Memory audit
 

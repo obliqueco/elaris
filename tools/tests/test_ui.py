@@ -11,6 +11,7 @@ from unittest import mock
 
 from elaris_cli import ui
 from elaris_cli.common import _PROGRESS, run_step
+from elaris_cli.help import _colourise
 
 
 class FakeTerminal(io.StringIO):
@@ -49,6 +50,14 @@ class ColourTests(unittest.TestCase):
     def test_force_colour_applies_to_pipes(self) -> None:
         os.environ["FORCE_COLOR"] = "1"
         self.assertIn("\x1b[", ui.paint("ok", "success", FakeTerminal(False)))
+
+    def test_help_colours_only_the_option_column(self) -> None:
+        os.environ["FORCE_COLOR"] = "1"
+        text = "  -j, --jobs N  Parallel jobs\n    --no-color\n  normal text"
+        self.assertEqual(_colourise(text), (
+            "  " + ui.paint("-j, --jobs N", "accent") + "  Parallel jobs\n"
+            "    " + ui.paint("--no-color", "accent") + "\n  normal text"
+        ))
 
     def test_dumb_terminal_gets_no_animation(self) -> None:
         os.environ["TERM"] = "dumb"

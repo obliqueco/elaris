@@ -3,9 +3,23 @@
 use crate::browser::folders::{Node, SavedFolder};
 use crate::browser::split::Split;
 use crate::tab::{Tab, TabId, TabSection};
+use crate::toast::Toast;
 use elaris_session::{Restore, Session, SessionFolder, SessionIdentity, SessionSplit, SessionTab};
+use elaris_ui::Tx;
 
 use std::sync::Arc;
+
+/// The page an outside launch opened a window with. A later launch of the same link replaces
+/// the window while it still shows only that page.
+pub(super) struct Launch {
+    pub(super) tab: TabId,
+    pub(super) link: String,
+    pub(super) at: std::time::Instant,
+    /// The browser's count of loads the user asked for when the launch opened.
+    pub(super) navigations: u64,
+    /// The window as the launch opened it.
+    pub(super) opened: Session,
+}
 
 impl super::AppState {
     pub(super) fn restore_session(&mut self, session: &Session) {
@@ -14,7 +28,7 @@ impl super::AppState {
         });
     }
 
-    /// The profile and container this window's tabs belong to.
+    /// The window's base identity. Individual tabs may use another profile or container.
     pub(super) fn session_identity(&self) -> SessionIdentity {
         let owner = self.engine_owner();
         SessionIdentity {
@@ -23,46 +37,118 @@ impl super::AppState {
         }
     }
 
-    /// Whether a saved session names this window's own profile and container. One that names
-    /// any other, including an identity that was deleted, is never restored here: opening its
-    /// tabs would browse them with this identity's cookies and storage.
-    pub(super) fn owns_session(&self, session: &Session) -> bool {
-        let owned = session.identity() == self.session_identity();
-        if !owned {
-            elaris_core::log::warn!(
-                "storage",
-                "refusing to restore a session saved for another profile or container"
-            );
-            if let Some(storage) = &self.storage {
+    /// The part of a saved session this window can restore: every profile it names is opened
+    /// for this window's spaces, and the tabs of one that cannot be, such as a deleted profile,
+    /// are left out, never browsed with another profile. Leaving any out keeps the session file
+    /// as it is. None when nothing is left, or the session belongs to another container.
+    pub(super) fn restorable(&mut self, session: &Session) -> Option<Session> {
+        let refuse = |state: &Self, what: &str| {
+            elaris_core::log::warn!("storage", "refusing to restore {what}");
+            if let Some(storage) = state.session_storage() {
                 storage.hold_session_file();
             }
+        };
+        if session.identity().container != self.session_identity().container {
+            refuse(self, "a session saved for another container");
+            return None;
         }
-        owned
+        let mut session = session.clone();
+        let mut kept = false;
+        let mut lost = false;
+        for profile in session.profiles() {
+            if self.represent_profile(profile).is_some() {
+                kept = true;
+            } else {
+                lost = true;
+                session.forget_profile(profile);
+                session.replace_space_profile(profile);
+                refuse(self, &format!("the tabs of unavailable profile {profile}"));
+            }
+        }
+        // Spaces that lost their profile fall back to the default one.
+        if lost
+            && self
+                .represent_profile(elaris_session::spaces::DEFAULT_PROFILE)
+                .is_none()
+        {
+            return None;
+        }
+        let unavailable: Vec<_> = session
+            .tab_owners()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, owner)| {
+                let profile = self.browser.profile_by_raw(owner);
+                let id = session
+                    .tab_container(index)
+                    .and_then(elaris_core::context::ContainerId::from_raw);
+                profile
+                    .zip(id)
+                    .and_then(|(profile, id)| self.browser.site(profile, id))
+                    .is_none()
+                    .then_some(index)
+            })
+            .collect();
+        if !unavailable.is_empty() {
+            refuse(self, "tabs with unavailable containers");
+            self.address_error =
+                Some("Some containers are unavailable. The saved session was preserved.".into());
+            session.retain_tabs(|index, _| unavailable.binary_search(&index).is_err());
+        }
+        kept.then_some(session)
+    }
+
+    /// The profiles of `session` whose own setting opens favourites and pinned tabs on their
+    /// pinned page.
+    fn restore_home_profiles(&self, session: &Session) -> Vec<elaris_core::context::ProfileId> {
+        if !session.has_pins() {
+            return Vec::new();
+        }
+        session
+            .profiles()
+            .into_iter()
+            .filter_map(|raw| self.browser.profile_by_raw(raw))
+            .filter(|profile| self.profile_settings(*profile).pinned_restore_home)
+            .collect()
     }
 
     fn restore_session_inner(&mut self, session: &Session) {
-        if !self.owns_session(session) {
+        let Some(session) = self.restorable(session) else {
             return;
-        }
+        };
+        let session = &session;
         self.restore_spaces(session);
-        let restored = self.browser.restore_session_tabs(
-            session,
-            Restore::All,
-            self.settings.pinned_restore_home,
-        );
-        #[cfg(feature = "ladybird-bridge")]
+        let restore_home = self.restore_home_profiles(session);
+        let restored = self
+            .browser
+            .restore_session_tabs(session, Restore::All, &restore_home);
+        #[cfg(any(test, feature = "ladybird-bridge"))]
         {
-            self.restored_session_tabs = restored.iter().any(Option::is_some);
+            let opened: std::collections::HashSet<_> = restored.iter().flatten().collect();
+            let web_tabs = self
+                .browser
+                .tabs()
+                .iter()
+                .filter(|tab| !tab.is_internal() && opened.contains(&tab.id()));
+            self.restored_session_profiles
+                .extend(web_tabs.map(|tab| (tab.profile(), tab.container_id())));
         }
+        let can_show = |id: &TabId| {
+            self.browser
+                .tab(*id)
+                .is_some_and(|tab| self.browser.home_space(tab).is_some())
+        };
         let active = restored
             .get(session.active_tab)
             .copied()
             .flatten()
-            .or_else(|| restored.iter().find_map(|tab| *tab));
+            .filter(can_show)
+            .or_else(|| restored.iter().copied().flatten().find(can_show));
         self.browser.split = session
             .split
             .as_ref()
             .and_then(|saved| saved.restore(&restored));
+        self.browser.park_hidden_split();
         self.restore_parked_splits(session.parked_splits.iter(), &restored);
         self.restore_folders(&session.folders, &restored, true);
         self.browser.trim_splits();
@@ -76,6 +162,72 @@ impl super::AppState {
         }
     }
 
+    /// Whether the default profile gets back its saved session cookies as the engine starts: when
+    /// this window or the launch restores pages of that profile. The engine's own session opens
+    /// once for every window, whichever one starts it.
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    pub(super) fn restores_default_cookies(&self) -> bool {
+        self.session_shared()
+            .launch_restores_cookies
+            .load(std::sync::atomic::Ordering::Relaxed)
+            || self.restores_own_default_cookies()
+    }
+
+    /// Whether this window, or one still waiting to reopen beside it, restores pages of the
+    /// default profile.
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    pub(super) fn restores_own_default_cookies(&self) -> bool {
+        use elaris_core::context::ProfileId;
+        if self.restored_session_profiles.contains(&(
+            ProfileId::DEFAULT,
+            elaris_core::context::ContainerId::DEFAULT,
+        )) {
+            return true;
+        }
+        if self.app_setting(|settings| settings.startup)
+            != elaris_core::settings::StartupMode::RestoreSession
+            || self.restored_windows.is_empty()
+        {
+            return false;
+        }
+        let container = self.session_identity().container;
+        let home = self
+            .profile_settings(ProfileId::DEFAULT)
+            .pinned_restore_home;
+        self.restored_windows.iter().any(|session| {
+            session.identity().container == container
+                && crate::browser::restores_web_page(session, ProfileId::DEFAULT, home)
+        })
+    }
+
+    /// Offers the older windows this launch found in place of its missing session file, and says
+    /// so when some could not be read.
+    pub(super) fn offer_session_recovery(&mut self, tx: &mut Tx) {
+        let sessions = std::mem::take(&mut self.recoverable_windows);
+        let incomplete = std::mem::take(&mut self.session_recovery_incomplete);
+        let detail = match (sessions.is_empty(), incomplete) {
+            (true, false) => return,
+            (true, true) => "Older windows could not be read. Their files were kept",
+            (false, false) => "Older saved windows can be reopened",
+            (false, true) => "Some older windows can be reopened. The rest could not be read",
+        };
+        let mut toast = Toast::new("Your last session is missing")
+            .detail(detail)
+            .persistent();
+        if !sessions.is_empty() {
+            toast = toast.action("Restore", move |state, tx| {
+                let windows = state.recover_windows(sessions);
+                if windows.is_empty() {
+                    state.toasts.show(tx, "Could not reopen the older windows");
+                }
+                for window in windows {
+                    crate::queue_browser_window(window, None);
+                }
+            });
+        }
+        self.toasts.show(tx, toast);
+    }
+
     pub(super) fn restore_persistent_tabs(&mut self, session: &Session) {
         crate::startup_perf::measure_once("session_restoration", || {
             self.restore_persistent_tabs_inner(session)
@@ -83,15 +235,15 @@ impl super::AppState {
     }
 
     fn restore_persistent_tabs_inner(&mut self, session: &Session) {
-        if !self.owns_session(session) {
+        let Some(session) = self.restorable(session) else {
             return;
-        }
+        };
+        let session = &session;
         self.restore_spaces(session);
-        let restored = self.browser.restore_session_tabs(
-            session,
-            Restore::Persistent,
-            self.settings.pinned_restore_home,
-        );
+        let restore_home = self.restore_home_profiles(session);
+        let restored =
+            self.browser
+                .restore_session_tabs(session, Restore::Persistent, &restore_home);
         self.browser.clear_active_tab();
         // A blank window shows no tab, so even the split that was on screen waits parked.
         self.restore_parked_splits(
@@ -181,6 +333,7 @@ impl super::AppState {
         if revision == self.saved_session_revision {
             return;
         }
+        self.retire_unused_profiles();
         let session = self.session_snapshot();
         if self.last_saved_session.as_ref() != Some(&session) {
             self.queue_session(session);
@@ -282,8 +435,37 @@ impl super::AppState {
                     .filter(|tab| tab.section() != TabSection::Favourite)
                     .map(Tab::space)
             },
+            |index| tabs.get(index).map_or(0, |tab| tab.profile().raw()),
         );
-        session.set_identity(self.session_identity());
+        session.set_favourite_spaces(|index| tabs.get(index).and_then(Tab::favourite_space));
+        session.set_containers(tabs.iter().map(|tab| tab.container_id().raw()));
+        let shared = self.session_shared();
+        let cleared = shared
+            .history_cleared
+            .read()
+            .expect("history cutoff lock poisoned");
+        if !cleared.is_empty() {
+            session.clear_history(|index, owner| {
+                cleared
+                    .get(&owner)
+                    .is_some_and(|time| tabs[index].navigated_at <= *time)
+            });
+        }
+        // The launch page may load, redirect and retitle itself. Anything else, a load the user
+        // asked for included, makes the window the user's for good.
+        let launch = self.launched.take().filter(|launch| {
+            self.browser.active_tab().is_some_and(|tab| {
+                tab.id() == launch.tab
+                    && !tab.left_landing_page
+                    && !tab.can_go_back
+                    && cleared
+                        .get(&tab.profile().raw())
+                        .is_none_or(|time| *time <= launch.at)
+            }) && self.browser.navigations == launch.navigations
+                && session.same_but_launch_page(&launch.opened)
+        });
+        session.launched = launch.as_ref().map(|launch| launch.link.clone());
+        self.launched.set(launch);
         session
     }
 
@@ -326,8 +508,13 @@ impl super::AppState {
     }
 
     fn queue_session(&mut self, session: Session) {
-        if let Some(storage) = &self.storage {
-            super::store_window_session(&self.shared, self.window_id, session.clone(), storage);
+        if let Some(storage) = self.session_storage() {
+            super::store_window_session(
+                &self.session_shared(),
+                self.window_id,
+                session.clone(),
+                &storage,
+            );
             self.last_saved_session = Some(session);
         }
         self.saved_session_revision = self.browser.session_revision();

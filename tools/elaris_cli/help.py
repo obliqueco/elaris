@@ -27,7 +27,7 @@ EXAMPLES = (
 )
 
 _SECTION = re.compile(r"^([A-Za-z][A-Za-z ]*):$")
-_OPTION_ROW = re.compile(r"^(\s{2,4})(-[^\s,]+(?:[ ,]+-?[^\s,]+)*?)(\s{2,}|$)")
+_OPTION_ROW = re.compile(r"^(\s{2,4})(-\S.*?)(?:\s{2,}|$)")
 _USAGE = re.compile(r"^usage:")
 
 

@@ -2,6 +2,7 @@
 
 //! Editing, scope changes, selection and inline completion lifetimes.
 use elaris_core::address::SearchEngineRef;
+use elaris_core::context::ProfileId;
 use elaris_ui::TextEdit;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -50,9 +51,10 @@ pub(crate) struct Completion {
     pub(crate) title: String,
 }
 
-#[derive(Default)]
 pub(crate) struct State {
     pub(crate) open: bool,
+    /// The profile the text, scope and completion were typed for.
+    pub(crate) owner: ProfileId,
     pub(crate) from_compact_launcher: bool,
     pub(crate) mode: Mode,
     pub(crate) scope: Scope,
@@ -76,6 +78,26 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub(crate) fn new(owner: ProfileId) -> Self {
+        Self {
+            open: false,
+            owner,
+            from_compact_launcher: false,
+            mode: Mode::default(),
+            scope: Scope::default(),
+            input: TextEdit::default(),
+            selected: 0,
+            selection_moved: false,
+            local_offer: None,
+            keyword: String::new(),
+            engine: SearchEngineRef::default(),
+            typed: String::new(),
+            completion: None,
+            accepted: None,
+            completion_pending: false,
+        }
+    }
+
     pub(crate) fn open(&mut self, query: &str, select_all: bool) {
         self.selection_moved = false;
         self.open = true;

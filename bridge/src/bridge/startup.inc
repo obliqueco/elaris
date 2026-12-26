@@ -60,6 +60,14 @@ extern "C" int32_t elaris_ladybird_create_with_session(char const* resource_dir,
                                                        int32_t restore_session_cookies,
                                                        ElarisLadybirdEventCallback callback, void* context,
                                                        ElarisLadybird** out_bridge) {
+    return elaris_ladybird_create_with_options(resource_dir, profile_dir, restore_session_cookies, 0, callback, context,
+                                               out_bridge);
+}
+
+extern "C" int32_t elaris_ladybird_create_with_options(char const* resource_dir, char const* profile_dir,
+                                                       int32_t restore_session_cookies, int32_t global_privacy_control,
+                                                       ElarisLadybirdEventCallback callback, void* context,
+                                                       ElarisLadybird** out_bridge) {
     if (out_bridge)
         *out_bridge = nullptr;
     if (!profile_dir || !out_bridge)
@@ -110,8 +118,9 @@ extern "C" int32_t elaris_ladybird_create_with_session(char const* resource_dir,
         main_arguments.strings = fixture_arguments.span();
     }
 #endif
-    s_restore_session_cookies = restore_session_cookies != 0;
-    auto application = ElarisApplication::create(main_arguments, helper_directory());
+    auto privacy = global_privacy_control ? WebView::GlobalPrivacyControl::Yes : WebView::GlobalPrivacyControl::No;
+    auto application =
+        ElarisApplication::create(main_arguments, helper_directory(), restore_session_cookies != 0, privacy);
     if (application.is_error()) {
         if (Core::EventLoop::is_running()) {
             s_event_loop = &Core::EventLoop::current();

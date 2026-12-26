@@ -6,7 +6,7 @@ For individual options or file imports, open **Settings → Bookmarks**:
 
 1. Leave **Include open tabs** on to add saved web tabs to your current space. Turn it off to bring only bookmarks and folders.
 2. Turn on **Include browsing history** if you want up to 50,000 recent addresses. This applies to the next browser import only, not file imports.
-3. Choose the browser. Look for the imported tabs in the sidebar and **Imported from …** under **Other bookmarks**. Pages load when you select them. Repeating the import skips matching open tabs and bookmarks already in the same folder.
+3. Choose the browser. Look for the imported tabs in the sidebar and **Imported from …** under **Other bookmarks**. Pages load when you select them. Repeating the import skips matching tabs open in the space’s own profile and bookmarks already in the same folder.
 
 ## Dia
 

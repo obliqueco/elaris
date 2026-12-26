@@ -12,7 +12,7 @@
 //!
 //! Every operation returns at once. What it asks of the engine happens on the engine's thread,
 //! and its outcome (the committed address, title, loading state, errors) arrives in the tab's
-//! state through [`Browser::poll`]. Tabs are named by [`TabId`]s, which are never reused: an
+//! state through [`Browser::poll_noticed`]. Tabs are named by [`TabId`]s, which are never reused: an
 //! operation on a tab that has closed does nothing, and nothing the engine reports about a closed
 //! tab reaches another one. Visible tabs each have a viewport. The active tab receives keyboard
 //! input, and hidden tabs keep their pages but stop painting.
@@ -44,6 +44,8 @@ mod tabs;
 
 pub(crate) use error::Error;
 pub(crate) use fetch::Fetched;
+#[cfg(any(test, feature = "ladybird-bridge"))]
+pub(crate) use lifecycle::restores_web_page;
 pub(crate) use state::{Browser, Polled};
 
 use crate::engine::{Command, ViewCommand};

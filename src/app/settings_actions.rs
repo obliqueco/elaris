@@ -3,16 +3,15 @@
 use std::path::PathBuf;
 
 use crate::engine::{
-    Command, PRIVATE_PERMISSION_KINDS, PrivateForceDarkChange, PrivatePermissionChange,
+    Command, PRIVATE_PERMISSION_KINDS, PrivateForceDarkChange, PrivatePermissionChange, ViewCommand,
 };
 use crate::tab::TabId;
 use elaris_core::address::SearchEngine;
 #[cfg(not(elaris_ui = "linux"))]
 use elaris_core::appearance::GlassStyle;
-use elaris_core::config::ConfigLoad;
-use elaris_core::permissions::{
-    AutoplayPolicy, PermissionDecision, PermissionKind, PermissionState, PermissionStore,
-};
+use elaris_core::config::{ConfigLoad, ResetScope};
+use elaris_core::context::ProfileId;
+use elaris_core::permissions::{AutoplayPolicy, PermissionKind, PermissionState, PermissionStore};
 #[cfg(elaris_ui = "linux")]
 use elaris_core::settings::WindowDecorations;
 use elaris_core::settings::{
@@ -20,13 +19,61 @@ use elaris_core::settings::{
     LayoutPresetId, NewTabPosition, PageStyle, PinnedClose, ProfileSwitchMode, Settings,
     SettingsChange, SidebarSide, SiteForceDark, StartupMode, TabLayout, Toolbar,
 };
+use elaris_core::shared_settings::SettingsGroup;
 use elaris_session::internal::InternalPage;
 
 impl super::AppState {
+    pub(crate) fn global_privacy_control(&self) -> bool {
+        self._profile
+            .as_ref()
+            .map_or(self.settings.global_privacy_control, |profile| {
+                profile.global_privacy_control()
+            })
+    }
+
+    /// Editable switches follow the latest click. Read-only views and the engine use the saved choice.
+    pub(crate) fn gpc_switch_value(&self) -> bool {
+        if self.engine_owner().default_session()
+            && let Some(requested) = self
+                .storage
+                .as_ref()
+                .and_then(|storage| storage.pending_gpc())
+        {
+            return requested;
+        }
+        self.global_privacy_control()
+    }
+
+    pub(crate) fn set_global_privacy_control(&mut self, enabled: bool) {
+        if !self.engine_owner().default_session() {
+            return;
+        }
+        self.displayed_gpc = None;
+        self.queue_config_change(|storage| {
+            storage.save_setting(SettingsChange::GlobalPrivacyControl(enabled))
+        });
+    }
+
     pub(crate) fn set_confirm_quit(&mut self, enabled: bool) {
         if self.settings.confirm_quit != enabled {
             self.settings.confirm_quit = enabled;
             self.save_setting(SettingsChange::ConfirmQuit(enabled));
+        }
+    }
+
+    pub(crate) fn set_ask_new_tab_profile(&mut self, enabled: bool) {
+        if self.app_setting(|settings| settings.ask_new_tab_profile) != enabled {
+            self.save_app_setting(SettingsChange::AskNewTabProfile(enabled), |settings| {
+                settings.ask_new_tab_profile = enabled;
+            });
+        }
+    }
+
+    pub(crate) fn set_profile_tabs_in_own_space(&mut self, enabled: bool) {
+        if self.app_setting(|settings| settings.profile_tabs_in_own_space) != enabled {
+            self.save_app_setting(SettingsChange::ProfileTabsInOwnSpace(enabled), |settings| {
+                settings.profile_tabs_in_own_space = enabled;
+            });
         }
     }
 
@@ -117,6 +164,20 @@ impl super::AppState {
             && (self.horizontal_tabs()
                 || self.settings.address_bar != AddressBarPosition::Sidebar
                 || (self.sidebar.collapsed && self.settings.collapsed_toolbar))
+    }
+
+    /// Whether a hidden sidebar leaves the horizontal layout's toolbar, without its tabs, in the
+    /// title bar. The compact toolbar keeps its own style.
+    pub(crate) fn collapsed_bar(&self) -> bool {
+        self.sidebar.collapsed
+            && !self.horizontal_tabs()
+            && self.toolbar_address_bar()
+            && !self.compact_toolbar()
+    }
+
+    /// Whether the address bar takes the horizontal layout's style.
+    pub(crate) fn horizontal_bar(&self) -> bool {
+        self.horizontal_tabs() || self.collapsed_bar()
     }
 
     /// Whether the hidden sidebar takes the toolbar with it, leaving the page the whole window.
@@ -277,6 +338,7 @@ impl super::AppState {
     }
 
     pub(crate) fn toggle_bookmarks_bar(&mut self) {
+        self.follow_space_profile();
         if !self.horizontal_tabs() {
             return;
         }
@@ -314,15 +376,6 @@ impl super::AppState {
             super::LinuxDecorations::override_setting().unwrap_or(mode),
         );
         self.restart_notice = next != running;
-    }
-
-    /// Draws Linux page frames in Rune's window GPU path instead of a Wayland layer.
-    #[cfg(all(elaris_ui = "linux", not(target_os = "windows")))]
-    pub(crate) fn set_rune_compositor(&mut self, enabled: bool) {
-        if self.settings.rune_compositor != enabled {
-            self.settings.rune_compositor = enabled;
-            self.save_setting(SettingsChange::RuneCompositor(enabled));
-        }
     }
 
     pub(crate) fn set_pinned_close(&mut self, behaviour: PinnedClose) {
@@ -518,6 +571,34 @@ impl super::AppState {
         self.omnibox.close();
     }
 
+    pub(crate) fn set_separate_favourites(&mut self, enabled: bool) {
+        if self.app_setting(|settings| settings.separate_favourites) != enabled {
+            self.save_app_setting(SettingsChange::SeparateFavourites(enabled), |settings| {
+                settings.separate_favourites = enabled;
+            });
+            self.sync_separate_favourites();
+        }
+    }
+
+    /// Shows this window's favourites the way the app-wide setting says, whichever window,
+    /// profile or configuration file changed it. Runs on every poll, so it copies no settings
+    /// once they are loaded. Returns whether the window changed.
+    pub(super) fn sync_separate_favourites(&mut self) -> bool {
+        if self.browser.private {
+            return false;
+        }
+        let shared = (self.window_profile() != ProfileId::DEFAULT)
+            .then(|| self.session_shared().separate_favourites())
+            .flatten();
+        let separate =
+            shared.unwrap_or_else(|| self.app_setting(|settings| settings.separate_favourites));
+        if self.browser.separate_favourites() == separate {
+            return false;
+        }
+        self.reset_tab_chrome();
+        self.browser.set_separate_favourites(separate)
+    }
+
     /// Drops drags, menus and anchors that belong to where the tabs were drawn before a move.
     fn reset_tab_chrome(&mut self) {
         self.cancel_tab_drag();
@@ -681,20 +762,25 @@ impl super::AppState {
     }
 
     pub(super) fn engine_download_directory(&self) -> Option<PathBuf> {
-        self.download_directory_override.clone().or_else(|| {
-            match &self.settings.download_directory {
+        self.download_directory_with(&self.settings)
+    }
+
+    /// The folder the engine is given for a profile with `settings`, or None for its own default.
+    pub(super) fn download_directory_with(&self, settings: &Settings) -> Option<PathBuf> {
+        self.download_directory_override
+            .clone()
+            .or_else(|| match &settings.download_directory {
                 DownloadDirectory::Default => None,
                 DownloadDirectory::Custom(path) => Some(path.clone()),
-            }
-        })
+            })
     }
 
     pub(crate) fn set_startup(&mut self, startup: StartupMode) {
-        if self.settings.startup == startup {
-            return;
+        if self.app_setting(|settings| settings.startup) != startup {
+            self.save_app_setting(SettingsChange::Startup(startup), |settings| {
+                settings.set_startup(startup);
+            });
         }
-        self.settings.set_startup(startup);
-        self.save_setting(SettingsChange::Startup(startup));
     }
 
     pub(crate) fn set_profile_switch_mode(&mut self, mode: ProfileSwitchMode) {
@@ -761,8 +847,12 @@ impl super::AppState {
 
     /// Applies and saves an edit from the Customize popover.
     pub(crate) fn apply_customize(&mut self, change: crate::ui::customize::Change) {
-        let crate::ui::customize::Change::Blur(value) = change;
-        self.set_tint_opacity(value);
+        use crate::ui::customize::Change;
+        match change {
+            #[cfg(target_os = "linux")]
+            Change::Glass(enabled) => self.set_glass_enabled(enabled),
+            Change::Blur(value) => self.set_tint_opacity(value),
+        }
     }
 
     pub(crate) fn set_grain_enabled(&mut self, enabled: bool) {
@@ -805,8 +895,11 @@ impl super::AppState {
         self.save_setting(SettingsChange::MemorySaver(mode));
     }
 
+    /// The engine keeps one spare renderer for the whole app, which the default profile decides
+    /// on unless every profile does.
     pub(crate) fn can_set_spare_renderer(&self) -> bool {
         self.engine_owner() == crate::engine::Owner::DEFAULT
+            || (!self.browser.private && self.shares_settings(SettingsGroup::Performance))
     }
 
     pub(crate) fn set_keep_spare_renderer(&mut self, enabled: bool) {
@@ -821,7 +914,7 @@ impl super::AppState {
     pub(super) fn sync_engine_spare_renderer(&self) {
         if self.can_set_spare_renderer() {
             self.browser
-                .send_application(Command::SetSpareRenderer(self.settings.keep_spare_renderer));
+                .set_spare_renderer(self.settings.keep_spare_renderer);
         }
     }
 
@@ -829,15 +922,22 @@ impl super::AppState {
         self.sync_shared_settings();
         if self.settings.page_zoom != zoom {
             self.settings.page_zoom = zoom;
-            self.browser
-                .set_zoom_preferences(zoom, &self.settings.site_zoom);
+            self.browser.set_zoom_preferences(
+                self.window_profile(),
+                zoom,
+                &self.settings.site_zoom,
+            );
             self.save_setting(SettingsChange::PageZoom(zoom));
         }
     }
 
     pub(crate) fn change_page_zoom(&mut self, id: TabId, delta: i16) {
         self.sync_shared_settings();
-        if let Some((origin, zoom)) = self.browser.change_zoom(id, delta) {
+        if let Some((profile, origin, zoom)) = self.browser.change_zoom(id, delta) {
+            if profile != self.window_profile() {
+                self.save_profile_site_zoom(profile, origin, zoom);
+                return;
+            }
             if let Some(zoom) = zoom {
                 self.settings.site_zoom.insert(origin.clone(), zoom);
             } else {
@@ -864,8 +964,9 @@ impl super::AppState {
         let Some(origin) = self.current_permission_origin() else {
             return;
         };
-        self.permission_store.set_autoplay(&origin, policy);
-        self.shared.publish_permissions(&self.permission_store);
+        self.permission_store = self
+            .shared
+            .decide_permissions(&origin, &[], |store| store.set_autoplay(&origin, policy));
         self.sync_engine_autoplay();
         if let Some(storage) = &self.storage
             && let Err(error) = storage.save_autoplay(origin, policy)
@@ -885,14 +986,8 @@ impl super::AppState {
     }
 
     pub(crate) fn sync_engine_force_dark(&self) {
-        let sites = self
-            .settings
-            .site_force_dark
-            .iter()
-            .filter_map(|(host, choice)| choice.enabled().map(|enabled| (host.clone(), enabled)))
-            .collect();
         self.browser
-            .send_engine(Command::SetForceDark(self.settings.force_dark, sites));
+            .send_engine(super::space_profiles::force_dark_command(&self.settings));
     }
 
     pub(crate) fn set_site_force_dark(&mut self, choice: SiteForceDark) {
@@ -1010,38 +1105,48 @@ impl super::AppState {
     }
 
     pub(super) fn save_setting(&mut self, change: SettingsChange) {
-        self.shared.publish_settings(&self.settings);
-        if let Some(storage) = &self.storage
-            && let Err(error) = storage.save_setting(change)
-        {
+        let saved = self
+            .shared
+            .save_setting(&self.settings, change, self.storage.as_deref());
+        if let Err(error) = saved {
             self.configuration_issue = Some(error);
         }
     }
 
-    pub(crate) fn reload_configuration(&mut self) {
+    fn queue_config_change(
+        &mut self,
+        change: impl FnOnce(&crate::storage::Storage) -> Result<(), String>,
+    ) {
         let result = self
             .storage
-            .as_ref()
+            .as_deref()
             .ok_or_else(|| "Configuration storage is unavailable".to_owned())
-            .and_then(|storage| storage.reload_configuration());
+            .and_then(change);
         if let Err(error) = result {
             self.configuration_issue = Some(error);
         }
     }
 
-    /// Puts every setting back to its default, keeping site permissions and custom search
-    /// providers, then loads the result.
+    pub(crate) fn reload_configuration(&mut self) {
+        self.queue_config_change(crate::storage::Storage::reload_configuration);
+    }
+
+    /// Puts every setting back to its default, shared ones for every profile, keeping site
+    /// permissions and custom search providers, then loads the result. Queued behind earlier saves
+    /// so none can overwrite the restored defaults.
     pub(crate) fn reset_settings(&mut self) {
         self.settings_reset_confirm = false;
-        let result = self
-            .config_file
-            .as_deref()
-            .ok_or_else(|| "Configuration file path is unavailable".to_owned())
-            .and_then(elaris_core::config::reset_settings);
-        match result {
-            Ok(()) => self.reload_configuration(),
-            Err(error) => self.configuration_issue = Some(error),
-        }
+        let scope = if self.engine_owner().default_session() {
+            ResetScope::All
+        } else {
+            ResetScope::KeepGlobalPrivacyControl
+        };
+        let shared = std::sync::Arc::clone(&self.shared);
+        self.queue_config_change(|storage| {
+            storage.reset_settings(scope)?;
+            shared.sharing().reset();
+            shared.save_sharing(Some(storage))
+        });
     }
 
     pub(crate) fn open_config_file(&mut self) {
@@ -1070,27 +1175,43 @@ impl super::AppState {
         }
     }
 
-    pub(super) fn apply_config_load(&mut self, load: ConfigLoad, tx: &mut elaris_ui::Tx) {
+    /// Applies a reload asked for after `writes` changes were queued. One that a later change,
+    /// from any window or page of the profile, may have missed is read again instead.
+    pub(super) fn apply_config_load(
+        &mut self,
+        load: ConfigLoad,
+        writes: u64,
+        tx: &mut elaris_ui::Tx,
+    ) {
+        let storage = self.storage.clone();
+        let Some(previous) = self.shared.publish_permissions(&load.permissions, || {
+            storage.is_none_or(|storage| !storage.config_changed_since(writes))
+        }) else {
+            self.reload_configuration();
+            return;
+        };
         let previous_download_directory = self.engine_download_directory();
         let page_key = crate::ui::viewport::page_focus_key(&self.browser);
         #[cfg(target_os = "macos")]
         let dock_tag_changed = self.settings.show_dock_tag != load.settings.show_dock_tag;
-        let settings = load.settings;
+        self.shared.load_settings(&load.settings);
+        let (settings, _) = self.shared.settings(load.settings);
         self.prepare_chrome(&settings);
         self.settings = settings;
         #[cfg(target_os = "macos")]
         if dock_tag_changed {
             crate::platform::macos::dock_tag::set_enabled(self.settings.show_dock_tag);
         }
-        self.browser
-            .set_zoom_preferences(self.settings.page_zoom, &self.settings.site_zoom);
+        self.browser.set_zoom_preferences(
+            self.window_profile(),
+            self.settings.page_zoom,
+            &self.settings.site_zoom,
+        );
         self.browser
             .set_split_view_limit(self.settings.split_view_limit);
         self.keep_page_focus(page_key, tx);
-        self.shared.publish_settings(&self.settings);
-        self.sync_engine_permissions(&load.permissions);
         self.permission_store = load.permissions;
-        self.shared.publish_permissions(&self.permission_store);
+        self.sync_engine_permissions(&previous);
         self.sync_engine_autoplay();
         self.sync_engine_content_blocking();
         self.sync_engine_force_dark();
@@ -1100,34 +1221,30 @@ impl super::AppState {
             self.browser.set_download_directory(download_directory);
         }
         let mut issues = load.issues;
-        issues.extend(crate::shortcuts::apply_keybindings(
+        issues.extend(crate::shortcuts::keybinding_issues(
             &self.settings.keybindings,
         ));
+        self.follow_keybindings();
         self.configuration_issue = (!issues.is_empty()).then(|| issues.join("\n"));
     }
 
-    /// Sends the engine every site decision and default that differs in `next`.
-    fn sync_engine_permissions(&self, next: &PermissionStore) {
-        let current = &self.permission_store;
-        let changed_sites = current
+    /// Sends the engine every site decision and default that changed since `previous`.
+    fn sync_engine_permissions(&self, previous: &PermissionStore) {
+        let next = &self.permission_store;
+        let changed_sites = previous
             .entries()
             .chain(next.entries())
-            .filter(|&(origin, kind, _)| current.state(origin, kind) != next.state(origin, kind))
+            .filter(|&(origin, kind, _)| previous.state(origin, kind) != next.state(origin, kind))
             .map(|(origin, kind, _)| (origin, kind))
             .collect::<std::collections::BTreeSet<_>>();
         for (origin, kind) in changed_sites {
             self.browser
-                .send_engine(crate::engine::Command::SetPermission(
-                    origin.to_owned(),
-                    kind,
-                    next.state(origin, kind),
-                ));
+                .set_site_permission(origin.to_owned(), kind, next.state(origin, kind));
         }
         for kind in PermissionKind::ALL {
             let blocked = next.default_blocked(kind);
-            if blocked != current.default_blocked(kind) {
-                self.browser
-                    .send_engine(crate::engine::Command::SetPermissionDefault(kind, blocked));
+            if blocked != previous.default_blocked(kind) {
+                self.browser.set_permission_default(kind, blocked);
             }
         }
     }
@@ -1139,14 +1256,6 @@ impl super::AppState {
     }
 
     /// Returns the saved decision for a request; `Prompt` means the engine must ask the user.
-    pub(crate) fn permission_decision(
-        &self,
-        origin: &str,
-        kind: PermissionKind,
-    ) -> PermissionDecision {
-        self.permission_store.decision(origin, kind)
-    }
-
     pub(crate) fn refresh_private_site_permissions(&mut self) {
         if !self.browser.private {
             return;
@@ -1202,20 +1311,26 @@ impl super::AppState {
         self.save_permission_choice(origin, kind, permission);
     }
 
-    /// Stores the choices the user asked to keep for sites that had none. A private window keeps
-    /// its choices in its private session and stores nothing.
-    pub(crate) fn keep_permission_choices(
-        &mut self,
-        choices: Vec<(String, PermissionKind, PermissionState)>,
-    ) {
-        if self.browser.private {
-            return;
-        }
-        for (origin, kind, permission) in choices {
-            if self.permission_store.state(&origin, kind) == PermissionState::Ask {
-                self.save_permission_choice(origin, kind, permission);
-            }
-        }
+    /// Answers the permission question the page in `id` asks. A lasting answer becomes its profile's
+    /// decision for the site once the engine has given it to the page that asked, unless the site or
+    /// the permission's default was decided since. A page that moved on takes no answer.
+    pub(crate) fn answer_permission(&mut self, id: TabId, request_id: u64, choice: Option<bool>) {
+        let answer = choice.and_then(|allow| {
+            let state = if allow {
+                PermissionState::Allow
+            } else {
+                PermissionState::Block
+            };
+            self.permission_answer(id, request_id, state)
+        });
+        self.browser.send(
+            id,
+            ViewCommand::ReplyToPermission {
+                request_id,
+                choice,
+                answer,
+            },
+        );
     }
 
     pub(crate) fn save_permission_choice(
@@ -1224,8 +1339,9 @@ impl super::AppState {
         kind: PermissionKind,
         permission: PermissionState,
     ) {
-        self.permission_store.set(&origin, kind, permission);
-        self.shared.publish_permissions(&self.permission_store);
+        self.permission_store = self.shared.decide_permissions(&origin, &[kind], |store| {
+            store.set(&origin, kind, permission)
+        });
         if let Some(storage) = &self.storage
             && let Err(error) = storage.save_permission(origin, kind, permission)
         {
@@ -1248,9 +1364,12 @@ impl super::AppState {
 
     /// Returns every saved permission and the autoplay exception of `origin` to the defaults.
     pub(super) fn reset_origin_permissions(&mut self, origin: String) {
-        let had_autoplay = self.permission_store.autoplay(&origin).is_some();
-        self.permission_store.reset(&origin);
-        self.shared.publish_permissions(&self.permission_store);
+        let mut had_autoplay = false;
+        let kinds = PermissionKind::ALL;
+        self.permission_store = self.shared.decide_permissions(&origin, &kinds, |store| {
+            had_autoplay = store.autoplay(&origin).is_some();
+            store.reset(&origin);
+        });
         if had_autoplay {
             self.sync_engine_autoplay();
             if let Some(storage) = &self.storage
@@ -1259,13 +1378,9 @@ impl super::AppState {
                 self.configuration_issue = Some(error);
             }
         }
-        for kind in PermissionKind::ALL {
+        for kind in kinds {
             self.browser
-                .send_engine(crate::engine::Command::SetPermission(
-                    origin.clone(),
-                    kind,
-                    PermissionState::Ask,
-                ));
+                .set_site_permission(origin.clone(), kind, PermissionState::Ask);
             if let Some(storage) = &self.storage
                 && let Err(error) =
                     storage.save_permission(origin.clone(), kind, PermissionState::Ask)

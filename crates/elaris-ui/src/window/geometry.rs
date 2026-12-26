@@ -33,6 +33,12 @@ pub struct WindowGeometry {
     /// Whether the window is on an output (monitor). A Wayland window has none until the
     /// compositor maps it onto one.
     pub has_output: bool,
+    /// The current Wayland `wl_output` registry name. Absent on X11 or before output entry.
+    #[cfg(target_os = "linux")]
+    pub wayland_output: Option<u32>,
+    /// The current monitor's nominal refresh rate, when known.
+    #[cfg(target_os = "linux")]
+    pub refresh_millihertz: Option<u32>,
     /// Whether the native window is maximized (zoomed on macOS). Always `false` for adopted
     /// macOS panels.
     pub maximized: bool,
@@ -45,10 +51,19 @@ impl WindowGeometry {
     /// Reads the native window now. On X11 the size is a blocking round trip to the server.
     pub(in crate::window) fn sample(w: &Win) -> Self {
         let size = w.window.inner_size();
+        let monitor = w.window.current_monitor();
         WindowGeometry {
             physical_size: (size.width, size.height),
             scale_factor: w.window.scale_factor(),
-            has_output: w.window.current_monitor().is_some(),
+            has_output: monitor.is_some(),
+            #[cfg(target_os = "linux")]
+            wayland_output: monitor.as_ref().and_then(|m| {
+                use super::displays::Monitors;
+                use winit::platform::wayland::MonitorHandleExtWayland;
+                w.window.wayland().then(|| m.native_id()).filter(|&id| id != 0)
+            }),
+            #[cfg(target_os = "linux")]
+            refresh_millihertz: monitor.and_then(|m| m.refresh_rate_millihertz()).filter(|&hz| hz > 0),
             maximized: w.is_maximized(),
             full_screen: w.is_full_screen(),
         }
@@ -64,9 +79,9 @@ impl<S: 'static> crate::App<S> {
     /// maximized/full-screen state. Runs when each native window is created (again after a
     /// Wayland close or a GPU release), after host chrome/window state sync and before its
     /// first focus and frame, then at idle whenever any of them changed, including a window
-    /// entering an output at scale 1 without a resize or a maximize/full-screen state change
-    /// that keeps the same size. A sample equal to the last runs nothing and asks for no
-    /// frame. Return whether state the view reads changed.
+    /// moving between Wayland outputs at scale 1, a Linux monitor's refresh rate changing,
+    /// or a maximize/full-screen state change that keeps the same size. A sample equal to
+    /// the last runs nothing and asks for no frame. Return whether state the view reads changed.
     ///
     /// The window's own resize and scale changes still reach the view first; this reports
     /// what the window system applied, not what was asked for (`WindowHandle::resize`), and
@@ -107,6 +122,13 @@ pub(in crate::window) struct GeometryWatch {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl GeometryWatch {
+    /// Winit updates the current mode on `wl_output.done` without emitting a window event.
+    /// A live window with an initial sample needs an idle turn on that display read.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(in crate::window) fn needs_wayland_wake(&self) -> bool {
+        cfg!(target_os = "linux") && self.last.is_some()
+    }
+
     /// The sample to report: always at creation (`initial`), otherwise only when it differs
     /// from the last one reported.
     pub(in crate::window) fn observe(&mut self, sample: WindowGeometry, initial: bool) -> Option<WindowGeometry> {

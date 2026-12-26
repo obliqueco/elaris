@@ -53,16 +53,13 @@ extern "C" int32_t elaris_ladybird_take_screenshot(ElarisLadybirdView* handle, i
         return fail("screenshots must be taken on the initialization thread");
     auto type =
         full ? WebView::ViewImplementation::ScreenshotType::Full : WebView::ViewImplementation::ScreenshotType::Visible;
-    s_application->saving_screenshot = true;
     auto weak_view = handle->view->make_weak_ptr();
     handle->view->take_screenshot(type)
         ->when_resolved([weak_view, handle](LexicalPath const& path) {
-            s_application->saving_screenshot = false;
             if (weak_view)
                 emit(handle, ELARIS_LADYBIRD_SCREENSHOT, path.string().characters(), 1);
         })
         .when_rejected([weak_view, handle](Error const& error) {
-            s_application->saving_screenshot = false;
             if (weak_view)
                 emit(handle, ELARIS_LADYBIRD_SCREENSHOT, ByteString::formatted("{}", error).characters(), 0);
         });

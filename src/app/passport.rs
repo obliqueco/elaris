@@ -74,21 +74,19 @@ pub(crate) fn new_shared(has_storage: bool) -> SharedPassport {
     Arc::new(Mutex::new(shared))
 }
 
-impl PassportState {
-    /// Fills the Passport with what storage read or created at launch.
-    #[cfg_attr(test, allow(dead_code))]
-    pub(super) fn apply_startup(&self, loaded: crate::storage::LoadedPassport) {
-        let mut shared = self
-            .shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let revision = shared.revision + 1;
-        *shared = Shared::new(loaded.passport, loaded.writable, loaded.created);
-        shared.revision = revision;
-        drop(shared);
-        crate::engine::wake_all_windows();
-    }
+/// Fills a profile's Passport with what its storage read or created at launch.
+pub(super) fn apply_startup(shared: &SharedPassport, loaded: crate::storage::LoadedPassport) {
+    let mut shared = shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let revision = shared.revision + 1;
+    *shared = Shared::new(loaded.passport, loaded.writable, loaded.created);
+    shared.revision = revision;
+    drop(shared);
+    crate::engine::wake_all_windows();
+}
 
+impl PassportState {
     /// Everything that should redraw this window's Passport when it moves.
     fn revision(&self) -> u64 {
         let own = self

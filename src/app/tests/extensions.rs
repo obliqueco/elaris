@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod management;
 mod private;
 
 use super::*;
-use crate::engine::{Command, Update};
+use crate::engine::{Command, ExtensionTarget, Update};
 use elaris::ladybird::{
     ExtensionList, ExtensionManagement, ExtensionPromptKind, InstalledExtension, ManagedPrompt,
     ManagedPromptKind,
@@ -102,7 +103,7 @@ impl Page {
             .send(Update::Extensions(
                 self.tab,
                 self.engine.restarts(),
-                self.visit,
+                ExtensionTarget::Visit(self.visit),
                 result,
             ))
             .unwrap();
@@ -372,7 +373,12 @@ fn a_late_old_registry_prompt_cannot_decline_a_reused_request_number() {
     };
     page.fake
         .updates
-        .send(Update::Extensions(page.tab, 0, page.visit, prompt()))
+        .send(Update::Extensions(
+            page.tab,
+            0,
+            ExtensionTarget::Visit(page.visit),
+            prompt(),
+        ))
         .unwrap();
     page.visit = page
         .runtime
@@ -420,7 +426,11 @@ fn terminal_failure_cancels_review_and_stays_visible_until_reconnect() {
             .extension_review
             .is_none()
     );
-    assert!(!state.browser.manage_extensions(page.tab, page.visit, List));
+    assert!(
+        !state
+            .browser
+            .manage_extensions(page.tab, ExtensionTarget::Visit(page.visit), List)
+    );
     assert!(page.sent().is_empty());
 
     let (engine, fake) = crate::engine::Engine::fake();
@@ -722,7 +732,10 @@ fn a_failed_action_is_a_notice_and_a_failed_listing_is_the_page() {
     );
     page.answer(list(vec![extension("a@x", true)]));
     assert!(page.runtime.state.extensions_page.load_error.is_none());
+    // A website can pin a new extension before the page refreshes its list.
+    page.runtime.state.set_address_pin("b@x", "B", true);
     page.answer(Err("busy".into()));
+    assert!(page.runtime.state.is_extension_pinned("b@x"));
     let tab = page.runtime.state.browser.tab(page.tab).unwrap();
     assert!(tab.extension_prompt.as_ref().is_some_and(|prompt| {
         prompt.kind == ExtensionPromptKind::Notice && prompt.message.ends_with("busy")
@@ -742,6 +755,43 @@ fn the_page_says_so_without_an_engine() {
     runtime.poll = Some(crate::app::poll);
     runtime.frame(0.0);
     assert!(runtime.state.extensions_page.load_error.is_some());
+    assert!(!runtime.state.extensions_manageable());
+}
+
+#[test]
+fn work_manager_cannot_read_or_change_default_extensions() {
+    for cached in [false, true] {
+        let mut page = Page::open();
+        assert_eq!(page.sent(), [ExtensionManagement::List]);
+        if cached {
+            page.answer(list(vec![extension("default", true)]));
+        }
+        let browser = &mut page.runtime.state.browser;
+        let work = crate::profiles::other_profile_id();
+        browser.add_profile(work, None);
+        let id = browser
+            .restore_tab_into(
+                "elaris://extensions",
+                "",
+                false,
+                crate::tab::TabSection::Regular,
+                browser.active_space(),
+                work,
+            )
+            .unwrap();
+        browser.activate_tab(id);
+        page.tab = id;
+        page.frame();
+        page.runtime.state.remove_extension("default");
+        assert!(page.sent().is_empty());
+        assert!(
+            !page
+                .runtime
+                .elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("extension-default"))
+        );
+    }
 }
 
 #[test]
@@ -810,6 +860,172 @@ fn a_removed_extension_loses_its_pin() {
     assert!(state.is_extension_pinned("b"));
 }
 
+/// A window in a space of "Work" with the default profile's page on screen, and the host that keeps
+/// both profiles.
+fn default_page_in_a_work_space(
+    root: &std::path::Path,
+) -> (
+    AppState,
+    std::sync::Arc<crate::profiles::Profiles>,
+    elaris_core::context::ProfileId,
+) {
+    use elaris_core::context::ProfileId;
+    let paths = elaris_core::paths::Paths::for_profile_root(root);
+    let host = crate::profiles::host(paths).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(None);
+    state.represent_profile(work.raw()).unwrap();
+    let office = state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    state.browser.focus_space(office);
+    state.follow_space_profile();
+    assert_eq!(state.window_profile(), work);
+    let page = state
+        .browser
+        .restore_tab_into(
+            "https://personal.example/",
+            "",
+            false,
+            TabSection::Regular,
+            office,
+            ProfileId::DEFAULT,
+        )
+        .unwrap();
+    state.browser.activate_tab(page);
+    assert!(state.extension_controls_allowed());
+    (state, host, work)
+}
+
+#[test]
+fn pins_are_the_default_profiles_in_a_space_of_another() {
+    use elaris_core::context::ProfileId;
+    let root = tempfile::tempdir().unwrap();
+    let (mut state, host, work) = default_page_in_a_work_space(root.path());
+    let pinned = |profile: ProfileId| {
+        let services = host.services(profile).unwrap();
+        let (settings, _) = services.shared().settings(Default::default());
+        settings.pinned_extensions.is_pinned("a")
+    };
+
+    state.set_address_pin("a", "Extension a", true);
+    assert!(state.is_extension_pinned("a"));
+    assert!(pinned(ProfileId::DEFAULT));
+    assert!(!pinned(work));
+    let site = crate::site_controls::SiteControlPresentation::from_state(&state);
+    assert!(site.pins.in_address_bar("a"));
+
+    // The engine lists the default profile's extensions, so a removed one loses its pin here too.
+    state.extensions_page.list = Some(vec![extension("b", true)]);
+    state.sync_pinned_extensions();
+    assert!(!state.is_extension_pinned("a"));
+    assert!(!pinned(ProfileId::DEFAULT));
+    crate::app::unregister_window(state.window_id);
+}
+
+/// Another window can take a pin away after this one drew it. The button still belongs to the
+/// extension it was drawn for, never to the one that took its place.
+#[test]
+fn a_pin_removed_in_another_window_never_runs_its_neighbour() {
+    use elaris::ladybird::ExtensionCommand;
+    use elaris_core::context::ProfileId;
+    use elaris_core::settings::{Settings, TabLayout};
+    let root = tempfile::tempdir().unwrap();
+    let (mut state, host, _work) = default_page_in_a_work_space(root.path());
+    let page = state.browser.active_tab().unwrap().id();
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    state.browser.tab_mut(page).unwrap().extensions = Some(vec![button(7, "a"), button(8, "b")]);
+    state.set_tab_layout(TabLayout::Horizontal);
+    state.set_toolbar_pin("a", "Extension a", true);
+    state.set_toolbar_pin("b", "Extension b", true);
+    let mut window = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1080.0, 720.0),
+        elaris_ui::Env::default(),
+    );
+    window.frame(0.0);
+    window.frame(1.0);
+    let press = |window: &mut elaris_ui::Runtime<AppState>, id: &str| {
+        let key = format!("toolbar-pinned-extension-{id}");
+        let [x, y, w, h] = window.presented(&key).unwrap().0;
+        window.pointer_move(x + w / 2.0, y + h / 2.0);
+        window.pointer_down(x + w / 2.0, y + h / 2.0);
+        window.pointer_up(x + w / 2.0, y + h / 2.0);
+        // The release only queues the press; the next frame runs its handler.
+        window.frame(0.0);
+        fake.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::View(_, crate::engine::ViewCommand::Extension(run)) => Some(run),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(press(&mut window, "a"), [ExtensionCommand::Click(7)]);
+    window.frame(1.0);
+
+    // No frame runs in between, so the button pressed is still the one drawn for the lost pin.
+    let home = host.services(ProfileId::DEFAULT).unwrap();
+    let (mut settings, _) = home.shared().settings(Settings::default());
+    assert!(settings.pinned_extensions.set_pinned("a", "", false));
+    home.shared().publish_settings(&settings);
+    assert!(press(&mut window, "a").is_empty());
+
+    window.frame(2.0);
+    window.frame(3.0);
+    assert!(window.presented("toolbar-pinned-extension-a").is_none());
+    assert_eq!(press(&mut window, "b"), [ExtensionCommand::Click(8)]);
+    crate::app::unregister_window(window.state.window_id);
+}
+
+/// Every render asks for app-wide settings, and the default profile's can hold megabytes of rules.
+#[test]
+fn app_settings_are_read_in_place_from_a_space_of_another_profile() {
+    use elaris_core::context::ProfileId;
+    use elaris_core::settings::Settings;
+    let root = tempfile::tempdir().unwrap();
+    let (state, host, _work) = default_page_in_a_work_space(root.path());
+    let read = state.app_setting(std::ptr::from_ref::<Settings>);
+    let home = host.services(ProfileId::DEFAULT).unwrap();
+    let shared = home.shared().read_settings(std::ptr::from_ref::<Settings>);
+    assert_eq!(Some(read), shared);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn managing_extensions_from_a_default_page_opens_its_own_tab_in_a_space_of_another() {
+    use elaris_core::context::ProfileId;
+    use elaris_session::internal::InternalPage;
+    let root = tempfile::tempdir().unwrap();
+    let (mut state, _host, work) = default_page_in_a_work_space(root.path());
+    let page = state.browser.active_tab().unwrap().id();
+    let space = state.browser.active_space();
+    let mut tx = Tx::default();
+    // The space's own Extensions tab can manage nothing.
+    let restricted = state
+        .browser
+        .open_tab(InternalPage::Extensions.address())
+        .unwrap();
+    assert_eq!(state.browser.tab(restricted).unwrap().profile(), work);
+    state.browser.activate_tab(page);
+
+    crate::app::open_extensions(&mut state, &mut tx);
+    let opened = state.browser.active_tab().unwrap();
+    assert_eq!(opened.profile(), ProfileId::DEFAULT);
+    assert_eq!(opened.space(), space);
+    let opened = opened.id();
+    let tabs = state.browser.tabs().len();
+    state.browser.activate_tab(page);
+    crate::app::open_extensions(&mut state, &mut tx);
+    assert_eq!(state.browser.active_tab().unwrap().id(), opened);
+    assert_eq!(state.browser.tabs().len(), tabs);
+    crate::app::unregister_window(state.window_id);
+}
+
 #[test]
 fn installed_icon_is_available_before_a_website_or_pin_exists() {
     let mut page = Page::open();
@@ -859,7 +1075,7 @@ fn inactive_pin_is_neutral_without_changing_the_live_icon() {
     let neutral = state.inactive_extension_icon("a").unwrap().rgba();
     assert_eq!(neutral, [neutral[0], neutral[0], neutral[0], 212]);
     state.browser.activate_tab(website);
-    let (_, live) = state.pinned_extension_target(0).unwrap();
+    let (_, live) = state.pinned_extension_target("a").unwrap();
     assert_eq!(live.icon.as_ref().unwrap().rgba(), rgba);
 }
 
@@ -935,16 +1151,58 @@ fn a_pinned_button_is_found_by_extension_id_on_the_active_website_tab_only() {
     state.set_extension_pinned("a", true);
 
     // Two extensions share a name; the pin still reaches its own button.
-    let target = state.pinned_extension_target(0).expect("a's button");
+    let target = state.pinned_extension_target("a").expect("a's button");
     assert_eq!((target.0, target.1.serial), (website, 8));
 
     state.browser.tab_mut(website).unwrap().extensions = Some(vec![button(7, "b")]);
-    assert!(state.pinned_extension_target(0).is_none());
+    assert!(state.pinned_extension_target("a").is_none());
 
     // A background website tab's buttons are not pressed from an Elaris page.
     state.browser.tab_mut(website).unwrap().extensions = Some(vec![button(8, "a")]);
     state.browser.open_tab("elaris://extensions").unwrap();
     let settings_tab = state.browser.tabs().last().unwrap().id();
     state.browser.activate_tab(settings_tab);
-    assert!(state.pinned_extension_target(0).is_none());
+    assert!(state.pinned_extension_target("a").is_none());
+}
+
+#[test]
+fn managing_extensions_never_lands_on_a_containers_page_that_can_manage_nothing() {
+    use elaris_core::context::ProfileId;
+    use elaris_session::internal::InternalPage;
+    let root = tempfile::tempdir().unwrap();
+    let (mut state, host, _work) = default_page_in_a_work_space(root.path());
+    let page = state.browser.active_tab().unwrap().id();
+    let space = state.browser.active_space();
+    let mail = host
+        .services(ProfileId::DEFAULT)
+        .unwrap()
+        .lease()
+        .create_container("Mail", "blue")
+        .unwrap();
+    let site = state.browser.site(ProfileId::DEFAULT, mail).unwrap();
+    let restricted = state
+        .browser
+        .restore_tab_into(
+            InternalPage::Extensions.address(),
+            "",
+            false,
+            TabSection::Regular,
+            space,
+            site,
+        )
+        .unwrap();
+    let mut tx = Tx::default();
+    let mut opened = Vec::new();
+    for _ in 0..2 {
+        state.browser.activate_tab(page);
+        assert!(state.extension_controls_allowed());
+        crate::app::open_extensions(&mut state, &mut tx);
+        let tab = state.browser.active_tab().unwrap();
+        assert_ne!(tab.id(), restricted);
+        assert!(tab.default_context());
+        opened.push(tab.id());
+    }
+    // The eligible page is found behind the other one, not opened again.
+    assert_eq!(opened[0], opened[1]);
+    crate::app::unregister_window(state.window_id);
 }

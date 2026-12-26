@@ -99,6 +99,19 @@ def _json(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
+def _bridge_key(inputs: dict) -> str:
+    """Only bridge.cpp and its implementation fragments can change between two relinks."""
+    sources = inputs["sources"]
+    implementation = {
+        name: value for name, value in sources.items()
+        if name in {"bridge/src/bridge.cpp", "bridge/src/extensions.inc"}
+        or re.fullmatch(r"bridge/src/bridge/[a-z_]+\.inc", name)
+    }
+    sdk = {name: ([value[0]] if name in implementation else value) for name, value in sources.items()}
+    prefix = hashlib.sha256(_json({**inputs, "sources": sdk})).hexdigest()
+    return f"bridge-v1-{prefix}-{hashlib.sha256(_json(implementation)).hexdigest()}"
+
+
 def prepare_key(*, bridge_tests: bool = False) -> str:
     """Refresh mutable native build inputs once, then key the exact files CMake will read."""
     BUILD_INFO.parent.mkdir(parents=True, exist_ok=True)
@@ -253,6 +266,8 @@ def key(*, artifact: bool = False, record_host: bool = False, bridge_tests: bool
         "application_version": cargo_version, "hsts_preload": _hash(HSTS_FILE),
         "flags": {name: os.environ.get(name) for name in ENV_INPUTS},
     }
+    if bridge_tests:
+        return _bridge_key(inputs)
     return "release-engine-v1-" + hashlib.sha256(_json(inputs)).hexdigest()
 
 

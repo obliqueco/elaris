@@ -9,7 +9,7 @@ use crate::app::AppState;
 use crate::tab::{Tab, TabId, TabSection};
 use crate::ui::icons;
 use crate::ui::sidebar::drag::PreviewItem;
-use crate::ui::sidebar::tabs::{close_pressed, tab_icon};
+use crate::ui::sidebar::tabs::{close_pressed, tab_icon, with_owner_mark};
 use crate::ui::theme::{self, Theme};
 
 /// A split shown as one item: its tabs in pane order, the one that leads it, and whether it is
@@ -43,6 +43,12 @@ impl SplitItem {
         }
     }
 
+    /// The item `panes` make, wherever they are.
+    pub(crate) fn of(state: &AppState, panes: Vec<TabId>) -> Self {
+        let active = state.browser.active_tab().map(Tab::id);
+        Self::from_panes(active, &recent_places(state), panes)
+    }
+
     pub(crate) fn key(&self) -> String {
         group_key(self.panes[0])
     }
@@ -52,6 +58,12 @@ impl SplitItem {
 pub(crate) enum Unit {
     Item(PreviewItem),
     Split(SplitItem),
+}
+
+/// How long ago each tab was used, counted in tabs.
+fn recent_places(state: &AppState) -> std::collections::HashMap<TabId, usize> {
+    let recent = state.browser.recent_tabs().into_iter().enumerate();
+    recent.map(|(index, id)| (id, index)).collect()
 }
 
 /// Joins each split whose tabs all show in `section`, in one folder or none, into one unit, where
@@ -95,13 +107,7 @@ pub(crate) fn units(state: &AppState, section: TabSection, items: &[PreviewItem]
         groups.push(Some(panes));
     }
     let active = state.browser.active_tab().map(Tab::id);
-    let recent: HashMap<_, _> = state
-        .browser
-        .recent_tabs()
-        .into_iter()
-        .enumerate()
-        .map(|(index, id)| (id, index))
-        .collect();
+    let recent = recent_places(state);
     let mut units = Vec::new();
     for item in items.iter().copied() {
         if let PreviewItem::Tab(id) = item
@@ -246,18 +252,12 @@ pub(crate) fn folded_close(state: &AppState, tab: &Tab, theme: &Theme) -> Option
     let closable = section == TabSection::Regular
         || state.settings.pinned_close == elaris_core::settings::PinnedClose::Close;
     (closable && !(section == TabSection::Pinned && tab.left_pinned_page()))
-        .then(|| close_badge(state, tab.id(), theme))
+        .then(|| close_badge(tab.id(), theme))
 }
 
 /// A small close button on a folded pane's top corner; it shows when the pane is hovered.
-pub(crate) fn close_badge(state: &AppState, id: TabId, theme: &Theme) -> El {
+fn close_badge(id: TabId, theme: &Theme) -> El {
     let key = format!("close-{}", id.raw());
-    let hovered =
-        crate::ui::components::hover_highlight::hovered(state, &format!("tab-{}", id.raw()))
-            || crate::ui::components::hover_highlight::hovered(
-                state,
-                &crate::ui::horizontal_tabs::key(id),
-            );
     let size = theme::SPLIT_CLOSE_BADGE;
     let reach = -5.0;
     el().key(key)
@@ -270,11 +270,7 @@ pub(crate) fn close_badge(state: &AppState, id: TabId, theme: &Theme) -> El {
         .child(icon(&icons::CLOSE, 9.0).color(theme.text))
         .label("Close tab")
         .help("Close tab")
-        .scale(if hovered { 1.0 } else { 0.6 })
-        .scale_motion(theme::spatial_motion(
-            state.reduced_motion(),
-            theme::TAB_REORDER_MOTION,
-        ))
+        .group_scale(0.6, 1.0)
         .group_opacity(0.0, 1.0)
         .on_press_tx(move |state: &mut AppState, tx| close_pressed(state, id, tx))
 }
@@ -313,6 +309,7 @@ pub(crate) fn badged_icon(
     theme: &Theme,
 ) -> El {
     let icon = tab_icon(state, tab, active, size, theme);
+    let icon = with_owner_mark(state, tab, icon, size, theme);
     if tab.section() == TabSection::Pinned && tab.left_pinned_page() {
         el().size(size, size).child(icon).child(back_badge(
             state,

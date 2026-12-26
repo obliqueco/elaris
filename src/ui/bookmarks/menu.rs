@@ -12,10 +12,10 @@ use crate::ui::icons;
 use crate::ui::theme::{self, Theme};
 use elaris_core::bookmarks::Bookmark;
 
-use super::editor::EDITOR_TITLE;
+use super::editor::bookmark_page;
 
-/// A bookmark's mark: its saved icon, the favicon of an open tab at its address, a page, or a
-/// folder.
+/// A bookmark's mark: its saved icon, the favicon of its profile's open tab at its address, a
+/// page, or a folder.
 pub(in crate::ui) fn mark(state: &AppState, bookmark: &Bookmark, theme: &Theme) -> El {
     sized_mark(state, bookmark, theme, theme::ICON)
 }
@@ -28,13 +28,7 @@ pub(super) fn sized_mark(state: &AppState, bookmark: &Bookmark, theme: &Theme, s
     if let Some(pixels) = state.bookmark_icon(bookmark) {
         return el().size(size, size).pixels(&pixels).a11y_hidden();
     }
-    let favicon = state
-        .browser
-        .tabs()
-        .iter()
-        .find(|tab| Some(tab.url.as_str()) == bookmark.url())
-        .and_then(|tab| tab.favicon.as_ref());
-    match favicon {
+    match state.bookmark_tab_icon(bookmark) {
         Some(pixels) => el().size(size, size).pixels(pixels).a11y_hidden(),
         None => glyph(&icons::PAGE),
     }
@@ -168,8 +162,7 @@ pub(in crate::ui) fn toolbar_button(
                 .disabled(!has_page)
                 .on_select_tx(move |state: &mut AppState, tx| {
                     close(state);
-                    state.bookmark_active_tab_with_toast(tx);
-                    tx.focus(EDITOR_TITLE, false);
+                    bookmark_page(state, tx);
                 }),
         )
         .item(

@@ -1,11 +1,14 @@
 name: Reuse tested Ladybird bridge outputs
 description: >-
-  Match the audited engine inputs plus the bridge test and lint environment. The macOS engine feature test is the only
-  cached test executable. Build the smoke tests and the extension fixture with tools.elaris_cli.bridge_tests.
+  Match the audited engine inputs and test environment. A bridge implementation change needs a fresh compile and
+  link of both libraries, not a rebuild of the engine. Always rebuild the smoke tests and extension fixture.
 outputs:
   hit:
-    description: Whether the exact tested runtime was restored
-    value: ${{ steps.main.outputs.cache-hit == 'true' || steps.pr.outputs.cache-hit == 'true' }}
+    description: Whether a matching engine was restored
+    value: ${{ steps.restored.outputs.hit }}
+  relink:
+    description: Whether the restored engine needs the current bridge implementation
+    value: ${{ steps.restored.outputs.relink }}
 runs:
   using: composite
   steps:
@@ -13,7 +16,7 @@ runs:
       if: github.event_name != 'workflow_dispatch' && github.run_attempt == '1'
       shell: bash
       env:
-        RECIPE: ${{ hashFiles('.github/actions/bridge-runtime/action.yml', '.github/workflows/ladybird-bridge-*.yml', '.clang-tidy', 'bridge/.clang-tidy') }}
+        RECIPE: ${{ hashFiles('.github/actions/bridge-runtime/action.yml', '.github/workflows/ladybird-bridge-*.yml', 'tools/elaris_cli/bridge_tests.py', '.clang-tidy', 'bridge/.clang-tidy') }}
         # The engine feature test is the one cached executable. Its sources are part of the engine key.
         RUNTIME_PATHS: |
           build/cpp-ladybird/bin/Ladybird.app
@@ -24,12 +27,22 @@ runs:
           build/cpp-ladybird/probes
           build/cpp-ladybird/CTestTestfile.cmake
           build/cpp-ladybird/compile_commands.json
+          build/cpp-ladybird/build.ninja
+          build/cpp-ladybird/CMakeFiles/rules.ninja
+          build/cpp-ladybird/CMakeFiles/elaris_ladybird.dir
+          build/cpp-ladybird/CMakeFiles/elaris_session_probes.dir
+          build/cpp-ladybird/AK/**/*.h
+          build/cpp-ladybird/Libraries/**/*.h
+          build/cpp-ladybird/Services/**/*.h
+          build/cpp-ladybird/elaris-*/compiled/**/*.h
+          vendor/ladybird/Build/release/vcpkg_installed/*/include
           vendor/ladybird/Build/release/vcpkg_installed/*/lib
       run: |
         engine=$(python3 -m tools.elaris_cli.release_engine prepare --bridge-tests)
-        if [[ -n "$engine" && -n "$RECIPE" ]]; then
+        if [[ "$engine" =~ ^bridge-v1-[0-9a-f]{64}-[0-9a-f]{64}$ && -n "$RECIPE" ]]; then
           python=$(python3 -c 'import hashlib, sys; print(hashlib.sha256((sys.executable + sys.version).encode()).hexdigest())')
-          echo "key=bridge-tests-$engine-$RECIPE-$python" >> "$GITHUB_OUTPUT"
+          echo "key=bridge-tests-$RECIPE-$python-$engine" >> "$GITHUB_OUTPUT"
+          echo "prefix=bridge-tests-$RECIPE-$python-${engine%-*}-" >> "$GITHUB_OUTPUT"
           echo "ELARIS_RELEASE_HSTS_DIR=$GITHUB_WORKSPACE/build/release-engine-inputs" >> "$GITHUB_ENV"
           printf 'paths<<END\n%s\nEND\n' "$RUNTIME_PATHS" >> "$GITHUB_OUTPUT"
         fi
@@ -38,10 +51,24 @@ runs:
       uses: actions/cache@v4
       with:
         key: ${{ steps.inputs.outputs.key }}
+        restore-keys: ${{ steps.inputs.outputs.prefix }}
         path: ${{ steps.inputs.outputs.paths }}
     - id: pr
       if: steps.inputs.outputs.key && github.event_name == 'pull_request'
       uses: actions/cache/restore@v4
       with:
         key: ${{ steps.inputs.outputs.key }}
+        restore-keys: ${{ steps.inputs.outputs.prefix }}
         path: ${{ steps.inputs.outputs.paths }}
+    - id: restored
+      shell: bash
+      env:
+        MATCH: ${{ steps.main.outputs.cache-hit || steps.pr.outputs.cache-hit }}
+      run: |
+        if [[ "$MATCH" == true ]]; then
+          echo "hit=true" >> "$GITHUB_OUTPUT"
+        elif [[ "$MATCH" == false && -f build/cpp-ladybird/build.ninja ]]; then
+          rm -f build/cpp-ladybird/{lib/libelaris_ladybird,probes/libelaris_session_probes}.{so,dylib}
+          echo "hit=true" >> "$GITHUB_OUTPUT"
+          echo "relink=true" >> "$GITHUB_OUTPUT"
+        fi

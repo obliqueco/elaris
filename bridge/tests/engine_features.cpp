@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "../src/file_drag.h"
 #include "../src/shields/YouTubeFilter.h"
 #include "dev_options.h"
 
@@ -62,6 +63,7 @@ struct Events {
     bool rich_copy{};
     bool validation{};
     bool file_dropped{};
+    bool next_file_dropped{};
     bool internal_drop{};
     bool drag_started{};
     bool drag_over{};
@@ -143,6 +145,7 @@ void on_event(void* context, ElarisLadybirdEvent const* event) {
     events.login_filled |= events.title == "Login filled";
     events.page_wrote |= events.title == "Page wrote";
     events.file_dropped |= events.title == "File received";
+    events.next_file_dropped |= events.title == "Next file received";
     events.internal_drop |= events.title == "Internal drop";
     events.drag_started |= events.title == "Drag started";
     events.drag_over |= events.title == "Drag over";
@@ -808,6 +811,8 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
                 const file = event.dataTransfer.files[0];
                 if (file && file.name === "drop.txt" && await file.text() === "payload")
                     document.title = "File received";
+                else if (file && file.name === "next.txt" && await file.text() === "next")
+                    document.title = "Next file received";
                 else if (!file && event.dataTransfer.getData("text/plain") === "internal")
                     document.title = "Internal drop";
             });
@@ -859,6 +864,20 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
         return false;
     auto path = (fs::path(profile) / "drop.txt").string();
     std::ofstream(path) << "payload";
+    auto preview_paths = path + '\0' + (fs::path(profile) / "another.txt").string();
+    for (auto stage : {ELARIS_LADYBIRD_FILE_DRAG_START, ELARIS_LADYBIRD_FILE_DRAG_MOVE}) {
+        auto preview = Elaris::files_for_drag(stage, {preview_paths.data(), preview_paths.size()});
+        if (preview.size() != 2) {
+            return false;
+        }
+        for (auto const& file : preview) {
+            auto const& data = file.file_or_contents();
+            if (!file.name().is_empty() || file.last_modified().has_value() || !data.has<ByteBuffer>() ||
+                !data.get<ByteBuffer>().is_empty()) {
+                return false;
+            }
+        }
+    }
     auto drag = [&](ElarisLadybirdFileDragType stage, bool files) {
         return check(elaris_ladybird_file_drag_event(tab, stage, 210, 150, 0,
                                                      files ? reinterpret_cast<uint8_t const*>(path.data()) : nullptr,
@@ -869,6 +888,14 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
         !drag(ELARIS_LADYBIRD_FILE_DRAG_END, false) || !drag(ELARIS_LADYBIRD_FILE_DRAG_DROP, true) ||
         !wait(events.file_dropped, "file contents dropped on page"))
         return false;
+    if (!drag(ELARIS_LADYBIRD_FILE_DRAG_START, true) || !drag(ELARIS_LADYBIRD_FILE_DRAG_MOVE, false)) {
+        return false;
+    }
+    path = (fs::path(profile) / "next.txt").string();
+    std::ofstream(path) << "next";
+    if (!drag(ELARIS_LADYBIRD_FILE_DRAG_DROP, true) || !wait(events.next_file_dropped, "drop during file preview")) {
+        return false;
+    }
     press.y = 120;
     auto move = press;
     move.type = ELARIS_LADYBIRD_MOUSE_MOVE;

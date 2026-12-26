@@ -25,10 +25,7 @@ fn panel(state: &AppState, cx: &mut Cx<AppState>) -> El {
             theme: &theme,
             reduced: true,
         },
-        |state: &mut AppState, event, tx| {
-            let site = SiteControlPresentation::from_state(state);
-            state.apply_site_control(event, &site, tx);
-        },
+        |state: &mut AppState, event, site, tx| state.apply_site_control(event, site, tx),
     );
     // Sized by its content, as the popover's root is.
     elaris_ui::row().w_full().h_full().items_start().child(
@@ -196,19 +193,24 @@ fn shields_opens_for_the_committed_site_and_ignores_edits_after_a_tab_switch() {
     });
 }
 
+fn exceptions(state: &AppState) -> Vec<String> {
+    let config = &state.settings.content_blocking;
+    state.shared.shields.policy(config, false).exceptions
+}
+
 #[test]
 fn shields_switch_changes_protection_without_opening_details() {
     let mut ui = open();
     press(&mut ui, "site-shields-site");
     assert_eq!(ui.state.site_controls_page, SiteControlsPage::Main);
-    assert_eq!(ui.state.shields_policy().exceptions, ["example.com"]);
+    assert_eq!(exceptions(&ui.state), ["example.com"]);
     press(&mut ui, "site-shields-site");
-    assert!(ui.state.shields_policy().exceptions.is_empty());
+    assert!(exceptions(&ui.state).is_empty());
     ui.update(|state, tx| state.apply_shields(crate::shields::Action::TogglePause, tx));
     ui.frame(1.0);
     press(&mut ui, "site-shields-session");
     assert!(!ui.state.site_shields().unwrap().paused);
-    assert!(ui.state.shields_policy().exceptions.is_empty());
+    assert!(exceptions(&ui.state).is_empty());
 }
 
 #[test]
@@ -224,9 +226,24 @@ fn shields_temporary_pause_is_not_a_saved_exception() {
         assert!(!state.site_shields().unwrap().paused);
         state.apply_shields(Action::ToggleSite, tx);
         assert!(state.site_shields().unwrap().excluded);
-        assert_eq!(state.shields_policy().exceptions, ["example.com"]);
+        assert_eq!(exceptions(state), ["example.com"]);
         state.remove_shields_exception("example.com");
-        assert!(state.shields_policy().exceptions.is_empty());
+        assert!(exceptions(state).is_empty());
+    });
+}
+
+#[test]
+fn a_private_window_only_pauses_shields_for_private_pages() {
+    use crate::shields::Action;
+    let mut ui = open();
+    ui.update(|state, tx| {
+        state.browser.private = true;
+        state.apply_shields(Action::ToggleSite, tx);
+        assert!(state.settings.content_blocking.disabled_sites.is_empty());
+        state.apply_shields(Action::TogglePause, tx);
+        assert!(state.site_shields().unwrap().paused);
+        assert!(state.shared.shields.paused(true, "example.com"));
+        assert!(!state.shared.shields.paused(false, "example.com"));
     });
 }
 
@@ -261,7 +278,7 @@ fn shields_only_shows_available_counts_and_keeps_logs_out_of_private_windows() {
                     .child(content(
                         cx,
                         &panel,
-                        |_: &mut SiteControlPresentation, _, _| {},
+                        |_: &mut SiteControlPresentation, _, _, _| {},
                     )),
             )
         },
@@ -580,6 +597,103 @@ fn site_control_screenshots() {
     }
 }
 
+/// A page keeps its site choices in the profile it browses with, even in a space of another.
+#[test]
+fn a_permission_set_on_another_profiles_page_is_kept_in_that_profile() {
+    use crate::site_controls::SiteControlEvent;
+    use crate::tab::TabSection;
+    use elaris_core::context::ProfileId;
+    let dir = tempfile::tempdir().unwrap();
+    let profiles =
+        crate::profiles::Profiles::open(crate::storage::Paths::for_profile_root(dir.path()))
+            .unwrap();
+    let other = profiles.create("Work").unwrap();
+    let home = profiles.services(ProfileId::DEFAULT).unwrap();
+    let work = profiles.services(other).unwrap();
+    let mut state = AppState::new_in(home.shared(), None);
+    state._profile = Some(home.clone());
+    state.adopt_window_profile();
+    state.browser.add_profile(other, None);
+    state.represented.insert(other, work.clone());
+    let space = state.browser.active_space();
+    state
+        .browser
+        .restore_tab_into(ORIGIN, "Work page", true, TabSection::Regular, space, other)
+        .unwrap();
+    commit_navigation(&mut state);
+    assert_eq!(state.window_profile(), ProfileId::DEFAULT);
+
+    let site = SiteControlPresentation::from_state(&state);
+    let event = SiteControlEvent::Permission(PermissionKind::Camera, PermissionState::Allow);
+    state.apply_site_control(event, &site, &mut Tx::default());
+
+    let camera = |store: &elaris_core::permissions::PermissionStore| {
+        store.state(ORIGIN, PermissionKind::Camera)
+    };
+    assert_eq!(camera(&state.permission_store), PermissionState::Ask);
+    assert_eq!(
+        camera(&work.shared().permissions(Default::default()).0),
+        PermissionState::Allow
+    );
+    let shown = SiteControlPresentation::from_state(&state);
+    assert!(
+        shown
+            .permissions
+            .contains(&(PermissionKind::Camera, PermissionState::Allow))
+    );
+}
+
+/// An edit queued from the panel of one tab is dropped once another tab is on screen.
+#[test]
+fn a_site_edit_for_a_tab_no_longer_on_screen_is_dropped() {
+    use crate::site_controls::SiteControlEvent;
+    let mut state = AppState::new(Some(ORIGIN));
+    commit_navigation(&mut state);
+    let site = SiteControlPresentation::from_state(&state);
+    let other = state.browser.open_tab(ORIGIN).unwrap();
+    state.activate(other);
+    commit_navigation(&mut state);
+
+    let mut tx = Tx::default();
+    for event in [
+        SiteControlEvent::Permission(PermissionKind::Camera, PermissionState::Allow),
+        SiteControlEvent::Autoplay(Default::default()),
+        SiteControlEvent::ClearCache,
+    ] {
+        state.apply_site_control(event, &site, &mut tx);
+    }
+    assert_eq!(
+        state.permission_store.state(ORIGIN, PermissionKind::Camera),
+        PermissionState::Ask
+    );
+    assert!(state.toasts.shown.is_empty(), "no cache was cleared");
+}
+
+#[test]
+fn a_press_applies_to_the_site_the_panel_was_drawn_for() {
+    let mut runtime = open();
+    let other = runtime.state.browser.open_tab(ORIGIN).unwrap();
+    runtime.state.activate(other);
+    commit_navigation(&mut runtime.state);
+    // The panel on screen still shows the first tab, so its edit is dropped.
+    press(&mut runtime, "site-permission-camera");
+    assert_eq!(
+        runtime
+            .state
+            .permission_store
+            .state(ORIGIN, PermissionKind::Camera),
+        PermissionState::Ask
+    );
+    press(&mut runtime, "site-permission-camera");
+    assert_ne!(
+        runtime
+            .state
+            .permission_store
+            .state(ORIGIN, PermissionKind::Camera),
+        PermissionState::Ask
+    );
+}
+
 fn extension_site(count: u64) -> AppState {
     let mut state = AppState::new(Some(ORIGIN));
     let id = state.browser.active_tab().unwrap().id();
@@ -713,6 +827,145 @@ fn extension_menu_pins_and_unpins_the_selected_address_button() {
 }
 
 #[test]
+fn extension_shortcut_confirms_removal_and_keeps_the_selected_load() {
+    use crate::engine::{Command, Engine, ViewCommand};
+    use elaris::ladybird::ExtensionCommand;
+    let mut state = extension_site(2);
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.site_permissions_open = true;
+    let mut panel = runtime(state);
+    let request = |panel: &mut Runtime<AppState>| {
+        let (x, y) = panel.find("extension-2").unwrap();
+        panel.secondary_down(x, y);
+        panel.secondary_up(x, y);
+        panel.frame(1.0);
+        press(panel, "extension-menu-1");
+        assert_eq!(
+            panel.state.site_controls_page,
+            SiteControlsPage::ConfirmExtensionRemoval(2)
+        );
+        let elements = panel.elements();
+        assert!(
+            elements
+                .iter()
+                .any(|el| { el.focused && el.key.as_deref() == Some("site-extension-cancel") })
+        );
+        assert!(elements.iter().any(|el| {
+            el.text.as_deref() == Some("This also deletes its saved data. This can’t be undone.")
+                && !el.text_cut
+        }));
+        let site = SiteControlPresentation::from_state(&panel.state);
+        assert_eq!(
+            panel.presented("measured").unwrap().0[3],
+            crate::ui::site_permissions::size(&site, panel.state.site_controls_page.clone()).1
+                - 2.0 * crate::ui::site_control_style::PADDING
+        );
+    };
+    let removals = || {
+        fake.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::View(_, ViewCommand::Extension(ExtensionCommand::Remove(serial))) => {
+                    Some(serial)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    request(&mut panel);
+    press(&mut panel, "site-extension-cancel");
+    assert_eq!(panel.state.site_controls_page, SiteControlsPage::Main);
+    request(&mut panel);
+    assert!(removals().is_empty());
+    press(&mut panel, "site-extension-remove");
+    assert_eq!(removals(), [2]);
+    assert!(!panel.state.site_permissions_open);
+}
+
+#[test]
+fn removing_an_extension_from_site_controls_clears_only_its_pin() {
+    check_site_removal(false);
+}
+
+#[test]
+fn closing_the_site_tab_before_the_removal_reply_still_clears_the_pin() {
+    check_site_removal(true);
+}
+
+fn check_site_removal(close_tab: bool) {
+    use crate::engine::{Command, Engine, Update, ViewCommand};
+    use crate::site_controls::SiteControlEvent;
+    use elaris::ladybird::{ExtensionCommand, ExtensionList, ExtensionManagement};
+
+    let root = tempfile::tempdir().unwrap();
+    let paths = storage::Paths::for_profile_root(root.path());
+    let store = std::sync::Arc::new(Storage::open(paths.clone()).unwrap());
+    let mut state = extension_site(1);
+    state.storage = Some(store.clone());
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    commit_navigation(&mut state);
+    state.set_tab_layout(elaris_core::settings::TabLayout::Horizontal);
+    state.set_toolbar_pin("example-1", "Example 1", true);
+    state.set_toolbar_pin("other", "Other", true);
+    let mut window = Runtime::new(state, crate::ui::view, (1080.0, 720.0), Env::default());
+    window.poll = Some(crate::app::poll);
+    settle(&mut window);
+    let pin = "toolbar-pinned-extension-example-1";
+    assert!(window.find(pin).is_some());
+
+    window.update(|state, tx| {
+        let site = SiteControlPresentation::from_state(state);
+        state.apply_site_control(SiteControlEvent::RemoveExtension(1), &site, tx);
+    });
+    assert!(window.state.is_extension_pinned("example-1"));
+    let mut commands = fake.commands.try_iter();
+    let tab = commands
+        .find_map(|command| match command {
+            Command::View(tab, ViewCommand::Extension(ExtensionCommand::Remove(1))) => Some(tab),
+            _ => None,
+        })
+        .expect("remove the selected extension");
+    fake.updates
+        .send(Update::Tab(tab, TabUpdate::Extension(None)))
+        .unwrap();
+    for command in commands {
+        if let Command::Extensions(id, generation, target, ExtensionManagement::List) = command {
+            let list = ExtensionList {
+                extensions: vec![installed("Other", false)],
+                prompt: None,
+            };
+            fake.updates
+                .send(Update::Extensions(id, generation, target, Ok(list)))
+                .unwrap();
+        }
+    }
+    // A second window can pin a new install after the engine took this snapshot.
+    let mut second = AppState::new_in(&window.state.shared, Some(ORIGIN));
+    second.set_toolbar_pin("new", "New", true);
+    if close_tab {
+        window
+            .state
+            .browser
+            .open_tab("https://example.org")
+            .unwrap();
+        window.state.browser.close_tab(tab);
+    }
+    window.frame(0.016);
+    assert!(window.find(pin).is_none());
+    assert!(window.find("toolbar-pinned-extension-other").is_some());
+    assert!(window.find("toolbar-pinned-extension-new").is_some());
+    settle(&mut window);
+    assert!(window.presented(pin).is_none());
+    store.flush_on_close().unwrap();
+    let saved = elaris_core::config::load_or_create(&paths.config_file).unwrap();
+    assert!(!saved.settings.pinned_extensions.is_pinned("example-1"));
+    assert!(saved.settings.pinned_extensions.is_pinned("other"));
+    assert!(saved.settings.pinned_extensions.is_pinned("new"));
+}
+
+#[test]
 fn address_pin_precedes_copy_link_and_follows_the_other_controls() {
     use elaris_core::settings::AddressBarPosition;
     for position in [
@@ -785,7 +1038,7 @@ fn internal_page_keeps_the_dimmed_pin_after_the_website_closes() {
             .signature(),
         icon.signature()
     );
-    assert!(state.pinned_extension_target(0).is_none());
+    assert!(state.pinned_extension_target("example-1").is_none());
     state.settings.glass_enabled = false;
     let mut window = Runtime::new(
         state,
@@ -842,7 +1095,10 @@ fn extension_menu_keeps_the_selected_load_when_buttons_change() {
 fn moving_a_tab_between_spaces_keeps_its_extension_actions() {
     let mut state = extension_site(1);
     let tab = state.browser.active_tab().unwrap().id();
-    let work = state.browser.create_space("Work", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
     assert!(state.browser.move_tab_to_space(tab, work));
     state.browser.focus_space(work);
     state.browser.activate_tab(tab);

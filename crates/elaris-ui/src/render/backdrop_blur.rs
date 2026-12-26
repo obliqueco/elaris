@@ -2,7 +2,7 @@
 //! the pass splits (`ActivePass::split`) and copies what is below into the pooled backdrop, a
 //! dual-filter pyramid blurs it at half resolution inside the record's rect plus the blur's reach,
 //! and a composite quad draws the result inside the record's rounded rect and clip. The pyramid
-//! covers only that region, not the window, and grows to the largest one seen. Built on the
+//! covers only that region, not the window, and gives back oversized textures. Built on the
 //! first record; frames without one never touch it.
 use bytemuck::{Pod, Zeroable};
 
@@ -63,53 +63,8 @@ const _: () = {
     assert!(std::mem::offset_of!(Level, place) == 48);
 };
 
-/// Planned pyramid geometry for one `KIND_BACKDROP_BLUR` record, shared with `cpu_boot::backdrop`.
-#[derive(Clone, Copy, Debug)]
-pub(in crate::render) struct Plan {
-    /// The up chain starts at this level (at least 1), mixing `share` of it with the finer level.
-    pub levels: usize,
-    pub share: f32,
-    /// Window device pixels blurred: the rect plus the blur's reach, inside the viewport.
-    pub region: [f32; 4],
-    /// The pyramid's window origin, aligned to a texel of level `levels`.
-    pub origin: [f32; 2],
-    /// Minimum level-0 pyramid size in half-resolution texels (a positive multiple of `STEP`).
-    pub size: [u32; 2],
-}
-
-/// Plans one backdrop blur record's region, aligned origin, start level and minimum pyramid size,
-/// or returns `None` when its region is empty.
-pub(in crate::render) fn plan_region(i: &Instance, viewport: (u32, u32)) -> Option<Plan> {
-    let sigma = i.params[0];
-    let (n, share) = levels(sigma, MIPS as usize - 1);
-    let reach = sigma.min(SIGMAS[n]) * 3.0 + 2.0;
-    let v = [viewport.0 as f32, viewport.1 as f32];
-    let region = [
-        (i.rect[0] - reach).max(0.0),
-        (i.rect[1] - reach).max(0.0),
-        (i.rect[0] + i.rect[2] + reach).min(v[0]),
-        (i.rect[1] + i.rect[3] + reach).min(v[1]),
-    ];
-    if region[2] <= region[0] || region[3] <= region[1] { return None; }
-    // On level n's texel grid, so the blur stays put while content scrolls under it.
-    let align = (2u32 << n) as f32;
-    let origin = [(region[0] / align).floor() * align, (region[1] / align).floor() * align];
-    let size = [0, 1].map(|k| ((((region[k + 2] - origin[k]) / 2.0).ceil() as u32).next_multiple_of(STEP)).max(STEP));
-    Some(Plan { levels: n, share, region, origin, size })
-}
-
-/// Inclusive-start, exclusive-end texel bounds `(x0, y0, x1, y1)` of pyramid level `m` covering
-/// `region` plus two texels on each side (the reach of its taps into the next level), clamped to
-/// the level's dimensions.
-pub(in crate::render) fn level_scissor(region: [f32; 4], origin: [f32; 2], pyramid: [u32; 2], m: usize) -> (u32, u32, u32, u32) {
-    let k = (2u32 << m) as f32;
-    let (w, h) = ((pyramid[0] >> m).max(1), (pyramid[1] >> m).max(1));
-    let x = (((region[0] - origin[0]) / k).floor() as u32).saturating_sub(2).min(w - 1);
-    let y = (((region[1] - origin[1]) / k).floor() as u32).saturating_sub(2).min(h - 1);
-    let r = (((region[2] - origin[0]) / k).ceil() as u32 + 2).min(w);
-    let b = (((region[3] - origin[1]) / k).ceil() as u32 + 2).min(h);
-    (x, y, r.max(x + 1), b.max(y + 1))
-}
+mod region;
+pub(in crate::render) use region::{Plan, level_scissor, plan_region};
 
 /// One record's pyramid run, prepared with its uniforms.
 #[derive(Clone, Copy)]
@@ -454,6 +409,7 @@ impl BackdropBlur {
     fn ensure_pyramid(&mut self, device: &wgpu::Device, need: [u32; 2], cap: [u32; 2]) {
         let have = self.pyramid.as_ref().map_or([0; 2], |p| p.size);
         let size = [0, 1].map(|k| have[k].min(cap[k]).max(need[k]));
+        let size = if region::oversized(size, need) { need } else { size };
         if size == have { return; }
         let mips = MIPS;
         let chain = |label| {
@@ -537,7 +493,7 @@ impl Renderer {
     pub(super) fn prepare_backdrop_blur(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, (vw, vh): (u32, u32)) {
         let any = self.effects.iter().any(|(_, i)| i.kind() == Some(Kind::BackdropBlur));
         if let Some(b) = &mut self.backdrop_blur { b.records.clear(); }
-        if !any || vw == 0 || vh == 0 { return; }
+        if !self.backdrop_used || !any || vw == 0 || vh == 0 { return; }
         let staging = self.uploads.staging(device, queue);
         if self.backdrop_blur.is_none() {
             let mut blur = match self.harvest_warmed_backdrop_blur() {
@@ -551,11 +507,8 @@ impl Renderer {
         blur.ensure_composite(device, self.format);
         for (format, _) in &self.extra { blur.ensure_composite(device, *format); }
         if self.layers.targets.iter().any(Option::is_some) { blur.ensure_composite(device, layers::FORMAT); }
-        // Where the pooled copies sit in the window, and their size (`Renderer::backdrop_frame`:
-        // the same for every format).
-        let (corner, held) = self.backdrops.iter().find(|b| b.format == self.format).map_or(([0.0; 2], [vw as f32, vh as f32]), |b| {
-            ([b.origin[0] as f32, b.origin[1] as f32], [b.texture.width() as f32, b.texture.height() as f32])
-        });
+        let Some(backdrop) = self.backdrops.iter().find(|b| b.format == self.format) else { return };
+        let held = [backdrop.texture.width() as f32, backdrop.texture.height() as f32];
         blur.placed.clear();
         let mut need = [STEP; 2];
         let records = self.effects.iter().filter(|(_, i)| i.kind() == Some(Kind::BackdropBlur));
@@ -576,6 +529,7 @@ impl Renderer {
         blur.levels.clear();
         blur.levels.resize(blur.placed.len() * SLOTS * SLOT as usize, 0);
         for (slot, &(at, n, share, region, origin)) in blur.placed.iter().enumerate() {
+            let corner = backdrop.blur_origin(region).map(|v| v as f32);
             let inside = [(region[0] - origin[0]) / extent[0], (region[1] - origin[1]) / extent[1],
                 (region[2] - origin[0]) / extent[0], (region[3] - origin[1]) / extent[1]];
             let place = [origin[0], origin[1], extent[0], extent[1]];
@@ -617,27 +571,25 @@ impl Renderer {
         let edge = |v: f32, o: f32, max: u32| (v - o).clamp(0.0, max as f32) as u32;
         let (x0, y0) = (edge(r[0].max(c[0]).floor(), origin[0], size[0]), edge(r[1].max(c[1]).floor(), origin[1], size[1]));
         let (x1, y1) = (edge((r[0] + r[2]).min(c[2]).ceil(), origin[0], size[0]), edge((r[1] + r[3]).min(c[3]).ceil(), origin[1], size[1]));
+        let scope = pass.scissor();
+        let [sx, sy, sw, sh] = scope.unwrap_or([0, 0, size[0], size[1]]);
+        let (x0, y0, x1, y1) = (x0.max(sx), y0.max(sy), x1.min(sx + sw), y1.min(sy + sh));
         if x1 <= x0 || y1 <= y0 { return; }
         let split = pass.split(self, format, origin, size, target.is_some(), Some(record.region), |encoder, backdrop| {
             blur.encode(encoder, backdrop.format, record);
         });
         if split.is_none() { return; }
-        let scope = pass.scissor();
-        let [sx, sy, sw, sh] = scope.unwrap_or([0, 0, size[0], size[1]]);
-        let (x0, y0, x1, y1) = (x0.max(sx), y0.max(sy), x1.min(sx + sw), y1.min(sy + sh));
-        if x1 > x0 && y1 > y0 {
-            let bind = match target {
-                Some(index) => &self.layers.targets[index].as_ref().unwrap().base,
-                None => &self.bind_group,
-            };
-            pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
-            for pipeline in [cover, add] {
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, bind, &[]);
-                pass.set_bind_group(1, &pyramid.result, &[((record.slot * SLOTS) as u64 * SLOT) as u32]);
-                pass.set_vertex_buffer(0, self.instances.slice(..));
-                pass.draw(0..4, at..at + 1);
-            }
+        let bind = match target {
+            Some(index) => &self.layers.targets[index].as_ref().unwrap().base,
+            None => &self.bind_group,
+        };
+        pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+        for pipeline in [cover, add] {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, bind, &[]);
+            pass.set_bind_group(1, &pyramid.result, &[((record.slot * SLOTS) as u64 * SLOT) as u32]);
+            pass.set_vertex_buffer(0, self.instances.slice(..));
+            pass.draw(0..4, at..at + 1);
         }
         pass.set_scissor(scope, size);
     }

@@ -1,31 +1,38 @@
 static uint8_t straight_channel(uint8_t channel, uint8_t alpha, bool premultiplied) {
-    if (alpha == 0)
+    if (alpha == 0) {
         return 0;
-    if (!premultiplied)
+    }
+    if (!premultiplied || alpha == 255) {
         return channel;
-    return static_cast<uint8_t>(std::min(255, (channel * 255 + alpha / 2) / alpha));
+    }
+    return static_cast<uint8_t>(std::min(255, ((channel * 255) + (alpha / 2)) / alpha));
 }
 
 // The bitmap's pixels as straight-alpha RGBA8 rows.
 static std::vector<uint8_t> straight_rgba(Gfx::Bitmap const& bitmap, SnapshotCrop crop) {
     auto const [left, source_width, source_height, width, height] = crop;
-    std::vector<uint8_t> rgba;
-    if (width <= 0 || height <= 0)
-        return rgba;
-    auto const row_bytes = static_cast<size_t>(width) * 4;
+    if (width <= 0 || height <= 0 || source_width <= 0 || source_height <= 0 || left < 0 ||
+        source_width > bitmap.width() - left || source_height > bitmap.height()) {
+        return {};
+    }
     auto const premultiplied = bitmap.alpha_type() == Gfx::AlphaType::Premultiplied;
-    rgba.resize(row_bytes * static_cast<size_t>(height));
+    auto const format = bitmap.format();
+    auto const opaque = format == Gfx::BitmapFormat::BGRx8888 || format == Gfx::BitmapFormat::RGBx8888;
+    auto const bgra = format == Gfx::BitmapFormat::BGRA8888 || format == Gfx::BitmapFormat::BGRx8888;
+    auto const columns = sample_columns(crop);
+    auto const* offsets = columns.data();
+    std::vector<uint8_t> rgba(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+    auto* out = rgba.data();
     for (int y = 0; y < height; ++y) {
+        auto const* row = bitmap.scanline(sample_center(y, source_height, height)) + left;
         for (int x = 0; x < width; ++x) {
-            auto source_x = left + static_cast<int>((int64_t{2} * x + 1) * source_width / (int64_t{2} * width));
-            auto source_y = static_cast<int>((int64_t{2} * y + 1) * source_height / (int64_t{2} * height));
-            auto color = bitmap.get_pixel(source_x, source_y);
-            auto alpha = color.alpha();
-            auto offset = static_cast<size_t>(y) * row_bytes + static_cast<size_t>(x) * 4;
-            rgba[offset] = straight_channel(color.red(), alpha, premultiplied);
-            rgba[offset + 1] = straight_channel(color.green(), alpha, premultiplied);
-            rgba[offset + 2] = straight_channel(color.blue(), alpha, premultiplied);
-            rgba[offset + 3] = alpha;
+            auto pixel = row[width == source_width ? x : offsets[x]];
+            auto color = bgra ? Gfx::Color::from_bgra(pixel) : Gfx::Color::from_rgba(pixel);
+            uint8_t alpha = opaque ? 255 : color.alpha();
+            *out++ = straight_channel(color.red(), alpha, premultiplied);
+            *out++ = straight_channel(color.green(), alpha, premultiplied);
+            *out++ = straight_channel(color.blue(), alpha, premultiplied);
+            *out++ = alpha;
         }
     }
     return rgba;

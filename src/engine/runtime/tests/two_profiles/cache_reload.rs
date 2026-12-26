@@ -12,15 +12,25 @@ pub(super) fn session_cache_reload(
     registry: &ProfileRegistry,
 ) {
     let [x, y] = ["Cache X", "Cache Y"].map(|name| registry.create(name).unwrap());
-    let second = ContainerId::from_raw(2).unwrap();
+    let second = registry
+        .acquire(x)
+        .unwrap()
+        .create_container("Two", "blue")
+        .unwrap();
     let handle = |profile, container| {
+        let lease = registry.acquire(profile).unwrap();
+        let lease = if container == ContainerId::DEFAULT {
+            lease
+        } else {
+            lease.in_container(container).unwrap()
+        };
         engine
             .owned_by(Owner {
                 profile,
                 container,
                 private: false,
             })
-            .leased_by(Some(Arc::new(registry.acquire(profile).unwrap())))
+            .leased_by(Some(Arc::new(lease)))
     };
     let (hx, hx2, hy) = (
         handle(x, ContainerId::DEFAULT),
@@ -155,6 +165,78 @@ pub(super) fn session_cache_reload(
     assert!(deliver(runtime, fake).is_empty());
     runtime.handle_events();
     drop((hx, hx2, hy));
+    for profile in [x, y] {
+        registry.delete(profile).unwrap();
+    }
+}
+
+/// Clearing a profile's cache also removes what sites with no network process left on disk,
+/// within the range asked for. Another profile's stays, and a cache that cannot be cleared
+/// safely is reported and left alone.
+pub(super) fn session_dormant_cache_clear(
+    runtime: &mut Runtime,
+    engine: &Engine,
+    fake: &crate::engine::FakeEngine,
+    registry: &ProfileRegistry,
+) {
+    let [x, y] = ["Dormant X", "Dormant Y"].map(|name| registry.create(name).unwrap());
+    let [(hx, tx, sites_x), (hy, ty, sites_y)] = [x, y].map(|profile| {
+        let lease = Arc::new(registry.acquire(profile).unwrap());
+        let roots = lease.native_roots(ContainerId::DEFAULT).unwrap().unwrap();
+        let handle = engine
+            .owned_by(Owner {
+                profile,
+                container: ContainerId::DEFAULT,
+                private: false,
+            })
+            .leased_by(Some(lease));
+        let tab = TabId::next();
+        open_tab(&handle, tab);
+        (handle, tab, roots.cache.join("Sites"))
+    });
+    assert!(deliver(runtime, fake).is_empty());
+    let [dormant_x, dormant_y] = [&sites_x, &sites_y].map(|sites| {
+        let site = sites.join("dormant");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(site.join("entry"), "cached").unwrap();
+        site
+    });
+    let mut clear = |since| {
+        let (reply, answer) = ClearReply::new();
+        let data = elaris::engine_api::BrowsingData {
+            cache: true,
+            ..Default::default()
+        };
+        hx.send(Command::ClearBrowsingData(since, data, reply));
+        assert!(deliver(runtime, fake).is_empty());
+        let mut result = None;
+        pump_until(runtime, "the cache to be cleared", || {
+            result = answer.try_recv().ok();
+            result.is_some()
+        });
+        result.unwrap()
+    };
+
+    let later = std::time::SystemTime::now() + Duration::from_secs(3600);
+    let later = later.duration_since(std::time::UNIX_EPOCH).unwrap();
+    assert_eq!(clear(Some(later.as_millis() as i64)), Ok(()));
+    assert!(dormant_x.exists(), "last used before the range");
+    assert_eq!(clear(None), Ok(()));
+    assert!(!dormant_x.exists());
+    assert!(dormant_y.exists(), "another profile's cache");
+
+    let link = sites_x.join("link");
+    std::os::unix::fs::symlink(&dormant_y, &link).unwrap();
+    assert!(clear(None).is_err());
+    assert!(dormant_y.join("entry").exists());
+    std::fs::remove_file(link).unwrap();
+    assert_eq!(clear(None), Ok(()));
+
+    hx.send(Command::Close(tx));
+    hy.send(Command::Close(ty));
+    assert!(deliver(runtime, fake).is_empty());
+    runtime.handle_events();
+    drop((hx, hy));
     for profile in [x, y] {
         registry.delete(profile).unwrap();
     }

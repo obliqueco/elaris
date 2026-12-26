@@ -465,6 +465,127 @@ fn a_narrow_sidebar_widens_for_its_buttons() {
     );
 }
 
+fn pin_extensions(state: &mut AppState, count: usize) {
+    for index in 0..count {
+        let id = format!("extension-{index}");
+        state.settings.pinned_extensions.set_pinned(&id, &id, true);
+    }
+}
+
+#[test]
+fn the_sidebar_widens_for_every_pinned_extension_it_shows() {
+    let mut state = AppState::new(Some("one.example"));
+    state.settings.toolbar = Toolbar {
+        start: vec![ToolbarItem::SidebarToggle],
+        end: vec![
+            ToolbarItem::NewTab,
+            ToolbarItem::Extensions,
+            ToolbarItem::Settings,
+        ],
+    };
+    pin_extensions(&mut state, 8);
+    state.settings.sidebar_width = Some(crate::ui::theme::SIDEBAR_MIN_WIDTH as u16);
+    state.sidebar = crate::ui::SidebarState::remembered(&state.settings);
+    let home = state.browser.active_tab().unwrap().id();
+    let work = crate::profiles::other_profile_id();
+    state.browser.add_profile(work, None);
+    let other = state
+        .browser
+        .open_tab_as("https://work.example/", work)
+        .unwrap();
+    state.browser.activate_tab(other);
+    let mut runtime = runtime(state);
+    // A page of another profile shows no pins, so they hold no width.
+    assert!(!runtime.update_if(crate::ui::widen_sidebar));
+
+    runtime.update(|state, _| state.browser.activate_tab(home));
+    runtime.frame(2.0);
+    assert!(runtime.update_if(crate::ui::widen_sidebar));
+    runtime.frame(3.0);
+    runtime.frame(4.0);
+    let [x, _, w, _] = rect(&runtime, "toolbar-end").unwrap();
+    for index in 0..8 {
+        let key = format!("toolbar-pinned-extension-extension-{index}");
+        assert!(rect(&runtime, &key).is_some(), "{key} is drawn");
+    }
+    let [last, _, size, _] = rect(&runtime, "sidebar-settings").unwrap();
+    assert!(last + size <= x + w + 0.5, "{last} + {size} > {x} + {w}");
+}
+
+/// While customizing, the pinned extensions share one button, so the row looks emptier than it is.
+#[test]
+fn a_button_is_refused_where_the_pinned_extensions_leave_no_room() {
+    for (pins, taken) in [(0, true), (14, false)] {
+        let mut state = AppState::new(Some("one.example"));
+        state.settings.toolbar = Toolbar {
+            start: vec![ToolbarItem::SidebarToggle],
+            end: vec![ToolbarItem::Extensions, ToolbarItem::Settings],
+        };
+        pin_extensions(&mut state, pins);
+        let mut runtime = runtime(state);
+        runtime.update(|state, tx| state.open_toolbar_customize(tx));
+        runtime.frame(1.0);
+        let tile = center(&runtime, "toolbar-tile-history");
+        let [x, y, _, h] = rect(&runtime, "toolbar-settings").unwrap();
+        drag(&mut runtime, tile, [x + 2.0, y + h / 2.0]);
+        let toolbar = &runtime.state.settings.toolbar;
+        assert_eq!(toolbar.contains(ToolbarItem::History), taken);
+    }
+}
+
+/// Two spacers centre what is between them, so the shorter end holds as much room as the pins.
+#[test]
+fn the_sidebar_widens_for_a_button_centred_beside_pinned_extensions() {
+    use ToolbarItem::*;
+    let mut state = AppState::new(Some("one.example"));
+    state.settings.toolbar = Toolbar {
+        start: vec![SidebarToggle],
+        end: vec![Extensions, Spacer, History, Spacer, Settings],
+    };
+    pin_extensions(&mut state, 4);
+    state.settings.sidebar_width = Some(crate::ui::theme::SIDEBAR_MIN_WIDTH as u16);
+    state.sidebar = crate::ui::SidebarState::remembered(&state.settings);
+    let mut runtime = runtime(state);
+    assert!(runtime.update_if(crate::ui::widen_sidebar));
+    runtime.frame(3.0);
+    runtime.frame(4.0);
+
+    let [row, _, width, _] = rect(&runtime, "toolbar-end").unwrap();
+    let mut edge = row;
+    let pins = (0..4).map(|index| format!("toolbar-pinned-extension-extension-{index}"));
+    for key in pins.chain(["toolbar-history", "sidebar-settings"].map(String::from)) {
+        let [x, _, w, _] = rect(&runtime, &key).unwrap_or_else(|| panic!("{key} is drawn"));
+        assert!(x >= edge - 0.5, "{key} at {x} overlaps what ends at {edge}");
+        edge = x + w;
+    }
+    assert!(edge <= row + width + 0.5, "{edge} > {row} + {width}");
+    let [history, _] = center(&runtime, "toolbar-history");
+    assert!((history - (row + width / 2.0)).abs() < 0.5);
+}
+
+/// A second spacer balances the row's ends, which can take more room than the spacer itself.
+#[test]
+fn a_spacer_is_refused_where_balancing_pinned_extensions_leaves_no_room() {
+    use ToolbarItem::*;
+    for (pins, taken) in [(4, true), (6, false)] {
+        let mut state = AppState::new(Some("one.example"));
+        state.settings.toolbar = Toolbar {
+            start: vec![SidebarToggle],
+            end: vec![Extensions, Spacer, History, Settings],
+        };
+        pin_extensions(&mut state, pins);
+        let mut runtime = runtime(state);
+        runtime.update(|state, tx| state.open_toolbar_customize(tx));
+        runtime.frame(1.0);
+        let tile = center(&runtime, "toolbar-tile-spacer");
+        let [x, y, _, h] = rect(&runtime, "toolbar-settings").unwrap();
+        drag(&mut runtime, tile, [x + 2.0, y + h / 2.0]);
+        let end = &runtime.state.settings.toolbar.end;
+        let spacers = end.iter().filter(|&&item| item == Spacer).count();
+        assert_eq!(spacers == 2, taken, "{pins} pins: {end:?}");
+    }
+}
+
 #[test]
 fn a_hidden_downloads_button_does_not_hold_the_sidebar_width() {
     let min_width = |hide| {
@@ -885,7 +1006,12 @@ fn floating_toolbar_keeps_the_page_still_across_empty_spaces() {
     let empty = window
         .state
         .browser
-        .create_space("Empty", None, None)
+        .create_space(
+            "Empty",
+            None,
+            None,
+            elaris_core::context::ProfileId::DEFAULT,
+        )
         .unwrap();
     for space in [empty, first] {
         window.update(|state, tx| state.switch_space(space, tx));

@@ -628,6 +628,11 @@ impl WindowHandle {
         let handle = window.display_handle().map_err(|e| e.to_string())?;
         Ok(f(handle))
     }
+
+    /// Wake the shared event loop to check [`crate::watch_display_queue`] after another
+    /// thread read the Wayland socket. This neither polls the app nor requests a frame.
+    #[cfg(target_os = "linux")]
+    pub fn wake_display_queue(&self) { self.send(|_| WakeEvent::LayerPending); }
 }
 
 /// Extracts any leading pre-bind `WindowRequest::Open(Some(token))` before the first `Hide` or

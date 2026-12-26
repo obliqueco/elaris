@@ -1,6 +1,60 @@
 --- a/Libraries/LibWebView/ViewImplementation.cpp
 +++ b/Libraries/LibWebView/ViewImplementation.cpp
-@@ -6759,6 +6759,9 @@
+@@ -6193,7 +6193,7 @@
+     return {};
+ }
+ 
+-static NonnullRefPtr<Core::Promise<LexicalPath>> write_screenshot(Gfx::Bitmap const* bitmap)
++static NonnullRefPtr<Core::Promise<LexicalPath>> write_screenshot(BrowsingSession const& session, Gfx::Bitmap const* bitmap)
+ {
+     if (!bitmap)
+         return Core::Promise<LexicalPath>::rejected(Error::from_string_literal("Failed to take a screenshot"));
+@@ -6203,12 +6203,15 @@
+     if (encoded.is_error())
+         return Core::Promise<LexicalPath>::rejected(encoded.release_error());
+ 
+-    auto destination = [] {
++    auto destination = [&] {
+         if (auto const& screenshot_path = Application::browser_options().screenshot_path; screenshot_path.has_value())
+             return Core::Promise<LexicalPath>::resolved(LexicalPath { *screenshot_path });
+ 
+         auto file = AK::UnixDateTime::now().to_byte_string("screenshot-%Y-%m-%d-%H-%M-%S.png"sv);
+-        return Application::the().path_for_downloaded_file(file);
++        auto path = session.default_path_for_downloaded_file(file);
++        if (path.is_error())
++            return Core::Promise<LexicalPath>::rejected(path.release_error());
++        return Core::Promise<LexicalPath>::resolved(path.release_value());
+     }();
+ 
+     auto promise = Core::Promise<LexicalPath>::construct();
+@@ -6254,7 +6257,7 @@
+         if (auto frame = m_backing_stores->displayed_frame(); frame.has_value() && frame->shared_image_buffer)
+             visible_bitmap = frame->shared_image_buffer->bitmap_if_present();
+         if (visible_bitmap)
+-            return write_screenshot(visible_bitmap.ptr());
++            return write_screenshot(session(), visible_bitmap.ptr());
+ 
+         // GPU-shared backing stores have no CPU-visible pixels, so ask WebContent to paint a screenshot for us.
+         break;
+@@ -6278,7 +6281,7 @@
+ // A screenshot the UI took itself, such as of the part of the page the user selected.
+ void ViewImplementation::save_screenshot(Gfx::Bitmap const& bitmap)
+ {
+-    report_saved_screenshot(*write_screenshot(&bitmap));
++    report_saved_screenshot(*write_screenshot(session(), &bitmap));
+ }
+ 
+ NonnullRefPtr<Core::Promise<LexicalPath>> ViewImplementation::take_dom_node_screenshot(Web::UniqueNodeID node_id)
+@@ -6315,7 +6318,7 @@
+     if (!m_pending_screenshot)
+         return;
+ 
+-    write_screenshot(screenshot.bitmap())
++    write_screenshot(session(), screenshot.bitmap())
+         ->when_resolved([pending_screenshot = m_pending_screenshot](auto const& path) {
+             pending_screenshot->resolve(path);
+         })
+@@ -6759,6 +6762,9 @@
  
  void ViewImplementation::download_url(URL::URL const& url, PromptForPath prompt_for_path, Optional<String> const& image_mime_type)
  {
@@ -10,11 +64,13 @@
      // URLs with an opaque path, such as data: URLs, do not contain a usable filename, so the default filename is
      // used instead.
      auto suggested_filename = url.has_an_opaque_path() ? ByteString {} : url.basename();
-@@ -6767,16 +6770,19 @@
+@@ -6766,17 +6772,20 @@
+         suggested_filename = image_filename_with_extension(move(suggested_filename), *image_mime_type);
  
      if (prompt_for_path == PromptForPath::No) {
-         if (auto download_path = Application::the().default_path_for_downloaded_file(suggested_filename); !download_path.is_error())
+-        if (auto download_path = Application::the().default_path_for_downloaded_file(suggested_filename); !download_path.is_error())
 -            Application::the().file_downloader().download_file(is_private(), url, download_path.release_value(), FileDownloader::MayReplaceDestination::No);
++        if (auto download_path = session().default_path_for_downloaded_file(suggested_filename); !download_path.is_error())
 +            session().file_downloader().download_file(is_private(), url, download_path.release_value(), FileDownloader::MayReplaceDestination::No);
          return;
      }

@@ -5,7 +5,7 @@
 
 #[cfg(feature = "ladybird-bridge")]
 use super::QuitCleanupReply;
-use super::{SuggestionRequest, Surface};
+use super::{ClearReply, SuggestionRequest, Surface};
 use crate::tab::TabId;
 use elaris::engine_api::{KeyEvent, MediaAction, MouseEvent};
 use elaris_core::downloads::{DownloadId, Request as DownloadRequest};
@@ -13,18 +13,27 @@ use elaris_core::permissions::{PermissionKind, PermissionState};
 use elaris_core::settings::SiteForceDark;
 use std::sync::Arc;
 
+/// Page replies belong to one visit. A removal changes the default profile's pins even if
+/// the site that requested it has since closed.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ExtensionTarget {
+    Visit(u64),
+    Removal(String),
+}
+
 /// What the browser asks of the engine.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Command {
     ReportWindow(Box<elaris::ladybird::WindowReport>),
     WindowRequestDone(u64, Result<Option<u64>, &'static str>),
     /// Creates the tab's view, which shows its frames in the surface and paces them to the
-    /// display. The flag opens it in the shared private session. The revision is captured
-    /// before later queued navigation requests invalidate the surface.
+    /// display. The context travels with the request, so a view can never open in another
+    /// session because an earlier command was lost. The revision is captured before later
+    /// queued navigation requests invalidate the surface.
     Open(
         TabId,
         Surface,
-        bool,
+        ViewContext,
         elaris::engine_api::DisplayMetadata,
         u64,
     ),
@@ -47,14 +56,6 @@ pub(crate) enum Command {
     ShieldsSnapshot(TabId, Option<bool>),
     /// Destroys the tab's view. Nothing more is reported for it.
     Close(TabId),
-    /// Names the context the next `Open` of this tab creates its view in, and the profile lease
-    /// the engine keeps while it has that session open. Sent first for any owner the engine's own
-    /// sessions do not serve.
-    BindTab(
-        TabId,
-        elaris_core::context::ContextKey,
-        Option<Arc<elaris_core::profiles::ProfileLease>>,
-    ),
     /// Closes the old view and reports a barrier before a reset reuses its tab identity.
     CloseForReset(TabId, u64),
     /// Forgets what a sleeping tab had, as it closed without waking.
@@ -62,9 +63,12 @@ pub(crate) enum Command {
     PreflightClose(TabId),
     /// Starts a browser-owned transfer through Ladybird (a retry, Save Link As).
     StartDownload(DownloadId, DownloadRequest),
-    /// Applies a browser-owned download action on the engine thread. The flag is whether the
-    /// download is a private one, which only a private window may act on, and the reverse.
-    DownloadAction(DownloadId, DownloadAction, bool),
+    /// Applies a browser-owned download action on the engine thread. The context is the sender's,
+    /// which must be the one the download belongs to.
+    DownloadAction(DownloadId, DownloadAction, elaris_core::context::ContextKey),
+    /// The profile's last private window has closed. Nothing more is reported of its private
+    /// downloads, and the engine answers so its next private window hears of its own.
+    ForgetPrivateDownloads(elaris_core::context::ProfileId),
     /// A download operation in one profile's own native session, which opens on first use and stays
     /// open, holding the profile's lease, while a transfer of it runs.
     InSession(SessionScope, SessionCommand),
@@ -88,15 +92,15 @@ pub(crate) enum Command {
     /// Replaces the global force-dark setting and the saved host overrides.
     SetForceDark(bool, Vec<(String, bool)>),
     /// Clears engine data last used at or after the Unix millisecond time, or for all time.
-    ClearBrowsingData(Option<i64>, elaris::engine_api::BrowsingData),
+    ClearBrowsingData(Option<i64>, elaris::engine_api::BrowsingData, ClearReply),
     /// Asks the search engine for suggestions, without cookies, in the engine's own session.
     SearchSuggestions(SuggestionRequest),
     /// Clears the HTTP cache and reloads the tab without cached resources when it completes.
     ClearCacheAndReload(TabId),
+    /// What each profile clears at quit: its native session, or the engine's own when `None`.
     #[cfg(feature = "ladybird-bridge")]
     ClearOnQuit(
-        Arc<elaris_core::profiles::ProfileLease>,
-        elaris::engine_api::BrowsingData,
+        Vec<(Option<SessionScope>, elaris::engine_api::BrowsingData)>,
         QuitCleanupReply,
     ),
     #[cfg(feature = "ladybird-bridge")]
@@ -116,10 +120,15 @@ pub(crate) enum Command {
     /// Ends the engine process with this Ladybird child ID and operating-system process ID, for
     /// the Task Manager in this tab. One whose pair no longer names a live process is left alone.
     EndProcess(TabId, u64, i64),
-    /// Does this to the installed extensions for the extensions page in this tab, which the
-    /// engine answers with the list as it then is.
-    Extensions(TabId, u64, u64, elaris::ladybird::ExtensionManagement),
+    /// The requesting tab, engine generation, reply destination and action.
+    Extensions(
+        TabId,
+        u64,
+        ExtensionTarget,
+        elaris::ladybird::ExtensionManagement,
+    ),
     /// Closes every view and stops the engine.
+    #[cfg(any(test, feature = "ladybird-bridge"))]
     Shutdown,
 }
 
@@ -142,6 +151,28 @@ pub(crate) enum PrivatePermissionChange {
 pub(crate) enum PrivateForceDarkChange {
     Read,
     Set(SiteForceDark),
+}
+
+/// The context a view opens in, with the profile lease the engine keeps while it has that session
+/// open. The engine's own sessions, and the private ones, need no lease.
+#[derive(Clone, Debug)]
+pub(crate) struct ViewContext {
+    pub(crate) key: elaris_core::context::ContextKey,
+    pub(crate) lease: Option<Arc<elaris_core::profiles::ProfileLease>>,
+}
+
+impl ViewContext {
+    #[cfg(test)]
+    pub(crate) const DEFAULT: Self = Self {
+        key: elaris_core::context::ContextKey::DEFAULT,
+        lease: None,
+    };
+}
+
+impl PartialEq for ViewContext {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
 }
 
 /// The native session of a persistent context a command acts in, with the profile lease that
@@ -177,7 +208,7 @@ pub(crate) enum SessionCommand {
     ),
     Shields(crate::shields::Policy),
     /// Clears this session's data, and no other's. Opens the session if it is not open.
-    ClearBrowsingData(Option<i64>, elaris::engine_api::BrowsingData),
+    ClearBrowsingData(Option<i64>, elaris::engine_api::BrowsingData, ClearReply),
     /// Asks the search engine for suggestions, without cookies. Opens the session if it is not open.
     SearchSuggestions(SuggestionRequest),
     /// Whether sites with no decision are blocked from this permission in this session.
@@ -211,6 +242,7 @@ pub(crate) enum ViewCommand {
     },
     Extension(elaris::ladybird::ExtensionCommand),
     ExtensionShortcut(String),
+    PopupLayout([u32; 2]),
     Reload,
     ReloadBypassingCache,
     /// Opens the page's highlighted source in a new tab.
@@ -315,9 +347,12 @@ pub(crate) enum ViewCommand {
         request_id: u64,
         answer: elaris::engine_api::PasskeyAnswer,
     },
+    /// Answers a permission prompt. A lasting `answer` is saved once the page has taken the reply.
     ReplyToPermission {
         request_id: u64,
         choice: Option<bool>,
+        #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
+        answer: Option<crate::profiles::PermissionAnswer>,
     },
     /// Allows a permission only while its site is in use; nothing is saved.
     AllowPermissionWhileVisiting {
@@ -352,6 +387,10 @@ pub(crate) enum ViewCommand {
     /// Reads the current webpage selection without blocking the UI thread.
     SelectedText {
         request_id: u64,
+    },
+    PreviewElement {
+        point: Option<[i32; 2]>,
+        depth: Option<u8>,
     },
     PickElement {
         request_id: u64,

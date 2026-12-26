@@ -26,13 +26,17 @@ pub(super) enum ClosedLayout {
 }
 
 impl ClosedLayout {
-    fn first(&self) -> Option<&RecentlyClosedTab> {
+    fn entries(&self) -> impl Iterator<Item = &RecentlyClosedTab> {
         match self {
             Self::Folder(folder) => &folder.remembered,
             Self::Tabs { entries, .. } => entries,
         }
-        .first()
+        .iter()
         .map(|(_, entry)| entry)
+    }
+
+    fn first(&self) -> Option<&RecentlyClosedTab> {
+        self.entries().next()
     }
 }
 
@@ -104,12 +108,32 @@ impl AppState {
         }
     }
 
+    /// The space a closed page reopens in: its own, or for a favourite another of its profile
+    /// once its own is gone. None when there is none.
+    fn reopen_space(&self, closed: &RecentlyClosedTab) -> Option<SpaceId> {
+        let browser = &self.browser;
+        if closed.section != TabSection::Favourite {
+            return Some(closed.space).filter(|space| browser.spaces().contains(*space));
+        }
+        closed
+            .favourite_space
+            .filter(|_| browser.separate_favourites())
+            .into_iter()
+            .chain([closed.space])
+            .find(|space| browser.space_has_profile(*space, closed.profile))
+            .or_else(|| browser.last_space_of(closed.profile))
+    }
+
     pub(super) fn enter_reopen_space(&mut self, space: SpaceId, tx: &mut Tx) -> bool {
         if !self.browser.spaces().contains(space) {
             self.toasts.show(tx, "The original Space was deleted");
-            self.recently_closed.retain(|entry| entry.space != space);
+            // A favourite reopens in another space of its profile.
+            let stays = |entry: &RecentlyClosedTab| {
+                entry.space != space || entry.section == TabSection::Favourite
+            };
+            self.recently_closed.retain(stays);
             self.closed_layouts
-                .retain(|layout| layout.first().is_some_and(|first| first.space != space));
+                .retain(|layout| layout.first().is_some_and(stays));
             return false;
         }
         if self.browser.active_space() != space {
@@ -118,26 +142,69 @@ impl AppState {
         true
     }
 
+    /// Whether the profile and container a closed page browsed with can still open here. It never
+    /// reopens with another login.
+    pub(super) fn login_available(&mut self, closed: &RecentlyClosedTab) -> bool {
+        self.represent_profile(closed.profile.raw())
+            .is_some_and(|profile| self.browser.site(profile, closed.container).is_some())
+    }
+
+    /// The newest close that can reopen: where it is in the closed list, its layout, and the space
+    /// it reopens in. One that cannot reopen stays in the list without blocking older ones. A page
+    /// whose space was deleted counts, so that the user is told.
+    fn next_close(&mut self) -> Option<(usize, Option<usize>, SpaceId)> {
+        for (at, entry) in self.recently_closed.clone().iter().enumerate() {
+            let layout = self
+                .closed_layouts
+                .iter()
+                .position(|layout| layout.entries().any(|closed| closed.is(entry)));
+            if entry.section != TabSection::Favourite && self.reopen_space(entry).is_none() {
+                return Some((at, layout, entry.space));
+            }
+            let group: Vec<_> = match layout {
+                Some(index) => self.closed_layouts[index].entries().cloned().collect(),
+                None => vec![entry.clone()],
+            };
+            for closed in group.iter().filter(|closed| !closed.reopened.get()) {
+                if let Some(space) = self.reopen_space(closed)
+                    && self.login_available(closed)
+                {
+                    return Some((at, layout, space));
+                }
+            }
+        }
+        None
+    }
+
     pub(crate) fn reopen_last_close(&mut self, tx: &mut Tx) -> bool {
-        let Some(latest) = self.recently_closed.first() else {
+        if self.recently_closed.is_empty() {
             return false;
-        };
+        }
         // Don't fill an unrelated pane picker with a restored page.
         if self.has_split_picker() {
             self.toasts
                 .show(tx, "Finish choosing a split pane before reopening tabs");
             return false;
         }
-        let index = self
-            .closed_layouts
-            .iter()
-            .position(|layout| layout.first().is_some_and(|entry| entry.is(latest)));
-        let space = latest.space;
+        let Some((at, index, space)) = self.next_close() else {
+            let latest = &self.recently_closed[0];
+            let homeless =
+                latest.section == TabSection::Favourite && self.reopen_space(latest).is_none();
+            self.toasts.show(
+                tx,
+                if homeless {
+                    "Reopening this favourite needs a space with its profile"
+                } else {
+                    "The profile or container of the closed page is unavailable"
+                },
+            );
+            return false;
+        };
         if !self.enter_reopen_space(space, tx) {
             return false;
         }
         let Some(index) = index else {
-            return self.reopen_recently_closed(0).is_some();
+            return self.reopen_recently_closed(at).is_some();
         };
         match self.closed_layouts.remove(index) {
             ClosedLayout::Folder(closed) => {
@@ -151,7 +218,7 @@ impl AppState {
             } => {
                 let mut copies = HashMap::with_capacity(entries.len());
                 let mut first = None;
-                let mut missed = 0;
+                let mut missed = Vec::new();
                 for (id, entry) in entries {
                     if entry.reopened.get() {
                         continue;
@@ -161,11 +228,13 @@ impl AppState {
                         first.get_or_insert(copy);
                         entry.reopened.set(true);
                     } else {
-                        missed += 1;
+                        missed.push(entry);
                     }
                 }
                 self.recently_closed.retain(|entry| !entry.reopened.get());
-                if missed > 0 {
+                if !missed.is_empty() {
+                    self.recently_closed = self.with_missed(missed);
+                    self.recently_closed.truncate(RECENTLY_CLOSED_LIMIT);
                     self.toasts
                         .show(tx, "Some closed pages could not be reopened");
                 }
@@ -197,6 +266,19 @@ impl AppState {
         }
     }
 
+    /// The closed list with the pages of a group that could not reopen, newest first. A large group
+    /// had more of them than the list holds.
+    pub(super) fn with_missed(&mut self, missed: Vec<RecentlyClosedTab>) -> Vec<RecentlyClosedTab> {
+        let mut entries = std::mem::take(&mut self.recently_closed);
+        for closed in missed {
+            if !entries.iter().any(|entry| entry.is(&closed)) {
+                entries.push(closed);
+            }
+        }
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.order));
+        entries
+    }
+
     /// Reopens an individual history entry without duplicating it at folder Undo.
     pub(crate) fn reopen_recently_closed(&mut self, index: usize) -> Option<TabId> {
         let closed = self.recently_closed.get(index)?.clone();
@@ -208,12 +290,23 @@ impl AppState {
     }
 
     fn restore_closed_entry(&mut self, closed: &RecentlyClosedTab) -> Option<TabId> {
-        if self.browser.active_space() != closed.space {
+        let space = self.reopen_space(closed)?;
+        if self.browser.active_space() != space {
             return None;
         }
+        // It reopens in the profile it browsed with, when that profile can still open here.
+        let profile = self.represent_profile(closed.profile.raw())?;
+        let site = self.browser.site(profile, closed.container)?;
         let tab = self
             .browser
-            .restore_tab_in_section(&closed.url, &closed.title, true, closed.section)
+            .restore_tab_into(
+                &closed.url,
+                &closed.title,
+                true,
+                closed.section,
+                space,
+                site,
+            )
             .ok()?;
         let reopened = self.browser.tab_mut(tab)?;
         if closed.pinned_page.is_some() {
@@ -223,9 +316,19 @@ impl AppState {
         let section = closed.section;
         if section == TabSection::Favourite {
             let last = self.browser.section_tabs(section).count().saturating_sub(1);
-            let _ = self
+            if self
                 .browser
-                .move_tab_to(tab, section, closed.slot.min(last));
+                .move_tab_to(tab, section, closed.slot.min(last))
+                .is_err()
+            {
+                self.browser.close_tab(tab);
+                return None;
+            }
+            if !self.browser.separate_favourites()
+                && let Some(reopened) = self.browser.tab_mut(tab)
+            {
+                reopened.set_favourite_space(closed.favourite_space);
+            }
         } else {
             let parent = closed.folder.filter(|&folder| {
                 self.browser.folder_section(folder) == Some(section)

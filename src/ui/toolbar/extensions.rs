@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::app::{self, AppState};
-use crate::ui::components::{controls, menu::Popover, widgets};
+use crate::ui::components::{controls, identity, menu::Popover, widgets};
 use crate::ui::icons;
 use crate::ui::theme::{self, Theme};
 use elaris_ui::tok::{space, type_};
@@ -25,6 +25,7 @@ pub(super) fn trigger(state: &AppState, theme: &Theme, layer: &mut Vec<El>) -> E
     });
     let mut popover = Popover::new("toolbar-extensions")
         .label("Extensions")
+        .quick()
         .trigger(if open {
             button.fill(theme.press)
         } else {
@@ -41,6 +42,7 @@ pub(super) fn trigger(state: &AppState, theme: &Theme, layer: &mut Vec<El>) -> E
 
 fn panel(state: &AppState, theme: &Theme) -> El {
     let mut entries = Vec::new();
+    let waiting = state.extension_actions_loading();
     if state.extension_actions_allowed()
         && let Some(tab) = state.browser.active_tab().filter(|tab| !tab.is_internal())
     {
@@ -53,7 +55,7 @@ fn panel(state: &AppState, theme: &Theme) -> El {
         }
     }
     let manage = state.extension_controls_allowed();
-    if manage {
+    if manage && !waiting {
         for item in state
             .extensions_page
             .list
@@ -64,12 +66,11 @@ fn panel(state: &AppState, theme: &Theme) -> El {
             entries.push((item.id.as_str(), item.name.as_str(), None));
         }
     }
-    let entries =
-        state
-            .settings
-            .pinned_extensions
-            .menu_order(entries, |entry| entry.0, |entry| entry.1);
+    let entries = state
+        .pinned_extensions()
+        .menu_order(entries, |entry| entry.0, |entry| entry.1);
     let mut list = col()
+        .key("extensions-menu-list")
         .w_full()
         .gap(space::S1)
         .max_h(
@@ -82,10 +83,20 @@ fn panel(state: &AppState, theme: &Theme) -> El {
     if entries.is_empty() {
         let message = if !state.extension_actions_allowed() {
             "Extensions are available in the default profile."
+        } else if state.browser.engine_error().is_some() {
+            "Couldn’t load extensions."
+        } else if waiting {
+            "Loading extensions…"
+        } else if !state.browser.engine_ready() && !cfg!(feature = "ladybird-bridge") {
+            "Extensions require a build with Ladybird."
         } else if state.browser.private {
             "No extensions are available on this private tab."
+        } else if state.extensions_page.load_error.is_some() {
+            "Couldn’t load extensions."
+        } else if state.extensions_page.list.is_none() && state.extensions_manageable() {
+            "Loading extensions…"
         } else {
-            "No extensions available."
+            "No enabled extensions. Manage extensions to add or enable one."
         };
         list = list.child(
             text(message)
@@ -95,10 +106,7 @@ fn panel(state: &AppState, theme: &Theme) -> El {
                 .wrap(),
         );
     }
-    for (available, label) in [
-        (true, "Available on this page"),
-        (false, "Other extensions"),
-    ] {
+    for available in [true, false] {
         let mut group = entries
             .iter()
             .filter(|entry| entry.2.is_some() == available)
@@ -106,13 +114,16 @@ fn panel(state: &AppState, theme: &Theme) -> El {
         if group.peek().is_none() {
             continue;
         }
-        list = list.child(
-            text(label)
-                .font(type_::SECTION)
-                .color(theme.text_muted)
-                .px(space::S2)
-                .mt(space::S2),
-        );
+        if !available {
+            list = list.child(
+                text("Unavailable on this page")
+                    .font(type_::SECTION)
+                    .color(theme.text_muted)
+                    .px(space::S2)
+                    .mt(space::S2)
+                    .role("heading"),
+            );
+        }
         for &(id, name, serial) in group {
             list = list.child(extension_row(state, theme, id, name, serial));
         }
@@ -126,7 +137,8 @@ fn panel(state: &AppState, theme: &Theme) -> El {
     )
     .on_press(|state: &mut AppState| state.open_dropdown = None);
     let mut body = col()
-        .w(304.0)
+        .w(328.0)
+        .padding(theme::MENU_INSET)
         .gap(space::S1)
         .child(
             row()
@@ -135,8 +147,9 @@ fn panel(state: &AppState, theme: &Theme) -> El {
                 .pl(space::S2)
                 .child(
                     text("Extensions")
-                        .font(type_::TITLE)
+                        .font(theme::PAGE_SECTION_TITLE)
                         .color(theme.text)
+                        .role("heading")
                         .grow(1.0),
                 )
                 .child(close),
@@ -147,9 +160,14 @@ fn panel(state: &AppState, theme: &Theme) -> El {
             controls::row_button(
                 "extensions-manage",
                 icon(&icons::SETTINGS, theme::ICON).color(theme.icon),
-                "Manage Extensions",
+                "Manage extensions",
                 theme.text,
                 theme,
+            )
+            .child(
+                icon(&icons::CHEVRON_RIGHT, theme::MENU_ICON)
+                    .color(theme.icon)
+                    .a11y_hidden(),
             )
             .on_press_tx(|state: &mut AppState, tx| {
                 state.open_dropdown = None;
@@ -161,20 +179,30 @@ fn panel(state: &AppState, theme: &Theme) -> El {
 }
 
 fn extension_row(state: &AppState, theme: &Theme, id: &str, name: &str, serial: Option<u64>) -> El {
+    let size = theme::ICON + space::S1;
     let image = state.pinned_extension_icon(id).map_or_else(
-        || icon(&icons::EXTENSION, theme::ICON).color(theme.icon),
-        |pixels| el().size(theme::ICON, theme::ICON).pixels(pixels),
+        || identity::monogram(name, size, theme),
+        |pixels| el().size(size, size).pixels(pixels).a11y_hidden(),
     );
-    let action = controls::row_button(
-        &format!("extensions-run-{id}"),
-        image,
-        name,
-        theme.text,
-        theme,
-    )
-    .w(0.0)
-    .min_w(0.0)
-    .grow(1.0);
+    let title = text(name)
+        .font(type_::BODY)
+        .color(if serial.is_some() {
+            theme.text
+        } else {
+            theme.text_muted
+        })
+        .min_w(0.0)
+        .wrap()
+        .max_lines(2);
+    let action =
+        controls::row_button_titled(&format!("extensions-run-{id}"), image, name, title, theme)
+            .h_fit()
+            .min_h(theme::ROW_HEIGHT + space::S1)
+            .py(space::S1)
+            .help(name)
+            .w(0.0)
+            .min_w(0.0)
+            .grow(1.0);
     let action = if let Some(serial) = serial {
         let id = id.to_owned();
         action.on_press(move |state: &mut AppState| {
@@ -182,34 +210,49 @@ fn extension_row(state: &AppState, theme: &Theme, id: &str, name: &str, serial: 
             state.run_toolbar_extension(&id, serial, false);
         })
     } else {
-        action.disabled(true).help("Not available on this page")
+        action
+            .disabled(true)
+            .help(format!("{name} is unavailable on this page"))
     };
     let line = row().w_full().center_y().child(action);
     if !state.extension_controls_allowed() {
         return line;
     }
     let pinned = state.is_extension_pinned(id);
-    let pin = controls::icon_button(
+    let pin_label = if pinned {
+        format!("Unpin {name} from toolbar")
+    } else {
+        format!("Pin {name} to toolbar")
+    };
+    let pin = controls::icon_button_frame(
         &format!("extensions-pin-{id}"),
-        if pinned {
-            "Unpin from toolbar"
-        } else {
-            "Pin to toolbar"
-        },
-        if pinned {
-            &icons::PIN_FILLED
-        } else {
-            &icons::PIN
-        },
+        &pin_label,
         theme::ICON_BUTTON,
         theme,
+    )
+    .checked(pinned)
+    .child(
+        icon(
+            if pinned {
+                &icons::PIN_FILLED
+            } else {
+                &icons::PIN
+            },
+            theme::ICON,
+        )
+        .color(if pinned {
+            theme.window_accent_ink()
+        } else {
+            theme.icon
+        })
+        .a11y_hidden(),
     );
     let pin_id = id.to_owned();
     let name = name.to_owned();
     let more = controls::icon_button(
         &format!("extensions-details-{id}"),
-        "Extension details",
-        &icons::MORE,
+        &format!("Show details for {name}"),
+        &icons::INFO,
         theme::ICON_BUTTON,
         theme,
     );
@@ -219,8 +262,6 @@ fn extension_row(state: &AppState, theme: &Theme, id: &str, name: &str, serial: 
     }))
     .child(more.on_press_tx(move |state: &mut AppState, tx| {
         state.open_dropdown = None;
-        state.extensions_page.expanded.insert(id.clone());
-        app::open_extensions(state, tx);
-        tx.scroll_into_view(format!("extension-{id}"));
+        state.show_extension_details(&id, tx);
     }))
 }

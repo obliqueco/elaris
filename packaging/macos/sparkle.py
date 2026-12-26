@@ -12,8 +12,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
-VERSION = "2.10.1"
-SHA256 = "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
+VERSION = "2.11.1"
+SHA256 = "d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98"
 FRAMEWORK = "Sparkle.framework"
 PRODUCTION_ID = "org.elarisbrowser.Elaris"
 FIXTURE_ID = "org.elarisbrowser.Elaris.SparkleFixture"
@@ -73,6 +73,8 @@ def configure(app: Path, sdk: Path, version: str, feed: str, key: str, fixture: 
         SUPublicEDKey=key,
         SUVerifyUpdateBeforeExtraction=True,
         SURequireSignedFeed=True,
+        SURequireFeedBundleIdentifier=True,
+        SUAllowsPackageUpdates=False,
         SUSignedFeedFailureExpirationInterval=0,
         SUEnableAutomaticChecks=not fixture,
         SUScheduledCheckInterval=21600,

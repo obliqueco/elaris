@@ -142,15 +142,27 @@ impl AppState {
             .is_some_and(|name| self.settings.keybindings.contains_key(name))
     }
 
+    /// Keeps the keymap on this window's shortcuts while the window has it.
+    pub(crate) fn follow_keybindings(&self) {
+        let focused = self.browser.window_focused();
+        shortcuts::follow_keybindings(self.window_id, focused, &self.settings.keybindings);
+    }
+
+    /// Moves the keymap to this window's shortcuts. Only the focused window gets keys.
+    pub(crate) fn claim_keybindings(&self) {
+        shortcuts::follow_keybindings(self.window_id, true, &self.settings.keybindings);
+    }
+
     fn set_keybindings(&mut self, bindings: KeyBindings) {
         if self.settings.keybindings == bindings {
             return;
         }
-        let issues = shortcuts::apply_keybindings(&bindings);
+        let issues = shortcuts::keybinding_issues(&bindings);
         if !issues.is_empty() {
             self.configuration_issue = Some(issues.join("\n"));
         }
         self.settings.keybindings = bindings.clone();
+        self.claim_keybindings();
         self.save_setting(SettingsChange::KeyBindings(bindings));
     }
 }

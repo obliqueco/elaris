@@ -216,7 +216,7 @@ mod tests {
         let deletions: [Delete; 3] = [
             |history| history.mutate(1, HistoryMutation::Remove(vec![TIMER.into()])),
             |history| history.mutate(1, HistoryMutation::Clear),
-            |history| history.clear_data(1, true, Some(0), None),
+            |history| history.clear(Some(0)).recv().unwrap(),
         ];
         for delete in deletions {
             let temp = TempDir::new();
@@ -305,7 +305,7 @@ mod tests {
         let deletions: [Delete; 3] = [
             |history| history.mutate(1, HistoryMutation::Remove(vec![TIMER.into()])),
             |history| history.mutate(1, HistoryMutation::Clear),
-            |history| history.clear_data(1, true, Some(0), None),
+            |history| history.clear(Some(0)).recv().unwrap(),
         ];
         for delete in deletions {
             block();
@@ -324,15 +324,14 @@ mod tests {
         let temp = TempDir::new();
         let history = History::open(&temp.0.join("history.sqlite")).unwrap();
         let shared = SharedHistory::default();
-        let mut titles = HistoryTitles {
-            written_at: Some(Instant::now() + Duration::from_secs(60)),
-            ..Default::default()
-        };
+        let mut titles = HistoryTitles::default();
         for page in 0..WAITING_LIMIT * 3 {
             let url = format!("https://example.com/{page}");
             history.record_visit(&url, "").unwrap();
+            // Exercise the size limit independently of the timer, even after a batch flush.
+            titles.written_at = Some(Instant::now() + Duration::from_secs(60));
             titles.update(&history, &shared, url, format!("Page {page}"));
-            assert!(titles.waiting.len() < WAITING_LIMIT);
+            assert_eq!(titles.waiting.len(), (page + 1) % WAITING_LIMIT);
         }
         assert_eq!(
             history.search("Page ", 100).unwrap().len(),

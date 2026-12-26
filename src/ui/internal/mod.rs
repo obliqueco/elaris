@@ -21,6 +21,7 @@ pub(in crate::ui) mod layout;
 mod new_tab;
 mod privacy_notice;
 mod settings;
+pub(super) use settings::layout_sketch;
 mod task_manager;
 use crate::ui::components::widgets;
 
@@ -40,6 +41,7 @@ pub(in crate::ui) use self::new_tab::blank_page;
 
 /// Everything a page renderer reads, built once per frame by [`view`].
 pub(crate) struct PageContext<'a> {
+    pub(crate) tab: crate::tab::TabId,
     rune: &'a mut Cx<AppState>,
     side: usize,
     pub(crate) state: &'a AppState,
@@ -173,7 +175,7 @@ pub(crate) use self::settings::{category_for as settings_category, route_for as 
 pub(crate) fn view(
     state: &AppState,
     rune: &mut Cx<AppState>,
-    route: &InternalRoute,
+    (tab, route): (crate::tab::TabId, &InternalRoute),
     theme: &Theme,
     overlays: &mut Vec<El>,
     reduced_motion: bool,
@@ -197,6 +199,7 @@ pub(crate) fn view(
         theme::PAGE_CONTENT_WIDTH
     };
     let mut cx = PageContext {
+        tab,
         rune,
         side,
         state,

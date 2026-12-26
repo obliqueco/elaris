@@ -32,7 +32,7 @@ impl PasskeyState {
     /// Applies what the engine reports: a step replaces the one before it, but an update to the
     /// same step (a phone's progress, or its success) keeps what the user has typed. A success
     /// ends only the step it names, so one for a step no longer shown shows nothing.
-    pub(crate) fn apply(state: &mut Option<Self>, prompt: Option<PasskeyPrompt>) {
+    pub(crate) fn apply(state: &mut Option<Box<Self>>, prompt: Option<PasskeyPrompt>) {
         *state = match (state.take(), prompt) {
             (Some(mut current), Some(prompt)) if current.prompt.request_id == prompt.request_id => {
                 if let Some(creates) = creates_passkey(&prompt.step) {
@@ -42,7 +42,7 @@ impl PasskeyState {
                 Some(current)
             }
             (current, Some(prompt)) if prompt.step == PasskeyStep::Succeeded => current,
-            (_, prompt) => prompt.map(Self::new),
+            (_, prompt) => prompt.map(|prompt| Box::new(Self::new(prompt))),
         };
     }
 

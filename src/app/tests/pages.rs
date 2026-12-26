@@ -149,9 +149,11 @@ fn internal_page_timing() {
             let tab = state.browser.active_tab().unwrap().id();
             if page.ends_with("downloads") {
                 for index in 0..LARGE {
-                    state
-                        .browser
-                        .add_saved_file(tab, Ok(format!("/tmp/file-{index}.bin").into()));
+                    state.browser.add_saved_file(
+                        tab,
+                        elaris_core::context::ProfileId::DEFAULT,
+                        Ok(format!("/tmp/file-{index}.bin").into()),
+                    );
                 }
             } else {
                 state
@@ -235,9 +237,11 @@ fn the_downloads_panel_mounts_a_window_and_tracks_the_selected_transfer_across_i
     let mut state = AppState::new(Some("files.example"));
     let tab = state.browser.active_tab().unwrap().id();
     for index in 0..300 {
-        state
-            .browser
-            .add_saved_file(tab, Ok(format!("/tmp/file-{index}.bin").into()));
+        state.browser.add_saved_file(
+            tab,
+            elaris_core::context::ProfileId::DEFAULT,
+            Ok(format!("/tmp/file-{index}.bin").into()),
+        );
     }
     let oldest = state.browser.downloads()[0].id;
     let oldest_key = format!("download-row-{}", oldest.get());
@@ -278,9 +282,11 @@ fn the_downloads_panel_mounts_a_window_and_tracks_the_selected_transfer_across_i
         "{top} {height} {y} {h}"
     );
     runtime.update(|state, tx| {
-        state
-            .browser
-            .add_saved_file(tab, Ok("/tmp/report.bin".into()));
+        state.browser.add_saved_file(
+            tab,
+            elaris_core::context::ProfileId::DEFAULT,
+            Ok("/tmp/report.bin".into()),
+        );
         tx.instant();
     });
     runtime.frame(2.0);
@@ -300,9 +306,11 @@ fn thousands_of_downloads_mount_only_a_window_of_rows_and_scroll_to_the_rest() {
     let state = AppState::new(Some("elaris://downloads"));
     let tab = state.browser.active_tab().unwrap().id();
     for index in 0..3_000 {
-        state
-            .browser
-            .add_saved_file(tab, Ok(format!("/tmp/file-{index}.bin").into()));
+        state.browser.add_saved_file(
+            tab,
+            elaris_core::context::ProfileId::DEFAULT,
+            Ok(format!("/tmp/file-{index}.bin").into()),
+        );
     }
     let mut runtime = elaris_ui::Runtime::new(
         state,

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use elaris_ui::tok::{space, type_};
-use elaris_ui::{Align, El, Side, col, el, icon, row, text, text_input};
+use elaris_ui::{Align, El, Side, Tx, col, el, icon, row, text, text_input};
 use elaris_ui_kit::{Button, ButtonVariant};
 
-use crate::app::{AppState, BookmarkEditorOrigin};
+use crate::app::AppState;
 use crate::ui::components::controls::{self, CommandHint};
 use crate::ui::components::hover_highlight;
 use crate::ui::components::menu::{Menu, MenuItem, Popover};
@@ -21,7 +21,7 @@ pub(in crate::ui) fn star(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         .browser
         .active_tab()
         .filter(|tab| !tab.is_internal() && !tab.url.is_empty() && tab.url != "about:blank")?;
-    let bookmarked = state.bookmarks().find_url(&tab.url).is_some();
+    let bookmarked = state.is_bookmarked(tab);
     let glyph = if bookmarked {
         &icons::STAR_FILLED
     } else {
@@ -57,25 +57,24 @@ pub(in crate::ui) fn star(state: &AppState, theme: &Theme, overlays: &mut Vec<El
     let trigger = hover_highlight::attach(frame)
         .child(icon(glyph, theme::ICON).color(theme.icon))
         .on_press_tx(move |state: &mut AppState, tx| {
-            if state
-                .bookmarks
-                .editor
-                .as_ref()
-                .is_some_and(|editor| editor.origin == BookmarkEditorOrigin::Address)
-            {
+            if state.address_bookmark_editor_open() {
                 state.close_bookmark_editor();
             } else {
-                state.bookmark_active_tab_with_toast(tx);
-                tx.focus(EDITOR_TITLE, false);
+                bookmark_page(state, tx);
             }
         });
-    let open = state
-        .bookmarks
-        .editor
-        .as_ref()
-        .is_some_and(|editor| editor.origin == BookmarkEditorOrigin::Address);
-    let body = open.then(|| editor(state, theme, overlays));
+    let body = state
+        .address_bookmark_editor_open()
+        .then(|| editor(state, theme, overlays));
     Some(editor_popover("bookmark-editor", trigger, Align::End, body).build(state, theme, overlays))
+}
+
+/// Bookmarks the active page, and types into the editor's name if that opened it.
+pub(super) fn bookmark_page(state: &mut AppState, tx: &mut Tx) {
+    state.bookmark_active_tab_with_toast(tx);
+    if state.address_bookmark_editor_open() {
+        tx.focus(EDITOR_TITLE, false);
+    }
 }
 
 pub(super) fn editor_popover(key: &str, trigger: El, align: Align, body: Option<El>) -> Popover {

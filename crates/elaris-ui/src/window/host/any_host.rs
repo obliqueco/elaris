@@ -26,7 +26,8 @@ impl AnyHost for Host {
         return self.wayland
             && !self.gpu_loss_failed()
             && self.win.as_ref().is_some_and(|w| {
-                w.native.wayland_backdrop.as_ref().is_some_and(|b| b.needs_wake_on_read())
+                self.geometry_watch.needs_wayland_wake()
+                    || w.native.wayland_backdrop.as_ref().is_some_and(|b| b.needs_wake_on_read())
                     || w.native.wayland_present.as_ref().is_some_and(|p| p.needs_wake_on_read())
                     || w.native.activator.needs_wake_on_read()
             });

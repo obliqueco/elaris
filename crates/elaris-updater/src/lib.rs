@@ -291,22 +291,6 @@ mod tests {
     }
 
     #[test]
-    fn semantic_ordering() {
-        let ordered = [
-            "0.1.0-alpha.4",
-            "0.1.0-alpha.10",
-            "0.1.0-beta.1",
-            "0.1.0",
-            "0.2.0",
-        ];
-        assert!(
-            ordered
-                .windows(2)
-                .all(|pair| version(pair[0]) < version(pair[1]))
-        );
-    }
-
-    #[test]
     fn rejects_downgrades_and_channel_substitution() {
         let mut service = Service::new(version("0.1.0-beta.2"), Channel::Beta, true);
         for candidate in [

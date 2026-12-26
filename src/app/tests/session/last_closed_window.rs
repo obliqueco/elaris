@@ -76,8 +76,12 @@ fn a_transfer_save_with_tabs_evicts_the_last_closed_window() {
     // B's first save with tabs arrives through a transfer, not store_window_session.
     let mut b = AppState::new(Some("https://transfer-b.example/"));
     b.storage = Some(Arc::clone(&storage));
-    b.persist_transfer(u64::MAX, &Session::new(Vec::new(), 0))
-        .expect("persist transfer");
+    b.persist_transfer(
+        u64::MAX,
+        &Session::new(Vec::new(), 0),
+        std::time::Instant::now(),
+    )
+    .expect("persist transfer");
     assert!(
         !registry_has(a.window_id),
         "the transfer evicts the closed A"
@@ -168,7 +172,7 @@ fn an_automatic_blank_tab_does_not_evict_the_last_closed_window() {
     assert!(!empty.has_restorable_tabs());
     b.persist_session();
     assert!(registry_has(a.window_id), "a blank tab keeps A");
-    b.persist_transfer(u64::MAX, &blank)
+    b.persist_transfer(u64::MAX, &blank, std::time::Instant::now())
         .expect("persist transfer");
     assert!(registry_has(a.window_id), "a blank transfer keeps A");
     assert!(

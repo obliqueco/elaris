@@ -1,0 +1,30 @@
+--- a/Libraries/LibWebView/BrowsingSession.h
++++ b/Libraries/LibWebView/BrowsingSession.h
+@@ -11,4 +11,5 @@
+ #include <AK/NonnullOwnPtr.h>
+ #include <AK/OwnPtr.h>
++#include <AK/LexicalPath.h>
+ #include <AK/RefCounted.h>
+ #include <AK/RefPtr.h>
+@@ -87,4 +88,8 @@
+     NonnullOwnPtr<ServiceWorkerRegistry> service_worker_registry;
+ 
++    // Where the host saves what this session downloads without asking. The application's directory when unset.
++    Function<ErrorOr<LexicalPath>(ByteString const&)> choose_download_path;
++    ErrorOr<LexicalPath> default_path_for_downloaded_file(ByteString const& file) const;
++
+ private:
+     explicit BrowsingSession(IsPrivate);
+--- a/Libraries/LibWebView/BrowsingSession.cpp
++++ b/Libraries/LibWebView/BrowsingSession.cpp
+@@ -64,3 +64,10 @@
+ }
+ 
++ErrorOr<LexicalPath> BrowsingSession::default_path_for_downloaded_file(ByteString const& file) const
++{
++    if (choose_download_path)
++        return choose_download_path(file);
++    return Application::the().default_path_for_downloaded_file(file);
++}
++
+ }

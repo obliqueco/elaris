@@ -216,6 +216,21 @@ mod tests {
     }
 
     #[test]
+    fn semantic_icons_become_native_sf_symbols() {
+        let entries = [Entry::Item(Box::new(
+            MenuItem::new("Open in New Tab").icon(&crate::ui::icons::OPEN_TAB),
+        ))];
+        let (menu, _) = popup(&entries);
+        let Some(PopupEntry::Item(item)) = menu.entries().first() else {
+            panic!("expected an open item");
+        };
+        assert_eq!(
+            item.symbol_name(),
+            Some("rectangle.portrait.and.arrow.forward")
+        );
+    }
+
+    #[test]
     fn hint_follows_the_native_title() {
         let entries = [Entry::Item(Box::new(
             MenuItem::new("Delete Folder").hint("2 tabs"),

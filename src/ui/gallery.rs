@@ -47,7 +47,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     if state.settings.reduce_motion {
         cx.reduced_motion(true);
     }
-    theme::follow_system(cx);
+    theme::follow_system(state, cx);
     let dark = DARK.get().unwrap_or_else(|| cx.system_dark());
     let t = &theme::for_settings(&state.settings, dark);
     // Narrow windows stack each row's control under its label, as the settings pages do.

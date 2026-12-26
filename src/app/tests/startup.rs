@@ -291,9 +291,13 @@ fn a_launch_with_a_page_leaves_the_other_windows_for_the_next_one() {
     for (mode, next) in [
         (
             "restore",
-            [vec![pin("a"), page("link")], vec![pin("b"), page("b")]],
+            vec![
+                vec![pin("a"), page("link")],
+                vec![page("a")],
+                vec![pin("b"), page("b")],
+            ],
         ),
-        ("blank", [vec![pin("a")], vec![pin("b")]]),
+        ("blank", vec![vec![pin("a")], vec![pin("b")]]),
     ] {
         let (_root, paths) = saved_profile(&saved, mode, false);
         assert_eq!(

@@ -19,9 +19,11 @@ fn downloads() -> Runtime<AppState> {
     let state = AppState::new(Some("example.com"));
     let tab = state.browser.active_tab().unwrap().id();
     for i in 0..4 {
-        state
-            .browser
-            .add_saved_file(tab, Err(format!("Failure {i}")));
+        state.browser.add_saved_file(
+            tab,
+            elaris_core::context::ProfileId::DEFAULT,
+            Err(format!("Failure {i}")),
+        );
     }
     let mut window = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::default());
     window.set_full_keyboard_access(true);
@@ -56,7 +58,11 @@ fn enter_on_a_download_action_operates_the_focused_button_not_the_highlight() {
 fn a_downloads_panel_over_the_page_has_distinct_action_targets() {
     let state = AppState::new(Some("elaris://downloads"));
     let tab = state.browser.active_tab().unwrap().id();
-    state.browser.add_saved_file(tab, Err("Unavailable".into()));
+    state.browser.add_saved_file(
+        tab,
+        elaris_core::context::ProfileId::DEFAULT,
+        Err("Unavailable".into()),
+    );
     let id = state.browser.downloads()[0].id;
     let mut window = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::default());
     window.set_full_keyboard_access(true);
@@ -90,8 +96,11 @@ fn shared_panel() -> (
     let mut state = AppState::new(Some("example.com"));
     let mut other = crate::browser::Browser::default();
     let list = std::sync::Arc::default();
-    state.browser.share_downloads(std::sync::Arc::clone(&list));
-    other.share_downloads(list);
+    state.browser.share_downloads(
+        elaris_core::context::ProfileId::DEFAULT,
+        std::sync::Arc::clone(&list),
+    );
+    other.share_downloads(elaris_core::context::ProfileId::DEFAULT, list);
     let tab = other.open_tab("files.example").unwrap();
     let mut window = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::default());
     window.poll = Some(crate::app::poll);
@@ -106,7 +115,11 @@ fn the_panel_tracks_insertions_and_removals_in_another_window() {
     let (mut window, other, tab) = shared_panel();
     assert_eq!(window.state.downloads_shelf.selected_index(), None);
     for i in 0..3 {
-        other.add_saved_file(tab, Err(format!("Failure {i}")));
+        other.add_saved_file(
+            tab,
+            elaris_core::context::ProfileId::DEFAULT,
+            Err(format!("Failure {i}")),
+        );
         settle(&mut window);
         assert_eq!(window.state.downloads_shelf.selected_index(), Some(i));
     }
@@ -128,14 +141,22 @@ fn the_panel_tracks_insertions_and_removals_in_another_window() {
 fn keyboard_selection_stays_visible_when_another_window_inserts_a_page_of_downloads() {
     let (mut window, other, tab) = shared_panel();
     for i in 0..3 {
-        other.add_saved_file(tab, Err(format!("Failure {i}")));
+        other.add_saved_file(
+            tab,
+            elaris_core::context::ProfileId::DEFAULT,
+            Err(format!("Failure {i}")),
+        );
     }
     settle(&mut window);
     window.key(key(Key::End));
     settle(&mut window);
     let chosen = other.download_index("").0[2].id;
     for i in 0..60 {
-        other.add_saved_file(tab, Err(format!("New {i}")));
+        other.add_saved_file(
+            tab,
+            elaris_core::context::ProfileId::DEFAULT,
+            Err(format!("New {i}")),
+        );
     }
     settle(&mut window);
     assert_eq!(window.state.downloads_shelf.selected_index(), Some(62));
@@ -153,7 +174,11 @@ fn removing_a_focused_action_in_another_window_returns_focus_to_the_nearest_row(
     let (mut window, other, tab) = shared_panel();
     window.set_full_keyboard_access(true);
     for i in 0..4 {
-        other.add_saved_file(tab, Err(format!("Failure {i}")));
+        other.add_saved_file(
+            tab,
+            elaris_core::context::ProfileId::DEFAULT,
+            Err(format!("Failure {i}")),
+        );
     }
     settle(&mut window);
     let rows = other.download_index("").0;
@@ -176,6 +201,7 @@ fn a_failed_screenshot_never_retries_the_page_as_a_download() {
     window.poll = Some(crate::app::poll);
     settle(&mut window);
     let tab = window.state.browser.active_tab().unwrap().id();
+    window.state.browser.take_screenshot(tab, false);
     fake.updates
         .send(crate::engine::Update::Screenshot(
             tab,
@@ -203,7 +229,11 @@ fn a_failed_screenshot_never_retries_the_page_as_a_download() {
 #[test]
 fn opening_a_file_without_an_engine_explains_the_failure_after_dismissal() {
     let (mut window, other, tab) = shared_panel();
-    other.add_saved_file(tab, Ok("report.pdf".into()));
+    other.add_saved_file(
+        tab,
+        elaris_core::context::ProfileId::DEFAULT,
+        Ok("report.pdf".into()),
+    );
     settle(&mut window);
     window.key(key(Key::Enter));
     settle(&mut window);
@@ -358,6 +388,7 @@ fn a_saved_screenshot_does_not_queue_downloads_behind_another_panel() {
             "{shortcut:?}: {:?}",
             focus(&window)
         );
+        window.state.browser.take_screenshot(tab, false);
         fake.updates
             .send(crate::engine::Update::Screenshot(
                 tab,
@@ -379,9 +410,11 @@ fn long_lists_leave_room_for_dismissing_the_panel_in_a_small_window() {
         let mut state = AppState::new(Some("one.example"));
         let tab = state.browser.active_tab().unwrap().id();
         for index in 0..40 {
-            state
-                .browser
-                .add_saved_file(tab, Ok(format!("/tmp/{index}.png").into()));
+            state.browser.add_saved_file(
+                tab,
+                elaris_core::context::ProfileId::DEFAULT,
+                Ok(format!("/tmp/{index}.png").into()),
+            );
         }
         state.shortcut_cheatsheet_open = shortcuts;
         state.downloads_open = !shortcuts;

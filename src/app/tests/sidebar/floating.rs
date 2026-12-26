@@ -122,7 +122,7 @@ fn a_collapsed_sidebar_floats_over_the_page_while_the_pointer_is_on_its_edge() {
     let inset = runtime.state.page_inset();
     assert_eq!(
         [panel[0], panel[1]],
-        [inset, crate::ui::theme::HEADER_HEIGHT],
+        [inset, crate::ui::theme::HORIZONTAL_STRIP_HEIGHT],
         "the floating sidebar starts directly below the visible toolbar"
     );
     let body = element_rect(&runtime, "sidebar-body").unwrap();
@@ -141,6 +141,75 @@ fn a_collapsed_sidebar_floats_over_the_page_while_the_pointer_is_on_its_edge() {
     settle_peek(&mut runtime, 0.2);
     assert!(element_rect(&runtime, "sidebar-peek").is_none());
     assert!(element_rect(&runtime, "sidebar-peek-zone").is_some());
+}
+
+#[test]
+fn a_floating_sidebar_covers_the_pages_corners_at_the_window_edge() {
+    for side in [SidebarSide::Left, SidebarSide::Right] {
+        for style in [PageStyle::Card, PageStyle::EdgeToEdge] {
+            let mut state = AppState::new(Some("one.example"));
+            state.settings.sidebar_side = side;
+            state.settings.page_style = style;
+            state.settings.collapsed_toolbar = false;
+            state.sidebar.collapsed = true;
+            let page_radius = state.page_radius();
+            let mut runtime = peeking_runtime(state);
+            // Native glass on macOS is translucent by design; this measures the opaque panel.
+            runtime.set_system_reduced_transparency(true);
+            runtime.frame(1.0);
+            runtime.frame(1.0);
+            let panel = runtime.capture_subtree_pixels("sidebar-peek").unwrap();
+            let (width, height) = panel.size();
+            let rgba = panel.rgba();
+            // `x` counts in from the window's edge, `y` from the top or bottom.
+            let alpha = |x: u32, y: u32, bottom: bool| {
+                let x = if side == SidebarSide::Right {
+                    width - 1 - x
+                } else {
+                    x
+                };
+                let y = if bottom { height - 1 - y } else { y };
+                f32::from(rgba[((y * width + x) * 4 + 3) as usize]) / 255.0
+            };
+            for bottom in [false, true] {
+                for (x, y) in (0..24).flat_map(|x| (0..24).map(move |y| (x, y))) {
+                    let from_center = |at: u32| (page_radius - at as f32 - 0.5).max(0.0);
+                    let page =
+                        (page_radius + 0.5 - from_center(x).hypot(from_center(y))).clamp(0.0, 1.0);
+                    let showing = page * (1.0 - alpha(x, y, bottom));
+                    assert!(
+                        showing < 0.02,
+                        "{side:?} {style:?}: {showing} of the page shows at {x}, {y}, bottom {bottom}"
+                    );
+                }
+                assert!(
+                    alpha(width - 1, 0, bottom) < 0.02,
+                    "{side:?} {style:?}: the corners over the page stay round"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_floating_sidebar_leaves_out_the_buttons_its_toolbar_shows() {
+    let mut state = AppState::new(Some("one.example"));
+    state.settings.collapsed_toolbar = true;
+    state.settings.hide_idle_downloads_button = false;
+    state.sidebar.collapsed = true;
+    let runtime = peeking_runtime(state);
+    let labelled = |label: &str| {
+        runtime
+            .elements()
+            .into_iter()
+            .filter(|item| !item.exiting && item.role == "button")
+            .filter(|item| item.label.as_deref() == Some(label))
+            .count()
+    };
+    assert_eq!(labelled("Downloads"), 1);
+    let panel = element_rect(&runtime, "sidebar-peek").unwrap();
+    let settings = element_rect(&runtime, "sidebar-settings").expect("the sidebar keeps Settings");
+    assert!(settings[0] >= panel[0] && settings[0] + settings[2] <= panel[0] + panel[2]);
 }
 
 #[test]

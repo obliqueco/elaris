@@ -3,9 +3,8 @@
 use elaris_ui::Tx;
 
 use super::super::{APP_NAME, AppState};
-use crate::storage;
 use crate::tab::{Tab, TabId, TabSection};
-use elaris_session::internal::{InternalPage, InternalRoute};
+use elaris_session::internal::InternalPage;
 
 /// Rune's per-frame hook: forwards UI changes to the browser and shows what it reported.
 pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
@@ -17,7 +16,10 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         // A SIGTERM quits as the Quit command does, so the session is saved first.
         tx.quit();
     }
+    state.follow_space_profile();
     state.report_incomplete_quit_cleanup(tx);
+    state.offer_session_recovery(tx);
+    let profile_deleted = state.poll_profile_deletion(tx);
     let startup_data_changed = state.poll_startup_data();
     let filter_file_import_changed = state.poll_filter_file_import(tx);
     let bookmark_import_changed = state.poll_bookmark_import(tx);
@@ -136,25 +138,26 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         tx.animated();
     }
     let previous_peek = state.browser.peek.as_ref().map(|peek| peek.page.id());
-    state.load_progress_before.clear();
-    state
-        .load_progress_before
-        .extend(state.browser.load_progress());
+    let tab_count = state.browser.tabs().len();
     let previous_fullscreen = state.browser.fullscreen_tab().is_some();
     state.browser.expire_fullscreen_resize(clock);
-    let mut polled = state.browser.poll();
-    polled.changed |= state.poll_extension_windows(polled.engine_restarted, tx);
-    if state.extensions_page.pending_new_tab.is_some()
-        && !state.browser.awaiting_extension_bindings()
-        && let Some(id) = state.extensions_page.pending_new_tab.take()
-        && state.omnibox.input.text.is_empty()
-        && state.browser.finish_initial_new_tab(id)
-    {
+    // A restarted engine starts from nothing, so it takes the settings before its pages open.
+    let restarted = state.browser.notice_restart();
+    #[cfg(feature = "ladybird-bridge")]
+    if restarted {
+        state.set_up_restarted_engine();
+    }
+    let mut polled = state.browser.poll_noticed();
+    // A prepared foreground link can activate its opener's space inside poll.
+    state.follow_space_profile();
+    polled.changed |= state.poll_extension_windows(restarted, tx);
+    if state.finish_pending_new_tab() {
         state.omnibox.close();
         state.focus_after_navigation(tx);
         polled.changed = true;
     }
     polled.changed |= state.return_to_link_source();
+    polled.changed |= state.poll_shields_picker(&polled, tx);
     let content_blocking_changed = state.poll_content_blocker_results(&polled, tx);
     let mini_changed = super::super::mini::poll(state, tx);
     open_popups(state, &mut polled);
@@ -190,36 +193,14 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
             tx.wake_after(std::time::Duration::ZERO);
         }
     }
-    let downloads_changed = polled.downloads_changed || !polled.screenshots.is_empty();
-    for (tab, path) in std::mem::take(&mut polled.screenshots) {
-        let saved = path.is_ok();
-        state.browser.add_saved_file(tab, path);
-        if state.omnibox.open
-            || state.shortcut_cheatsheet_open
-            || state.tab_switcher.is_some()
-            || state.browser.peek.is_some()
-        {
-            let message = if saved {
-                "Screenshot saved"
-            } else {
-                "Could not save screenshot"
-            };
-            state.toasts.show(tx, message);
-            tx.announce(message, elaris_ui::LiveRegion::Polite);
-        } else if !state.downloads_open {
-            crate::ui::toggle_downloads(state, tx);
-        }
-    }
-    if downloads_changed && state.downloads_open {
+    present_screenshots(state, &polled, tx);
+    if !polled.downloads_changed.is_empty() && state.downloads_open {
         crate::ui::reconcile_downloads_panel(state, tx);
     }
     announce_downloads(state, &mut polled, tx);
     recover_from_crashes(state, &mut polled, tx);
     let shelf_settled = crate::ui::settle_downloads_shelf(state, clock, tx);
     state.poll_tab_close(&polled, tx);
-    if state.poll_profile_switch(tx) {
-        return true;
-    }
     polled.changed |= state.poll_archive(tx);
     let page_fullscreen = state.browser.fullscreen_tab().is_some();
     let new_page_key = crate::ui::viewport::page_focus_key(&state.browser);
@@ -255,7 +236,6 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     crate::ui::form_picker::poll(state, &mut polled, tx);
     let peek_changed = update_peek(state, previous_peek, clock, tx);
     close_site_controls_after_navigation(state, &polled);
-    polled.changed |= state.poll_shields_picker(&polled, tx);
     let page_ui_closed = state.sync_page_ui();
     if page_ui_closed {
         // The native site controls popover was polled above, and closes on the next poll.
@@ -277,16 +257,39 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     if folders_opened {
         tx.animated();
     }
-    let tab_drag_changed = update_tab_drag(state, clock, tx);
+    state.follow_space_profile();
+    // A reload can break up a split, which the drag then has to see before the view builds.
     let configuration_changed = update_configuration(state, &polled, tx);
-    let browsing_data_changed = update_browsing_data_size(state, clock, tx);
-    let shared_settings_changed = state.sync_shared_settings();
+    let tab_drag_changed = update_tab_drag(state, clock, tx);
+    let shows_privacy = |tab: &Tab| {
+        tab.internal.as_ref().is_some_and(|route| {
+            route.page() == Some(InternalPage::Settings)
+                && crate::ui::internal::settings_category(route.section()) == "settings-privacy"
+        })
+    };
+    let showing_privacy_settings = state.browser.displayed_split().map_or_else(
+        || state.browser.active_tab().is_some_and(shows_privacy),
+        |split| {
+            split
+                .panes()
+                .iter()
+                .flatten()
+                .any(|&id| state.browser.tab(id).is_some_and(shows_privacy))
+        },
+    );
+    let browsing_data_changed =
+        update_browsing_data_size(state, clock, tx, showing_privacy_settings);
+    let shared_settings_changed = state.sync_shared_settings() | state.sync_separate_favourites();
+    state.follow_keybindings();
+    let gpc = showing_privacy_settings.then(|| state.gpc_switch_value());
+    let gpc_changed = std::mem::replace(&mut state.displayed_gpc, gpc) != gpc && gpc.is_some();
 
     #[cfg(target_os = "linux")]
     {
         use elaris_ui::WindowBackdrop;
 
-        let backdrop = if state.settings.glass_enabled && !page_fullscreen {
+        polled.changed |= state.blur.poll();
+        let backdrop = if state.settings.glass_enabled && !state.blur.disabled && !page_fullscreen {
             WindowBackdrop::Blur
         } else {
             WindowBackdrop::None
@@ -299,23 +302,26 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     // A page leaving fullscreen goes back to the window's own drawing while it still looks the same.
     let can_host =
         !crate::ui::theme::glass(&state.settings) || (page_fullscreen && wants_fullscreen);
-    state.browser.set_hosted_pages_allowed(
-        cfg!(target_os = "macos") || (!state.settings.rune_compositor && can_host),
-    );
+    let hosted_pages_allowed = if cfg!(target_os = "linux") {
+        can_host
+    } else {
+        cfg!(target_os = "macos") || (!state.settings.rune_compositor && can_host)
+    };
+    state.browser.set_hosted_pages_allowed(hosted_pages_allowed);
     #[cfg(target_os = "linux")]
     let font_changed =
         crate::platform::linux::appearance::sync(&mut state.settings) | state.sync_font(tx);
     let profiles_changed = state.sync_profile_directory();
     let sidebar_widened = crate::ui::widen_sidebar(state, tx);
     let shared_permissions_changed = state.sync_shared_permissions();
-    state.keep_permission_choices(std::mem::take(&mut polled.permission_choices));
     let guards_changed = crate::ui::permission_prompt::poll(state, clock, tx);
-    if polled.downloads_changed
-        && let Some(storage) = &state.storage
-    {
-        state
-            .shared
-            .persist_download_history(storage, &state.browser);
+    for &profile in &polled.downloads_changed {
+        state.persist_download_history(profile);
+    }
+    // A profile kept only for its last transfer, or for a history write waiting on its launch
+    // data, can close once that finishes.
+    if startup_data_changed || !polled.downloads_changed.is_empty() {
+        state.retire_unused_profiles();
     }
     let accessibility = state.browser.take_accessibility_changes();
     for tree in accessibility.removed {
@@ -355,12 +361,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
                 .is_some_and(|split| split.panes().iter().flatten().copied().any(holds_lock)),
     );
     // A poll commit lands at once unless asked, which would snap the load bar to its progress.
-    if load_released
-        || !state
-            .browser
-            .load_progress()
-            .eq(state.load_progress_before.iter().copied())
-    {
+    if load_released || polled.progress_changed || state.browser.tabs().len() != tab_count {
         tx.animated();
     }
     let folder_panel_changed = crate::ui::poll_folder_panel(state, clock, tx);
@@ -385,6 +386,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let tab_revealed = crate::ui::reveal_active_tab(state, tx);
     let changed = deactivated_drag
         || swipe_interrupted
+        || profile_deleted
         || startup_data_changed
         || filter_file_import_changed
         || bookmark_import_changed
@@ -435,13 +437,15 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || tab_drag_changed
         || folders_opened;
     // A reveal needs that commit even in an inactive window: it finds the row in what was built.
-    idle_changed || tab_revealed || (changed && state.window_active != Some(false))
+    idle_changed || tab_revealed || gpc_changed || (changed && state.window_active != Some(false))
 }
 
-fn update_browsing_data_size(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
-    let showing_privacy_settings = state.browser.active_tab().is_some_and(|tab| {
-        tab.internal.as_ref().and_then(InternalRoute::page) == Some(InternalPage::Settings)
-    }) && state.settings_category() == "settings-privacy";
+fn update_browsing_data_size(
+    state: &mut AppState,
+    clock: f64,
+    tx: &mut Tx,
+    showing_privacy_settings: bool,
+) -> bool {
     if !tx.window_visible() {
         state.browsing_data_refresh_at = 0.0;
     } else if showing_privacy_settings && clock >= state.browsing_data_refresh_at {
@@ -479,6 +483,7 @@ fn recover_from_crashes(state: &mut AppState, polled: &mut crate::browser::Polle
             Toast::new("A page ran out of memory").icon(&icons::ACTIVITY)
         } else if state.browser.allow_crash_reload(id) {
             state.reload(id);
+            polled.progress_changed = true;
             Toast::new("A page crashed, reloading it").icon(&icons::RELOAD)
         } else {
             Toast::new("A page keeps crashing").icon(&icons::INFO)
@@ -503,10 +508,43 @@ fn recover_from_crashes(state: &mut AppState, polled: &mut crate::browser::Polle
     }
 }
 
+/// Shows finished screenshots in the downloads panel. One the panel does not list, or cannot show
+/// over what is open, is confirmed with a toast.
+fn present_screenshots(state: &mut AppState, polled: &crate::browser::Polled, tx: &mut Tx) {
+    if polled.screenshots.is_empty() {
+        return;
+    }
+    let saved = polled.screenshots.iter().all(|(_, saved)| *saved);
+    let shown = state.browser.downloads_owner();
+    let listed = polled.screenshots.iter().any(|(owner, _)| *owner == shown);
+    if !listed
+        || state.omnibox.open
+        || state.shortcut_cheatsheet_open
+        || state.tab_switcher.is_some()
+        || state.browser.peek.is_some()
+    {
+        let message = if saved {
+            "Screenshot saved"
+        } else {
+            "Could not save screenshot"
+        };
+        state.toasts.show(tx, message);
+        tx.announce(message, elaris_ui::LiveRegion::Polite);
+    } else if !state.downloads_open {
+        crate::ui::toggle_downloads(state, tx);
+    }
+}
+
 /// Confirms started downloads to a screen reader always, and with a toast when the downloads
-/// button is out of sight.
+/// button is out of sight. Another profile's are named only while its page is on screen.
 fn announce_downloads(state: &mut AppState, polled: &mut crate::browser::Polled, tx: &mut Tx) {
-    let started = std::mem::take(&mut polled.started_downloads);
+    let listed = state.browser.downloads_owner();
+    let on_screen = state.browser.active_tab().map(Tab::profile);
+    let started: Vec<_> = std::mem::take(&mut polled.started_downloads)
+        .into_iter()
+        .filter(|(owner, _)| *owner == listed || Some(*owner) == on_screen)
+        .map(|(_, filename)| filename)
+        .collect();
     if let Some(message) = started_message(&started) {
         tx.announce(message, elaris_ui::LiveRegion::Polite);
     }
@@ -559,7 +597,7 @@ fn update_peek(state: &mut AppState, previous: Option<TabId>, clock: f64, tx: &m
         .is_some_and(|peek| Some(peek.page.id()) != previous)
     {
         if state.browser.extension_popup().is_some() {
-            state.peek_presentation = Default::default();
+            state.peek_presentation.open_extension(clock);
         } else {
             state.peek_presentation.open(clock);
         }
@@ -574,10 +612,7 @@ fn update_peek(state: &mut AppState, previous: Option<TabId>, clock: f64, tx: &m
 fn close_site_controls_after_navigation(state: &mut AppState, polled: &crate::browser::Polled) {
     if state.site_permissions_open
         && let Some(active_tab) = state.browser.active_tab().map(Tab::id)
-        && polled
-            .committed
-            .iter()
-            .any(|(tab, _, _)| *tab == active_tab)
+        && polled.committed.iter().any(|(tab, ..)| *tab == active_tab)
     {
         state.site_permissions_open = false;
     }
@@ -599,6 +634,11 @@ fn update_find_selection(state: &mut AppState, polled: &crate::browser::Polled) 
 
 fn update_tab_drag(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = state.tab_drag.cancel_missing_settle(&state.browser);
+    if state.tab_drag.rows_changed(&state.browser) {
+        changed |= state.tab_drag.cancel();
+        tx.animated();
+        tx.motion(crate::ui::TAB_REORDER_MOTION);
+    }
     if state.tab_drag.is_dragging() {
         match state.tab_drag.refresh_target(state.browser.shown_tabs()) {
             crate::ui::TabDragMoveResult::PreviewChanged => {
@@ -636,34 +676,33 @@ fn update_tab_drag(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-fn update_configuration(
+pub(in crate::app) fn update_configuration(
     state: &mut AppState,
     polled: &crate::browser::Polled,
     tx: &mut Tx,
 ) -> bool {
-    if let Some(error) = &polled.download_directory_error {
+    let window = state.window_profile();
+    let directory_error = polled
+        .download_directory_errors
+        .iter()
+        .rfind(|(profile, _)| *profile == window);
+    if let Some((_, error)) = directory_error {
         state.configuration_issue = Some(error.clone());
     }
-    let events = state
-        .storage
-        .as_ref()
-        .map_or_else(Vec::new, |storage| storage.take_config_events());
-    let mut changed = polled.download_directory_error.is_some();
-    for event in events {
-        match event {
-            storage::ConfigEvent::Saved(Ok(())) => {}
-            storage::ConfigEvent::Saved(Err(error)) => {
-                state.configuration_issue = Some(error);
-                changed = true;
-            }
-            storage::ConfigEvent::Reloaded(Ok(load)) => {
-                state.apply_config_load(*load, tx);
-                changed = true;
-            }
-            storage::ConfigEvent::Reloaded(Err(error)) => {
-                state.configuration_issue = Some(error);
-                changed = true;
-            }
+    let mut changed = directory_error.is_some();
+    let Some(storage) = &state.storage else {
+        return changed;
+    };
+    let updates = storage.take_config_updates();
+    if state.configuration_save_issue != updates.save_issue {
+        state.configuration_save_issue = updates.save_issue;
+        changed = true;
+    }
+    for (reload, writes) in updates.reloads {
+        changed = true;
+        match reload {
+            Ok(load) => state.apply_config_load(load, writes, tx),
+            Err(error) => state.configuration_issue = Some(error),
         }
     }
     changed
@@ -673,16 +712,19 @@ fn record_history_updates(state: &AppState, polled: &crate::browser::Polled) {
     if state.browser.private {
         return;
     }
-    if let Some(storage) = &state.storage {
-        for (_, url, title) in &polled.committed {
-            if let Err(error) = storage.history().record_visit(url, title) {
-                elaris_core::log::warn!("storage", "cannot record a history visit: {error}");
-            }
+    // Each visit goes to the history of the profile its page browses with.
+    for (_, profile, url, title) in &polled.committed {
+        if let Some(storage) = state.profile_storage(*profile)
+            && let Err(error) = storage.history().record_visit(url, title)
+        {
+            elaris_core::log::warn!("storage", "cannot record a history visit: {error}");
         }
-        for (url, title) in &polled.titles {
-            if let Err(error) = storage.history().update_title(url, title) {
-                elaris_core::log::warn!("storage", "cannot update a history title: {error}");
-            }
+    }
+    for (profile, url, title) in &polled.titles {
+        if let Some(storage) = state.profile_storage(*profile)
+            && let Err(error) = storage.history().update_title(url, title)
+        {
+            elaris_core::log::warn!("storage", "cannot update a history title: {error}");
         }
     }
 }
@@ -690,7 +732,7 @@ fn record_history_updates(state: &AppState, polled: &crate::browser::Polled) {
 fn refresh_find_after_navigation(state: &mut AppState, polled: &crate::browser::Polled) {
     if state.find_open
         && let Some(id) = state.find_tab
-        && polled.committed.iter().any(|(tab, _, _)| *tab == id)
+        && polled.committed.iter().any(|(tab, ..)| *tab == id)
         && !state.find_input.text.is_empty()
     {
         let query = state.find_input.text.clone();
@@ -703,19 +745,17 @@ fn poll_history(
     polled: &crate::browser::Polled,
     tx: &mut Tx,
 ) -> (bool, bool) {
-    let history_changed = if let Some(storage) = &state.storage {
-        let revision = storage.history().revision();
-        let changed = state.history_revision != revision;
-        state.history_revision = revision;
-        changed
-    } else {
-        false
-    };
+    // Pages of any profile here can be on screen, so a change to any of their histories counts.
+    let revision = state.history_storages().fold(0u64, |sum, (_, storage)| {
+        sum.wrapping_add(storage.history().revision())
+    });
+    let history_changed = std::mem::replace(&mut state.history_revision, revision) != revision;
     let page_changed = state.poll_history_page(
         tx,
-        !polled.committed.is_empty() || !polled.titles.is_empty() || history_changed,
+        history_changed || !polled.committed.is_empty() || !polled.titles.is_empty(),
     );
-    (page_changed, history_changed)
+    let cleared = state.poll_clear_data(tx);
+    (page_changed || cleared, history_changed)
 }
 
 /// Copies the image Copy Image asked for once Rune has prepared it, which wakes the window.
@@ -815,7 +855,59 @@ fn new_window_title(state: &mut AppState) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use elaris_core::context::ProfileId;
     use elaris_ui::{Env, Runtime};
+
+    #[test]
+    fn visits_and_titles_go_to_the_history_of_the_page_profile() {
+        let root = tempfile::tempdir().unwrap();
+        let profiles =
+            crate::profiles::Profiles::open(crate::storage::Paths::for_profile_root(root.path()))
+                .unwrap();
+        let work = profiles.registry().create("Work").unwrap();
+        let home = profiles.services(ProfileId::DEFAULT).unwrap();
+        let away = profiles.services(work).unwrap();
+        let mut state = AppState::new_in(home.shared(), Some("https://home.example/"));
+        state.storage = Some(std::sync::Arc::clone(home.storage()));
+        state._profile = Some(std::sync::Arc::clone(&home));
+        state.browser.add_profile(work, None);
+        state.represented.insert(work, std::sync::Arc::clone(&away));
+        let space = state
+            .browser
+            .create_space("Work", None, None, work)
+            .unwrap();
+        state.browser.focus_space(space);
+        let tab = state.browser.open_tab("https://work.example/").unwrap();
+        state.browser.focus_space(state.browser.spaces().first());
+
+        let mut polled = crate::browser::Polled::default();
+        let url = "https://work.example/".to_owned();
+        // A popup can commit and close in one poll: its visit still goes to its own profile.
+        state.browser.close_tab(tab);
+        polled
+            .committed
+            .push((tab, work, url.clone(), "Work".into()));
+        polled.titles.push((work, url.clone(), "Renamed".into()));
+        record_history_updates(&state, &polled);
+        for services in [&home, &away] {
+            services.storage().flush_on_close().unwrap();
+        }
+
+        let titles = |services: &crate::profiles::ProfileServices| -> Vec<String> {
+            let db = rusqlite::Connection::open(&services.paths().history_file).unwrap();
+            // A profile that never recorded anything may not have made its table yet.
+            let Ok(mut query) = db.prepare("SELECT title FROM history") else {
+                return Vec::new();
+            };
+            query
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(titles(&away), ["Renamed"]);
+        assert!(titles(&home).is_empty());
+    }
 
     #[test]
     fn a_started_download_is_named_or_counted() {
@@ -845,7 +937,14 @@ mod tests {
         );
         runtime.update(|state, tx| {
             let mut polled = crate::browser::Polled::default();
-            polled.started_downloads.push("report.pdf".to_owned());
+            let owner = state.browser.downloads_owner();
+            polled
+                .started_downloads
+                .push((owner, "report.pdf".to_owned()));
+            let elsewhere = crate::profiles::other_profile_id();
+            polled
+                .started_downloads
+                .push((elsewhere, "payslip.pdf".to_owned()));
             announce_downloads(state, &mut polled, tx);
         });
         runtime.frame(1.0 / 60.0);
@@ -856,6 +955,33 @@ mod tests {
             spoken.iter().any(|name| name == "Downloading report.pdf"),
             "{spoken:?}"
         );
+        assert!(
+            !spoken.iter().any(|name| name.contains("payslip")),
+            "{spoken:?}"
+        );
+    }
+
+    #[test]
+    fn a_screenshot_opens_the_downloads_panel_only_for_the_profile_it_lists() {
+        let mut runtime = Runtime::new(
+            AppState::new(Some("example.com")),
+            crate::ui::view,
+            (1280.0, 800.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        let own = runtime.state.browser.downloads_owner();
+        for (owner, opens) in [(crate::profiles::other_profile_id(), false), (own, true)] {
+            runtime.update(|state, tx| {
+                state.omnibox.close();
+                let polled = crate::browser::Polled {
+                    screenshots: vec![(owner, true)],
+                    ..Default::default()
+                };
+                present_screenshots(state, &polled, tx);
+            });
+            assert_eq!(runtime.state.downloads_open, opens);
+        }
     }
 
     fn collect(node: &serde_json::Value, out: &mut Vec<String>) {

@@ -17,7 +17,7 @@ use crate::ui::{
 
 const SWITCH_DELAY: Duration = Duration::from_millis(50);
 
-fn row_key(menu: &str, index: usize) -> String {
+fn row_key(menu: &str, index: impl std::fmt::Display) -> String {
     format!("{menu}-item{index}")
 }
 
@@ -30,6 +30,25 @@ fn is_open(state: &AppState, menu: &str, index: usize) -> bool {
         .open_menu_submenu
         .as_ref()
         .is_some_and(|(open, row)| open == menu && *row == index)
+}
+
+/// Opens the submenu titled `title` of the drawn `menu` and returns the prefix of its row keys.
+/// Rows come and go with the window's profile, so tests find them by name.
+#[cfg(test)]
+pub(crate) fn open_titled(
+    runtime: &mut elaris_ui::Runtime<AppState>,
+    menu: &str,
+    title: &str,
+) -> String {
+    let prefix = row_key(menu, "");
+    let index = runtime
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting && element.label.as_deref() == Some(title))
+        .find_map(|element| element.key?.strip_prefix(&prefix)?.parse::<usize>().ok())
+        .unwrap_or_else(|| panic!("no {title} in {menu}"));
+    runtime.update(|state, _| state.open_menu_submenu = Some((menu.to_owned(), index)));
+    row_key(&panel_key(menu, index), "")
 }
 
 pub(super) fn active(

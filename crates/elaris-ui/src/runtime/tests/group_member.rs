@@ -106,3 +106,35 @@ fn a_named_ancestor_is_the_nearest_one_with_that_key() {
     assert_eq!(rt.focused_key().as_deref(), Some("other"));
     assert_eq!(alpha(&rt, "mark"), 0.0, "focus elsewhere in the pointer group doesn't");
 }
+
+#[test]
+fn group_scale_tracks_hover_and_keyboard_focus_without_a_commit() {
+    let view = |_: &bool, _: &mut Cx<bool>| {
+        let curve = Curve::tween(0.1, Easing::LINEAR);
+        let badge = el().key("badge").size(20.0, 20.0).focusable(true).on_press(|_: &mut bool| {})
+            .group_opacity(0.0, 1.0).group_scale(0.5, 1.0)
+            .child(el().key("icon").size(8.0, 8.0).fill(Color::WHITE));
+        col().size(200.0, 100.0).child(crate::row().size(180.0, 40.0).hover_group_pointer().hover_motion(curve, curve).child(badge))
+    };
+    let mut rt = Runtime::new(false, view, (200.0, 100.0), Env::default());
+    let scale = |rt: &Runtime<bool>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("icon")).unwrap().scale;
+    rt.frame(0.0);
+    let before = rt.stats.commits;
+    assert_eq!(scale(&rt), 0.5);
+    rt.pointer_move(150.0, 20.0);
+    rt.frame(DT);
+    rt.frame(0.05);
+    let mid = scale(&rt);
+    assert!(mid > 0.5 && mid < 1.0);
+    assert!((mid - (0.5 + 0.5 * alpha(&rt, "badge"))).abs() < 1e-5);
+    run(&mut rt, "badge", 20);
+    assert_eq!(scale(&rt), 1.0);
+    rt.pointer_leave();
+    run(&mut rt, "badge", 20);
+    assert_eq!(scale(&rt), 0.5);
+    assert_eq!(rt.stats.commits, before);
+    tab(&mut rt);
+    rt.frame(DT);
+    assert_eq!(rt.focused_key().as_deref(), Some("badge"));
+    assert_eq!(scale(&rt), 1.0);
+}

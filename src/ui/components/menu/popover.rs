@@ -18,6 +18,7 @@ pub(crate) struct Popover {
     title: Option<String>,
     label: Option<String>,
     body: Option<El>,
+    quick: bool,
     open: bool,
     side: Side,
     align: Align,
@@ -34,6 +35,7 @@ impl Popover {
             title: None,
             label: None,
             body: None,
+            quick: false,
             open: false,
             side: Side::Bottom,
             align: Align::Start,
@@ -79,6 +81,11 @@ impl Popover {
 
     pub(crate) fn child(mut self, body: El) -> Self {
         self.body = Some(body);
+        self
+    }
+
+    pub(crate) fn quick(mut self) -> Self {
+        self.quick = true;
         self
     }
 
@@ -158,7 +165,9 @@ impl Popover {
                         ),
                 );
             }
-            if let Some(body) = body {
+            if self.quick {
+                content = content.children(body);
+            } else if let Some(body) = body {
                 content = content.child(
                     col()
                         .key("body")
@@ -182,6 +191,11 @@ impl Popover {
                 theme,
                 content,
             );
+            let panel = if self.quick {
+                crate::ui::components::surface::quick_reveal(panel, reduced)
+            } else {
+                panel
+            };
             match label {
                 Some(label) => panel.label(label),
                 None => panel,

@@ -1,0 +1,257 @@
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -553,4 +553,10 @@
+
+ [[package]]
++name = "cfg_aliases"
++version = "0.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
++
++[[package]]
+ name = "chacha20"
+ version = "0.9.1"
+@@ -879,12 +885,12 @@
+ [[package]]
+ name = "curve25519-dalek"
+-version = "4.1.3"
++version = "5.1.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "97fb8b7c4503de7d6ae7b42ab72a5a59857b4c937ec27a3d4539dba95b5ab2be"
++checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
+ dependencies = [
+  "cfg-if",
+- "cpufeatures 0.2.17",
++ "cpufeatures 0.3.1",
+  "curve25519-dalek-derive",
+- "fiat-crypto 0.2.9",
++ "fiat-crypto",
+  "rustc_version",
+  "subtle",
+@@ -1013,7 +1019,7 @@
+ [[package]]
+ name = "dtls"
+-version = "0.17.3"
++version = "0.17.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f5e96e126d5c585f3984bf212f699d9ee2d7b103570a98c5c472c9ea16401d1e"
++checksum = "6b280f710ac37ae28ea6cfa798e5e76a3112e9d05ee61677d30979c0efbba2a7"
+ dependencies = [
+  "aes",
+@@ -1032,5 +1038,4 @@
+  "portable-atomic",
+  "rand",
+- "rand_core 0.6.4",
+  "rcgen",
+  "ring",
+@@ -1049,7 +1054,7 @@
+ [[package]]
+ name = "ecdsa"
+-version = "0.17.0"
++version = "0.17.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
++checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
+ dependencies = [
+  "der",
+@@ -1176,10 +1181,4 @@
+ [[package]]
+ name = "fiat-crypto"
+-version = "0.2.9"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
+-
+-[[package]]
+-name = "fiat-crypto"
+ version = "0.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -1234,7 +1233,7 @@
+ [[package]]
+ name = "form_urlencoded"
+-version = "1.2.2"
++version = "1.2.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
++checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
+ dependencies = [
+  "percent-encoding",
+@@ -2622,7 +2621,7 @@
+ [[package]]
+ name = "memoffset"
+-version = "0.7.1"
++version = "0.9.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5de893c32cde5f383baa4c04c5d6dbdd735cfd4a794b0debdb2bb1b421da5ff4"
++checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
+ dependencies = [
+  "autocfg",
+@@ -2723,13 +2722,13 @@
+ [[package]]
+ name = "nix"
+-version = "0.26.4"
++version = "0.31.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "598beaf3cc6fdd9a5dfb1630c2800c7acd31df7aaf0f565796fba2b53ca1af1b"
+-dependencies = [
+- "bitflags 1.3.2",
++checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
++dependencies = [
++ "bitflags 2.11.0",
+  "cfg-if",
++ "cfg_aliases",
+  "libc",
+  "memoffset",
+- "pin-utils",
+ ]
+
+@@ -2892,5 +2891,5 @@
+  "ecdsa",
+  "elliptic-curve",
+- "fiat-crypto 0.3.0",
++ "fiat-crypto",
+  "primefield",
+  "primeorder",
+@@ -2948,13 +2947,7 @@
+ [[package]]
+ name = "pin-project-lite"
+-version = "0.2.17"
++version = "0.2.19"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+-
+-[[package]]
+-name = "pin-utils"
+-version = "0.1.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "13bee6c73da26345c729282832b60b0363cf3dd9f4bfd81d8551b7a1c889a113"
++checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+ [[package]]
+@@ -3617,8 +3610,9 @@
+ [[package]]
+ name = "serde_json"
+-version = "1.0.149"
++version = "1.0.157"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "83fc039473c5595ace860d8c4fafa220ff474b3fc6bfdb4293327f1a37e94d86"
++checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+ dependencies = [
++ "foldhash 0.2.0",
+  "indexmap",
+  "itoa",
+@@ -3873,5 +3867,5 @@
+ dependencies = [
+  "fastrand",
+- "getrandom 0.4.2",
++ "getrandom 0.3.4",
+  "once_cell",
+  "rustix",
+@@ -4183,7 +4177,7 @@
+ [[package]]
+ name = "url"
+-version = "2.5.8"
++version = "2.5.9"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
++checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
+ dependencies = [
+  "form_urlencoded",
+@@ -4552,7 +4546,7 @@
+ [[package]]
+ name = "webrtc-util"
+-version = "0.17.3"
++version = "0.17.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3b5fefd16348c0923d686d02a8d0c3eed16115190fdb64ee163ee4310bbf57e1"
++checksum = "5b7549fa14037be02004c8f7b3e3e0a318450d7360e0f2ab02ead8ec9ed41a5b"
+ dependencies = [
+  "async-trait",
+@@ -5026,11 +5020,10 @@
+ [[package]]
+ name = "x25519-dalek"
+-version = "2.0.1"
++version = "3.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c7e468321c81fb07fa7f4c636c3972b9100f0346e5b6a9f2bd0603a52f7ed277"
++checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
+ dependencies = [
+  "curve25519-dalek",
+- "rand_core 0.6.4",
+- "serde",
++ "rand_core 0.10.1",
+  "zeroize",
+ ]
+@@ -5141,20 +5134,6 @@
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+-dependencies = [
+- "zeroize_derive",
+-]
+
+ [[package]]
+-name = "zeroize_derive"
+-version = "1.5.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 2.0.117",
+-]
+-
+-[[package]]
+ name = "zerotrie"
+ version = "0.2.5"
+--- a/Meta/CMake/rust_crate.cmake
++++ b/Meta/CMake/rust_crate.cmake
+@@ -176,5 +176,5 @@
+                 ${cargo_common_flags}
+         DEPENDS "${manifest_path}"
+-            "${workspace_dir}/Cargo.lock" "${workspace_dir}/Cargo.toml"
++            "${workspace_lockfile}" "${workspace_dir}/Cargo.toml"
+             "${RUST_RUSTC}" "${CMAKE_SOURCE_DIR}/rust-toolchain.toml"
+             ${RUST_COMPILER_CACHE_SERVER}
+@@ -337,5 +337,5 @@
+                 ${import_library_flags}
+         DEPENDS "${manifest_path}"
+-            "${workspace_dir}/Cargo.lock" "${workspace_dir}/Cargo.toml"
++            "${workspace_lockfile}" "${workspace_dir}/Cargo.toml"
+             "${RUST_RUSTC}" "${CMAKE_SOURCE_DIR}/rust-toolchain.toml"
+             ${RUST_COMPILER_CACHE_SERVER}
+@@ -447,4 +447,13 @@
+         "CARGO_BUILD_RUSTC=${RUST_RUSTC}"
+     )
++    set(workspace_lockfile "${workspace_dir}/Cargo.lock")
++    cmake_path(NORMAL_PATH workspace_lockfile)
++    if(workspace_lockfile STREQUAL "${LADYBIRD_SOURCE_DIR}/Cargo.lock")
++        set(workspace_lockfile "${ELARIS_LADYBIRD_LOCKFILE}")
++        list(APPEND cargo_env "CARGO_RESOLVER_LOCKFILE_PATH=${workspace_lockfile}")
++    else()
++        list(APPEND cargo_env --unset=CARGO_RESOLVER_LOCKFILE_PATH)
++    endif()
++    set(workspace_lockfile "${workspace_lockfile}" PARENT_SCOPE)
+
+     if (ARG_BINARY)
+@@ -512,4 +521,5 @@
+
+     set(cargo_common_flags
++        --locked
+         "--target=${RUST_TARGET_TRIPLE}"
+         --package ${ARG_CRATE_NAME}
+--- a/Meta/CMake/licenses.cmake
++++ b/Meta/CMake/licenses.cmake
+@@ -13,5 +13,5 @@
+     "${licenses_generator}"
+     "${LADYBIRD_SOURCE_DIR}/LICENSE"
+-    "${LADYBIRD_SOURCE_DIR}/Cargo.lock"
++    "${ELARIS_LADYBIRD_LOCKFILE}"
+     "${LADYBIRD_SOURCE_DIR}/Meta/CMake/lgpl-libraries.txt"
+ )
+@@ -54,5 +54,6 @@
+ add_custom_command(
+     OUTPUT "${licenses_text_file}"
+-    COMMAND ${Python3_EXECUTABLE} "${licenses_generator}" ${licenses_arguments}
++    COMMAND ${CMAKE_COMMAND} -E env "CARGO_RESOLVER_LOCKFILE_PATH=${ELARIS_LADYBIRD_LOCKFILE}"
++        ${Python3_EXECUTABLE} "${licenses_generator}" ${licenses_arguments}
+     DEPENDS ${licenses_dependencies}
+     COMMENT "Collecting the licenses of third-party software"

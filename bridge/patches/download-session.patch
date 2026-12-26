@@ -1,5 +1,17 @@
 --- a/Libraries/LibWebView/WebContentPage.cpp
 +++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -188,9 +188,9 @@
+     return items;
+ }
+ 
+-static Optional<LexicalPath> choose_download_destination_or_report_error(URL::URL const& url, ByteString const& suggested_filename)
++static Optional<LexicalPath> choose_download_destination_or_report_error(BrowsingSession const& session, URL::URL const& url, ByteString const& suggested_filename)
+ {
+-    auto destination = Application::the().default_path_for_downloaded_file(suggested_filename);
++    auto destination = session.default_path_for_downloaded_file(suggested_filename);
+     if (destination.is_error()) {
+         if (!destination.error().is_errno() || destination.error().code() != ECANCELED)
+             Application::the().display_error_dialog(ByteString::formatted("Unable to download {}: {}", url, destination.error()));
 @@ -210,8 +210,14 @@
  
  // https://html.spec.whatwg.org/multipage/links.html#handle-as-a-download
@@ -16,7 +28,13 @@
      // 1. Let suggestedFilename be the result of getting the suggested filename for response.
      auto suggested_filename = Web::suggested_download_filename(response_url, header_list, proposed_filename, interface_origin);
  
-@@ -234,7 +240,7 @@
+@@ -229,12 +235,12 @@
+     //    1. Run implementation-defined steps to save response for later use. If destinationFolder is not null, the user
+     //       agent should save the file to that path. If the user agent needs a filename, the user agent should use the
+     //       suggestedFilename.
+-    auto destination = choose_download_destination_or_report_error(response_url, suggested_filename);
++    auto destination = choose_download_destination_or_report_error(session, response_url, suggested_filename);
+     if (!destination.has_value()) {
          report_download_finished(0, nullptr, "Download destination was not selected"sv);
          return false;
      }

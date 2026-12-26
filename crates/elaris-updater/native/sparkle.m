@@ -141,6 +141,8 @@ bool elaris_sparkle_start(Event event, const char *installedVersion) {
         ![[bundle objectForInfoDictionaryKey:@"SUPublicEDKey"] isKindOfClass:NSString.class] ||
         ![[bundle objectForInfoDictionaryKey:@"SUVerifyUpdateBeforeExtraction"] isEqual:@YES] ||
         ![[bundle objectForInfoDictionaryKey:@"SURequireSignedFeed"] isEqual:@YES] ||
+        ![[bundle objectForInfoDictionaryKey:@"SURequireFeedBundleIdentifier"] isEqual:@YES] ||
+        ![[bundle objectForInfoDictionaryKey:@"SUAllowsPackageUpdates"] isEqual:@NO] ||
         ![[bundle objectForInfoDictionaryKey:@"SUSignedFeedFailureExpirationInterval"] isEqual:@0]) return false;
 
     ElarisUpdateDriver *candidate = [[ElarisUpdateDriver alloc] init];

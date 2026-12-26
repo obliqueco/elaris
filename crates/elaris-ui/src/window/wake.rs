@@ -67,8 +67,8 @@ pub(crate) enum WakeEvent {
     /// Wayland: native `wl_data_device` drop events or pipe reads are ready for `Host::flush_files`.
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     FileDrop,
-    /// Wayland: a live layer surface already has events queued in libwayland from a mid-turn read;
-    /// wakes the immediate next turn so `about_to_wait` drains it without entering `ControlFlow::Poll`.
+    /// Wayland: a display queue has events from a mid-turn or background read.
+    /// Wake the next turn so `about_to_wait` drains it without entering `ControlFlow::Poll`.
     #[cfg(not(target_arch = "wasm32"))]
     LayerPending,
     /// Session-lock command queued via `AppHandle::lock_session` / `unlock_session`.

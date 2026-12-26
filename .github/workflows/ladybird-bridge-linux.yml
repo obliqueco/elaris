@@ -154,12 +154,6 @@ jobs:
             ladybird-bridge-linux-inputs-v3-2026.11.12-${{ hashFiles('vendor/ladybird/vcpkg.json', 'vendor/ladybird/vcpkg-configuration.json', 'vendor/ladybird/Meta/CMake/vcpkg/**') }}-
             ladybird-bridge-linux-inputs-v3-2026.11.12-
 
-      - name: Install Ladybird vcpkg
-        if: steps.runtime.outputs.hit != 'true'
-        timeout-minutes: 15
-        run: ./Meta/ladybird.py vcpkg --preset Release
-        working-directory: vendor/ladybird
-
       - name: Enable ccache for Ladybird builds
         run: |
           mkdir -p /tmp/elaris-ccache
@@ -193,7 +187,7 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
 
       - name: Refresh workspace lockfile version
-        run: cargo +1.98.0 update --workspace
+        run: python3 -c 'from tools.elaris_cli.version import sync_workspace_lockfile; sync_workspace_lockfile()'
 
       - name: Prepare an unprivileged Ladybird build user
         run: |
@@ -205,16 +199,10 @@ jobs:
           runuser -u elaris-builder -- git config --global --add safe.directory "${GITHUB_WORKSPACE}"
           runuser -u elaris-builder -- git config --global --add safe.directory "${GITHUB_WORKSPACE}/vendor/ladybird"
 
-      - name: Build Ladybird dependencies
-        if: steps.runtime.outputs.hit != 'true'
-        timeout-minutes: 120
-        working-directory: vendor/ladybird
-        run: runuser -u elaris-builder -- ./Meta/ladybird.py deps --preset Release --jobs 4 --cc /usr/bin/clang-22 --cxx /usr/bin/clang++-22
-
-      - name: Build the bridge and Ladybird helpers
+      - name: Build the dependencies, bridge and Ladybird helpers
         if: steps.runtime.outputs.hit != 'true'
         id: build
-        timeout-minutes: 120
+        timeout-minutes: 210
         env:
           CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
         run: |
@@ -236,11 +224,15 @@ jobs:
 
       - name: Build the current C++ smoke tests against the tested runtime
         timeout-minutes: 10
+        env:
+          ELARIS_RELINK_BRIDGE: ${{ steps.runtime.outputs.relink }}
         run: runuser -u elaris-builder -- python3 -m tools.elaris_cli.bridge_tests
 
-      - name: Run clang-tidy on the rebuilt smoke tests
+      - name: Run clang-tidy on the rebuilt sources
         if: steps.runtime.outputs.hit == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 45
+        env:
+          ELARIS_RELINK_BRIDGE: ${{ steps.runtime.outputs.relink }}
         run: python3 -m tools.elaris_cli.bridge_tests --tidy
 
       - name: Run C++ bridge integration smoke tests

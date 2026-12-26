@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Local site tasks</title>
+<a href="/article" target="navigation">Read article</a>
+<iframe name="navigation" title="Article"></iframe>
+<form action="/search" target="search">
+  <input name="q" type="search" aria-label="Search">
+  <button>Search</button>
+</form>
+<iframe name="search" title="Results"></iframe>
+<video muted playsinline></video>
+<script>
+  function report(task, status) {
+    fetch(`/${task}/${status}`, { method: "POST" });
+  }
+
+  // Keep the two destinations independent so a broken link doesn't skip search.
+  for (const frame of document.querySelectorAll("iframe")) {
+    frame.onload = () => {
+      const doc = frame.contentDocument;
+      if (doc?.URL === "about:blank") return;
+      const expected = frame.name === "navigation" ? "Article" : "Result: red & blue";
+      report(frame.name, doc?.querySelector("h1")?.textContent === expected ? "pass" : "fail");
+    };
+  }
+  document.querySelector("a").click();
+  document.querySelector("input").value = "red & blue";
+  document.querySelector("button").click();
+
+  const video = document.querySelector("video");
+  video.onended = () => report("playback", video.currentTime >= 0.5 && video.videoWidth > 0 ? "pass" : "fail");
+  video.onerror = () => report("playback", "fail");
+  video.src = "data:video/mp4;base64,$VIDEO";
+  video.play().catch(error => report("playback", error.name === "NotAllowedError" ? "inconclusive" : "fail"));
+</script>

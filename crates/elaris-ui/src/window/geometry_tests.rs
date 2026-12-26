@@ -14,7 +14,49 @@ fn sample_state(
     maximized: bool,
     full_screen: bool,
 ) -> WindowGeometry {
-    WindowGeometry { physical_size, scale_factor, has_output, maximized, full_screen }
+    WindowGeometry {
+        physical_size, scale_factor, has_output, maximized, full_screen,
+        #[cfg(target_os = "linux")]
+        wayland_output: None,
+        #[cfg(target_os = "linux")]
+        refresh_millihertz: None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wayland_output_moves_and_mode_changes_reach_idle_geometry_without_a_frame() {
+    use crate::window::wayland_wake::{Effect, Event, State, step};
+
+    let app = crate::App::new(crate::AppSpec::new("outputs", (640.0, 480.0), Vec::<WindowGeometry>::new, |_, _| crate::el()))
+        .on_window_geometry(|samples, geometry, _| {
+            samples.push(geometry);
+            false
+        });
+    let mut host = TypedWindowApp::from_app(app, Arc::new(|| {}));
+    let mut watch = GeometryWatch::default();
+    assert!(!watch.needs_wayland_wake());
+    let mut window = sample((640, 480), 1.0, true);
+    window.wayland_output = Some(12);
+    window.refresh_millihertz = Some(60_000);
+    deliver_creation_geometry(&mut host, &mut watch, || window);
+
+    // Even with no layer, frame callback or pending event, a display read must run a turn.
+    let effects = step(&mut State::Inactive, Event::AboutToWait {
+        wake_on_read: watch.needs_wayland_wake(),
+        has_pending_events: false,
+    });
+    assert_eq!(effects, crate::machine::Effects::one(Effect::SetWakeOnRead(true)));
+
+    window.wayland_output = Some(20);
+    assert!(queue_idle_geometry(&mut host, &mut watch, || window));
+    host.shared.drain_window(&mut host.rt, |_| {});
+    assert_eq!(host.rt.state[1], window);
+    window.refresh_millihertz = Some(144_000);
+    assert!(queue_idle_geometry(&mut host, &mut watch, || window));
+    host.shared.drain_window(&mut host.rt, |_| {});
+    assert_eq!(host.rt.state[2], window);
+    assert!(!queue_idle_geometry(&mut host, &mut watch, || window));
 }
 
 #[test]

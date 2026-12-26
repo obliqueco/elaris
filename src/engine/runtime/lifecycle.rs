@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{
-    Arc, BitmapSpare, BrowsingContextId, CLOSE_GRACE, ContextKey, Duration, Event, FrameGate,
-    Instant, ProfileId, ProfileLease, Runtime, Surface, TabId, ThumbnailCapture, Timing, View,
-    WebView,
+    Arc, BitmapSpare, BrowsingContextId, CLOSE_GRACE, ClearReply, ContextKey, Duration, Event,
+    FrameGate, HashMap, Instant, ProfileLease, Runtime, Surface, TabId, ThumbnailCapture, Timing,
+    View, ViewContext, WebView,
 };
 
 impl Runtime {
     /// Removes a view and its UI-owned callback events before its tab ID can be reused.
     pub(super) fn close_view(&mut self, tab: TabId) {
         self.bitmap_spare = BitmapSpare::default();
-        self.bindings.remove(&tab);
         let closed_private = self
             .views
             .remove(&tab)
@@ -28,9 +27,7 @@ impl Runtime {
             *view != tab.raw()
                 || matches!(
                     event,
-                    Event::Download(_)
-                        | Event::BrowsingDataCleared { .. }
-                        | Event::PermissionSaved { .. }
+                    Event::Download(_) | Event::BrowsingDataCleared { .. }
                 )
         });
         if let Some(order) = &mut self.hidden_order {
@@ -44,27 +41,24 @@ impl Runtime {
         &mut self,
         tab: TabId,
         surface: Surface,
-        private: bool,
+        context: ViewContext,
         display: elaris::engine_api::DisplayMetadata,
         preview_revision: u64,
     ) -> Result<(), String> {
         // A command sent before the browser noticed a restart can name a view this engine already opened.
         if let Some(existing) = self.views.get(&tab) {
-            if existing.view.is_private() != private {
+            if existing.view.context().key() != context.key {
                 return Err("tab already belongs to another session".into());
             }
             return Ok(());
         }
-        let key = match self.bindings.remove(&tab) {
-            // The context that was named, or the reason it cannot open. Never another session.
-            Some(bound) => bound?,
-            None if private => ContextKey::Private(ProfileId::DEFAULT),
-            None => ContextKey::DEFAULT,
-        };
-        if matches!(key, ContextKey::Private(_)) != private {
-            return Err("view does not match its context".into());
-        }
+        let key = self.bind(context.key, context.lease)?;
         let view = self.ladybird.create_view_in(tab.raw(), display, key)?;
+        if let ContextKey::Private(profile) = key {
+            self.own_private_session(profile);
+            self.apply_private_download_directory(profile)?;
+            self.apply_private_permissions(profile)?;
+        }
         if !self
             .views
             .values()
@@ -99,7 +93,7 @@ impl Runtime {
         let lease = match self.sessions.get(&key) {
             Some(held) => Arc::clone(held),
             None => lease
-                .filter(|lease| lease.id() == profile)
+                .filter(|lease| lease.id() == profile && lease.container_id() == container)
                 .ok_or("a context outside the default needs its profile's lease")?,
         };
         // Also refuses a profile whose deletion has begun, whether or not its session is open.
@@ -110,13 +104,14 @@ impl Runtime {
         if open {
             return Ok(key);
         }
-        let settings = self.session_settings.entry(key).or_default();
         self.ladybird
-            .open_context_with_session(key, &roots, settings.restore_session_cookies)?;
-        settings.restore_session_cookies = true;
+            .open_context_with_session(key, &roots, self.cookie_sessions.contains(key))?;
+        self.cookie_sessions.insert(key);
+        self.restoring.push(key);
         // A session never runs without what its profile chose for it. One that cannot be set up
         // is closed again rather than left to run on the engine's own defaults.
         self.sessions.insert(key, lease);
+        self.inherit_settings(key);
         if let Err(error) = self.apply_session_settings(key) {
             if self.ladybird.close_context(key).is_ok() {
                 self.sessions.remove(&key);
@@ -126,10 +121,9 @@ impl Runtime {
         Ok(key)
     }
 
-    /// Closes the native sessions nothing uses: no view, no tab about to open one, no window waiting
-    /// for search suggestions. A session a
-    /// download still holds, or one that fails to close, stays open with its lease, so its profile
-    /// cannot be deleted under it, and is tried again at the next pass.
+    /// Closes the native sessions nothing uses: no view, and no window waiting for search
+    /// suggestions. A session a download still holds, or one that fails to close, stays open with
+    /// its lease, so its profile cannot be deleted under it, and is tried again at the next pass.
     pub(super) fn retire_idle(&mut self) {
         let wanted = |key: ContextKey| {
             let ContextKey::Persistent(profile, container) = key else {
@@ -137,14 +131,14 @@ impl Runtime {
             };
             let id = BrowsingContextId::Persistent(profile, container);
             self.views.values().any(|view| view.view.context() == id)
+                // Closing another session pumps native events. A completed transfer can
+                // still have its final update queued for the next collect_updates pass.
+                || self.native_download_ids.keys().any(|(owner, _)| *owner == Some(key))
+                || self.data_clears.values().any(|(owner, _)| *owner == key)
                 || self
                     .native_download_ids
                     .keys()
                     .any(|(session, _)| *session == Some(key))
-                || self
-                    .bindings
-                    .values()
-                    .any(|bound| bound.as_ref() == Ok(&key))
                 || self
                     .suggestions
                     .values()
@@ -178,6 +172,10 @@ impl Runtime {
         self.ladybird.close_context(key)?;
         self.sessions.remove(&key);
         self.retiring.remove(&key);
+        if matches!(key, ContextKey::Persistent(_, id) if id != elaris_core::context::ContainerId::DEFAULT)
+        {
+            self.session_settings.remove(&key);
+        }
         // Closing it stopped these without an answer.
         self.suggestions.retain(|_, (session, _)| *session != key);
         // A reopened session numbers its transfers again from the start.
@@ -225,8 +223,8 @@ impl Runtime {
             tab,
             View {
                 view,
+                gate: FrameGate::new(surface.extension_popup),
                 surface,
-                gate: FrameGate::default(),
                 visible: true,
                 showing_fallback: false,
                 preview_revision,
@@ -247,46 +245,112 @@ impl Runtime {
         Ok(())
     }
 
-    /// Stop page activity before erasing persistent data. Only the engine thread pumps Ladybird.
+    /// A request id for a browsing-data clear that nothing else is waiting on.
+    pub(super) fn next_clear_request(&mut self) -> u64 {
+        loop {
+            let request = self.next_clear_request;
+            self.next_clear_request = request.wrapping_add(1).max(1);
+            if !self.cache_reloads.contains_key(&request)
+                && !self.data_clears.contains_key(&request)
+            {
+                return request;
+            }
+        }
+    }
+
+    /// Clears one session's data, the engine's own when `scope` is `None`, and answers `reply`
+    /// once Ladybird says how it went.
+    pub(super) fn clear_data(
+        &mut self,
+        scope: Option<crate::engine::SessionScope>,
+        since: Option<i64>,
+        data: elaris::engine_api::BrowsingData,
+        reply: ClearReply,
+    ) {
+        let request = self.next_clear_request();
+        let key = scope
+            .as_ref()
+            .map_or(ContextKey::DEFAULT, |scope| scope.key);
+        let started = match scope {
+            None => self.ladybird.clear_browsing_data(since, data, request),
+            Some(scope) => self
+                .bind(key, Some(scope.lease))
+                .and_then(|key| self.ladybird.clear_context_data(key, since, data, request)),
+        };
+        match started {
+            Ok(()) => {
+                self.data_clears.insert(request, (key, reply));
+            }
+            Err(error) => {
+                elaris_core::log::warn!("engine", "could not clear browsing data: {error}");
+                reply.answer(Err(error));
+            }
+        }
+    }
+
+    /// Stop page activity before erasing persistent data, then clear each profile's data in its
+    /// own session. Only the engine thread pumps Ladybird.
     pub(super) fn clear_on_quit(
         &mut self,
-        lease: Arc<ProfileLease>,
-        data: elaris::engine_api::BrowsingData,
+        profiles: Vec<(
+            Option<crate::engine::SessionScope>,
+            elaris::engine_api::BrowsingData,
+        )>,
     ) -> Result<(), String> {
-        const REQUEST: u64 = 1; // Manual clears use request zero.
         self.views.clear();
         self.ladybird.suspend_downloads()?;
         let close_deadline = Instant::now() + CLOSE_GRACE;
         while let Some(left) = close_deadline.checked_duration_since(Instant::now()) {
             self.ladybird.wait(Some(left))?;
         }
-        let key = ContextKey::Persistent(lease.id(), elaris_core::context::ContainerId::DEFAULT);
-        if key == ContextKey::DEFAULT {
-            self.ladybird.clear_browsing_data(None, data, REQUEST)?;
-        } else {
-            self.bind(key, Some(lease))?;
-            self.ladybird.clear_context_data(key, None, data, REQUEST)?;
+        let mut failures = Vec::new();
+        let mut pending = HashMap::new();
+        for (scope, data) in profiles {
+            let request = self.next_clear_request();
+            let started = match &scope {
+                None => self.ladybird.clear_browsing_data(None, data, request),
+                Some(scope) => self
+                    .bind(scope.key, Some(Arc::clone(&scope.lease)))
+                    .and_then(|key| self.ladybird.clear_context_data(key, None, data, request)),
+            };
+            let key = scope.map_or(ContextKey::DEFAULT, |scope| scope.key);
+            match started {
+                Ok(()) => {
+                    pending.insert(request, key);
+                }
+                Err(error) => failures.push(format!("{key:?}: {error}")),
+            }
         }
-        let deadline = Instant::now() + Duration::from_secs(4);
-        loop {
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while !pending.is_empty() {
             let events = std::mem::take(&mut *self.events.borrow_mut());
             for (_, event) in events {
-                if let Event::BrowsingDataCleared {
-                    request: REQUEST,
-                    cleared,
-                } = event
+                if let Event::BrowsingDataCleared { request, cleared } = event
+                    && let Some(key) = pending.remove(&request)
+                    && !cleared
                 {
-                    return if cleared {
-                        Ok(())
-                    } else {
-                        Err("Ladybird could not clear the selected data".to_owned())
-                    };
+                    failures.push(format!(
+                        "{key:?}: Ladybird could not clear the selected data"
+                    ));
                 }
             }
-            let left = deadline
-                .checked_duration_since(Instant::now())
-                .ok_or_else(|| "Ladybird did not confirm the cleanup in time".to_owned())?;
+            if pending.is_empty() {
+                break;
+            }
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                failures.extend(
+                    pending.values().map(|key| {
+                        format!("{key:?}: Ladybird did not confirm the cleanup in time")
+                    }),
+                );
+                break;
+            };
             self.ladybird.wait(Some(left))?;
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("; "))
         }
     }
 }

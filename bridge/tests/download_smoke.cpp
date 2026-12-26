@@ -6,6 +6,8 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -18,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <thread>
@@ -60,7 +63,8 @@ struct Events {
     std::map<uint64_t, uint64_t> popups;
     std::map<uint64_t, int> discarded;
     std::map<uint64_t, std::string> suggestions;
-    unsigned saved_permissions{};
+    /* What each clear of browsing data reported, by request. */
+    std::map<uint64_t, int> cleared;
     bool saw_unknown_length{};
 };
 
@@ -75,12 +79,12 @@ static void on_event(void* context, ElarisLadybirdEvent const* event) {
         events.discarded[event->view_id] = event->value;
     if (event->kind == ELARIS_LADYBIRD_SEARCH_SUGGESTIONS)
         events.suggestions[event->request_id] = event->text ? event->text : "";
+    if (event->kind == ELARIS_LADYBIRD_BROWSING_DATA_CLEARED)
+        events.cleared[event->request_id] = event->value;
     if (event->kind == ELARIS_LADYBIRD_PAGE_DIALOG)
         events.dialogs[event->view_id] = event->request_id;
     if (event->kind == ELARIS_LADYBIRD_PERMISSION_PROMPT)
         events.prompts[event->view_id] = event->request_id;
-    if (event->kind == ELARIS_LADYBIRD_PERMISSION_SAVED)
-        ++events.saved_permissions;
     if (event->kind == ELARIS_LADYBIRD_TITLE) {
         events.titles[event->view_id] = event->text ? event->text : "";
         return;
@@ -225,8 +229,9 @@ static bool click_link(ElarisLadybirdView* link_view) {
 static bool restart_probe(char** argv, std::string origin) {
     std::string profile = (std::filesystem::canonical(argv[2]) / "sessions").string();
     std::filesystem::create_directories(profile);
-    for (std::string phase : {"permissions", "seed", "outside-clear", "read", "crashwrite", "recover", "interrupt",
-                              "resume", "clear", "verify", "replace", "replace-control"}) {
+    for (std::string phase :
+         {"permissions", "seed", "outside-clear", "read", "crashwrite", "recover", "interrupt", "resume", "clear",
+          "verify", "clear-cache", "clear-cache-control", "replace", "replace-control"}) {
         std::cerr << "Starting session phase: " << phase << '\n';
         char* args[]{argv[0], argv[1], profile.data(), origin.data(), phase.data(), nullptr};
         pid_t pid{};
@@ -245,8 +250,10 @@ static bool restart_probe(char** argv, std::string origin) {
                 auto first = data / "Identity-1" / file;
                 auto second = data / "Identity-2" / file;
                 if (!std::filesystem::is_regular_file(first) || !std::filesystem::is_regular_file(second) ||
-                    std::filesystem::equivalent(first, second))
+                    std::filesystem::equivalent(first, second)) {
+                    std::cerr << "sessions do not each have their own " << file << '\n';
                     return false;
+                }
             }
             std::filesystem::create_directory_symlink(data / "Identity-1", data / "Identity-3");
         }
@@ -348,16 +355,25 @@ int main(int argc, char** argv) {
         }
         if (std::string_view(argv[4]) == "tls" || std::string_view(argv[4]) == "proxy" ||
             std::string_view(argv[4]) == "replace" || std::string_view(argv[4]) == "replace-control" ||
-            std::string_view(argv[4]) == "permissions" || std::string_view(argv[4]) == "outside-clear") {
+            std::string_view(argv[4]).starts_with("clear-cache") || std::string_view(argv[4]) == "permissions" ||
+            std::string_view(argv[4]) == "outside-clear") {
             bool ok = persistent_probe(bridge, events, argv[3], argv[4], argv[2]);
             elaris_ladybird_destroy(bridge);
             return ok ? 0 : 1;
         }
         uint64_t alias{};
-        bool ok = (std::string_view(argv[4]) == "seed" || elaris_ladybird_test_open_session(bridge, 3, &alias) != 0) &&
-                  persistent_probe(bridge, events, argv[3], argv[4], argv[2]);
+        bool refused = std::string_view(argv[4]) == "seed" || elaris_ladybird_test_open_session(bridge, 3, &alias) != 0;
+        if (!refused)
+            std::cerr << argv[4] << " opened a session through a symlinked root\n";
+        bool ok = refused && persistent_probe(bridge, events, argv[3], argv[4], argv[2]);
         elaris_ladybird_destroy(bridge);
-        return ok && !std::filesystem::is_empty(downloads) ? 0 : 1;
+        // Every session names its own directory, so a file in the default profile's has left its session.
+        bool leaked = !std::filesystem::is_empty(downloads);
+        auto own = std::filesystem::path(argv[2]) / "Downloads-b";
+        bool saved = std::filesystem::is_directory(own) && !std::filesystem::is_empty(own);
+        if (ok && (leaked || !saved))
+            std::cerr << argv[4] << " session downloads: leaked=" << leaked << " saved=" << saved << '\n';
+        return ok && !leaked && saved ? 0 : 1;
     }
     if (argc != 3) {
         std::cerr << "usage: elaris_ladybird_download_smoke RESOURCE_DIR ISOLATED_TEST_ROOT\n";

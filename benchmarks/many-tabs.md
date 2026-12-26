@@ -22,12 +22,13 @@ four changes:
 
 ## Method
 
-[`many-tabs.py`](many-tabs.py) runs the whole benchmark on Linux under Hyprland:
+[`many-tabs.py`](scripts/many-tabs.py) runs the whole benchmark on Linux under Hyprland:
 
-1. It writes a saved session of the sites in [`many-tabs-sites.txt`](many-tabs-sites.txt) into a
-   fresh profile, so nothing from a real profile is involved.
-2. It starts Elaris hidden on the `special:agent` workspace and sends keys straight to its window.
-   The screen, cursor and focus are never touched. It stops if that workspace is open on a monitor. For the run, the window gets Hyprland's `render_unfocused`
+1. It writes a saved session of the sites in [`many-tabs-sites.txt`](data/many-tabs-sites.txt) into a
+   fresh profile with `setup.started` present so first-run setup skips straight to the session.
+2. It starts Elaris hidden on the `special:agent` workspace. Before each shortcut and graceful
+   close it checks the process start tick, then Hyprland verifies the stable window ID, PID and
+   hidden workspace in the same call that sends the command. For the run, the window gets Hyprland's `render_unfocused`
    rule and `misc:render_unfocused_fps` is raised to 60, so a hidden window still draws at 60 Hz.
    Both are put back at the end.
 3. It loads the tabs one at a time, 8 seconds each. The last tab, a 60 fps YouTube video, stays
@@ -87,6 +88,54 @@ python3 benchmarks/scripts/many-tabs.py --binary target/release/elaris \
 matching `libelaris_ladybird.so`. `--out` must not exist yet. Results go to `summary.json` and
 `samples.csv` in it, with screenshots of each timed switch and of the loaded, returned and video
 states.
+
+The harness requires Python 3.9+ and Linux 5.3+ with pidfd support. Hyprland runs `launch.sh`
+from the output directory. It records the browser PID and process start tick in `pid` before
+`exec`. After requesting a window close, the harness uses pidfds to stop any remaining browser
+or helper whose start tick still matches.
+
+## Hidden-tab GPU retention on Linux
+
+Use the same Hyprland setup and a Ladybird build with Vulkan DMA-BUF support. Start with
+two tabs to isolate one hide, then repeat with ten to check scaling. Use a fresh output
+directory each time. Keep the build, GPU, presentation path, window size and scale fixed.
+
+```sh
+uv run --no-project python benchmarks/scripts/many-tabs.py --gpu-retention --tabs 2 \
+  --binary target/release/elaris --library-path "$LADYBIRD_LIBS" --out /tmp/retention-2
+jq -c '[.phase, .seconds, .hidden_tabs, .tree_pss_kib, .dmabuf_bytes, .unavailable]' \
+  /tmp/retention-2/gpu-retention.jsonl
+```
+
+This mode turns Memory Saver off and restores copies of [the local idle page](pages/idle.html)
+with empty titles and a distinct URL fragment per tab. The baseline has one loaded page and
+the other tabs deferred. It visits each tab for `--load-wait` seconds (default 8), returns
+to tab 1, waits one second, then
+samples `hidden`. Before each close it checks that the expected last tab is active and the
+remaining URLs are in order. It samples `closed` with only the original tab 1 left.
+Each phase samples at 0, 5, 15 and 30 seconds, recording actual elapsed time. Only the last
+tab visited was just hidden. Each sample requires the expected `Idle` titles and tab 1 active.
+GPU runs set `ELARIS_LOG=off,engine=info` and abort if Elaris reports a page crash,
+an out-of-memory kill, or an engine stop or restart. Titles
+establish navigation, not GPU presentation.
+
+Each JSON line covers the browser and its current descendants. Check `unavailable` first:
+missing permissions, exited helpers and unsupported counters can leave partial maps. Incomplete
+tree PSS and missing or incomplete DMA-BUF totals are `null`. Compare repeated runs at matching
+times and look for new inodes in `hidden` that persist across samples and disappear in `closed`.
+
+- `tree_pss_kib` sums proportional memory from `smaps_rollup` in KiB.
+- `dmabuf_by_inode` maps each open DMA-BUF to its size and holder PIDs, once across descriptors
+  and processes. `dmabuf_bytes` sums those sizes. Buffers held only by the compositor or by
+  driver imports without an open DMA-BUF descriptor are outside this count.
+- `drm_clients` reports [DRM fdinfo](https://docs.kernel.org/gpu/drm-usage-stats.html) bytes
+  by region and client, keyed by PCI address and client ID (global ID without an address).
+  Use `pids` and `roles` to locate the holders. Compare resident, total and shared counters
+  separately. Clients can share buffers, and these figures can overlap DMA-BUF and PSS.
+
+These are process-tree observations. Confirm the rendering path and buffer ownership before
+attributing a change to hidden page frames. Run the sampler tests without a desktop with
+`uv run --no-project python -m unittest discover -s benchmarks/scripts -p test_gpu_retention.py`.
 
 ## Results
 

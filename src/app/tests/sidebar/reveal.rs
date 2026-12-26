@@ -137,7 +137,10 @@ fn a_tab_chosen_while_the_sidebar_is_collapsed_shows_when_it_opens() {
 fn another_space_does_not_take_the_offset_of_the_list_left() {
     let mut state = AppState::new(Some("tab-0.example"));
     let home = state.browser.spaces().first();
-    let work = state.browser.create_space("Work", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, state.browser.active_profile())
+        .unwrap();
     state.browser.focus_space(work);
     let (mut state, work_tabs) = many_tabs(state);
     state.browser.focus_space(home);
@@ -297,7 +300,10 @@ fn pad(dx: f32, phase: GesturePhase) -> WheelEvent {
 fn swiping_between_spaces_keeps_each_list_where_it_is() {
     let mut state = AppState::new(Some("tab-0.example"));
     let home = state.browser.spaces().first();
-    let work = state.browser.create_space("Work", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, state.browser.active_profile())
+        .unwrap();
     let (state, tabs) = many_tabs(state);
     let mut window = window(state);
     let last = tabs[TABS - 1];
@@ -332,8 +338,14 @@ fn swiping_between_spaces_keeps_each_list_where_it_is() {
 fn a_second_swipe_to_the_same_side_scrolls_the_space_it_pulls_in() {
     let mut state = AppState::new(Some("tab-0.example"));
     let home = state.browser.spaces().first();
-    let work = state.browser.create_space("Work", None, None).unwrap();
-    let far = state.browser.create_space("Far", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, state.browser.active_profile())
+        .unwrap();
+    let far = state
+        .browser
+        .create_space("Far", None, None, state.browser.active_profile())
+        .unwrap();
     state.browser.focus_space(work);
     let jump = state.browser.open_tab("work.example").unwrap();
     state.browser.focus_space(far);

@@ -113,6 +113,112 @@ fn authentication_suggestions_and_extension_sidebars_name_their_controls() {
 }
 
 #[test]
+fn site_containers_name_their_tabs_editor_settings_and_menus() {
+    let size = (1080.0, 720.0);
+    let assert_names = |label: &str, runtime: &Runtime<AppState>, expected: &[(&str, &str)]| {
+        assert_named(label, runtime);
+        let tree = runtime.accessibility_json();
+        for (role, name) in expected {
+            let named = nodes(&tree, role);
+            assert!(
+                named.iter().any(|node| node["name"] == *name),
+                "{label} has no {role} named {name}: {named:?}"
+            );
+        }
+    };
+    let work_tab = ("tab", "Work container, Inbox (12) – Mail");
+    for (key, expected) in [
+        ("containers-tabs", &[work_tab][..]),
+        ("containers-horizontal", &[work_tab]),
+        (
+            "containers-editor",
+            &[
+                ("dialog", "Create a new container"),
+                ("text-input", "Container name"),
+                ("radio-group", "Container colour"),
+                ("radio-button", "Blue"),
+                ("button", "Create Container"),
+            ],
+        ),
+        (
+            "containers-settings",
+            &[
+                ("button", "New Container"),
+                ("button", "Delete Work container"),
+            ],
+        ),
+    ] {
+        let runtime = scene(super::settings_shots::fixture(key), size);
+        assert_names(key, &runtime, expected);
+    }
+
+    for (on_tab, trigger) in [(true, "Open in Container"), (false, "New Tab in Container")] {
+        let mut state = super::settings_shots::fixture("containers-tabs");
+        let tab = state.browser.active_tab().unwrap().id();
+        let point = elaris_ui::PointerPress { x: 120.0, y: 160.0 };
+        state.open_context_menu(on_tab.then_some(tab), point);
+        let mut runtime = scene(state, size);
+        let key = runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.label.as_deref() == Some(trigger))
+            .and_then(|element| element.key)
+            .unwrap_or_else(|| panic!("{trigger} is not drawn"));
+        runtime.update(|_, tx| tx.focus(key, true));
+        runtime.frame(1.0 / 60.0);
+        press(&mut runtime, elaris_ui::Key::Right, false);
+        settle(&mut runtime);
+        assert_names(
+            trigger,
+            &runtime,
+            &[
+                ("menu-item", trigger),
+                ("menu-item", "New Container\u{2026}"),
+            ],
+        );
+        let tree = runtime.accessibility_json();
+        for name in ["Default", "Personal", "Work"] {
+            let mut found = false;
+            walk(&tree, &mut |node| {
+                found |= node["name"] == name
+                    && node["role"]
+                        .as_str()
+                        .is_some_and(|role| role.starts_with("menu-item"));
+            });
+            assert!(found, "{trigger} does not offer {name}");
+        }
+    }
+}
+
+#[test]
+fn extensions_name_the_actions_on_each_surface() {
+    for (key, name) in [
+        (
+            "page-extensions",
+            "Allow Bitwarden Password Manager in private windows",
+        ),
+        ("page-extensions-list", "Review Focus Mode"),
+        ("page-extensions-filter", "Needs attention"),
+        ("page-extensions-discover", "Add uBlock Origin to Elaris"),
+        ("page-extensions-removal", "Remove extension?"),
+        (
+            "horizontal-extensions",
+            "Show details for Bitwarden Password Manager",
+        ),
+        ("extension-opening", "Opening Example extension…"),
+        ("extension-popup", "Example extension"),
+    ] {
+        let runtime = scene(super::settings_shots::fixture(key), (1080.0, 720.0));
+        assert_named(key, &runtime);
+        let mut found = false;
+        walk(&runtime.accessibility_json(), &mut |node| {
+            found |= node["name"] == name
+        });
+        assert!(found, "{key} did not expose {name}");
+    }
+}
+
+#[test]
 fn the_browser_window_names_every_control() {
     for size in [(1280.0, 800.0), (700.0, 640.0)] {
         let mut state = AppState::new(Some("example.com"));
@@ -272,6 +378,44 @@ fn the_folder_picker_is_a_named_dialog_of_radio_groups() {
         .map(|radio| radio["name"].as_str().unwrap())
         .collect();
     assert_eq!(checked, ["Code"]);
+}
+
+#[test]
+fn the_shared_settings_dialog_names_its_checkboxes_and_actions() {
+    use elaris_core::shared_settings::SettingsGroup;
+    let mut state = AppState::new(Some(InternalPage::Settings.address()));
+    let groups = SettingsGroup::ALL.into_iter();
+    state.sharing_editor = Some(groups.filter(|g| *g != SettingsGroup::Search).collect());
+    let runtime = scene(state, (1280.0, 800.0));
+    assert_named("shared settings", &runtime);
+    let tree = runtime.accessibility_json();
+    let dialogs = nodes(&tree, "dialog");
+    assert_eq!(dialogs.len(), 1, "{dialogs:?}");
+    assert_eq!(dialogs[0]["name"], "Shared settings");
+    let boxes: Vec<_> = nodes(dialogs[0], "check-box")
+        .into_iter()
+        .map(|node| (node["name"].as_str().unwrap(), has_state(node, "checked")))
+        .collect();
+    assert_eq!(
+        boxes,
+        [
+            ("Appearance", true),
+            ("Tabs & sidebar", true),
+            ("Search", false),
+            ("Performance", true),
+            ("Keyboard shortcuts", true),
+        ]
+    );
+    for (key, name) in [
+        ("shared-settings-all", "Select all"),
+        ("shared-settings-cancel", "Cancel"),
+        ("shared-settings-save", "Save"),
+    ] {
+        let button = key_of(dialogs[0], key);
+        assert_eq!(button["name"], name);
+        let role = button["role"].as_str().unwrap();
+        assert!(["button", "default-button"].contains(&role), "{button}");
+    }
 }
 
 #[test]

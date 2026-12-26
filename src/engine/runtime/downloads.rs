@@ -5,7 +5,8 @@ use std::process::Command as ProcessCommand;
 
 use super::{Ladybird, Runtime};
 use crate::engine::{DownloadAction, SessionCommand, SessionScope, Update};
-use elaris_core::context::{ContextKey, NativeSessionId};
+use elaris::ladybird::Event;
+use elaris_core::context::{ContainerId, ContextKey, NativeSessionId, ProfileId};
 use elaris_core::downloads::{DownloadId, Request as DownloadRequest};
 
 /// A transfer by the session it runs in, then Ladybird's number for it. `None` is the engine's own.
@@ -31,9 +32,10 @@ impl Runtime {
                 key,
                 &request.url,
                 request.suggested_filename.as_deref(),
-                self.download_dirs.get(&key).map(PathBuf::as_path),
             ),
         }?;
+        self.interrupted
+            .forget(session.unwrap_or(ContextKey::DEFAULT), started);
         self.native_download_ids.insert((session, started), id);
         self.native_ids_by_download.insert(id, (session, started));
         Ok(())
@@ -78,6 +80,29 @@ impl Runtime {
         }
     }
 
+    /// An action on a transfer of the engine's own sessions, from a window of `key`. It reaches
+    /// only transfers of that context, whichever identifier it names.
+    pub(super) fn engine_download_action(
+        &mut self,
+        id: DownloadId,
+        action: DownloadAction,
+        key: ContextKey,
+    ) -> Result<(), String> {
+        let owner = match self.native_ids_by_download.get(&id) {
+            Some((Some(session), _)) => Some(*session),
+            Some((None, native)) => match self.private_transfers.get(native) {
+                Some(profile) => profile.map(ContextKey::Private),
+                None => Some(ContextKey::DEFAULT),
+            },
+            // Not running, so there is nothing of another context's to reach.
+            None => Some(key),
+        };
+        if owner != Some(key) {
+            return Err("download belongs to another session".to_owned());
+        }
+        self.download_action(None, id, action)
+    }
+
     /// Applies a download command in one profile's session, opening the session if this is its
     /// first use.
     pub(super) fn session_download(
@@ -96,11 +121,10 @@ impl Runtime {
                 .download_action(Some(key), id, action)
                 .err()
                 .map(|error| Update::DownloadActionFailed(id, error, key)),
-            SessionCommand::ClearBrowsingData(since, data) => self
-                .bind(key, Some(scope.lease))
-                .and_then(|_| self.ladybird.clear_context_data(key, since, data, 0))
-                .err()
-                .map(Update::Failed),
+            SessionCommand::ClearBrowsingData(since, data, reply) => {
+                self.clear_data(Some(scope), since, data, reply);
+                None
+            }
             SessionCommand::SearchSuggestions(request) => {
                 self.request_suggestions(Some(scope), request);
                 None
@@ -112,26 +136,71 @@ impl Runtime {
             | SessionCommand::PermissionDefault(..)
             | SessionCommand::Permission(..)
             | SessionCommand::Permissions(_)) => self.change_session_setting(key, setting),
-            SessionCommand::Directory(path) => {
-                let result = match &path {
-                    None => Ok(()),
-                    Some(path) => validate_download_directory(path),
-                };
-                if result.is_ok() {
-                    match path {
-                        Some(path) => self.download_dirs.insert(key, path),
-                        None => self.download_dirs.remove(&key),
-                    };
-                }
-                result
-                    .err()
-                    .map(|error| Update::DownloadDirectoryFailed(error, key))
-            }
+            SessionCommand::Directory(path) => self
+                .change_download_directory(key, path)
+                .err()
+                .map(|error| Update::DownloadDirectoryFailed(error, key)),
         }
     }
 
+    /// Records where a profile saves downloads and tells its sessions that are open, private one
+    /// included. Those that are not open take it when they open.
+    pub(super) fn change_download_directory(
+        &mut self,
+        key: ContextKey,
+        path: Option<PathBuf>,
+    ) -> Result<(), String> {
+        match path {
+            Some(path) => {
+                validate_download_directory(&path)?;
+                self.download_dirs.insert(key, path);
+            }
+            None => {
+                self.download_dirs.remove(&key);
+            }
+        }
+        if self.sessions.contains_key(&key) {
+            self.apply_download_directory(key)?;
+        }
+        for other in self.named_sessions(key) {
+            self.apply_download_directory(other)?;
+        }
+        if self.private_views_open(key.profile()) {
+            self.apply_private_download_directory(key.profile())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn private_views_open(&self, profile: ProfileId) -> bool {
+        let private = ContextKey::Private(profile);
+        self.views
+            .values()
+            .any(|view| view.view.context().key() == private)
+    }
+
+    pub(super) fn apply_download_directory(&mut self, key: ContextKey) -> Result<(), String> {
+        let ordinary = ContextKey::Persistent(key.profile(), ContainerId::DEFAULT);
+        let directory = self.download_dirs.get(&ordinary).map(PathBuf::as_path);
+        self.ladybird.set_context_download_directory(key, directory)
+    }
+
+    /// Points the open private session at the folder of `profile`, which it serves. The default
+    /// profile's follows the engine's own directory.
+    pub(super) fn apply_private_download_directory(
+        &mut self,
+        profile: ProfileId,
+    ) -> Result<(), String> {
+        if profile == ProfileId::DEFAULT {
+            return Ok(());
+        }
+        let ordinary = ContextKey::Persistent(profile, ContainerId::DEFAULT);
+        let directory = self.download_dirs.get(&ordinary).map(PathBuf::as_path);
+        self.ladybird.set_private_download_directory(directory)
+    }
+
     /// A transfer of a session other than the engine's own, under the browser identifier it was
-    /// started with. One this runtime did not start, such as one Ladybird restored, is new.
+    /// started with. One Ladybird restored after the engine failed keeps the identifier it had;
+    /// any other this runtime did not start is new.
     pub(super) fn session_download_update(
         &mut self,
         session: NativeSessionId,
@@ -139,6 +208,62 @@ impl Runtime {
     ) -> Option<Update> {
         let key = self.ladybird.context_of(session)?;
         self.download_update(Some(key), key, update)
+    }
+
+    /// A transfer of the engine's own sessions: the default profile's ordinary one, or the one
+    /// private session. Nothing is reported of a private transfer its profile has forgotten.
+    pub(super) fn engine_download_update(
+        &mut self,
+        update: elaris_core::downloads::Update,
+    ) -> Option<Update> {
+        if !update.private {
+            return self.download_update(None, ContextKey::DEFAULT, update);
+        }
+        let native = update.native_id();
+        let owner = self.own_private_transfer(native);
+        if !update.status.is_active() {
+            self.private_transfers.remove(&native);
+        }
+        let origin = ContextKey::Private(owner.unwrap_or(ProfileId::DEFAULT));
+        let update = self.download_update(None, origin, update);
+        owner.and(update)
+    }
+
+    /// Whose a private transfer is, which is settled the first time it is seen.
+    fn own_private_transfer(&mut self, native: u64) -> Option<ProfileId> {
+        let owner = self.private_owner;
+        *self.private_transfers.entry(native).or_insert(owner)
+    }
+
+    /// Follows the private session to `profile` as a view of it opens. Reports still queued are
+    /// of the session before, since opening another one waits for that to end.
+    pub(super) fn own_private_session(&mut self, profile: ProfileId) {
+        if self.private_owner == Some(profile) {
+            return;
+        }
+        let earlier: Vec<u64> = self
+            .events
+            .borrow()
+            .iter()
+            .filter_map(|(_, event)| match event {
+                Event::Download(update) if update.private => Some(update.native_id()),
+                _ => None,
+            })
+            .collect();
+        for native in earlier {
+            self.own_private_transfer(native);
+        }
+        self.private_owner = Some(profile);
+    }
+
+    /// Stops reporting `profile`'s private transfers, those that have yet to be seen included.
+    pub(super) fn forget_private_downloads(&mut self, profile: ProfileId) {
+        let owners = self.private_transfers.values_mut();
+        for owner in owners.chain([&mut self.private_owner]) {
+            if *owner == Some(profile) {
+                *owner = None;
+            }
+        }
     }
 
     pub(super) fn download_update(
@@ -150,7 +275,12 @@ impl Runtime {
         let native = (session, update.native_id());
         let id = match self.native_download_ids.get(&native) {
             Some(id) => *id,
-            None if update.announced || update.status.is_active() => DownloadId::next().ok()?,
+            None if update.announced || update.status.is_active() => {
+                match self.interrupted.take(origin, &update) {
+                    Some(id) => id,
+                    None => DownloadId::next().ok()?,
+                }
+            }
             None => return None,
         };
         if update.status.is_active() {

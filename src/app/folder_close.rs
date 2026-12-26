@@ -186,7 +186,23 @@ impl AppState {
         let Some((_, first)) = remembered.first() else {
             return false;
         };
-        if restored.get() || !self.enter_reopen_space(first.space, tx) {
+        if restored.get() {
+            return false;
+        }
+        // With none of its tabs back the folder would return empty and could not be undone again.
+        let left: Vec<_> = remembered
+            .iter()
+            .map(|(_, entry)| entry)
+            .filter(|entry| !entry.reopened.get())
+            .collect();
+        if !left.is_empty() && !left.into_iter().any(|entry| self.login_available(entry)) {
+            self.toasts.show(
+                tx,
+                format!("Couldn\u{2019}t reopen \u{201c}{}\u{201d}", snapshot.name()),
+            );
+            return false;
+        }
+        if !self.enter_reopen_space(first.space, tx) {
             return false;
         }
         let reopened: Vec<TabId> = remembered
@@ -195,6 +211,10 @@ impl AppState {
             .map(|(tab, _)| *tab)
             .collect();
         let snapshot = snapshot.without(&reopened);
+        let profiles: Vec<_> = snapshot.profiles().collect();
+        for profile in profiles {
+            self.represent_profile(profile.raw());
+        }
         let Some((_, copies)) = self.browser.build_folder(&snapshot) else {
             self.toasts.show(
                 tx,
@@ -214,10 +234,9 @@ impl AppState {
             entry.reopened.set(true);
         }
         let mut overflow = overflow.borrow_mut();
-        let mut entries = std::mem::take(&mut self.recently_closed);
-        entries.append(&mut overflow);
+        let missed = remembered.iter().map(|(_, entry)| entry.clone());
+        let mut entries = self.with_missed(overflow.drain(..).chain(missed).collect());
         entries.retain(|entry| !entry.reopened.get());
-        entries.sort_by_key(|entry| std::cmp::Reverse(entry.order));
         *overflow = entries.split_off(RECENTLY_CLOSED_LIMIT.min(entries.len()));
         drop(overflow);
         self.recently_closed = entries;

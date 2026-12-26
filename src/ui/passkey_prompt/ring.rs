@@ -58,7 +58,7 @@ pub(super) fn view(ring: Ring, theme: &Theme) -> El {
                 part("passkey-check", move |shape, size| {
                     shape.stroke(check(size), theme::PASSKEY_RING_STROKE, accent)
                 })
-                .transition(Transition::draw().springs(theme::PASSKEY_CHECK_DRAW))
+                .transition(Transition::draw().springs(theme::CONFIRM_TICK_DRAW))
                 .enter_delay(theme::PASSKEY_CHECK_DELAY),
             ),
     };

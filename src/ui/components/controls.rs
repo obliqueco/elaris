@@ -64,8 +64,7 @@ pub(crate) fn switch(
         key,
         NativeSwitch::new(value)
             .accent(kit.c.bg_accent)
-            .off_track(kit.c.layer_04)
-            .control_size(NativeControlSize::Small)
+            .control_size(NativeControlSize::Regular)
             .accessibility_label(label)
             .fallback(fallback),
     )
@@ -231,7 +230,7 @@ pub(crate) fn confirm_glyph(
         .transition(if reduced {
             Transition::none()
         } else {
-            Transition::asymmetric(Transition::draw(), theme::glyph_morph(false))
+            Transition::draw().springs(theme::CONFIRM_TICK_DRAW)
         })
     } else {
         icon(glyph, size)

@@ -3,12 +3,12 @@
 //! The `Storage` handle the app uses to read launch state and queue asynchronous saves.
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use elaris_core::bookmarks::Bookmarks;
-use elaris_core::config::{self, ConfigLoad};
+use elaris_core::config::{ConfigChange, ConfigLoad, ResetScope};
 use elaris_core::downloads::Download;
 use elaris_core::passport::{Passport, PassportId};
 use elaris_core::paths::{Paths, display_path};
@@ -16,6 +16,7 @@ use elaris_core::permissions::{PermissionKind, PermissionState};
 use elaris_core::settings::SettingsChange;
 
 use super::bookmarks::SaveError;
+use super::config_saves::{ConfigSaves, UnsavedConfig};
 use super::history::{DownloadClear, HistoryHandle};
 use super::history_cache::{Notify, SharedHistory};
 use super::queue::QueueMetrics;
@@ -25,15 +26,25 @@ use super::session;
 use super::session_saves::Snapshot;
 #[cfg(test)]
 use super::worker::WORKERS;
-use super::worker::{ClearTarget, Command, ProfileFiles, register_worker, run_worker};
-use elaris_session::Session;
+use super::worker::{Command, ProfileFiles, register_worker, run_worker};
+use elaris_session::{Session, WindowSessions};
 
-const STORAGE_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+pub(crate) const STORAGE_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn quit_cleanup_marker(paths: &Paths) -> std::path::PathBuf {
+    paths.application_dir.join("quit-cleanup-pending")
+}
 
 pub(crate) struct Storage {
     #[cfg(test)]
     pub(super) join_on_drop: bool,
+    skipped_windows: Mutex<Vec<Session>>,
     session: Mutex<Option<Vec<Session>>>,
+    session_migration: SessionMigration,
+    /// Exists once a session file holding every profile's windows has been saved.
+    session_migration_marker: std::path::PathBuf,
+    application_dir: std::path::PathBuf,
+    session_file: std::path::PathBuf,
     /// Cleared when the saved sessions cannot be used, so the file is never replaced by saves
     /// that did not come from it.
     session_writable: Arc<AtomicBool>,
@@ -45,12 +56,28 @@ pub(crate) struct Storage {
     commands: Sender<Command>,
     metrics: Arc<QueueMetrics>,
     history: HistoryHandle,
-    config_events: Arc<Mutex<Vec<ConfigEvent>>>,
+    config: Arc<Mutex<ConfigState>>,
+    /// How many changes to the configuration were queued.
+    config_writes: AtomicU64,
     browsing_data_size: Arc<Mutex<Option<u64>>>,
     quit_cleanup_marker: std::path::PathBuf,
     previous_quit_cleanup_incomplete: bool,
     browsing_data_requested_at: Mutex<Option<std::time::Instant>>,
     browsing_data_measurement_pending: Arc<AtomicBool>,
+}
+
+/// How far moving every profile's saved windows into the default profile's session file has got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionMigration {
+    /// The windows still live in each profile's own file.
+    Pending,
+    /// The merged file is saved, but its completion is not recorded.
+    Unrecorded,
+    /// Nothing to do. Also when the session file could not be read.
+    Done,
+    /// The migration completed, yet the merged file is gone, or a build from before it wrote its
+    /// own file there. Nothing reopens unless the user asks.
+    SnapshotLost,
 }
 
 pub(crate) struct StartupData {
@@ -68,45 +95,90 @@ pub(crate) struct LoadedPassport {
     pub(crate) created: bool,
 }
 
-pub(crate) enum ConfigEvent {
-    Saved(Result<(), String>),
-    /// Boxed because the loaded settings dwarf the other variant.
-    Reloaded(Result<Box<ConfigLoad>, String>),
+#[derive(Default)]
+pub(super) struct ConfigState {
+    /// Each with how many changes were queued when it was asked for: see
+    /// [`Storage::config_changed_since`].
+    pub(super) reloads: Vec<(Result<ConfigLoad, String>, u64)>,
+    pub(super) save_issue: Option<Arc<str>>,
+    /// Why what every profile shares is unsaved.
+    pub(super) sharing_issue: Option<Arc<str>>,
+    pub(super) pending_gpc_writes: usize,
+    requested_gpc: bool,
+}
+
+pub(crate) struct ConfigUpdates {
+    pub(crate) reloads: Vec<(Result<ConfigLoad, String>, u64)>,
+    pub(crate) save_issue: Option<Arc<str>>,
 }
 
 impl Storage {
     #[cfg(test)]
     pub(crate) fn open(paths: Paths) -> io::Result<Self> {
-        Self::open_holding(paths, ())
+        Self::open_holding(paths, Arc::default(), (), None)
     }
 
     /// Opens storage whose worker keeps `held` until every queued write has finished, which can be
-    /// after this handle drops.
-    pub(crate) fn open_holding(paths: Paths, held: impl Send + 'static) -> io::Result<Self> {
+    /// after this handle drops. Configuration changes in `unsaved` are saved together before the
+    /// file loads. Those that fail stay there and count over what the file says.
+    pub(crate) fn open_holding(
+        paths: Paths,
+        unsaved: Arc<UnsavedConfig>,
+        held: impl Send + 'static,
+        global_privacy_control: Option<Arc<AtomicBool>>,
+    ) -> io::Result<Self> {
         crate::startup_perf::measure_once("profile_directory_initialization", || {
             paths.create_directories()?;
             elaris_core::context::adopt_storage(&paths, |path, bytes| {
                 session::create_private_atomic(path, bytes, "layout")
             })
         })?;
-        let config_load = Some(crate::startup_perf::measure_once(
-            "configuration_load",
-            || config::load_or_create(&paths.config_file),
-        ));
-        let quit_cleanup_marker = paths.application_dir.join("quit-cleanup-pending");
+        let mut config_saves = ConfigSaves::new(paths.config_file.clone(), unsaved);
+        let config_load =
+            crate::startup_perf::measure_once("configuration_load", || config_saves.open());
+        if let Some(choice) = &global_privacy_control {
+            choice.store(
+                config_load
+                    .as_ref()
+                    .is_ok_and(|load| load.settings.global_privacy_control),
+                Ordering::Relaxed,
+            );
+        }
+        let quit_cleanup_marker = quit_cleanup_marker(&paths);
         let previous_quit_cleanup_incomplete = quit_cleanup_marker.exists();
-        let (session, session_writable) =
+        let session_migration_marker = paths.application_dir.join("session-migrated");
+        // A marker that cannot be checked counts as present, so old files are never replayed.
+        let migrated = !matches!(session_migration_marker.try_exists(), Ok(false));
+        let migration = |merged| match (migrated, merged) {
+            (true, true) => SessionMigration::Done,
+            (true, false) => SessionMigration::SnapshotLost,
+            (false, true) => SessionMigration::Unrecorded,
+            (false, false) => SessionMigration::Pending,
+        };
+        let (session, skipped_windows, session_migration, session_writable) =
             match crate::startup_perf::measure_once("session_deserialization", || {
                 session::load_sessions(&paths.session_file)
             }) {
-                Ok(session) => (session, true),
+                Ok(Some(saved)) if !saved.restore_on_launch => {
+                    let mut skipped = saved.windows;
+                    skipped.extend(saved.skipped);
+                    (None, skipped, migration(saved.merged), true)
+                }
+                Ok(Some(saved)) => (
+                    (!saved.windows.is_empty()).then_some(saved.windows),
+                    saved.skipped,
+                    migration(saved.merged),
+                    true,
+                ),
+                Ok(None) if migrated => (None, Vec::new(), SessionMigration::SnapshotLost, true),
+                Ok(None) => (None, Vec::new(), SessionMigration::Pending, true),
                 Err(error) => {
                     elaris_core::log::warn!(
                         "storage",
                         "leaving unreadable session untouched {}: {error}",
                         display_path(&paths.session_file)
                     );
-                    (None, false)
+                    (None, Vec::new(), SessionMigration::Done, false)
                 }
             };
         let session_writable = Arc::new(AtomicBool::new(session_writable));
@@ -118,8 +190,8 @@ impl Storage {
         });
         let shared = Arc::new(SharedHistory::default());
         let worker_shared = Arc::clone(&shared);
-        let config_events = Arc::new(Mutex::new(Vec::new()));
-        let worker_config_events = Arc::clone(&config_events);
+        let config = Arc::new(Mutex::new(ConfigState::default()));
+        let worker_config = Arc::clone(&config);
         let browsing_data_size = Arc::new(Mutex::new(None));
         let worker_browsing_data_size = Arc::clone(&browsing_data_size);
         let browsing_data_measurement_pending = Arc::new(AtomicBool::new(false));
@@ -140,11 +212,13 @@ impl Storage {
                     worker_shared,
                     ProfileFiles {
                         paths: worker_paths,
+                        config_saves,
+                        global_privacy_control,
                         startup_data: worker_startup_data,
                         bookmarks_save_error: worker_bookmarks_save_error,
                         session_writable: worker_session_writable,
                     },
-                    worker_config_events,
+                    worker_config,
                     worker_metrics,
                     worker_browsing_data_size,
                     worker_browsing_data_measurement_pending,
@@ -154,13 +228,18 @@ impl Storage {
         Ok(Self {
             #[cfg(test)]
             join_on_drop: true,
+            skipped_windows: Mutex::new(skipped_windows),
             session: Mutex::new(session),
+            session_migration,
+            session_migration_marker,
+            application_dir: paths.application_dir,
+            session_file: paths.session_file,
             session_writable,
             startup_data,
             startup_data_applied: AtomicBool::new(false),
             bookmarks_path: paths.bookmarks_file,
             bookmarks_save_error,
-            config_load: Mutex::new(config_load),
+            config_load: Mutex::new(Some(config_load)),
             commands: commands.clone(),
             metrics: Arc::clone(&metrics),
             history: HistoryHandle {
@@ -168,7 +247,8 @@ impl Storage {
                 metrics,
                 shared,
             },
-            config_events,
+            config,
+            config_writes: AtomicU64::new(0),
             browsing_data_size,
             quit_cleanup_marker,
             previous_quit_cleanup_incomplete,
@@ -194,6 +274,25 @@ impl Storage {
 
     pub(crate) fn startup_data_applied(&self) -> bool {
         self.startup_data_applied.load(Ordering::Acquire)
+    }
+
+    /// Clears saved downloads after every write already queued. Only clearing all of them replaces
+    /// a file that could not be read, as nothing is known about when its records started. The
+    /// answer comes from the returned receiver, which disconnects when the worker is gone. Rows
+    /// leave the list through [`HistoryHandle::cleared_downloads`].
+    pub(crate) fn clear_download_history(
+        &self,
+        clear: DownloadClear,
+    ) -> Receiver<Result<(), String>> {
+        let (finished, answer) = mpsc::channel();
+        if self
+            .metrics
+            .enqueue(&self.commands, Command::ClearDownloads(clear, finished))
+            .is_err()
+        {
+            elaris_core::log::error!("storage", "download history storage worker has stopped");
+        }
+        answer
     }
 
     pub(crate) fn save_download_history(&self, downloads: Vec<Download>) -> Result<(), String> {
@@ -273,6 +372,73 @@ impl Storage {
         self.session.lock().expect("session lock poisoned").take()
     }
 
+    pub(crate) fn take_skipped_windows(&self) -> Vec<Session> {
+        std::mem::take(&mut *self.skipped_windows.lock().expect("session lock poisoned"))
+    }
+
+    pub(crate) fn session_migration(&self) -> SessionMigration {
+        self.session_migration
+    }
+
+    /// Records that the merged session file is saved. Call only once that write is durable.
+    pub(crate) fn record_session_migration(&self) -> io::Result<()> {
+        session::write_private_atomic(
+            &self.session_migration_marker,
+            b"complete\n",
+            "session migration",
+        )
+    }
+
+    /// Keeps a second name for the session file before saves replace it, one for each version of
+    /// the file however many launches find it. A name taken by anything else is left alone.
+    pub(crate) fn keep_unmerged_session(&self) -> io::Result<()> {
+        let source = std::fs::symlink_metadata(&self.session_file)?;
+        let written = source
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let mut name = format!("session-unmerged-{written}.json");
+        for copy in 1_u64.. {
+            let kept = self.session_file.with_file_name(&name);
+            match std::fs::hard_link(&self.session_file, &kept) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                result => return result,
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let taken = std::fs::symlink_metadata(&kept)?;
+                if (taken.dev(), taken.ino()) == (source.dev(), source.ino()) {
+                    return Ok(());
+                }
+            }
+            name = format!("session-unmerged-{written}-{copy}.json");
+        }
+        Err(io::ErrorKind::AlreadyExists.into())
+    }
+
+    fn history_cleared_marker(&self, profile: u64) -> std::path::PathBuf {
+        self.application_dir
+            .join(format!("session-cleared-{profile}"))
+    }
+
+    /// Records that `profile`'s history was cleared, so windows saved before profiles shared one
+    /// session file never bring its regular tabs back. Never undone: those files stay on disk.
+    pub(crate) fn record_history_cleared(&self, profile: u64) -> io::Result<()> {
+        session::write_private_atomic(
+            &self.history_cleared_marker(profile),
+            b"cleared\n",
+            "session cleared",
+        )
+    }
+
+    /// Whether `profile`'s history was ever cleared. A marker that cannot be checked counts as
+    /// present.
+    pub(crate) fn history_cleared(&self, profile: u64) -> bool {
+        !matches!(self.history_cleared_marker(profile).try_exists(), Ok(false))
+    }
+
     pub(crate) fn history(&self) -> &HistoryHandle {
         &self.history
     }
@@ -285,8 +451,34 @@ impl Storage {
     }
 
     pub(crate) fn save_setting(&self, change: SettingsChange) -> Result<(), String> {
+        // Hold the lock through enqueue so even a fast completion observes the pending write.
+        let request = match change {
+            SettingsChange::GlobalPrivacyControl(enabled) => Some((
+                self.config.lock().expect("configuration lock poisoned"),
+                enabled,
+            )),
+            _ => None,
+        };
+        self.save_configuration(ConfigChange::Setting(change))?;
+        if let Some((mut config, enabled)) = request {
+            config.pending_gpc_writes += 1;
+            config.requested_gpc = enabled;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn pending_gpc(&self) -> Option<bool> {
+        let config = self.config.lock().expect("configuration lock poisoned");
+        (config.pending_gpc_writes > 0).then_some(config.requested_gpc)
+    }
+
+    /// Queues a write of what every profile shares, reported like this profile's own saves.
+    pub(crate) fn save_sharing(
+        &self,
+        sharing: Arc<crate::profiles::Sharing>,
+    ) -> Result<(), String> {
         self.metrics
-            .enqueue(&self.commands, Command::SaveSetting(change))
+            .enqueue(&self.commands, Command::SaveSharing(sharing))
             .map_err(|_| "configuration storage worker has stopped".to_owned())
     }
 
@@ -296,9 +488,7 @@ impl Storage {
         kind: PermissionKind,
         state: PermissionState,
     ) -> Result<(), String> {
-        self.metrics
-            .enqueue(&self.commands, Command::SavePermission(origin, kind, state))
-            .map_err(|_| "configuration storage worker has stopped".to_owned())
+        self.save_configuration(ConfigChange::Permission(origin, kind, state))
     }
 
     pub(crate) fn save_autoplay(
@@ -306,24 +496,52 @@ impl Storage {
         origin: String,
         policy: Option<elaris_core::permissions::AutoplayPolicy>,
     ) -> Result<(), String> {
-        self.metrics
-            .enqueue(&self.commands, Command::SaveAutoplay(origin, policy))
-            .map_err(|_| "configuration storage worker has stopped".to_owned())
+        self.save_configuration(ConfigChange::Autoplay(origin, policy))
+    }
+
+    /// Queues a change to the configuration. Counted after it is queued, so a reload queued
+    /// before it always sees the count move.
+    fn save_configuration(&self, change: ConfigChange) -> Result<(), String> {
+        let queued = self
+            .metrics
+            .enqueue(&self.commands, Command::SaveConfig(change))
+            .map_err(|_| "configuration storage worker has stopped".to_owned());
+        self.config_writes.fetch_add(1, Ordering::Release);
+        queued
+    }
+
+    /// Whether the configuration changed since `writes` changes were queued, which a reload asked
+    /// for then may have missed.
+    pub(crate) fn config_changed_since(&self, writes: u64) -> bool {
+        self.config_writes.load(Ordering::Acquire) != writes
     }
 
     pub(crate) fn reload_configuration(&self) -> Result<(), String> {
+        let writes = self.config_writes.load(Ordering::Acquire);
         self.metrics
-            .enqueue(&self.commands, Command::ReloadConfig)
+            .enqueue(&self.commands, Command::ReloadConfig(writes, None))
             .map_err(|_| "configuration storage worker has stopped".to_owned())
     }
 
-    pub(crate) fn take_config_events(&self) -> Vec<ConfigEvent> {
-        std::mem::take(
-            &mut *self
-                .config_events
-                .lock()
-                .expect("configuration event lock poisoned"),
-        )
+    /// Restores the default settings in `scope`, keeping site permissions, custom search providers
+    /// and custom filters, then reloads the file. A reload asked for earlier may have missed it.
+    pub(crate) fn reset_settings(&self, scope: ResetScope) -> Result<(), String> {
+        let writes = self.config_writes.fetch_add(1, Ordering::AcqRel) + 1;
+        self.metrics
+            .enqueue(&self.commands, Command::ReloadConfig(writes, Some(scope)))
+            .map_err(|_| "configuration storage worker has stopped".to_owned())
+    }
+
+    /// One window applies each reload to shared settings. Every window sees the last save result.
+    pub(crate) fn take_config_updates(&self) -> ConfigUpdates {
+        let mut config = self.config.lock().expect("configuration lock poisoned");
+        ConfigUpdates {
+            reloads: std::mem::take(&mut config.reloads),
+            save_issue: config
+                .save_issue
+                .clone()
+                .or_else(|| config.sharing_issue.clone()),
+        }
     }
 
     /// Requests an asynchronous size measurement of the web profile and browsing history.
@@ -365,19 +583,14 @@ impl Storage {
 
     /// Queues a snapshot. The worker retries a failed write until it or a newer one is saved, and
     /// lets one with only new titles or icons wait a few seconds.
-    pub(crate) fn save_sessions_for_launch(
-        &self,
-        sessions: Vec<Session>,
-        restore_on_launch: bool,
-    ) -> Result<(), String> {
+    pub(crate) fn save_sessions_for_launch(&self, sessions: &WindowSessions) -> Result<(), String> {
         self.ensure_session_writable()?;
         self.metrics
             .enqueue(
                 &self.commands,
                 Command::SaveSessions(
                     Snapshot {
-                        sessions,
-                        restore_on_launch,
+                        sessions: sessions.clone(),
                         queued_at: std::time::Instant::now(),
                     },
                     None,
@@ -392,7 +605,7 @@ impl Storage {
         self.session_writable.store(false, Ordering::Release);
     }
 
-    fn ensure_session_writable(&self) -> Result<(), String> {
+    pub(crate) fn ensure_session_writable(&self) -> Result<(), String> {
         if self.session_writable.load(Ordering::Acquire) {
             Ok(())
         } else {
@@ -401,16 +614,20 @@ impl Storage {
     }
 
     /// Waits for the atomic replacement before an emptied window can close.
-    pub(crate) fn commit_merged_session(&self, sessions: Vec<Session>) -> Result<(), String> {
+    pub(crate) fn commit_merged_session(&self, sessions: &WindowSessions) -> Result<(), String> {
         self.ensure_session_writable()?;
+        // An invalid window would make the whole merged file unreadable at the next launch.
+        let mut windows = sessions.open().chain(sessions.skipped());
+        if !windows.all(Session::is_supported) {
+            return Err("a merged window is not valid".to_owned());
+        }
         let (finished, pending) = mpsc::channel();
         self.metrics
             .enqueue(
                 &self.commands,
                 Command::SaveSessions(
                     Snapshot {
-                        sessions,
-                        restore_on_launch: true,
+                        sessions: sessions.clone(),
                         queued_at: std::time::Instant::now(),
                     },
                     Some(finished),
@@ -424,7 +641,7 @@ impl Storage {
 
     #[cfg(test)]
     pub(crate) fn save_session(&self, session: Session) -> Result<(), String> {
-        self.save_sessions_for_launch(vec![session], true)
+        self.save_sessions_for_launch(&std::iter::once(session).collect())
     }
 
     /// Waits for pending saves before the native host exits. An unsaved session is tried once
@@ -447,12 +664,31 @@ impl Storage {
             .map_err(|_| "storage worker has stopped".to_owned())
     }
 
+    /// Keeps `held` until the writes queued so far have finished. `held` may own this handle.
+    pub(crate) fn hold_until_written(&self, held: Box<dyn Send>) {
+        // Tests join the worker as the last handle drops, which cannot happen on the worker.
+        #[cfg(test)]
+        if WORKERS
+            .lock()
+            .expect("storage worker registry lock poisoned")
+            .iter()
+            .any(|worker| Arc::ptr_eq(&worker.metrics, &self.metrics))
+        {
+            return;
+        }
+        let _ = self.metrics.enqueue(&self.commands, Command::Release(held));
+    }
+
     pub(crate) fn previous_quit_cleanup_incomplete(&self) -> bool {
         self.previous_quit_cleanup_incomplete
     }
 
     pub(crate) fn mark_quit_cleanup_pending(&self) -> io::Result<()> {
         session::write_private_atomic(&self.quit_cleanup_marker, b"pending\n", "quit cleanup")
+    }
+
+    pub(crate) fn mark_missed_quit_cleanup(paths: &Paths) -> io::Result<()> {
+        session::write_private_atomic(&quit_cleanup_marker(paths), b"pending\n", "quit cleanup")
     }
 
     pub(crate) fn mark_quit_cleanup_complete(&self) -> io::Result<()> {
@@ -468,17 +704,17 @@ impl Storage {
         self.metrics
             .enqueue(
                 &self.commands,
-                Command::ClearData {
-                    target: ClearTarget::Quit(finished),
-                    history,
-                    since: None,
-                    downloads: downloads.then(DownloadClear::default),
-                },
+                Command::ClearOnQuit(history, downloads, finished),
             )
             .map_err(|_| "browsing data storage worker has stopped".to_owned())?;
         pending
             .recv_timeout(STORAGE_FLUSH_TIMEOUT)
             .map_err(|error| format!("waiting for browsing data storage: {error}"))?
+    }
+
+    #[cfg(test)]
+    pub(crate) fn notifies(&self) -> bool {
+        self.history.shared.notify.get().is_some()
     }
 
     pub(crate) fn set_notify(&self, notify: Notify) {

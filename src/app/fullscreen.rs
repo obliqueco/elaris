@@ -21,6 +21,14 @@ enum Phase {
 
 impl AppState {
     pub(crate) fn on_window_geometry(&mut self, geometry: WindowGeometry, tx: &mut Tx) -> bool {
+        #[cfg(all(target_os = "linux", feature = "ladybird-bridge"))]
+        self.browser
+            .set_display(elaris::engine_api::DisplayMetadata {
+                id: geometry.wayland_output,
+                refresh_rate: geometry
+                    .refresh_millihertz
+                    .map_or(60.0, |mhz| f64::from(mhz) / 1000.0),
+            });
         #[cfg(target_os = "linux")]
         if self.setup.is_none() && geometry.has_output && !geometry.full_screen {
             crate::platform::window_size::WindowSize::observe(

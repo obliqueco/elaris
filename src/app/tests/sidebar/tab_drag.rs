@@ -9,7 +9,10 @@ fn a_tab_dropped_in_a_later_space_stays_in_the_sidebar_as_it_settles() {
     for side in [SidebarSide::Left, SidebarSide::Right] {
         let mut state = AppState::new(Some("one.example"));
         state.settings.sidebar_side = side;
-        let work = state.browser.create_space("Work", None, None).unwrap();
+        let work = state
+            .browser
+            .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+            .unwrap();
         state.browser.focus_space(work);
         let first = state.browser.open_tab("two.example").unwrap();
         let second = state.browser.open_tab("three.example").unwrap();
@@ -60,7 +63,10 @@ fn tab_reorder_survives_polling_with_tabs_in_another_space() {
 
     let mut state = AppState::new(Some("home.example"));
     let home_tab = state.browser.active_tab().unwrap().id();
-    let work = state.browser.create_space("Work", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
     state.browser.focus_space(work);
     let first = state.browser.open_tab("first.example").unwrap();
     let second = state.browser.open_tab("second.example").unwrap();

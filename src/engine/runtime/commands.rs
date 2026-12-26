@@ -10,6 +10,25 @@ impl Runtime {
     /// Applies `command`, returning the error to report if it failed. Commands for a tab that
     /// has closed are dropped: the browser may have sent them before it closed the tab.
     pub(super) fn dispatch(&mut self, command: Command) -> Option<Update> {
+        use crate::engine::SessionCommand;
+        // The engine's built-in session has its own commands. Keep its profile preferences
+        // available to named sessions too, including ones opened after this command.
+        let preference = match &command {
+            Command::SetAutoplay(default, sites) => {
+                Some(SessionCommand::Autoplay(*default, sites.clone()))
+            }
+            Command::SetForceDark(on, sites) => Some(SessionCommand::ForceDark(*on, sites.clone())),
+            Command::SetPermissionDefault(kind, blocked) => {
+                Some(SessionCommand::PermissionDefault(*kind, *blocked))
+            }
+            Command::SetPermission(origin, kind, state) => {
+                Some(SessionCommand::Permission(origin.clone(), *kind, *state))
+            }
+            Command::SetPermissions(store) => Some(SessionCommand::Permissions(store.clone())),
+            _ => None,
+        };
+        let failure = preference
+            .and_then(|setting| self.change_session_setting(ContextKey::DEFAULT, setting));
         let report_surfaces = perf::enabled()
             && matches!(
                 command,
@@ -24,12 +43,14 @@ impl Runtime {
                 .err()
                 .map(|error| Update::DownloadStartFailed(id, error, ContextKey::DEFAULT)),
             Command::InSession(scope, operation) => self.session_download(scope, operation),
-            Command::DownloadAction(id, action, private) => self
-                .engine_download_action(id, action, private)
+            Command::DownloadAction(id, action, key) => self
+                .engine_download_action(id, action, key)
                 .err()
-                .map(|error| {
-                    Update::DownloadActionFailed(id, error, self.engine_download_origin(private))
-                }),
+                .map(|error| Update::DownloadActionFailed(id, error, key)),
+            Command::ForgetPrivateDownloads(profile) => {
+                self.forget_private_downloads(profile);
+                Some(Update::PrivateDownloadsForgotten(profile))
+            }
             Command::SearchSuggestions(request) => {
                 self.request_suggestions(None, request);
                 None
@@ -59,13 +80,12 @@ impl Runtime {
                 self.force_dark_sites = sites;
                 self.apply_force_dark().map(Update::Failed)
             }
-            Command::ClearBrowsingData(since, data) => self
-                .ladybird
-                .clear_browsing_data(since, data, 0)
-                .err()
-                .map(Update::Failed),
-            Command::ClearOnQuit(lease, data, finished) => {
-                let _ = finished.0.send(self.clear_on_quit(lease, data));
+            Command::ClearBrowsingData(since, data, reply) => {
+                self.clear_data(None, since, data, reply);
+                None
+            }
+            Command::ClearOnQuit(profiles, finished) => {
+                let _ = finished.0.send(self.clear_on_quit(profiles));
                 None
             }
             Command::SetPermissionDefault(kind, blocked) => self
@@ -192,10 +212,10 @@ impl Runtime {
                 });
                 Some(Update::Processes(tab, processes))
             }
-            Command::Extensions(tab, generation, visit, action) => Some(Update::Extensions(
+            Command::Extensions(tab, generation, target, action) => Some(Update::Extensions(
                 tab,
                 generation,
-                visit,
+                target,
                 self.ladybird.manage_extensions(action),
             )),
             Command::EndProcess(tab, id, pid) => self
@@ -204,6 +224,7 @@ impl Runtime {
                 .map(|error| Update::EndProcessFailed(tab, error)),
             Command::SetDownloadDirectory(path) => {
                 configure_download_directory(&mut self.ladybird, path.as_deref())
+                    .and_then(|_| self.change_download_directory(ContextKey::DEFAULT, path))
                     .err()
                     .map(|error| Update::DownloadDirectoryFailed(error, ContextKey::DEFAULT))
             }
@@ -222,7 +243,7 @@ impl Runtime {
         if report_surfaces {
             self.report_surfaces();
         }
-        update
+        update.or(failure)
     }
 
     fn apply_tab_command(&mut self, command: Command) -> Option<Update> {
@@ -239,16 +260,8 @@ impl Runtime {
                 let snapshot = self.views.get(&tab)?.view.shields_snapshot(logging).ok()?;
                 return Some(Update::Tab(tab, TabUpdate::Shields(snapshot)));
             }
-            Command::BindTab(tab, key, lease) => {
-                let bound = self.bind(key, lease);
-                if let Err(error) = &bound {
-                    elaris_core::log::warn!("engine", "cannot open a context: {error}");
-                }
-                self.bindings.insert(tab, bound);
-                return None;
-            }
-            Command::Open(tab, surface, private, display, revision) => {
-                (tab, self.open(tab, surface, private, display, revision))
+            Command::Open(tab, surface, context, display, revision) => {
+                (tab, self.open(tab, surface, context, display, revision))
             }
             Command::AdoptPopup {
                 source,
@@ -323,14 +336,42 @@ impl Runtime {
                 self.close_view(tab);
                 return Some(Update::ViewReset(tab, epoch));
             }
-            Command::View(tab, command) => {
+            Command::View(
+                tab,
+                ViewCommand::ReplyToPermission {
+                    request_id,
+                    choice,
+                    answer,
+                },
+            ) => {
                 let view = self.views.get_mut(&tab)?;
+                match view.view.reply_to_permission(request_id, choice) {
+                    Ok(true) => return self.keep_permission_answer(&answer?),
+                    result => (tab, result.map(drop)),
+                }
+            }
+            Command::View(tab, command) => {
+                // The browser waits for every screenshot it asked for, so each one answers.
+                let screenshot = matches!(command, ViewCommand::Screenshot { .. });
+                let Some(view) = self.views.get_mut(&tab) else {
+                    return screenshot
+                        .then(|| Update::Screenshot(tab, Err("The page is closed".into())));
+                };
                 self.previews.before_command(tab, view, &command);
                 let was_visible = view.visible;
                 let sleep = matches!(command, ViewCommand::Sleep { .. });
                 let handoff = matches!(command, ViewCommand::HostLayer(_));
+                let popup_layout = matches!(command, ViewCommand::PopupLayout(_));
                 let result = apply_to_view(view, command, &mut self.bitmap_spare);
+                if popup_layout && view.gate.popup_laid_out() {
+                    self.events
+                        .borrow_mut()
+                        .push((tab.raw(), super::Event::ReadyToPaint));
+                }
                 self.hidden_frames_dirty |= handoff && !view.visible && view.holds_full_frame();
+                if screenshot && let Err(error) = result {
+                    return Some(Update::Screenshot(tab, Err(error)));
+                }
                 if sleep && let Err(error) = &result {
                     // Ladybird won't answer a request it failed, so the browser stops waiting.
                     elaris_core::log::warn!("engine", "could not put a tab to sleep: {error}");
@@ -380,6 +421,7 @@ impl Runtime {
             | Command::StartDownload(..)
             | Command::InSession(..)
             | Command::DownloadAction(..)
+            | Command::ForgetPrivateDownloads(_)
             | Command::SetDownloadDirectory(_)
             | Command::SetSpareRenderer(_)
             | Command::ClearBrowsingData(..)

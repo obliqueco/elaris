@@ -307,6 +307,73 @@ fn switching_tabs_wakes_once_and_preserves_command_order() {
 }
 
 #[test]
+fn switching_between_profiles_and_containers_wakes_once() {
+    let root = tempfile::tempdir().unwrap();
+    let registry = elaris_core::profiles::ProfileRegistry::open(
+        elaris_core::paths::Paths::for_profile_root(root.path()),
+    )
+    .unwrap();
+    let work = registry.create("Work").unwrap();
+    let lease = Arc::new(registry.acquire(work).unwrap());
+    let container = lease.create_container("Mail", "orange").unwrap();
+
+    let (engine, fake) = Engine::fake();
+    let mut browser = crate::browser::Browser::default();
+    browser.note_scale(1.0);
+    browser.note_dark(false);
+    browser.set_viewport([100.0, 50.0]);
+    browser.set_window_focus(true);
+    browser.set_viewport_focus(true);
+    let home = browser.open_tab("example.com").unwrap();
+    browser.add_profile(work, Some(lease));
+    let space = browser.create_space("Work", None, None, work).unwrap();
+    let mail = browser.site(work, container).unwrap();
+    let [plain, mail] = [work.into(), mail].map(|site| {
+        browser
+            .restore_tab_into(
+                "https://example.org/",
+                "",
+                false,
+                crate::tab::TabSection::Regular,
+                space,
+                site,
+            )
+            .unwrap()
+    });
+    browser.connect(engine.clone());
+    browser.activate_tab(home);
+    browser.poll();
+    fake.commands.try_iter().for_each(drop);
+
+    let woken = Arc::new(AtomicU64::new(0));
+    let counter = Arc::clone(&woken);
+    let _ = engine.wake.set(Box::new(move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+    }));
+    for (from, to) in [(home, mail), (mail, plain), (plain, home)] {
+        browser.activate_tab(to);
+        assert_eq!(woken.swap(0, Ordering::Relaxed), 1);
+        let sent: Vec<_> = fake.commands.try_iter().collect();
+        let release = Command::View(from, ViewCommand::Focus(false));
+        assert_eq!(sent[0], release, "the old page lets go of focus first");
+        let (left, shown): (Vec<_>, Vec<_>) = sent
+            .into_iter()
+            .partition(|command| matches!(command, Command::View(tab, _) if *tab == from));
+        assert_eq!(
+            left,
+            [release, Command::View(from, ViewCommand::Visible(false))]
+        );
+        assert_eq!(
+            shown,
+            [
+                Command::View(to, ViewCommand::Visible(true)),
+                Command::View(to, ViewCommand::Focus(true)),
+            ]
+        );
+    }
+}
+
+#[test]
 fn surfaces_are_equal_only_to_themselves() {
     let surface = Surface::default();
     assert_eq!(surface, surface.clone());
@@ -317,7 +384,7 @@ fn surfaces_are_equal_only_to_themselves() {
 fn reopened_views_capture_preview_revision_before_later_navigation() {
     let (engine, fake) = Engine::fake();
     let surface = Surface::default();
-    let tab = TabId::from_raw(1);
+    let tab = TabId::next();
     for _ in 0..3 {
         surface.request_preview_invalidation();
     }

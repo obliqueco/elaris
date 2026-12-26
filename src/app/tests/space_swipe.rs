@@ -12,7 +12,10 @@ use super::*;
 fn window() -> Runtime<AppState> {
     let mut state = AppState::new(Some("elaris://newtab"));
     state.settings.glass_enabled = false;
-    let second = state.browser.create_space("Work", None, None).unwrap();
+    let second = state
+        .browser
+        .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
     // Enough tabs for the list to scroll, which is when it contends for the gesture.
     for _ in 0..40 {
         state.browser.open_tab("elaris://history").unwrap();
@@ -24,6 +27,43 @@ fn window() -> Runtime<AppState> {
         window.frame(0.016);
     }
     window
+}
+
+#[test]
+fn pressing_a_space_moves_the_whole_glass_pill() {
+    let mut window = window();
+    let first = window.state.browser.active_space();
+    let second = window.state.browser.spaces().neighbour(first, 1).unwrap();
+    let [x, y, w, h] = window
+        .presented(&format!("space-tab-{}", second.raw()))
+        .unwrap()
+        .0;
+    let width = |window: &mut Runtime<AppState>| {
+        window
+            .capture_subtree_pixels("space-pill")
+            .unwrap()
+            .size()
+            .0
+    };
+    let rest = width(&mut window);
+    window.pointer_move(x + w / 2.0, y + h / 2.0);
+    window.pointer_down(x + w / 2.0, y + h / 2.0);
+    for _ in 0..12 {
+        window.frame(0.016);
+    }
+    let pressed = width(&mut window);
+    assert!(pressed > rest, "{pressed} vs {rest}");
+    assert!(window.state.press_ripples.is_empty());
+    for _ in 0..30 {
+        window.frame(0.016);
+    }
+    assert!(width(&mut window) > rest);
+    window.pointer_up(x + w / 2.0, y + h / 2.0);
+    for _ in 0..60 {
+        window.frame(0.016);
+    }
+    assert_eq!(width(&mut window), rest);
+    assert_eq!(window.state.browser.active_space(), second);
 }
 
 fn pad(dx: f32, dy: f32, phase: GesturePhase) -> WheelEvent {
@@ -135,6 +175,80 @@ fn a_sideways_swipe_over_the_tab_list_follows_the_fingers() {
         window.state.spaces_ui.position > 0.0,
         "position {}",
         window.state.spaces_ui.position
+    );
+}
+
+/// Runs a frame per event, or as many frames without them, and returns how many times the view
+/// ran and how many events said it need not.
+fn view_runs(window: &mut Runtime<AppState>, events: &[WheelEvent], send: bool) -> (u64, u64) {
+    // The debug check of live-only handlers commits now and then, which would count here.
+    window.check_live_only(false);
+    let before = (window.stats.rebuilds, window.live_only_events());
+    for &event in events {
+        if send {
+            window.wheel_event(event);
+        }
+        window.frame(0.016);
+    }
+    let runs = (
+        window.stats.rebuilds - before.0,
+        window.live_only_events() - before.1,
+    );
+    window.check_live_only(true);
+    runs
+}
+
+/// Fingers resting on the trackpad jitter without showing a direction.
+#[test]
+fn an_undecided_gesture_runs_no_view() {
+    let events: Vec<_> = (0..12)
+        .map(|index| match index {
+            0 => pad(-0.5, 0.0, GesturePhase::Began),
+            _ if index % 2 == 0 => pad(-0.5, 0.0, GesturePhase::Moved),
+            _ => pad(0.5, 0.0, GesturePhase::Moved),
+        })
+        .collect();
+    let (idle, idle_skips) = view_runs(&mut window(), &events, false);
+    let mut window = window();
+    let (runs, skips) = view_runs(&mut window, &events, true);
+    assert_eq!(runs, idle, "view runs for {} events", events.len());
+    assert_eq!(skips - idle_skips, events.len() as u64);
+
+    // The sidebar still holds the gesture once it turns sideways.
+    window.wheel_event(pad(-20.0, 0.0, GesturePhase::Moved));
+    window.frame(0.016);
+    assert!(window.state.spaces_ui.position > 0.0);
+}
+
+#[test]
+fn momentum_after_a_swipe_runs_no_view_and_settles_the_same() {
+    let events = [pad(-6.0, 0.0, GesturePhase::Moved).momentum(true); 20];
+    let coast = |send: bool| {
+        let mut window = window();
+        let first = window.state.browser.active_space();
+        let second = window.state.browser.spaces().neighbour(first, 1).unwrap();
+        let travel = window.state.sidebar.width * 1.2;
+        drag(&mut window, &[(-travel, 0.0)]);
+        window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+        window.frame(0.016);
+        assert_eq!(window.state.browser.active_space(), second);
+        let mut path = Vec::new();
+        let (mut runs, mut skips) = (0, 0);
+        for event in &events {
+            let counts = view_runs(&mut window, std::slice::from_ref(event), send);
+            runs += counts.0;
+            skips += counts.1;
+            path.push(page_x(&window, second).unwrap());
+        }
+        (runs, skips, path)
+    };
+    let (idle, idle_skips, settled) = coast(false);
+    let (runs, skips, path) = coast(true);
+    assert_eq!(runs, idle, "view runs for {} events", events.len());
+    assert_eq!(skips - idle_skips, events.len() as u64);
+    assert!(
+        path.iter().zip(&settled).all(|(a, b)| (a - b).abs() < 0.5),
+        "{path:?} vs {settled:?}"
     );
 }
 
@@ -435,6 +549,45 @@ fn keyboard_creates_a_space_and_jumps_back_by_number() {
 }
 
 #[test]
+fn the_new_space_shortcut_leaves_a_hidden_sidebar_hidden() {
+    use elaris_ui::{Key, KeyEvent, Mods};
+    let mut window = window();
+    window.on_key = Some(crate::shortcuts::on_key);
+    window.state.sidebar.collapsed = true;
+    window.state.settings.sidebar_collapsed = true;
+    let press = |window: &mut Runtime<AppState>, key, mods| {
+        window.key(KeyEvent { key, mods });
+        for _ in 0..60 {
+            window.frame(0.016);
+        }
+        let state = &window.state;
+        assert!(state.sidebar.collapsed);
+        assert!(window.presented("sidebar-peek").is_none(), "nor floats");
+        assert!(state.settings.sidebar_collapsed, "the preference is kept");
+    };
+    let chord = Mods {
+        cmd: true,
+        alt: true,
+        ..Default::default()
+    };
+    press(&mut window, Key::Command('n'), chord);
+    assert!(window.presented("space-creator").is_some());
+    press(&mut window, Key::Escape, Mods::default());
+    assert!(!window.state.making_space());
+    assert_eq!(window.state.browser.spaces().len(), 2);
+
+    press(&mut window, Key::Command('n'), chord);
+    press(&mut window, Key::Text("Reading".into()), Mods::default());
+    press(&mut window, Key::Enter, Mods::default());
+    assert!(!window.state.making_space());
+    let browser = &window.state.browser;
+    assert_eq!(
+        browser.spaces().get(browser.active_space()).unwrap().name,
+        "Reading"
+    );
+}
+
+#[test]
 fn creating_a_space_from_the_page_keeps_its_name_and_engine() {
     let mut window = window();
     window.update(|state, tx| state.open_space_editor(None, tx));
@@ -446,6 +599,211 @@ fn creating_a_space_from_the_page_keeps_its_name_and_engine() {
     assert_eq!(made.name, "Reading");
     assert_eq!(made.search_engine.as_deref(), Some("brave"));
     assert!(window.state.spaces_ui.editor.is_none());
+}
+
+#[test]
+fn a_new_space_preselects_the_profile_on_screen_and_takes_the_one_picked() {
+    use elaris_core::context::ProfileId;
+    let mut window = window();
+    let other = crate::profiles::other_profile_id();
+    window.state.browser.add_profile(other, None);
+    let work = window
+        .state
+        .browser
+        .create_space("Errands", None, None, other)
+        .unwrap();
+    window.update(|state, tx| state.switch_space(work, tx));
+    window.update(|state, tx| state.open_space_editor(None, tx));
+    for _ in 0..30 {
+        window.frame(0.016);
+    }
+    assert!(
+        window.presented("space-profile-field").is_some(),
+        "the picker shows"
+    );
+    assert_eq!(
+        window.state.spaces_ui.editor.as_ref().unwrap().profile,
+        other
+    );
+
+    window.update(|state, _| state.pick_space_profile(ProfileId::DEFAULT));
+    window.state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Reading");
+    window.update(|state, tx| state.save_space_editor(tx));
+    let made = window.state.browser.active_space();
+    assert_ne!(made, work);
+    assert_eq!(window.state.browser.space_profile(made), ProfileId::DEFAULT);
+}
+
+#[test]
+fn picking_another_profile_for_a_space_reopens_its_tabs_in_place() {
+    use crate::tab::TabSection;
+    let mut window = window();
+    let other = crate::profiles::other_profile_id();
+    let browser = &mut window.state.browser;
+    browser.add_profile(other, None);
+    let space = browser.active_space();
+    let work = browser.spaces().neighbour(space, 1).unwrap();
+    browser.focus_space(work);
+    let untouched = browser.open_tab("https://work.example/").unwrap();
+    browser.focus_space(space);
+    let pinned = browser.open_tab("https://one.example/").unwrap();
+    browser.move_tab_to(pinned, TabSection::Pinned, 0).unwrap();
+    let folder = browser.create_folder(&[pinned], "Reading").unwrap();
+    browser.set_folder_collapsed(folder, true);
+    let active = browser.open_tab("https://two.example/").unwrap();
+    let existing = browser
+        .open_tab_as("https://three.example/", other)
+        .unwrap();
+    browser.begin_split(existing, 0);
+    browser.place_split(active, 1);
+    browser.activate_tab(active);
+    let before: Vec<_> = browser
+        .shown_tabs()
+        .iter()
+        .map(|tab| tab.url.clone())
+        .collect();
+    let count = browser.tabs().len();
+    window.update(|state, tx| state.open_space_editor(Some(space), tx));
+    window.update(|state, _| state.pick_space_profile(other));
+    window.update(|state, tx| state.save_space_editor(tx));
+    assert!(window.state.spaces_ui.editor.is_none());
+    let browser = &window.state.browser;
+    assert_eq!(browser.space_profile(space), other);
+    assert_eq!(browser.tabs().len(), count);
+    assert!(
+        browser
+            .shown_tabs()
+            .iter()
+            .all(|tab| tab.profile() == other)
+    );
+    assert!(browser.shown_tabs().iter().map(|tab| &tab.url).eq(&before));
+    assert_eq!(browser.active_tab().unwrap().url, "https://two.example/");
+    assert!(browser.tab(active).is_none());
+    assert_eq!(
+        browser.displayed_split().unwrap().panes(),
+        &[Some(existing), Some(browser.active_tab().unwrap().id())]
+    );
+    let pin = browser.folder_tabs(folder).next().unwrap();
+    assert_eq!(pin.pinned_page().unwrap().url, "https://one.example/");
+    assert!(browser.folder(folder).unwrap().collapsed);
+    assert_ne!(browser.tab(untouched).unwrap().profile(), other);
+}
+
+#[test]
+fn only_picking_the_current_profile_reopens_mixed_tabs_in_an_inactive_space() {
+    use elaris_core::context::ProfileId;
+    let mut state = AppState::new(Some("https://home.example/"));
+    let browser = &mut state.browser;
+    let other = crate::profiles::other_profile_id();
+    browser.add_profile(other, None);
+    let home = browser.active_space();
+    let work = browser
+        .create_space("Work", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    browser.focus_space(work);
+    let first = browser.open_tab("https://one.example/").unwrap();
+    let sleeping = browser.open_tab_as("https://two.example/", other).unwrap();
+    browser.tab_mut(sleeping).unwrap().asleep = true;
+    let last = browser
+        .open_tab_as("https://three.example/", other)
+        .unwrap();
+    browser.activate_tab(last);
+    browser.focus_space(home);
+    let tx = &mut Tx::default();
+    state.open_space_editor(Some(work), tx);
+    state.save_space_editor(tx);
+    assert_eq!(state.browser.remembered_tab(work), Some(last));
+    assert_eq!(state.browser.tab(sleeping).unwrap().profile(), other);
+
+    state.open_space_editor(Some(work), tx);
+    state.pick_space_profile(ProfileId::DEFAULT);
+    state.save_space_editor(tx);
+    let browser = &mut state.browser;
+    assert_eq!(browser.active_space(), home);
+    assert_eq!(browser.active_tab().unwrap().url, "https://home.example/");
+    browser.focus_space(work);
+    assert_eq!(browser.active_tab().unwrap().url, "https://three.example/");
+    assert!(browser.tab(last).is_none() && browser.tab(sleeping).is_none());
+    assert_eq!(browser.shown_tabs()[0].id(), first);
+    assert!(browser.shown_tabs()[1].asleep);
+    assert!(
+        browser
+            .shown_tabs()
+            .iter()
+            .all(|tab| tab.profile() == ProfileId::DEFAULT)
+    );
+}
+
+#[test]
+fn changing_a_space_profile_waits_for_live_pages_and_isolates_the_replacement() {
+    use crate::engine::{Command, Engine, TabUpdate, Update};
+    use elaris_core::context::ProfileId;
+    for (approve, add_tab) in [(false, false), (true, true), (true, false)] {
+        let mut state = AppState::new(Some("https://first.example/"));
+        let other = crate::profiles::other_profile_id();
+        let space = state.browser.active_space();
+        let first = state.browser.active_tab().unwrap().id();
+        let second = state.browser.open_tab("https://second.example/").unwrap();
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        state.browser.add_profile(other, None);
+        for id in [first, second] {
+            state.browser.tab_mut(id).unwrap().engine.pending_load = None;
+        }
+        let tx = &mut Tx::default();
+        state.open_space_editor(Some(space), tx);
+        state.pick_space_profile(other);
+        state.save_space_editor(tx);
+        assert!(state.spaces_ui.editor.is_none());
+        for (id, answer) in [(first, true), (second, approve)] {
+            assert_eq!(state.browser.active_profile(), ProfileId::DEFAULT);
+            assert!(state.browser.tab(first).is_some());
+            assert!(
+                fake.commands
+                    .try_iter()
+                    .any(|cmd| cmd == Command::PreflightClose(id))
+            );
+            if id == second && add_tab {
+                state.browser.open_tab("https://later.example/").unwrap();
+            }
+            fake.updates
+                .send(Update::CloseDecision(id, answer))
+                .unwrap();
+            let polled = state.browser.poll();
+            state.poll_tab_close(&polled, tx);
+        }
+        if !approve || add_tab {
+            assert_eq!(state.browser.active_profile(), ProfileId::DEFAULT);
+            assert!(state.browser.tab(first).is_some() && state.browser.tab(second).is_some());
+            assert!(
+                !fake
+                    .commands
+                    .try_iter()
+                    .any(|cmd| matches!(cmd, Command::Close(_)))
+            );
+            continue;
+        }
+        let fresh = state.browser.active_tab().unwrap().id();
+        assert_ne!(fresh, first);
+        assert_eq!(state.browser.active_profile(), other);
+        let commands: Vec<_> = fake.commands.try_iter().collect();
+        assert!(commands.contains(&Command::Close(first)));
+        assert!(commands.contains(&Command::Close(second)));
+        assert!(commands.iter().any(|cmd| matches!(cmd,
+            Command::Open(id, _, context, ..) if *id == fresh && context.key.profile() == other)));
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|cmd| matches!(cmd, Command::Open(..)))
+                .count(),
+            1
+        );
+        fake.updates
+            .send(Update::Tab(first, TabUpdate::Title("Old page".into())))
+            .unwrap();
+        state.browser.poll();
+        assert_ne!(state.browser.active_tab().unwrap().title, "Old page");
+    }
 }
 
 /// A trackpad sends events faster than frames: the last moves and the lift can land in one frame,
@@ -469,6 +827,80 @@ fn a_lift_in_the_same_frame_as_the_last_moves_still_settles() {
 }
 
 #[test]
+fn the_space_editor_lists_the_search_providers_of_the_profile_picked() {
+    use elaris_core::address::CustomSearchEngine;
+    use elaris_core::context::ProfileId;
+    let mut window = window();
+    let other = crate::profiles::other_profile_id();
+    window.state.browser.add_profile(other, None);
+    window.state.settings.custom_search_engines =
+        vec![CustomSearchEngine::new("kagi", "Kagi", "https://kagi.com/search?q=%s").unwrap()];
+    window.update(|state, tx| state.open_space_editor(None, tx));
+    window.update(|state, _| state.pick_space_engine(Some("kagi".into())));
+    let listed = |state: &crate::app::AppState| {
+        state
+            .space_editor_settings()
+            .custom_search_engines
+            .iter()
+            .any(|engine| engine.key() == "kagi")
+    };
+    assert!(listed(&window.state));
+
+    window.update(|state, _| state.pick_space_profile(other));
+    let editor = window.state.spaces_ui.editor.as_ref().unwrap();
+    assert!(!listed(&window.state), "the other profile has no Kagi");
+    assert_eq!(editor.engine, None, "a provider it lacks is dropped");
+
+    window.update(|state, _| state.pick_space_profile(ProfileId::DEFAULT));
+    assert!(listed(&window.state));
+}
+
+#[test]
+fn the_last_space_of_a_profile_can_change_it_but_not_be_deleted_with_its_favourites() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(crate::storage::Paths::for_profile_root(root.path())).unwrap();
+    let (work, play) = (host.create("Work").unwrap(), host.create("Play").unwrap());
+    let mut state = AppState::new(Some("https://home.example/"));
+    assert_eq!(state.represent_profile(work.raw()), Some(work));
+    let space = state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    let favourite = state
+        .browser
+        .restore_tab_into(
+            "https://mail.example/",
+            "Work mail",
+            true,
+            crate::tab::TabSection::Favourite,
+            space,
+            work,
+        )
+        .unwrap();
+    let tx = &mut Tx::default();
+    state.open_space_editor(Some(space), tx);
+    state.ask_delete_space();
+    state.delete_space_confirmed(tx);
+    let error = state.spaces_ui.editor.as_ref().unwrap().error.as_deref();
+    assert!(error.is_some_and(|error| error.contains("Work mail")));
+    assert!(state.browser.spaces().get(space).is_some());
+    assert_eq!(state.browser.space_profile(space), work);
+
+    state.pick_space_profile(play);
+    state.save_space_editor(tx);
+    assert!(state.spaces_ui.editor.is_none());
+    assert_eq!(state.browser.space_profile(space), play);
+    let kept = state.browser.tab(favourite).unwrap();
+    assert_eq!(kept.profile(), work);
+    assert_eq!(state.browser.home_space(kept), None);
+    assert!(
+        state.represented.contains_key(&work),
+        "the hidden favourite still uses its profile"
+    );
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn the_creator_leaves_the_window_untinted_as_the_card_lands_in_the_dock() {
     for reduced in [false, true] {
         let mut window = window();
@@ -476,13 +908,12 @@ fn the_creator_leaves_the_window_untinted_as_the_card_lands_in_the_dock() {
         window.update(|state, tx| state.open_space_editor(None, tx));
         let draft = window.state.spaces_ui.editor.as_mut().unwrap();
         draft.name = elaris_ui::TextEdit::new("Reading");
-        draft.icon = Some("star".into());
         let id = window.state.browser.spaces().next_id().unwrap();
         let tint = format!("space-tint-{}", id.raw());
         let mark = format!("space-mark-{}", id.raw());
         window.frame(1.0);
         assert!(window.presented(&tint).is_none());
-        let start = window.presented("space-creator-card-1").unwrap().0;
+        let start = window.presented("space-name-row").unwrap().0;
         window.update(|state, tx| state.save_space_editor(tx));
         assert_eq!(window.state.browser.active_space(), id);
         let mut path = Vec::new();
@@ -499,6 +930,64 @@ fn the_creator_leaves_the_window_untinted_as_the_card_lands_in_the_dock() {
             assert!(path.windows(2).all(|p| p[1] >= p[0] - 0.5), "{path:?}");
         }
     }
+}
+
+#[test]
+fn new_space_modal_offers_a_name_profile_and_engine_and_discards_without_creating() {
+    let mut window = window();
+    window.update(|state, tx| state.open_space_editor(None, tx));
+    window.frame(1.0);
+    let [x, y, width, height] = window.presented("space-creator").unwrap().0;
+    assert_eq!([x + width / 2.0, y + height / 2.0], [540.0, 360.0]);
+    let click = |window: &mut Runtime<AppState>, key: &str| {
+        let [x, y, w, h] = window.presented(key).unwrap().0;
+        window.pointer_move(x + w / 2.0, y + h / 2.0);
+        window.pointer_down(x + w / 2.0, y + h / 2.0);
+        window.pointer_up(x + w / 2.0, y + h / 2.0);
+        window.frame(1.0);
+    };
+    let ([.., foot, _, _], _) = window.presented("space-cancel").unwrap();
+    for key in [
+        "space-name",
+        "space-profile-field",
+        "space-search-engine-field",
+    ] {
+        let ([left, top, w, h], _) = window.presented(key).unwrap();
+        assert!(left >= x && left + w <= x + width, "{key} outside panel");
+        assert!(top >= y && top + h <= foot, "{key} under the actions");
+    }
+    click(&mut window, "space-cancel");
+    assert!(!window.state.making_space());
+    assert_eq!(window.state.browser.spaces().len(), 2);
+}
+
+#[test]
+fn a_new_space_keeps_the_engine_picked_after_its_profile() {
+    let mut window = window();
+    let other = crate::profiles::other_profile_id();
+    window.state.browser.add_profile(other, None);
+    window.update(|state, tx| state.open_space_editor(None, tx));
+    window.update(|state, _| state.pick_space_profile(other));
+    window.frame(1.0);
+    for key in ["space-search-engine-field", "space-search-engine-item1"] {
+        let (x, y) = window.find(key).unwrap();
+        window.pointer_move(x, y);
+        window.pointer_down(x, y);
+        window.pointer_up(x, y);
+        for _ in 0..40 {
+            window.frame(0.016);
+        }
+    }
+    let editor = window.state.spaces_ui.editor.as_mut().unwrap();
+    editor.name = elaris_ui::TextEdit::new("Reading");
+    let engine = editor.engine.clone();
+    assert!(engine.is_some());
+    window.update(|state, tx| state.save_space_editor(tx));
+    let browser = &window.state.browser;
+    let made = browser.spaces().get(browser.active_space()).unwrap();
+    assert_eq!(made.name, "Reading");
+    assert_eq!(made.search_engine, engine);
+    assert_eq!(browser.space_profile(made.id), other);
 }
 
 #[test]
@@ -613,7 +1102,12 @@ fn a_crowded_dock_leaves_room_for_the_buttons_beside_it() {
         for at in 1..count {
             state
                 .browser
-                .create_space(&format!("Space {at}"), None, None)
+                .create_space(
+                    &format!("Space {at}"),
+                    None,
+                    None,
+                    elaris_core::context::ProfileId::DEFAULT,
+                )
                 .unwrap();
         }
         let mut window = Runtime::new(state, crate::ui::view, (1080.0, 720.0), Env::default());
@@ -648,7 +1142,12 @@ fn a_crowded_customized_dock_keeps_its_cells_visible() {
     for at in 1..16 {
         state
             .browser
-            .create_space(&format!("Space {at}"), None, None)
+            .create_space(
+                &format!("Space {at}"),
+                None,
+                None,
+                elaris_core::context::ProfileId::DEFAULT,
+            )
             .unwrap();
     }
     let ids: Vec<_> = state
@@ -692,7 +1191,12 @@ fn a_window_spanning_dock_does_not_use_the_sidebar_budget() {
     for at in 1..10 {
         state
             .browser
-            .create_space(&format!("Space {at}"), None, None)
+            .create_space(
+                &format!("Space {at}"),
+                None,
+                None,
+                elaris_core::context::ProfileId::DEFAULT,
+            )
             .unwrap();
     }
     let mut window = Runtime::new(state, crate::ui::view, (1080.0, 720.0), Env::default());
@@ -749,4 +1253,32 @@ fn tab_reaches_settings_and_the_arrows_stay_among_the_spaces() {
         Some(ids[0].as_str()),
         "Right wraps from the last space to the first"
     );
+}
+
+#[test]
+fn a_space_preview_opens_with_its_divider_when_it_shows_no_favourites() {
+    let mut window = window();
+    window.update(|state, _| {
+        let home = state.browser.active_space();
+        let work = state.neighbour_space(1).unwrap();
+        let tab = state.browser.open_tab("https://fav.example/").unwrap();
+        state
+            .browser
+            .move_tab_to(tab, crate::tab::TabSection::Favourite, 0)
+            .unwrap();
+        state.browser.focus_space(work);
+        state.browser.open_tab("https://work.example/").unwrap();
+        state.browser.focus_space(home);
+    });
+    window.frame(0.0);
+    drag(&mut window, &[(-105.0, 0.0)]);
+    for separate in [false, true] {
+        window.update(|state, _| state.set_separate_favourites(separate));
+        window.frame(0.0);
+        assert!(window.presented("space-ghost").is_some());
+        assert_eq!(
+            window.presented("ghost-regular-divider").is_some(),
+            separate
+        );
+    }
 }

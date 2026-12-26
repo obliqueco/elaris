@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{BitmapSpare, Key, MouseKind, View, ViewCommand};
+use super::{BitmapSpare, Key, View, ViewCommand};
 
 pub(super) fn apply_to_view(
     view: &mut View,
@@ -52,11 +52,11 @@ pub(super) fn apply_to_view(
         ViewCommand::ReplyToPasskey { request_id, answer } => {
             web.reply_to_passkey(request_id, answer)
         }
-        ViewCommand::ReplyToPermission { request_id, choice } => {
-            web.reply_to_permission(request_id, choice)
+        ViewCommand::ReplyToPermission { .. } => {
+            unreachable!("permission replies are handled before other view commands")
         }
         ViewCommand::AllowPermissionWhileVisiting { request_id } => {
-            web.allow_permission_while_visiting(request_id)
+            web.allow_permission_while_visiting(request_id).map(drop)
         }
         ViewCommand::ReplyToDialog {
             request_id,
@@ -67,6 +67,7 @@ pub(super) fn apply_to_view(
             credentials,
         } => web.reply_to_authentication(request_id, credentials.as_ref()),
         ViewCommand::SelectedText { request_id } => web.selected_text(request_id),
+        ViewCommand::PreviewElement { point, depth } => web.preview_element(point, depth),
         ViewCommand::PickElement { request_id, point } => web.pick_element(request_id, point),
         ViewCommand::Screenshot { full } => web.take_screenshot(full),
         ViewCommand::Sleep {
@@ -86,6 +87,10 @@ pub(super) fn apply_to_view(
         }
         ViewCommand::Extension(command) => web.extension(command),
         ViewCommand::ExtensionShortcut(key) => web.extension_command(&key),
+        ViewCommand::PopupLayout(size) => {
+            view.gate.confirm_popup_layout(size);
+            Ok(())
+        }
         ViewCommand::Reload => web.reload(),
         ViewCommand::ReloadBypassingCache => web.reload_bypassing_cache(),
         ViewCommand::ViewSource => web.view_source(),
@@ -102,15 +107,13 @@ pub(super) fn apply_to_view(
             scale,
         } => {
             view.gate.laid_out_at(scale);
+            view.gate.resize_popup([width as u32, height as u32]);
             view.timing.resized((width as u32, height as u32));
             web.resize(width, height, scale)
         }
         ViewCommand::ScreenOrigin(origin) => web.set_screen_origin(origin),
         ViewCommand::Mouse(event) => {
             view.timing.input();
-            if event.kind == MouseKind::Wheel {
-                view.thumbnail_capture.resample_edges();
-            }
             web.mouse_event(event)
         }
         ViewCommand::Pinch(event) => {

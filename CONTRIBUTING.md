@@ -20,6 +20,8 @@ These run on the Rust version `rust-toolchain.toml` pins, the one CI installs, s
 
 Routine CI links and runs the browser test binary. Changes limited to Markdown documentation, the feedback service or CLI tests run only **Verify UI source**, which includes the CLI and feedback tests. CI skips the C++ and patch checks, UI lint ratchet and Linux updater tests when their inputs are unchanged. Manually running **CI** runs all checks and links the standalone UI-only application. To check that application build locally, run `./elaris setup --ui --build`.
 
+On fresh runners, a checkout makes even unchanged Rust path dependencies look newer than their compiled libraries. After the registry cache restores, CI restores the UI framework, vendored Rust libraries and the crates that depend on those patches together. It restores original input timestamps only when the file names, modes, contents, compiler and job configuration match. Cargo still checks freshness and builds the browser and test binaries. Only successful pushes to main save this cache; manual runs and retries bypass it.
+
 Explain what changed and how you checked it in your pull request. Mention which platforms you ran on and any limitations. Include screenshots for visible UI changes if useful.
 
 ## Keep pull requests easy to merge
@@ -75,7 +77,7 @@ Each lists the places a change touches, found by following an existing example.
 ./elaris check --ci
 ```
 
-A patch that conflicts stops `pin`; fix it in `bridge/patches/` and run it again. [Ladybird security maintenance](docs/ladybird-security-maintenance.md) says when to bump and who reviews it. The engine's dependencies rebuild only when the pin, the patches, the vcpkg manifests or the C++ toolchain change.
+A patch that conflicts stops `pin`; fix it in `bridge/patches/` and run it again. [Ladybird security maintenance](docs/ladybird-security-maintenance.md) says when to bump and who reviews it. A new pin, changed vcpkg inputs (including native dependency patches) or a different C++ toolchain invalidates the dependency build. Editing a source patch applied by CMake does not reinstall vcpkg packages.
 
 ## License
 

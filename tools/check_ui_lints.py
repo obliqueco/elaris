@@ -56,10 +56,13 @@ def count(messages: str, packages: list) -> dict:
 
 
 def measure() -> dict:
+    """Keep this pass's build scripts separate from workspace Clippy, which uses different CLIPPY_ARGS."""
     packages = framework_packages()
     command = ["cargo", "clippy", "--locked", "--message-format=json", "--features", ",".join(FEATURES)]
     for name in packages:
         command += ["-p", name]
+        if (ROOT / "crates" / name / "build.rs").is_file():
+            command += ["--config", f"profile.dev.package.{name}.debug=0"]
     command += ["--"] + [f"-Wclippy::{lint}" for lint in LINTS]
     run = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     if run.returncode:

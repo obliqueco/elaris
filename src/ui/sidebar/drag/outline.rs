@@ -3,11 +3,13 @@
 //! Places in a section's folder outline: which rows a drag leaves, where a folder's entries are,
 //! and the row position an entry slot stands for.
 
+use std::collections::HashSet;
+
 use crate::browser::folders::{Line, LineKind};
 use crate::tab::{FolderId, TabId};
 
 /// `lines` without the dragged tabs, or without the dragged folder and everything inside it.
-pub(super) fn prune(lines: &[Line], tabs: &[TabId], folder: Option<FolderId>) -> Vec<Line> {
+pub(super) fn prune(lines: &[Line], tabs: &HashSet<TabId>, folder: Option<FolderId>) -> Vec<Line> {
     let mut kept = Vec::with_capacity(lines.len());
     let mut skip_deeper = None;
     for line in lines {

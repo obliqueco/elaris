@@ -150,8 +150,9 @@ impl AppState {
             .selected_urls(&ids)
             .map(str::to_owned)
             .collect();
+        let owner = self.bookmark_owner();
         for url in urls {
-            if let Err(error) = self.browser.open_tab(&url) {
+            if let Err(error) = self.open_tab_as(&url, owner) {
                 self.bookmarks.error = Some(error.to_string());
             }
         }

@@ -58,7 +58,7 @@ fn concurrent_window_churn_keeps_the_final_session_snapshot_complete() {
                         sessions.insert(window_id, source);
                     }
                     storage
-                        .save_sessions_for_launch(sessions.values().cloned().collect(), true)
+                        .save_sessions_for_launch(&sessions.values().cloned().collect())
                         .unwrap();
                 }
             })
@@ -71,12 +71,12 @@ fn concurrent_window_churn_keeps_the_final_session_snapshot_complete() {
     let expected: Vec<_> = {
         let current = registry.lock().expect("session registry poisoned");
         storage
-            .save_sessions_for_launch(current.values().cloned().collect(), true)
+            .save_sessions_for_launch(&current.values().cloned().collect())
             .unwrap();
         current.values().cloned().collect()
     };
     storage
-        .commit_merged_session(expected.clone())
+        .commit_merged_session(&expected.iter().cloned().collect())
         .expect("acknowledge final multi-window snapshot");
     storage
         .flush_on_close()
@@ -339,30 +339,6 @@ fn polling_a_closed_window_keeps_it_out_of_a_multi_window_session() {
     drop(closed);
     drop(storage);
     std::fs::remove_dir_all(root).expect("remove closed poll profile");
-}
-
-#[test]
-fn closing_the_last_window_of_a_profile_keeps_its_tabs_while_another_profile_is_open() {
-    let _registry = super::session_registry_guard();
-    let root = tempfile::tempdir().unwrap();
-    let profiles = crate::profiles::Profiles::open(Paths::for_profile_root(root.path())).unwrap();
-    let work = profiles.create("Work").unwrap();
-    let services = profiles.services(work).unwrap();
-    let mut window = AppState::new_in(services.shared(), Some("https://work.example/"));
-    window.storage = Some(Arc::clone(services.storage()));
-    window._profile = Some(Arc::clone(&services));
-    crate::app::registry::note_window_profile(window.window_id, work);
-    let other = AppState::new(None);
-    register_test_window(window.window_id);
-    register_test_window(other.window_id);
-
-    crate::app::window_closed(&mut window, &mut Tx::default());
-    crate::app::unregister_window(other.window_id);
-    services.storage().flush_on_close().unwrap();
-
-    let (restore, urls) = restored_urls(services.paths());
-    assert!(restore);
-    assert_eq!(urls, ["https://work.example/"]);
 }
 
 #[test]

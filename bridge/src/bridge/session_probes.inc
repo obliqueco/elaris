@@ -280,7 +280,7 @@ extern "C" int32_t elaris_ladybird_test_start_private_download(ElarisLadybirdVie
     auto parsed = URL::Parser::basic_parse(AK::StringView(url, std::char_traits<char>::length(url)));
     if (!parsed.has_value())
         return fail("invalid test URL");
-    auto destination = s_application->default_path_for_downloaded_file(filename);
+    auto destination = view->view->session().default_path_for_downloaded_file(filename);
     if (destination.is_error())
         return fail("could not create private download destination");
     s_application->file_downloader().download_file(WebView::IsPrivate::Yes, *parsed, destination.release_value(),

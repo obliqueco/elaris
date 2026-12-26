@@ -3,6 +3,71 @@
 use super::*;
 
 #[test]
+fn the_space_menu_and_its_editor_hold_the_floating_sidebar_until_dismissal() {
+    for side in [SidebarSide::Left, SidebarSide::Right] {
+        let mut state = AppState::new(Some("elaris://settings"));
+        state.settings.sidebar_side = side;
+        state.sidebar.collapsed = true;
+        let mut runtime = peeking_runtime(state);
+        click(&mut runtime, "space-actions");
+        for editing in [false, true] {
+            runtime.pointer_move(480.0, 320.0);
+            settle_peek(&mut runtime, 0.0);
+            settle_peek(&mut runtime, 0.3);
+            assert!(
+                element_rect(&runtime, "sidebar-peek").is_some(),
+                "{side:?} editing={editing}"
+            );
+            if !editing {
+                let edit = runtime
+                    .elements()
+                    .into_iter()
+                    .find(|item| item.label.as_deref() == Some("Edit Space…"))
+                    .unwrap();
+                click(&mut runtime, edit.key.as_deref().unwrap());
+            }
+        }
+        assert!(runtime.state.spaces_ui.editor.is_some());
+        runtime.update(|state, _| state.dismiss_space_editor());
+        settle_peek(&mut runtime, 0.0);
+        settle_peek(&mut runtime, 0.3);
+        assert!(element_rect(&runtime, "sidebar-peek").is_none());
+    }
+}
+
+#[test]
+fn new_space_from_the_floating_sidebar_shows_a_usable_creator() {
+    let mut state = AppState::new(Some("elaris://settings"));
+    state.sidebar.collapsed = true;
+    state.settings.sidebar_collapsed = true;
+    let mut runtime = peeking_runtime(state);
+    click(&mut runtime, "space-actions");
+    let new_space = runtime
+        .elements()
+        .into_iter()
+        .find(|item| item.label.as_deref() == Some("New Space…"))
+        .unwrap();
+    click(&mut runtime, new_space.key.as_deref().unwrap());
+    assert!(runtime.state.making_space());
+    assert!(runtime.presented("space-creator").is_some());
+    assert!(runtime.state.sidebar.collapsed);
+    assert!(runtime.state.settings.sidebar_collapsed);
+
+    runtime.key(elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Text("Reading".into()),
+        mods: Mods::default(),
+    });
+    settle(&mut runtime);
+    click(&mut runtime, "space-save");
+    let browser = &runtime.state.browser;
+    assert_eq!(
+        browser.spaces().get(browser.active_space()).unwrap().name,
+        "Reading"
+    );
+    assert!(!runtime.state.making_space());
+}
+
+#[test]
 fn a_floating_sidebar_reveals_and_runs_its_address_buttons() {
     // A hidden toolbar floats the address with the sidebar; a kept one holds it in the toolbar.
     for kept_toolbar in [false, true] {

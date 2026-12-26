@@ -121,7 +121,7 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
 
       - name: Refresh workspace lockfile version
-        run: cargo update --workspace
+        run: python3 -c 'from tools.elaris_cli.version import sync_workspace_lockfile; sync_workspace_lockfile()'
 
       - name: Build Ladybird, the bridge and integration tests
         id: build
@@ -136,6 +136,8 @@ jobs:
 
       - name: Build the current C++ tests against the tested runtime
         timeout-minutes: 10
+        env:
+          ELARIS_RELINK_BRIDGE: ${{ steps.runtime.outputs.relink }}
         run: python3 -m tools.elaris_cli.bridge_tests
 
       - name: Save Ladybird compiler and vcpkg archives

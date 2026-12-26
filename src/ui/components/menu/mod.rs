@@ -39,6 +39,8 @@ pub(crate) use item::MenuItem;
 pub(crate) use layout::layout_presets;
 pub(crate) use native::{enabled as native_menus, present as present_native};
 pub(crate) use popover::Popover;
+#[cfg(test)]
+pub(crate) use submenu::open_titled as open_submenu;
 use surface::Anchored;
 #[cfg(not(elaris_ui = "macos"))]
 pub(crate) use surface::origin;

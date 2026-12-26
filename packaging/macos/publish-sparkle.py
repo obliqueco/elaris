@@ -18,15 +18,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from elaris_cli.release_channel import release_channel as classify_release
 
 NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+PRODUCTION_ID = "org.elarisbrowser.Elaris"
 LIMIT = 1024 * 1024
 VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:alpha|beta)\.[1-9]\d*)?")
 NAME = re.compile(r"Elaris-(.+)-macos-arm64\.dmg")
 
 
-def feed_entry(source):
+def feed_entry(source, *, previous=False):
     if source.stat().st_size > LIMIT:
         raise ValueError("Oversized appcast")
-    items = ElementTree.parse(source).findall("./channel/item")
+    channels = ElementTree.parse(source).findall("./channel")
+    if len(channels) != 1:
+        raise ValueError("Expected exactly one Sparkle channel")
+    identifiers = [node.text for node in channels[0].findall(NS + "bundleIdentifier")]
+    if identifiers != [PRODUCTION_ID] and not (previous and not identifiers):
+        raise ValueError("Expected the Elaris bundle identifier in the signed appcast")
+    items = channels[0].findall("item")
     if len(items) != 1:
         raise ValueError("Expected exactly one item in the generated appcast")
     item = items[0]
@@ -56,12 +63,17 @@ def validate_dmg_bundle(dmg, version, build, feed_url, public_key):
             with info_path.open("rb") as file:
                 info = plistlib.load(file)
             if (
-                info.get("CFBundleIdentifier") != "org.elarisbrowser.Elaris"
+                info.get("CFBundleIdentifier") != PRODUCTION_ID
                 or info.get("CFBundleShortVersionString") != version
                 or info.get("CFBundleVersion") != ".".join(map(str, build))
                 or info.get("ElarisVersion") != version
                 or info.get("SUFeedURL") != feed_url
                 or info.get("SUPublicEDKey") != public_key
+                or info.get("SUVerifyUpdateBeforeExtraction") is not True
+                or info.get("SURequireSignedFeed") is not True
+                or info.get("SURequireFeedBundleIdentifier") is not True
+                or info.get("SUAllowsPackageUpdates") is not False
+                or info.get("SUSignedFeedFailureExpirationInterval") != 0
             ):
                 raise ValueError("DMG bundle metadata differs from the signed update feed")
         finally:
@@ -173,7 +185,7 @@ def publish(site, feed, dmg, sdk, key, public_key, feed_url, bundle_public_key, 
     destination = site / "updates/macos/arm64" / channel / "appcast.xml"
     if destination.exists():
         verify(destination)
-        old_build, old_version, _ = feed_entry(destination)
+        old_build, old_version, _ = feed_entry(destination, previous=True)
         if build <= old_build:
             raise ValueError(f"Refusing to replace appcast {old_version} with {version}")
     destination.parent.mkdir(parents=True, exist_ok=True)

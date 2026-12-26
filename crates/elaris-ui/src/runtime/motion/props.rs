@@ -185,6 +185,16 @@ pub(in crate::runtime) fn group_lit(scene: &Scene, n: &Node, group: f32) -> f32 
     if n.vis.group_motion.is_some() { scene.get(n.id, P_GROUP_LIT).unwrap_or(0.0).clamp(0.0, 1.0) } else { group }
 }
 
+#[inline]
+pub(in crate::runtime) fn group_scale(n: &Node, level: f32, keyboard: bool, focus: Option<&str>) -> (f32, bool) {
+    let Some([rest, hovered]) = n.vis.group_scale else { return (1.0, false) };
+    if level == 1.0 || n.vis.group_motion.is_none() && group_focused(keyboard, focus, n) {
+        (hovered, false)
+    } else {
+        (rest + (hovered - rest) * level, level > 0.0 && rest != hovered)
+    }
+}
+
 /// Whether keyboard focus shows node `n`'s group styles: focus on it or inside it, or on or
 /// inside the ancestor `El::group_focus_within` names.
 pub(in crate::runtime) fn group_focused(focus_keyboard: bool, focus_path: Option<&str>, n: &Node) -> bool {

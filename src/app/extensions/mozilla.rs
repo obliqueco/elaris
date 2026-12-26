@@ -29,7 +29,14 @@ pub(crate) struct Addon {
     name: Translations,
     summary: Option<Translations>,
     authors: Vec<Author>,
+    ratings: Option<Ratings>,
     current_version: Version,
+}
+
+#[derive(Deserialize)]
+struct Ratings {
+    average: Option<f64>,
+    count: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -93,6 +100,12 @@ impl Addon {
 
     pub(crate) fn version(&self) -> &str {
         &self.current_version.version
+    }
+
+    pub(crate) fn rating(&self) -> Option<(f64, u64)> {
+        let ratings = self.ratings.as_ref()?;
+        let (average, count) = (ratings.average?, ratings.count?);
+        (count > 0 && (1.0..=5.0).contains(&average)).then_some((average, count))
     }
 }
 
@@ -216,6 +229,28 @@ mod tests {
     fn missing_english_translations_fall_back_to_the_available_language() {
         let values = serde_json::from_str(r#"{"en-US":null,"fr":"Bonjour"}"#).unwrap();
         assert_eq!(localized(&values), Some("Bonjour"));
+    }
+
+    #[test]
+    fn ratings_require_a_valid_score_and_at_least_one_vote() {
+        let mut addon: Addon = serde_json::from_value(serde_json::json!({
+            "guid":"reader", "name":{}, "authors":[],
+            "current_version":{"version":"1","file":{"status":"public","url":"","hash":""}}
+        }))
+        .unwrap();
+        assert_eq!(addon.rating(), None);
+        for (average, count, expected) in [
+            (4.85, 42, Some((4.85, 42))),
+            (4.85, 0, None),
+            (0.0, 10, None),
+            (5.1, 10, None),
+        ] {
+            addon.ratings = Some(Ratings {
+                average: Some(average),
+                count: Some(count),
+            });
+            assert_eq!(addon.rating(), expected);
+        }
     }
 
     #[test]

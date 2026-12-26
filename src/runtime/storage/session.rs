@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(test)]
 use elaris_session::Session;
+use elaris_session::WindowSessions;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
@@ -8,25 +10,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 
-pub(super) fn load_sessions(path: &Path) -> io::Result<Option<Vec<Session>>> {
+pub(super) fn load_sessions(path: &Path) -> io::Result<Option<elaris_session::SavedWindows>> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    elaris_session::decode(&bytes)
+    elaris_session::read(&bytes).map(Some)
 }
 
-pub(super) fn write_sessions_atomic(
-    path: &Path,
-    sessions: &[Session],
-    restore_on_launch: bool,
-) -> io::Result<()> {
-    write_private_atomic(
-        path,
-        &elaris_session::encode(sessions, restore_on_launch)?,
-        "session",
-    )
+pub(super) fn write_sessions_atomic(path: &Path, sessions: &WindowSessions) -> io::Result<()> {
+    write_private_atomic(path, &sessions.encode()?, "session")
 }
 
 /// Replaces `path` with `bytes` in one rename, readable only by the user, syncing it to disk.
@@ -81,10 +75,12 @@ fn write_private_file(path: &Path, bytes: &[u8], prefix: &str, replace: bool) ->
 
 #[cfg(test)]
 pub(super) fn load_session(path: &Path) -> io::Result<Option<Session>> {
-    Ok(load_sessions(path)?.and_then(|sessions| sessions.into_iter().next()))
+    Ok(load_sessions(path)?
+        .filter(|saved| saved.restore_on_launch)
+        .and_then(|saved| saved.windows.into_iter().next()))
 }
 
 #[cfg(test)]
 pub(super) fn write_session_atomic(path: &Path, session: &Session) -> io::Result<()> {
-    write_sessions_atomic(path, std::slice::from_ref(session), true)
+    write_sessions_atomic(path, &std::iter::once(session.clone()).collect())
 }

@@ -416,6 +416,212 @@ fn extension_popup_reflows_hidden_until_the_first_ready_frame() {
 }
 
 #[test]
+fn extension_entrance_uses_the_ready_frame_and_never_resizes_the_page_for_motion() {
+    for reduced in [false, true] {
+        let (mut window, fake, source) = window(reduced);
+        window.poll = Some(crate::app::poll);
+        fake.updates
+            .send(Update::ExtensionPopup(source, 73, "Example".into()))
+            .unwrap();
+        window.frame(0.016);
+        let id = window.state.browser.input_page().unwrap();
+        assert!(window.presented(PAGE).is_none());
+        fake.commands.try_iter().for_each(drop);
+        for size in [[259, 60], [300, 200], [300, 200]] {
+            fake.updates
+                .send(Update::ExtensionMeasure(id, size))
+                .unwrap();
+        }
+        window.frame(0.016);
+        assert!(window.presented("extension-opening").is_none());
+        let resizes: Vec<_> = fake
+            .commands
+            .try_iter()
+            .filter_map(|command| match command {
+                crate::engine::Command::View(
+                    tab,
+                    crate::engine::ViewCommand::Resize { width, height, .. },
+                ) if tab == id => Some((width, height)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(resizes, [(300, 200)]);
+        for _ in 0..20 {
+            window.frame(0.016);
+        }
+        assert!(window.presented(PAGE).is_none());
+        assert_eq!(element(&window, "extension-opening").opacity, 1.0);
+        fake.commands.try_iter().for_each(drop);
+        fake.updates
+            .send(Update::ExtensionSize(id, [300, 200]))
+            .unwrap();
+        window.frame(0.016);
+        assert!(window.presented("extension-opening").is_none());
+        let first = element(&window, "extension-popover");
+        assert_eq!(first.opacity < 1.0, !reduced);
+        assert_eq!(element(&window, PAGE).rect[2..], [300.0, 200.0]);
+        for _ in 0..4 {
+            window.frame(0.016);
+        }
+        let midway = element(&window, "extension-popover");
+        if !reduced {
+            assert!(midway.opacity > first.opacity && midway.opacity < 1.0);
+            assert!(midway.rect[1] > first.rect[1]);
+        }
+        for _ in 0..5 {
+            window.frame(0.016);
+        }
+        let settled = element(&window, "extension-popover");
+        assert_eq!(settled.opacity, 1.0);
+        assert_near(settled.rect, settled.target, "popup");
+        assert!(element(&window, PAGE).focused);
+        assert!(!fake.commands.try_iter().any(|command| matches!(command,
+            crate::engine::Command::View(tab, crate::engine::ViewCommand::Resize { .. }) if tab == id
+        )));
+        fake.updates
+            .send(Update::ExtensionSize(id, [340, 290]))
+            .unwrap();
+        window.frame(0.016);
+        assert_eq!(element(&window, "extension-popover").opacity, 1.0);
+        assert_eq!(element(&window, PAGE).rect[2..], [340.0, 290.0]);
+    }
+}
+
+#[test]
+fn extension_confirms_the_last_measured_layout_without_revealing_it() {
+    use crate::engine::{Command, ViewCommand};
+
+    for (reduced, scale) in [(false, 1), (true, 2)] {
+        let (mut window, fake, source) = window(reduced);
+        window.poll = Some(crate::app::poll);
+        window.set_viewport((1080.0, 720.0), scale as f32);
+        window.frame(0.016);
+        fake.updates
+            .send(Update::ExtensionPopup(source, 74, "Reading List".into()))
+            .unwrap();
+        window.frame(0.016);
+        let id = window.state.browser.input_page().unwrap();
+        let opened = fake.commands.try_iter().collect::<Vec<_>>();
+        assert!(opened.iter().any(|command| matches!(command,
+            Command::AdoptPopup { tab, surface, .. } if *tab == id && surface.extension_popup
+        )));
+        for size in [[302, 25], [302, 308]] {
+            fake.updates
+                .send(Update::ExtensionMeasure(id, size))
+                .unwrap();
+        }
+        window.frame(0.016);
+        let commands = fake
+            .commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::View(
+                    tab,
+                    cmd @ (ViewCommand::Resize { .. } | ViewCommand::PopupLayout(_)),
+                ) if tab == id => Some(cmd),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            commands,
+            [
+                ViewCommand::Resize {
+                    width: 302 * scale,
+                    height: 308 * scale,
+                    scale: f64::from(scale)
+                },
+                ViewCommand::PopupLayout([302, 308]),
+            ]
+        );
+        assert!(window.presented("extension-popover").is_none());
+        assert!(window.presented(PAGE).is_none());
+        for _ in 0..20 {
+            window.frame(0.016);
+        }
+        assert!(window.presented("extension-opening").is_some());
+        assert!(window.presented(PAGE).is_none());
+        fake.updates
+            .send(Update::ExtensionSize(id, [302, 308]))
+            .unwrap();
+        window.frame(0.016);
+        assert!(window.presented("extension-opening").is_none());
+        assert_eq!(
+            element(&window, "extension-popover").opacity < 1.0,
+            !reduced
+        );
+        assert_eq!(element(&window, PAGE).rect[2..], [302.0, 308.0]);
+        assert!(element(&window, PAGE).focused);
+    }
+}
+
+#[test]
+fn fast_extension_opens_from_its_address_pin_without_showing_progress() {
+    let (mut window, fake, source) = window(false);
+    window.poll = Some(crate::app::poll);
+    window.update(|state, _| {
+        state.browser.tab_mut(source).unwrap().extensions =
+            Some(vec![std::sync::Arc::new(crate::tab::TabExtensionButton {
+                serial: 7,
+                id: "notes".into(),
+                name: "Notes".into(),
+                enabled: true,
+                icon: None,
+            })]);
+        state.set_address_pin("notes", "Notes", true);
+        state.run_toolbar_extension("notes", 7, true);
+    });
+    fake.updates
+        .send(Update::ExtensionPopup(source, 73, "Notes".into()))
+        .unwrap();
+    window.frame(0.016);
+    let id = window.state.browser.input_page().unwrap();
+    fake.updates
+        .send(Update::ExtensionSize(id, [130, 150]))
+        .unwrap();
+    window.frame(0.016);
+    assert!(element(&window, "extension-popover").opacity < 1.0);
+    for _ in 0..18 {
+        assert!(window.find("extension-opening").is_none());
+        window.frame(0.016);
+    }
+    let [x, y, w, _] = element(&window, "extension-popover").rect;
+    let [left, top, width, height] = element(&window, "toolbar-pinned-extension-notes").rect;
+    assert!((x + w / 2.0 - left - width / 2.0).abs() < 0.5);
+    assert!(y >= top + height);
+    window.pointer_down(900.0, 500.0);
+    window.pointer_up(900.0, 500.0);
+    window.frame(0.016);
+    assert!(window.find("extension-popover").is_none());
+    assert_eq!(window.state.browser.input_page(), Some(source));
+}
+
+#[test]
+fn dismissing_a_slow_extension_does_not_let_a_late_size_reopen_it() {
+    let (mut window, fake, source) = window(false);
+    window.poll = Some(crate::app::poll);
+    fake.updates
+        .send(Update::ExtensionPopup(source, 73, "Example".into()))
+        .unwrap();
+    window.frame(0.016);
+    let id = window.state.browser.input_page().unwrap();
+    for _ in 0..4 {
+        window.frame(0.016);
+    }
+    assert!(window.presented("extension-opening").is_none());
+    window.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    fake.updates
+        .send(Update::ExtensionSize(id, [300, 200]))
+        .unwrap();
+    window.frame(0.3);
+    assert!(window.presented("extension-opening").is_none());
+    assert!(window.presented("extension-popover").is_none());
+    assert_eq!(window.state.browser.input_page(), Some(source));
+}
+
+#[test]
 fn extension_popup_routes_input_and_resizes_without_becoming_a_tab() {
     use crate::engine::{Command, ViewCommand};
     let (mut window, fake, source) = window(true);

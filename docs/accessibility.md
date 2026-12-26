@@ -73,7 +73,7 @@ accessibility tree is read back with `Runtime::accessibility_json`; it does not 
 
 | Capability | How it is held |
 | --- | --- |
-| Every interactive control in the window, omnibox, find bar, every settings category and the new tab, history and bookmarks pages has a non-empty accessible name; dialogs are named | Headless sweep, `src/app/tests/accessibility.rs` |
+| Every interactive control in the window, omnibox, find bar, every settings category, the site container editor and menus, the Shared settings dialog, and the new tab, history and bookmarks pages has a non-empty accessible name; dialogs are named | Headless sweep, `src/app/tests/accessibility.rs` |
 | Tabs are `tab`s in a named `tablist`, the active one is `selected`, with position in set; Back and Forward stay buttons (dimmed) when unavailable | Headless |
 | The sidebar is a `navigation` landmark and the header a `toolbar` | Headless |
 | Tab reaches the address launcher, new tab, the tab list, Downloads, Bookmarks, Settings, the page and the toolbar; the tab list is one stop and its per-row close buttons are not stops | Headless (full keyboard access on, as Linux and Windows always are) |
@@ -155,7 +155,7 @@ Ordered roughly by impact on a screen-reader user. "Elaris" means fixable in thi
    for modal containment or focus return. *Elaris.*
 10. **Elements not exercised by the sweep**: the sweep draws one window with a few tabs. It does not
     cover split view, folders, downloads shelf contents, or any menu
-    or popover while open. Add scenes as these are touched. *Elaris.*
+    or popover while open except the site container menus. Add scenes as these are touched. *Elaris.*
 11. **The active tab is still drawn by fill and shadow alone.** Screen readers now hear it as
     selected, but a sighted user who cannot tell the fills apart has no other cue, which falls
     short of WCAG 1.4.1. A shape cue (an edge or marker) is needed. *Elaris.*

@@ -11,7 +11,7 @@ use std::time::Duration;
 use super::callback::{CallbackState, dispatch};
 use super::ffi::*;
 use super::view::WebView;
-use crate::ladybird::{DisplayMetadata, Event};
+use crate::ladybird::{DisplayMetadata, Event, StartupOptions};
 use elaris_core::context::{ContextKey, Contexts, ProfileId, SessionKind};
 
 // The bridge's development and test switches, matching `ELARIS_LADYBIRD_DEV_*` in `elaris_ladybird.h`.
@@ -148,6 +148,23 @@ impl Ladybird {
         restore_session_cookies: bool,
         callback: impl FnMut(u64, Event) + 'static,
     ) -> Result<Self, String> {
+        Self::new_with_options(
+            resource_dir,
+            profile_dir,
+            StartupOptions {
+                restore_session_cookies,
+                ..Default::default()
+            },
+            callback,
+        )
+    }
+
+    pub fn new_with_options(
+        resource_dir: Option<&Path>,
+        profile_dir: &Path,
+        options: StartupOptions,
+        callback: impl FnMut(u64, Event) + 'static,
+    ) -> Result<Self, String> {
         let resource_dir = resource_dir.map(path_cstring).transpose()?;
         let profile_dir = path_cstring(profile_dir)?;
         let mut shortcuts: Vec<_> = elaris_commands::browser_chords()
@@ -173,12 +190,13 @@ impl Ladybird {
         unsafe { elaris_ladybird_set_dev_options(dev_options()) };
         // SAFETY: Paths are valid for the call; the callback context lives until `Owner` drops.
         let status = unsafe {
-            elaris_ladybird_create_with_session(
+            elaris_ladybird_create_with_options(
                 resource_dir
                     .as_ref()
                     .map_or(std::ptr::null(), |path| path.as_ptr()),
                 profile_dir.as_ptr(),
-                restore_session_cookies.into(),
+                options.restore_session_cookies.into(),
+                options.global_privacy_control.into(),
                 Some(dispatch),
                 state.as_ptr().cast(),
                 &mut raw,

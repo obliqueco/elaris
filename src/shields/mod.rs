@@ -21,6 +21,7 @@ pub(crate) struct Site {
     pub logging: bool,
     pub log: Vec<String>,
     pub picker: bool,
+    pub hidden: bool,
 }
 
 impl std::fmt::Debug for Site {
@@ -39,6 +40,7 @@ pub(crate) enum Action {
     TogglePause,
     ToggleLog,
     Pick,
+    Restore,
     Settings,
 }
 
@@ -64,6 +66,7 @@ pub(crate) enum Job {
     Subscribe(String),
     Import(String, String),
     Remove(String),
+    Update(String),
     Refresh,
 }
 
@@ -91,6 +94,17 @@ pub(crate) struct Window {
     revision: u64,
 }
 
+impl Window {
+    /// Forgets what was read, for a window about to follow another profile's service.
+    pub fn rebind(&mut self) {
+        *self = Self {
+            #[cfg(feature = "ladybird-bridge")]
+            starting: self.starting,
+            ..Default::default()
+        };
+    }
+}
+
 impl Service {
     pub fn configure(&self, lease: Arc<ProfileLease>, config: &ContentBlocking, private: bool) {
         if private && self.sender.get().is_some() {
@@ -111,6 +125,12 @@ impl Service {
             sender
         });
         let _ = sender.send(Job::Configure(config.clone(), private));
+    }
+
+    /// Whether the saved filters, or a failure to read them, have been published.
+    #[cfg(feature = "ladybird-bridge")]
+    pub fn ready(&self) -> bool {
+        self.state.lock().unwrap().revision > 0
     }
 
     pub fn submit(&self, job: Job) -> bool {
@@ -151,12 +171,68 @@ impl Service {
 
     pub fn poll(&self, window: &mut Window, lists: &mut Vec<CustomContentBlockerList>) -> bool {
         let state = self.state.lock().unwrap();
-        if state.revision == window.revision {
+        // A new window can poll the shared policy before its on-ready callback asks to
+        // start the engine. An already published policy must satisfy that request too.
+        #[cfg(feature = "ladybird-bridge")]
+        let starting_with_policy = window.starting && state.revision != 0;
+        #[cfg(not(feature = "ladybird-bridge"))]
+        let starting_with_policy = false;
+        if state.revision == window.revision && !starting_with_policy {
             return false;
         }
         window.revision = state.revision;
         window.status.clone_from(&state.status);
         lists.clone_from(&state.lists);
         true
+    }
+}
+
+#[cfg(all(test, feature = "ladybird-bridge"))]
+mod tests {
+    use super::*;
+    use std::ffi::CString;
+
+    #[test]
+    fn starting_a_window_after_it_polled_the_policy_does_not_wait_for_another_revision() {
+        let service = Service::default();
+        let mut window = Window::default();
+        let mut lists = Vec::new();
+        // A window waiting on the first publication must not start with an empty policy.
+        window.starting = true;
+        assert!(!service.poll(&mut window, &mut lists));
+
+        // A window may observe an existing profile's policy before its on-ready callback.
+        window.starting = false;
+        service.state.lock().unwrap().revision = 1;
+        assert!(service.poll(&mut window, &mut lists));
+        assert!(!service.poll(&mut window, &mut lists));
+        window.starting = true;
+        assert!(service.poll(&mut window, &mut lists));
+        // Consuming the start request must not keep producing change notifications.
+        window.starting = false;
+        assert!(!service.poll(&mut window, &mut lists));
+    }
+
+    #[test]
+    fn policy_combines_saved_exceptions_with_temporary_pauses() {
+        let service = Service::default();
+        service.state.lock().unwrap().rules = Arc::new(CString::new("||ads.example^").unwrap());
+        service.pause(false, "paused.example".into());
+
+        let config = ContentBlocking {
+            enabled: true,
+            aggressive: false,
+            disabled_sites: BTreeSet::from(["excluded.example".into()]),
+            lists: BTreeSet::new(),
+            custom_filters: String::new(),
+        };
+        let policy = service.policy(&config, false);
+
+        assert!(policy.enabled);
+        assert_eq!(
+            policy.exceptions,
+            vec!["excluded.example".to_owned(), "paused.example".to_owned()]
+        );
+        assert_eq!(policy.rules.to_bytes(), b"||ads.example^");
     }
 }

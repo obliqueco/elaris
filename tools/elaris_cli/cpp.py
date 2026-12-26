@@ -43,20 +43,22 @@ CONFIGURE_STAMP = CPP_BUILD_DIR / "elaris-configure.stamp"
 
 
 def configure_fingerprint(command: list) -> str:
-    """The CMake command line, the C++ toolchain, the bridge's file list, the Ladybird pin and Elaris's patches to it.
-
-    Ninja re-runs CMake itself when a CMakeLists file changes, but not for these.
-    """
+    """Identify the native configuration even when a checkout preserves old CMake file timestamps."""
     digest = hashlib.sha256("\0".join(command).encode())
     digest.update(toolchain_identity().encode())
-    for path in sorted(bridge_files()):
-        digest.update(path.relative_to(ROOT).as_posix().encode())
+    bridge = ROOT / "bridge"
+    for path in sorted([*bridge_files(), *bridge.glob("*/*.patch")]):
+        digest.update(b"\0" + path.relative_to(ROOT).as_posix().encode())
+    for path in (bridge / "CMakeLists.txt", bridge / "Peek.cmake"):
+        if path.is_file():
+            digest.update(b"\0" + path.name.encode() + b"\0" + path.read_bytes())
     pin = subprocess.run(
         ["git", "ls-tree", "HEAD", "vendor/ladybird"], cwd=ROOT, capture_output=True, text=True, check=False
     )
     digest.update(pin.stdout.encode())
-    for patch in sorted((ROOT / "bridge" / "patches").glob("*.patch")):
-        digest.update(patch.read_bytes())
+    for directory in ("patches", "vcpkg"):
+        for patch in sorted((ROOT / "bridge" / directory).glob("*.patch")):
+            digest.update(patch.read_bytes())
     return digest.hexdigest()
 
 

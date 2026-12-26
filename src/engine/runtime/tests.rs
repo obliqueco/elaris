@@ -14,6 +14,7 @@ fn terminal_transfers_leave_no_native_records_or_session_mappings() {
 
     let profile = tempfile::tempdir().unwrap();
     let (mut runtime, _) = Runtime::start(profile.path().to_owned(), None).unwrap();
+    runtime.own_private_session(ProfileId::DEFAULT);
     let event = |native_id, private, status| Snapshot {
         filename: "file".into(),
         source_url: "https://example.invalid/file".into(),
@@ -50,7 +51,12 @@ fn terminal_transfers_leave_no_native_records_or_session_mappings() {
             let (id, snapshot, origin) = transfers.next().unwrap();
             assert!(transfers.next().is_none());
             assert_eq!(id, *original.get_or_insert(id));
-            assert_eq!(origin, runtime.engine_download_origin(private));
+            let expected = if private {
+                ContextKey::Private(ProfileId::DEFAULT)
+            } else {
+                ContextKey::DEFAULT
+            };
+            assert_eq!(origin, expected);
             assert_eq!(snapshot.status, status);
             assert_eq!(runtime.downloads.contains_key(&id), status.is_active());
             assert_eq!(
@@ -72,6 +78,85 @@ fn terminal_transfers_leave_no_native_records_or_session_mappings() {
         );
     }
     assert!(runtime.downloads.is_empty());
+    assert!(runtime.private_transfers.is_empty());
+    runtime.close();
+}
+
+/// Ladybird does not say whose a private transfer is, and one can end after its last view closed.
+#[test]
+#[ignore = "requires a built Ladybird bridge and helper processes"]
+fn a_private_transfer_stays_with_the_profile_that_ran_it() {
+    use elaris_core::downloads::{Status, Update as Snapshot};
+
+    let dir = tempfile::tempdir().unwrap();
+    let work = elaris_core::profiles::ProfileRegistry::open(
+        elaris_core::paths::Paths::for_profile_root(dir.path()),
+    )
+    .unwrap()
+    .create("Work")
+    .unwrap();
+    let engine_root = tempfile::tempdir().unwrap();
+    let (mut runtime, _) = Runtime::start(engine_root.path().to_owned(), None).unwrap();
+    let raise = |runtime: &Runtime, native_id, status, announced| {
+        let update = Snapshot {
+            filename: "file".into(),
+            source_url: "https://example.invalid/file".into(),
+            destination: None,
+            status,
+            bytes_downloaded: 25,
+            total_bytes: Some(100),
+            error: None,
+            private: true,
+            can_resume: false,
+            retrying: false,
+            announced,
+            native_id,
+        };
+        let mut events = runtime.events.borrow_mut();
+        events.push((0, Event::Download(update)));
+    };
+    let origins = |runtime: &mut Runtime| -> Vec<ContextKey> {
+        let updates = runtime.collect_updates();
+        updates.iter().filter_map(Update::origin).collect()
+    };
+
+    runtime.own_private_session(work);
+    raise(&runtime, 1, Status::Downloading, true);
+    assert_eq!(origins(&mut runtime), [ContextKey::Private(work)]);
+    // Both end, one never reported before, as another profile's private session takes over.
+    raise(&runtime, 1, Status::Cancelled, false);
+    raise(&runtime, 2, Status::Cancelled, true);
+    runtime.own_private_session(ProfileId::DEFAULT);
+    raise(&runtime, 3, Status::Downloading, true);
+    assert_eq!(
+        origins(&mut runtime),
+        [
+            ContextKey::Private(work),
+            ContextKey::Private(work),
+            ContextKey::Private(ProfileId::DEFAULT),
+        ]
+    );
+
+    // Forgetting another profile's leaves these alone.
+    runtime.forget_private_downloads(work);
+    raise(&runtime, 3, Status::Downloading, false);
+    assert_eq!(
+        origins(&mut runtime),
+        [ContextKey::Private(ProfileId::DEFAULT)]
+    );
+    // Their own profile's silences them, the ones not seen yet included, until it opens another.
+    runtime.forget_private_downloads(ProfileId::DEFAULT);
+    raise(&runtime, 3, Status::Cancelled, false);
+    raise(&runtime, 4, Status::Downloading, true);
+    assert!(origins(&mut runtime).is_empty());
+    raise(&runtime, 4, Status::Cancelled, false);
+    raise(&runtime, 5, Status::Cancelled, true);
+    runtime.own_private_session(ProfileId::DEFAULT);
+    raise(&runtime, 6, Status::Downloading, true);
+    assert_eq!(
+        origins(&mut runtime),
+        [ContextKey::Private(ProfileId::DEFAULT)]
+    );
     runtime.close();
 }
 
@@ -88,7 +173,7 @@ fn resetting_a_view_cancels_only_its_cache_reloads() {
                 .apply(Command::Open(
                     tab,
                     Surface::default(),
-                    false,
+                    ViewContext::DEFAULT,
                     60.0.into(),
                     0
                 ))
@@ -127,7 +212,7 @@ fn hidden_frames_keep_two_recent_views_and_restore_idle_tabs() {
     for (id, surface) in &tabs {
         surface.request_preview_invalidation();
         for command in [
-            Command::Open(*id, surface.clone(), false, 60.0.into(), 0),
+            Command::Open(*id, surface.clone(), ViewContext::DEFAULT, 60.0.into(), 0),
             Command::View(
                 *id,
                 ViewCommand::Resize {
@@ -198,7 +283,13 @@ fn visible_views_sample_their_own_ladybird_frames() {
     ] {
         assert!(
             runtime
-                .apply(Command::Open(id, surface.clone(), false, 60.0.into(), 0))
+                .apply(Command::Open(
+                    id,
+                    surface.clone(),
+                    ViewContext::DEFAULT,
+                    60.0.into(),
+                    0,
+                ))
                 .is_none()
         );
         if id == hidden {

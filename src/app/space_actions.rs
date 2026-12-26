@@ -3,26 +3,45 @@
 //! Switching, creating, editing and deleting spaces, and the sidebar swipe that pages between
 //! them. The window's spaces themselves live in [`crate::browser::Browser`].
 
-use elaris_session::spaces::{MAX_SPACES, SpaceId};
+use std::borrow::Cow;
+
+use elaris_core::address::SearchEngine;
+use elaris_core::context::ProfileId;
+use elaris_core::settings::Settings;
+use elaris_session::spaces::{MAX_SPACES, Space, SpaceId};
 use elaris_ui::{TextEdit, Tx, WheelEvent};
 
 use super::AppState;
 use super::space_swipe::{Outcome, SpaceSwipe, Step};
+use super::tabs::CloseAction;
 use crate::platform::haptics::{self, Haptic};
+use crate::tab::{Tab, TabSection};
 use crate::ui::theme;
+
+const CANNOT_OPEN: &str = "This profile cannot be opened.";
 
 /// The popover that creates a space or edits one.
 pub(crate) struct SpaceEditor {
     /// The space being edited, or `None` while creating one.
     pub(crate) target: Option<SpaceId>,
     pub(crate) name: TextEdit,
-    pub(crate) color: Option<String>,
-    pub(crate) icon: Option<String>,
     /// The provider the space searches with, by key, or `None` to follow the browser's.
     pub(crate) engine: Option<String>,
+    /// The profile to use for the space's tabs.
+    pub(crate) profile: ProfileId,
+    /// Re-selecting the current profile also brings mixed-profile tabs into it.
+    profile_picked: bool,
+    /// `profile`'s settings when it is not the window's own, for its search providers.
+    pub(crate) settings: Option<Box<Settings>>,
     /// Delete was pressed and awaits its confirmation.
     pub(crate) confirm_delete: bool,
     pub(crate) error: Option<String>,
+}
+
+/// `engine`, a provider's key, unless `settings` have no such provider.
+pub(super) fn offered_engine(engine: Option<String>, settings: &Settings) -> Option<String> {
+    engine
+        .filter(|key| SearchEngine::from_config_key(key, &settings.custom_search_engines).is_some())
 }
 
 /// What the window keeps about spaces besides the spaces themselves.
@@ -83,7 +102,10 @@ impl SpaceUi {
 }
 
 impl AppState {
-    /// Whether the page that makes a space is open.
+    pub(crate) fn can_add_space(&self) -> bool {
+        self.browser.spaces().can_create()
+    }
+
     pub(crate) fn making_space(&self) -> bool {
         self.spaces_ui
             .editor
@@ -159,7 +181,8 @@ impl AppState {
             .swipe
             .wheel_at(wheel, at_event, width, before, after);
         // A new gesture can replace a swipe without the previous lift reaching us.
-        if was_swiping && !self.spaces_ui.swiping() {
+        let replaced = was_swiping && !self.spaces_ui.swiping();
+        if replaced {
             self.spaces_ui.reset_tracking();
             if step == Step::Pass {
                 // A declined wheel does not rebuild the view. Let the list scroll and
@@ -183,7 +206,13 @@ impl AppState {
         );
         match step {
             Step::Pass => false,
-            Step::Swallow => true,
+            Step::Swallow => {
+                // Nothing drawn changes, unless this gesture just reset the swipe it replaced.
+                if !replaced {
+                    tx.live_only();
+                }
+                true
+            }
             Step::Track { position } => {
                 let armed = position.abs() > 0.5;
                 if armed != self.spaces_ui.armed {
@@ -238,6 +267,7 @@ impl AppState {
     }
 
     pub(crate) const SPACE_SEARCH_ENGINE_PICKER: &str = "space-search-engine";
+    pub(crate) const SPACE_PROFILE_PICKER: &str = "space-profile";
 
     /// Opens the editor to create a space, or to edit `target`.
     pub(crate) fn open_space_editor(&mut self, target: Option<SpaceId>, tx: &mut Tx) {
@@ -246,24 +276,33 @@ impl AppState {
         }
         let existing = target.and_then(|id| self.browser.spaces().get(id).cloned());
         let creating = existing.is_none();
-        if creating && !self.browser.spaces().can_create() {
+        if creating && !self.can_add_space() {
             self.toasts
                 .show(tx, format!("A window holds up to {MAX_SPACES} spaces"));
             return;
         }
-        let color = existing.as_ref().and_then(|space| space.color.clone());
-        self.close_space_editor();
+        // Replaces any editor open, without retiring the profiles it held.
+        self.open_dropdown.take_if(|key| {
+            [Self::SPACE_SEARCH_ENGINE_PICKER, Self::SPACE_PROFILE_PICKER].contains(key)
+        });
+        let profile = existing
+            .as_ref()
+            .map_or(self.browser.active_profile(), |space| {
+                self.browser.space_profile(space.id)
+            });
         self.spaces_ui.editor = Some(SpaceEditor {
+            settings: self.draft_settings(profile),
+            profile,
+            profile_picked: false,
             target: existing.as_ref().map(|space| space.id),
             name: TextEdit::new(existing.as_ref().map_or("", |space| space.name.as_str())),
-            color,
             engine: existing
                 .as_ref()
                 .and_then(|space| space.search_engine.clone()),
-            icon: existing.and_then(|space| space.icon),
             confirm_delete: false,
             error: None,
         });
+        tx.focus_when_shown("space-name", true);
     }
 
     /// Picks the provider the space being made or edited searches with.
@@ -273,17 +312,72 @@ impl AppState {
         }
     }
 
+    /// Picks the profile for the space being made or edited.
+    pub(crate) fn pick_space_profile(&mut self, profile: ProfileId) {
+        let settings = self.space_search_settings(profile).into_owned();
+        let window = self.window_profile();
+        if let Some(editor) = self.spaces_ui.editor.as_mut() {
+            editor.engine = offered_engine(editor.engine.take(), &settings);
+            editor.profile = profile;
+            editor.profile_picked = true;
+            editor.settings = (profile != window).then(|| Box::new(settings));
+        }
+    }
+
+    /// Keeps an editor left open right after `space` took `profile`: its draft follows unless
+    /// another profile was picked, and whatever else was typed stays.
+    fn follow_space_edit(&mut self, space: SpaceId, profile: ProfileId) {
+        let Some(editor) = self.spaces_ui.editor.as_ref() else {
+            return;
+        };
+        let profile = if editor.target == Some(space) && !editor.profile_picked {
+            profile
+        } else {
+            editor.profile
+        };
+        // Named outright, since the window's own settings change with the space on screen.
+        let settings = self.space_search_settings(profile).into_owned();
+        if let Some(editor) = self.spaces_ui.editor.as_mut() {
+            editor.engine = offered_engine(editor.engine.take(), &settings);
+            editor.profile = profile;
+            editor.settings = Some(Box::new(settings));
+        }
+    }
+
+    /// The settings the editor lists search providers from: the space editor's draft
+    /// profile's, or the window's own.
+    pub(crate) fn space_editor_settings(&self) -> Cow<'_, Settings> {
+        self.spaces_ui
+            .editor
+            .as_ref()
+            .and_then(|editor| editor.settings.as_deref())
+            .map_or_else(
+                || self.space_search_settings(self.window_profile()),
+                Cow::Borrowed,
+            )
+    }
+
+    /// The settings spaces of `profile` search by, or None when it is the window's own.
+    fn draft_settings(&self, profile: ProfileId) -> Option<Box<Settings>> {
+        (profile != self.window_profile())
+            .then(|| Box::new(self.space_search_settings(profile).into_owned()))
+    }
+
     pub(crate) fn close_space_editor(&mut self) {
-        self.open_dropdown
-            .take_if(|key| *key == Self::SPACE_SEARCH_ENGINE_PICKER);
+        self.open_dropdown.take_if(|key| {
+            [Self::SPACE_SEARCH_ENGINE_PICKER, Self::SPACE_PROFILE_PICKER].contains(key)
+        });
         self.spaces_ui.editor = None;
+        self.retire_unused_profiles();
     }
 
     pub(crate) fn dismiss_space_editor(&mut self) {
         // Escape on the trigger still reaches the editor, not the sibling menu panel.
         if self
             .open_dropdown
-            .take_if(|key| *key == Self::SPACE_SEARCH_ENGINE_PICKER)
+            .take_if(|key| {
+                [Self::SPACE_SEARCH_ENGINE_PICKER, Self::SPACE_PROFILE_PICKER].contains(key)
+            })
             .is_none()
         {
             self.close_space_editor();
@@ -301,31 +395,103 @@ impl AppState {
             editor.error = Some("Enter a space name.".into());
             return;
         }
-        let (target, color, icon, engine) = (
+        let (target, engine, profile, picked) = (
             editor.target,
-            editor.color.clone(),
-            editor.icon.clone(),
             editor.engine.clone(),
+            editor.profile,
+            editor.profile_picked,
         );
-        match target {
+        let saved = match target {
             Some(id) => {
-                self.browser.rename_space(id, &name);
-                self.browser.set_space_look(id, color, icon);
-                self.browser.set_space_search_engine(id, engine);
-                self.close_space_editor();
+                let Some(space) = self.browser.spaces().get(id).cloned() else {
+                    self.close_space_editor();
+                    return;
+                };
+                let edit = Space {
+                    name,
+                    search_engine: engine,
+                    profile: profile.raw(),
+                    ..space
+                };
+                let started = if picked || profile != self.browser.space_profile(id) {
+                    self.reprofile_space(edit)
+                } else if let Some(error) = self.space_edit_refusal(id) {
+                    Err(error)
+                } else {
+                    self.apply_space_edit(edit);
+                    Ok(())
+                };
+                if started.is_ok() {
+                    self.close_space_editor();
+                }
+                started
             }
-            None => match self.browser.create_space(&name, color, None) {
+            None if self.represent_profile(profile.raw()).is_none() => Err(CANNOT_OPEN.into()),
+            None => match self.browser.create_space(&name, None, engine, profile) {
                 Some(id) => {
-                    self.browser.set_space_search_engine(id, engine);
                     self.switch_space(id, tx);
+                    Ok(())
                 }
-                None => {
-                    if let Some(editor) = self.spaces_ui.editor.as_mut() {
-                        editor.error = Some(format!("A window holds up to {MAX_SPACES} spaces."));
-                    }
-                }
+                None => Err(format!("A window holds up to {MAX_SPACES} spaces.")),
             },
+        };
+        if let Err(error) = saved
+            && let Some(editor) = self.spaces_ui.editor.as_mut()
+        {
+            editor.error = Some(error);
         }
+    }
+
+    /// Saves `edit` with its profile, reopening the space's pinned and regular tabs of other
+    /// profiles once their pages agree to close. Why it cannot start now otherwise, having
+    /// opened no profile.
+    pub(super) fn reprofile_space(&mut self, edit: Space) -> Result<(), String> {
+        if let Some(error) = self.space_edit_refusal(edit.id) {
+            return Err(error);
+        }
+        if !self.closing_tabs.is_empty() {
+            return Err("Wait for the pending tab close to finish.".into());
+        }
+        let profile = self.represent_profile(edit.profile).ok_or(CANNOT_OPEN)?;
+        let targets = self
+            .browser
+            .space_profile_targets(edit.id, profile)
+            .map(|(_, tab)| tab)
+            .collect();
+        self.begin_close(targets, CloseAction::SpaceProfile(Box::new(edit)));
+        Ok(())
+    }
+
+    fn apply_space_edit(&mut self, edit: Space) {
+        self.browser.rename_space(edit.id, &edit.name);
+        self.browser
+            .set_space_search_engine(edit.id, edit.search_engine);
+    }
+
+    /// A page can refuse to unload or open another tab while the edit is pending.
+    /// Apply the whole edit only after every affected page has agreed.
+    pub(super) fn finish_space_profile(&mut self, edit: Space, approved: &[crate::tab::TabId]) {
+        let Some(profile) = self.browser.profile_by_raw(edit.profile) else {
+            return;
+        };
+        if self.space_edit_refusal(edit.id).is_some() {
+            return;
+        }
+        let Some(copies) = self.browser.reopen_space_tabs(edit.id, profile, approved) else {
+            return;
+        };
+        self.rebind_closed_tabs(&copies);
+        for tab in &mut self.tab_selection {
+            if let Some(&copy) = copies.get(tab) {
+                *tab = copy;
+            }
+        }
+        if self.browser.active_space() == edit.id {
+            crate::ui::dismiss_tab_preview(self);
+            self.refresh_active_page();
+        }
+        self.follow_space_edit(edit.id, profile);
+        self.apply_space_edit(edit);
     }
 
     /// Asks to delete the space being edited. Its tabs move to the space beside it.
@@ -350,6 +516,16 @@ impl AppState {
         else {
             return;
         };
+        if let Some(error) = self
+            .space_edit_refusal(target)
+            .or_else(|| stranded_message(&self.browser, target))
+        {
+            if let Some(editor) = self.spaces_ui.editor.as_mut() {
+                editor.confirm_delete = false;
+                editor.error = Some(error);
+            }
+            return;
+        }
         self.close_space_editor();
         if self.browser.delete_space(target).is_some() {
             self.spaces_ui.trail = None;
@@ -357,6 +533,18 @@ impl AppState {
             tx.motion(theme::SPACE_SETTLE);
             tx.focus(crate::ui::viewport::focus_key(&self.browser), false);
         }
+    }
+
+    /// Why `space` cannot be edited or deleted now. A tab moving between windows may come back
+    /// to its space, and no list shows it until then.
+    fn space_edit_refusal(&self, space: SpaceId) -> Option<String> {
+        if self.tab_transfer_blocks_session() {
+            return Some(super::transfer::WAIT.into());
+        }
+        self.closing_tabs
+            .iter()
+            .any(|close| close.space_edit().is_some_and(|edit| edit.id == space))
+            .then(|| "Wait for the profile change to finish.".into())
     }
 
     /// Moves a space `step` places in the dock, which does nothing at either end.
@@ -375,18 +563,46 @@ impl AppState {
         tx.motion(theme::SPACE_SETTLE);
     }
 
-    /// Moves a tab to `space`, as the tab's menu asks.
+    /// Moves a tab to `space`, as its menu or a shortcut asks, with the rest of the selection when
+    /// it is part of it. Favourites stay.
     pub(crate) fn move_tab_to_space(
         &mut self,
         tab: crate::tab::TabId,
         space: SpaceId,
         tx: &mut Tx,
     ) {
-        if self.browser.move_tab_to_space(tab, space) {
+        let selected = self.tab_selected(tab);
+        let tabs: Vec<_> = if selected {
+            self.browser
+                .space_tabs()
+                .filter(|other| other.section() != TabSection::Favourite)
+                .map(Tab::id)
+                .filter(|id| self.tab_selected(*id))
+                .collect()
+        } else {
+            vec![tab]
+        };
+        if self.browser.move_tabs_to_space(&tabs, space) {
+            if selected {
+                self.tab_selection.clear();
+            }
             tx.animated();
             tx.motion(theme::TAB_REORDER_MOTION);
         }
     }
+}
+
+/// Why `space` cannot be deleted: the favourites no other space would show. None when nothing is
+/// stranded.
+fn stranded_message(browser: &crate::browser::Browser, space: SpaceId) -> Option<String> {
+    let names = browser.favourites_stranded_by(space);
+    (!names.is_empty()).then(|| {
+        format!(
+            "No other space shows these favourites: {}. Remove them or give another space this \
+             profile first.",
+            names.join(", ")
+        )
+    })
 }
 
 #[cfg(test)]
@@ -406,7 +622,10 @@ mod tests {
             let mut state = AppState::new(Some("elaris://history"));
             state.settings.glass_enabled = false;
             let first = state.browser.active_space();
-            state.browser.create_space("Work", None, None).unwrap();
+            state
+                .browser
+                .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+                .unwrap();
             state.browser.focus_space(first);
             let mut window = Runtime::new(state, crate::ui::view, (1080.0, 720.0), Env::default());
             window.poll = Some(crate::app::poll);
@@ -451,5 +670,10 @@ mod tests {
     #[test]
     fn interrupted_swipe_on_new_vertical_gesture_returns_to_rest() {
         interrupted_swipe(|window| window.wheel_event(begin(0.0, 12.0)));
+    }
+
+    #[test]
+    fn interrupted_swipe_on_new_undecided_gesture_returns_to_rest() {
+        interrupted_swipe(|window| window.wheel_event(begin(-1.0, 0.0)));
     }
 }

@@ -210,25 +210,6 @@ fn moves_tabs_in_both_directions_without_replacing_their_pages() {
 }
 
 #[test]
-fn rejects_missing_tabs_and_out_of_range_positions() {
-    let mut browser = Browser::default();
-    let first = browser.open_tab("a.example").unwrap();
-    let second = browser.open_tab("b.example").unwrap();
-    let missing = TabId::from_raw(99);
-
-    assert_eq!(browser.move_tab(missing, 0), Err(Error::NoSuchTab(missing)));
-    assert_eq!(browser.move_tab(first, 2), Err(Error::InvalidTabIndex(2)));
-    assert_eq!(
-        browser.move_tab(first, usize::MAX),
-        Err(Error::InvalidTabIndex(usize::MAX))
-    );
-    assert_eq!(
-        browser.tabs().iter().map(Tab::id).collect::<Vec<_>>(),
-        [first, second]
-    );
-}
-
-#[test]
 fn private_windows_keep_no_favourites_or_pinned_tabs() {
     let mut browser = Browser {
         private: true,

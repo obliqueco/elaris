@@ -100,8 +100,11 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
             emit(handle, ELARIS_LADYBIRD_PERMISSION_USE, "camera", visible);
             break;
         case WebView::TabIndicator::PlayingAudio:
+#if defined(AK_OS_MACOS)
+            // A change in a background session may leave Ladybird's global Now Playing state unchanged.
+            handle->bridge->playback_dirty = true;
+#endif
             emit(handle, ELARIS_LADYBIRD_PLAYING_AUDIO, {}, visible);
-            update_now_playing(*handle->bridge);
             break;
         }
     };
@@ -270,6 +273,7 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
                  (view.can_navigate_forward() ? ELARIS_LADYBIRD_HISTORY_FORWARD : 0));
     };
     handle->view->on_top_level_navigation_commit = [handle] {
+        forget_media_session(*handle, handle->view->traversable().active_document().id());
         ++*handle->snapshot_generation;
         cancel_authentication(*handle);
         cancel_external_url(*handle);
@@ -282,6 +286,7 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
             emit(handle, ELARIS_LADYBIRD_LOAD_ERROR, "This page could not be loaded.");
     };
     handle->view->on_web_content_crashed = [handle](auto) {
+        forget_media_session(*handle);
         cancel_authentication(*handle);
         if (std::exchange(handle->page_covered, false))
             emit(handle, ELARIS_LADYBIRD_PAGE_COVER);

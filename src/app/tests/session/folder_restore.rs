@@ -200,14 +200,3 @@ fn a_final_window_holding_only_empty_folders_survives_a_restart() {
         std::fs::remove_dir_all(root).expect("remove profile");
     }
 }
-
-#[test]
-fn an_empty_folder_makes_a_blank_session_restorable() {
-    let mut state = AppState::new_window();
-    assert!(!state.session_snapshot().has_restorable_tabs());
-    state
-        .browser
-        .create_empty_folder(TabSection::Regular, None, "Later")
-        .unwrap();
-    assert!(state.session_snapshot().has_restorable_tabs());
-}

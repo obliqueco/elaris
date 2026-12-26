@@ -121,6 +121,10 @@ impl MenuItem {
         let item = PopupItem::new(id, title)
             .enabled(!self.disabled)
             .checked(self.checked == Some(true));
+        let item = match self.icon.and_then(native_symbol) {
+            Some(symbol) => item.symbol(symbol),
+            None => item,
+        };
         match self.key_equivalent.clone() {
             Some(shortcut) => item.key_equivalent(shortcut),
             None => item,
@@ -248,6 +252,42 @@ impl MenuItem {
             _ => entry,
         }
     }
+}
+
+/// SF Symbols are intentionally mapped here rather than using the Rune icon name directly. The
+/// browser icons use semantic names for their vector artwork, while AppKit expects its own symbol
+/// catalogue for native menu images.
+fn native_symbol(icon: &'static Icon) -> Option<&'static str> {
+    Some(match icon.name {
+        "external-link" => "arrow.up.right",
+        "arrow-up-right-square" => "rectangle.portrait.and.arrow.forward",
+        "download" => "arrow.down.circle",
+        "copy" => "doc.on.doc",
+        "link" => "link",
+        "search" => "magnifyingglass",
+        "back" => "chevron.backward",
+        "forward" => "chevron.forward",
+        "reload" => "arrow.clockwise",
+        "pause" => "pause",
+        "play" => "play",
+        "volume-x" => "speaker.slash",
+        "folder" => "folder",
+        "star" | "star-filled" => "star",
+        "history" => "clock.arrow.circlepath",
+        "close" => "xmark",
+        "files" => "plus.square.on.square",
+        "plus" => "plus",
+        "lock" => "lock",
+        "translate" => "character.book.closed",
+        "info" => "info.circle",
+        "bookmarks-grid" => "square.grid.2x2",
+        "activity" => "gauge.with.dots.needle.33percent",
+        "layers" => "square.3.layers.3d",
+        "layout-columns" => "rectangle.split.2x1",
+        "sidebar" => "sidebar.left",
+        "extension-pin" => "puzzlepiece.extension",
+        _ => return None,
+    })
 }
 
 /// The current binding in the UI framework's native menu representation.

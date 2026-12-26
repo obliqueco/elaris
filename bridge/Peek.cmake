@@ -2,30 +2,34 @@
 #
 # Each upstream file is staged once, so a later patch to a file that an earlier patch owns goes after `THEN` in that
 # patch's call and is applied, in order, to the same staged copies.
-function(elaris_patch_ladybird name)
+function(elaris_stage_ladybird patched_dir inputs)
     find_program(ELARIS_PATCH patch REQUIRED)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "THEN")
-    set(patch_files "")
-    foreach(patch IN ITEMS ${name} ${arg_THEN})
-        list(APPEND patch_files "${ELARIS_BRIDGE_DIR}/patches/${patch}.patch")
-    endforeach()
-    set(patched_dir "${CMAKE_BINARY_DIR}/elaris-${name}")
-    set(inputs ${arg_UNPARSED_ARGUMENTS})
     foreach(input IN LISTS inputs)
-        configure_file("${LADYBIRD_SOURCE_DIR}/${input}" "${patched_dir}/${input}.orig" COPYONLY)
+        configure_file("${CMAKE_SOURCE_DIR}/${input}" "${patched_dir}/${input}.orig" COPYONLY)
     endforeach()
 
     # Patch staged inputs on every configure, then update the compiled copies only if they changed.
     foreach(input IN LISTS inputs)
         file(COPY_FILE "${patched_dir}/${input}.orig" "${patched_dir}/${input}")
     endforeach()
-    foreach(patch_file IN LISTS patch_files)
+    foreach(patch IN LISTS ARGN)
+        set(patch_file "${ELARIS_BRIDGE_DIR}/patches/${patch}.patch")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${patch_file}")
         execute_process(
-            COMMAND "${ELARIS_PATCH}" --batch --forward -p1 -i "${patch_file}"
+            COMMAND "${ELARIS_PATCH}" --batch --forward -F 0 -p1 -i "${patch_file}"
             WORKING_DIRECTORY "${patched_dir}"
             COMMAND_ERROR_IS_FATAL ANY)
     endforeach()
+    foreach(input IN LISTS inputs)
+        configure_file("${patched_dir}/${input}" "${patched_dir}/compiled/${input}" COPYONLY)
+    endforeach()
+endfunction()
+
+function(elaris_patch_ladybird name)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "THEN")
+    set(patched_dir "${CMAKE_BINARY_DIR}/elaris-${name}")
+    set(inputs ${arg_UNPARSED_ARGUMENTS})
+    elaris_stage_ladybird("${patched_dir}" "${inputs}" ${name} ${arg_THEN})
     foreach(input IN LISTS inputs)
         if(input MATCHES "^Services/WebContent/(.*)")
             set(target webcontentservice)
@@ -43,7 +47,6 @@ function(elaris_patch_ladybird name)
             elaris_generate_patched_endpoint("${patched_dir}" "${input}" "${CMAKE_MATCH_1}Endpoint")
             continue()
         endif()
-        configure_file("${patched_dir}/${input}" "${patched_dir}/compiled/${input}" COPYONLY)
         if(relative_source MATCHES "[.]h$")
             # Headers are included relative to Libraries/ or Services/, so that directory is the include root.
             if(input MATCHES "^Services/")

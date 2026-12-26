@@ -8,9 +8,10 @@ mod policies;
 mod processes;
 mod restoration;
 mod settings;
+mod site_containers;
 mod suggestions;
-use cache_reload::session_cache_reload;
-use downloads::session_downloads;
+use cache_reload::{session_cache_reload, session_dormant_cache_clear};
+use downloads::{page_downloads, session_downloads};
 use host_downloads::session_host_downloads;
 use lifecycle::session_lifecycle;
 use policies::session_policies;
@@ -20,7 +21,7 @@ use settings::session_settings;
 use suggestions::session_suggestions;
 
 use super::*;
-use crate::engine::{Engine, Owner};
+use crate::engine::{Engine, Owner, SessionScope};
 use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::paths::Paths;
 use elaris_core::profiles::{ProfileRegistry, ProfileState};
@@ -80,6 +81,20 @@ fn a_profile_whose_session_cannot_open_gets_an_error_and_no_view(
     );
     assert!(deliver(runtime, fake).is_empty());
     assert!(runtime.views.contains_key(&tab));
+
+    // The view it has is in its own session, so an open naming another is refused.
+    let refused = runtime.apply(Command::Open(
+        tab,
+        Surface::default(),
+        ViewContext::DEFAULT,
+        60.0.into(),
+        0,
+    ));
+    assert!(matches!(refused, Some(Update::Tab(id, TabUpdate::Error(_))) if id == tab));
+    assert_eq!(
+        runtime.views[&tab].view.context().key(),
+        ContextKey::Persistent(other, ContainerId::DEFAULT)
+    );
 }
 
 #[test]
@@ -152,10 +167,69 @@ fn views_open_in_their_own_profiles_session_and_never_the_default() {
     session_settings(&mut runtime, &engine, &fake, &registry);
     session_policies(&mut runtime, &engine, &fake, &registry);
     session_cache_reload(&mut runtime, &engine, &fake, &registry);
+    session_dormant_cache_clear(&mut runtime, &engine, &fake, &registry);
     session_processes(&mut runtime, &engine, &fake, &registry);
     session_restoration(&mut runtime, &engine, &fake);
     session_host_downloads(&mut runtime, &engine, &fake, &registry);
+    page_downloads(&mut runtime, &engine, &fake, &registry, &base);
+    session_quit_cleanup(&mut runtime, &engine, &fake, &registry);
     runtime.close();
+}
+
+fn session_quit_cleanup(
+    runtime: &mut Runtime,
+    engine: &Engine,
+    fake: &crate::engine::FakeEngine,
+    registry: &ProfileRegistry,
+) {
+    let profiles = ["Quit X", "Quit Y"].map(|name| registry.create(name).unwrap());
+    let leases = profiles.map(|id| Arc::new(registry.acquire(id).unwrap()));
+    let handles = leases.each_ref().map(|lease| {
+        engine
+            .owned_by(Owner {
+                profile: lease.id(),
+                container: ContainerId::DEFAULT,
+                private: false,
+            })
+            .leased_by(Some(Arc::clone(lease)))
+    });
+    let stores = |runtime: &mut Runtime, handle: &Engine, value, seed| {
+        let tab = TabId::next();
+        open_tab(handle, tab);
+        assert!(deliver(runtime, fake).is_empty());
+        assert!(runtime.views[&tab].view.session_stores(value, seed));
+    };
+    stores(runtime, &handles[0], 1, true);
+    stores(runtime, &handles[1], 2, true);
+    let data = elaris::engine_api::BrowsingData {
+        site_data: true,
+        ..Default::default()
+    };
+    let scope = |lease: &Arc<ProfileLease>| {
+        Some(SessionScope {
+            key: ContextKey::Persistent(lease.id(), ContainerId::DEFAULT),
+            lease: Arc::clone(lease),
+        })
+    };
+    let first_request = runtime.next_clear_request;
+    runtime
+        .clear_on_quit(vec![(scope(&leases[0]), data)])
+        .unwrap();
+    assert!(runtime.views.is_empty());
+    stores(runtime, &handles[0], 0, false);
+    stores(runtime, &handles[1], 2, false);
+
+    runtime.events.borrow_mut().push((
+        0,
+        Event::BrowsingDataCleared {
+            request: first_request,
+            cleared: false,
+        },
+    ));
+    runtime
+        .clear_on_quit(vec![(scope(&leases[1]), data)])
+        .unwrap();
+    stores(runtime, &handles[1], 0, false);
 }
 
 /// Whether `key`'s native session is open in the runtime, and so holds its profile's lease.
@@ -163,8 +237,12 @@ fn is_open(runtime: &Runtime, key: ContextKey) -> bool {
     runtime.sessions.contains_key(&key)
 }
 
-/// Serves cacheable pages on loopback and records each request, so a test can tell which
-/// session went back to the network.
+fn request_target(request: &str) -> &str {
+    request.split_whitespace().nth(1).unwrap_or("")
+}
+
+/// Serves pages on loopback until dropped and records each request. The pages are cacheable
+/// unless said otherwise, so a test can tell which session went back to the network.
 struct CacheServer {
     address: std::net::SocketAddr,
     hits: Arc<std::sync::Mutex<Vec<String>>>,
@@ -178,6 +256,28 @@ impl CacheServer {
     }
 
     fn start_on(address: std::net::SocketAddr) -> Self {
+        Self::serve(address, |request| {
+            let path = request_target(request);
+            let body = format!("<title>{path}</title>cached");
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: max-age=3600\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        })
+    }
+
+    /// Answers every request with a small file to save.
+    fn attachments() -> Self {
+        Self::serve(std::net::SocketAddr::from(([127, 0, 0, 1], 0)), |_| {
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+             Content-Disposition: attachment\r\nContent-Length: 5\r\n\
+             Connection: close\r\n\r\nsaved"
+                .to_owned()
+        })
+    }
+
+    /// Answers each request with what `respond` makes of its request line and headers.
+    fn serve(address: std::net::SocketAddr, respond: fn(&str) -> String) -> Self {
         use std::io::{Read, Write};
         use std::sync::atomic::Ordering;
         let listener = std::net::TcpListener::bind(address).unwrap();
@@ -205,14 +305,11 @@ impl CacheServer {
                     }
                 }
                 let request = String::from_utf8_lossy(&request);
-                let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
-                let body = format!("<title>{path}</title>cached");
-                seen.lock().unwrap().push(path);
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: max-age=3600\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
+                let response = respond(&request);
+                seen.lock()
+                    .unwrap()
+                    .push(request_target(&request).to_owned());
+                let _ = stream.write_all(response.as_bytes());
             }
         });
         Self {
@@ -261,7 +358,7 @@ fn pump_until(runtime: &mut Runtime, what: &str, mut done: impl FnMut() -> bool)
 }
 
 #[test]
-fn a_tab_of_a_profile_the_engine_does_not_serve_cannot_open_without_naming_its_context() {
+fn a_tab_of_a_profile_the_engine_does_not_serve_cannot_open_in_the_default_session() {
     let (engine, fake) = Engine::fake();
     let owner = Owner {
         profile: {
@@ -273,11 +370,11 @@ fn a_tab_of_a_profile_the_engine_does_not_serve_cannot_open_without_naming_its_c
         private: false,
     };
     let handle = engine.owned_by(owner);
-    // Sent by hand, bypassing the binding the handle sends: refused at the host.
+    // Sent by hand, bypassing the context the handle gives it: refused at the host.
     handle.send(Command::Open(
         TabId::next(),
         Surface::default(),
-        false,
+        ViewContext::DEFAULT,
         60.0.into(),
         0,
     ));

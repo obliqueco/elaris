@@ -33,10 +33,6 @@ class OnboardingTests(unittest.TestCase):
 
 
 class RunVerboseTests(unittest.TestCase):
-    def test_verbose_after_run_is_enabled(self) -> None:
-        args = parser().parse_args(["run", "--verbose"])
-        self.assertTrue(args.verbose)
-
     def test_global_verbose_is_preserved(self) -> None:
         args = parser().parse_args(["--verbose", "run"])
         self.assertTrue(args.verbose)

@@ -25,7 +25,7 @@ impl Layout {
 
 impl Source {
     pub(crate) fn firefox_profile(self) -> Option<PathBuf> {
-        let Layout::Firefox(mac_dir, linux_dir) = self.layout() else {
+        let Layout::Firefox(mac_dir, linux_dir, config_dir) = self.layout() else {
             return None;
         };
         let home = PathBuf::from(std::env::var_os("HOME")?);
@@ -34,22 +34,26 @@ impl Source {
         let legacy = home.join(linux_dir);
         let selected = if cfg!(target_os = "macos") {
             profile(&support.join(mac_dir).join("Profiles"))
-        } else if cfg!(target_os = "linux") && self == Self::Zen {
+        } else if cfg!(target_os = "linux") {
             let config = if support.is_absolute() {
                 support
             } else {
                 home.join(".config")
             };
-            let flatpak = home.join(".var/app/app.zen_browser.zen");
-            // Zen keeps using .zen when present. Skip empty roots, then compare
-            // the most recent profiles of the native and Flatpak installations.
-            let native = profile(&legacy).or_else(|| profile(&config.join("zen")));
-            let packaged = profile(&flatpak.join(".zen"))
-                .or_else(|| profile(&flatpak.join("config/zen")))
-                .or_else(|| profile(&flatpak.join("zen")));
-            native
-                .max(packaged)
-                .or_else(|| profile(&home.join(".var/app/io.github.zen_browser.zen/.zen")))
+            // These browsers keep using the legacy directory when present. Skip empty roots.
+            let native = profile(&legacy).or_else(|| profile(&config.join(config_dir?)));
+            if self == Self::Zen {
+                // Compare the most recent profiles of the native and Flatpak installations.
+                let flatpak = home.join(".var/app/app.zen_browser.zen");
+                let packaged = profile(&flatpak.join(".zen"))
+                    .or_else(|| profile(&flatpak.join("config/zen")))
+                    .or_else(|| profile(&flatpak.join("zen")));
+                native
+                    .max(packaged)
+                    .or_else(|| profile(&home.join(".var/app/io.github.zen_browser.zen/.zen")))
+            } else {
+                native
+            }
         } else {
             profile(&legacy)
         };

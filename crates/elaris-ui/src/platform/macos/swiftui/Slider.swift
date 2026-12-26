@@ -5,7 +5,6 @@ struct ElarisSlider: View {
     @ObservedObject var model: ElarisModel
     let continuous: Bool
     @State private var draft: Double?
-    @FocusState private var focused: Bool
     @Environment(\.layoutDirection) private var direction
 
     private var range: ClosedRange<Double> { model.properties.range }
@@ -28,7 +27,6 @@ struct ElarisSlider: View {
 
     private func editing(_ active: Bool) {
         if active {
-            if step > 0 { focused = true }
             if !continuous { draft = model.value }
         } else if let final = draft {
             draft = nil
@@ -53,8 +51,7 @@ struct ElarisSlider: View {
         #if compiler(>=5.9)
         if #available(macOS 14.0, *), step > 0 {
             slider
-                .focusable(interactions: .edit)
-                .focused($focused)
+                .focusable(interactions: .activate)
                 .onKeyPress(phases: [.down, .repeat], action: keyPress)
                 .accessibilityAdjustableAction { change in
                     switch change {

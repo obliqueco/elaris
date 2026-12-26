@@ -2,7 +2,9 @@
 
 //! Two-row browser chrome using the shared browser, tab actions and drag gesture.
 
+mod columns;
 mod folders;
+mod overflow;
 mod tab;
 mod toolbar;
 mod widths;
@@ -15,14 +17,16 @@ use super::theme::{self, Theme};
 use crate::app::AppState;
 use crate::tab::{TabId, TabSection};
 use crate::ui::toolbar::{self as areas, Bar};
+pub(in crate::ui) use columns::reveal_key;
 use elaris_core::settings::{ToolbarArea, ToolbarItem};
 pub(in crate::ui) use tab::{active_tab, icon_only};
 use tab::{divider, section_view};
-use toolbar::{navigation, new_tab_button, overflow_menu};
+use toolbar::{navigation, navigation_contents, new_tab_button};
 pub(in crate::ui) use widths::full_tab;
 use widths::{fixed_width, joined, regular_widths, unit_width};
 
 pub(crate) const SCROLL: &str = "horizontal-tabs-scroll";
+const CONTENT: &str = "horizontal-tab-sections";
 
 pub(crate) fn tab_bar_visible(state: &AppState) -> bool {
     !state.browser.shown_tabs().is_empty() || state.settings.show_tab_strip_when_empty
@@ -74,6 +78,38 @@ fn titlebar_row(key: &'static str, inset: f32, theme: &Theme) -> El {
     bar.pl(theme::HORIZONTAL_VIEWPORT_INSET)
 }
 
+/// The toolbar a hidden vertical sidebar leaves above the page: this layout's toolbar in the title
+/// bar, without the tabs, led by the sidebar's toggle.
+pub(super) fn collapsed_bar(
+    state: &AppState,
+    cx: &mut Cx<AppState>,
+    theme: &Theme,
+    overlays: &mut Vec<El>,
+    reduced: bool,
+) -> El {
+    #[cfg(elaris_ui = "macos")]
+    let inset = cx.titlebar_inset();
+    #[cfg(not(elaris_ui = "macos"))]
+    let inset = 0.0;
+    let mut bar = titlebar_row("header", inset, theme)
+        .role("toolbar")
+        .label("Browser controls")
+        .absolute(0.0, 0.0)
+        // The field ends level with the page below it.
+        .pr(theme::VIEWPORT_INSET);
+    if header::lacks_toggle(state) {
+        bar = header::with_toggle(bar, state, theme);
+    }
+    bar = bar
+        .children(header::private_label(state, theme))
+        .children(navigation_contents(state, cx, theme, overlays, reduced));
+    #[cfg(elaris_ui = "linux")]
+    {
+        bar = bar.children(header::linux_window_controls(state, theme));
+    }
+    bar
+}
+
 pub(super) fn view(
     state: &AppState,
     cx: &mut Cx<AppState>,
@@ -81,7 +117,6 @@ pub(super) fn view(
     overlays: &mut Vec<El>,
     reduced: bool,
 ) -> El {
-    let motion = theme::spatial_motion(reduced, theme::TAB_REORDER_MOTION);
     #[cfg(elaris_ui = "macos")]
     let inset = cx.titlebar_inset();
     #[cfg(not(any(elaris_ui = "macos", elaris_ui = "linux")))]
@@ -92,6 +127,7 @@ pub(super) fn view(
     let inset = (theme::ICON_BUTTON + theme::NAV_GAP) * window_controls.len() as f32;
     let mut strip = titlebar_row("horizontal-tab-strip", inset, theme).on_layout_tx(
         |state: &mut AppState, rect, tx| {
+            state.tab_drag.set_strip_rect(rect);
             if state.sidebar.horizontal_strip_width == Some(rect[2]) {
                 tx.live_only();
             } else {
@@ -288,7 +324,8 @@ pub(super) fn view(
         .filter(|(section, items)| {
             *section == TabSection::Regular
                 || !items.is_empty()
-                || *section == TabSection::Pinned && !pinned.lines.is_empty()
+                || *section == TabSection::Pinned
+                    && (!pinned.lines.is_empty() || pinned.outgoing.is_some())
                 || *section == TabSection::Favourite && !state.browser.private
         })
         .collect();
@@ -299,10 +336,12 @@ pub(super) fn view(
             !strip_for(*section).lines.is_empty()
         }
     };
+    // Dividers part the sections that show tabs, whatever empty one lies between them.
     let dividers = sections
-        .windows(2)
-        .filter(|pair| populated(&pair[0]) && populated(&pair[1]))
-        .count();
+        .iter()
+        .filter(|section| populated(section))
+        .count()
+        .saturating_sub(1);
     let joined = joined(state);
     let edge = if state.connected_tabs() {
         theme::ICON_BUTTON_RADIUS
@@ -320,6 +359,9 @@ pub(super) fn view(
     let measure = |widths: &std::collections::HashMap<TabId, f32>| {
         let mut total = dividers as f32 * theme::HORIZONTAL_DIVIDER_SPACE + leading_edge + edge;
         for (section, items) in &sections {
+            if *section == TabSection::Pinned && pinned.only_holds_press() {
+                continue;
+            }
             let width = if *section == TabSection::Favourite {
                 crate::ui::split_tabs::units(state, *section, items)
                     .iter()
@@ -345,36 +387,49 @@ pub(super) fn view(
         .collect();
     let minimum = measure(&fixed);
     let overflow = minimum > viewport_width + 0.5;
+    let columns = if overflow && !cx.system_screen_reader() {
+        columns::Columns::new(state, &regular)
+    } else {
+        None
+    };
     let reserve = if overflow {
-        theme::ICON_BUTTON + theme::NAV_GAP + theme::ROW_HEIGHT
+        overflow::button_width(state.browser.shown_tabs().len()) + theme::NAV_GAP
     } else {
         0.0
     };
     let widths = regular_widths(state, &joined, &hidden, viewport_width - reserve - minimum);
     let content_width = measure(&widths);
     let mut content = row()
-        .key("horizontal-tab-sections")
+        .key(CONTENT)
         .pl(leading_edge)
         .pr(edge)
         .role("tablist")
         .label("Tabs")
         .h(theme::HORIZONTAL_TAB_HEIGHT)
         .center_y();
-    for (index, (section, items)) in sections.iter().enumerate() {
-        if index > 0 && populated(&sections[index]) && populated(&sections[index - 1]) {
-            content = content.child(divider(*section, theme));
+    let mut follows_tabs = false;
+    for (index, entry) in sections.iter().enumerate() {
+        let (section, _) = entry;
+        if populated(entry) {
+            if follows_tabs {
+                content = content.child(divider(*section, theme));
+            }
+            follows_tabs = true;
         }
         content = content.child(section_view(
             state,
-            *section,
-            items,
+            &sections,
+            index,
             strip_for(*section),
             &widths,
-            motion,
+            columns.as_ref(),
             theme,
         ));
     }
     let scroll = state.tab_drag.scroll_live();
+    let (overflow_button, update_badge) = overflow
+        .then(|| overflow::view(state, cx, theme, overlays, &hidden, columns.as_deref()))
+        .unzip();
     let mut new_tab = new_tab_button(theme);
     if state.connected_tabs() && !overflow {
         let inset = (theme::HORIZONTAL_STRIP_HEIGHT - theme::ICON_BUTTON) / 2.0;
@@ -399,6 +454,9 @@ pub(super) fn view(
                     } else {
                         [0.0; 2]
                     });
+                    if let Some(update) = &update_badge {
+                        update(position);
+                    }
                 })
                 .clip_soft(0.0)
                 .on_layout_tx(move |state: &mut AppState, rect, tx| {
@@ -414,10 +472,8 @@ pub(super) fn view(
                 })
                 .child(content),
         )
-        .child(new_tab);
-    if overflow {
-        strip = strip.child(overflow_menu(state, cx, theme, overlays, &hidden));
-    }
+        .child(new_tab)
+        .children(overflow_button);
     strip = strip.child(
         el().key("horizontal-window-drag")
             .grow(1.0)

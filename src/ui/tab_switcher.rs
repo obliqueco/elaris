@@ -2,14 +2,17 @@
 
 use elaris_ui::tok::{radius, space};
 use elaris_ui::{
-    Cx, El, Key, KeyEvent, PhysicalInput, ScrollSpec, Spring, Transition, Tx, col, el,
+    Cx, El, Key, KeyEvent, PhysicalInput, SurfaceFit, Transition, Tx, col, el, row, text,
 };
 
 use crate::app::AppState;
 use crate::shortcuts::{self, Shortcut};
 use crate::tab::{Tab, TabId};
 use crate::ui::components::frosted::Frosted;
-use crate::ui::components::tab_panel::{ROW, TabRows, tab_panel};
+use crate::ui::components::{
+    surface,
+    tab_panel::{tab_labels, tab_symbol},
+};
 use crate::ui::{
     VIEWPORT,
     theme::{self, Theme},
@@ -17,7 +20,13 @@ use crate::ui::{
 
 const PANEL: &str = "quick-tab-switcher";
 const LIST: &str = "quick-tab-list";
-const VISIBLE_ROWS: usize = 6;
+const CARD: f32 = 208.0;
+const GAP: f32 = space::S2;
+const PREVIEW_RADIUS: f32 = radius::MD;
+const CARD_RADIUS: f32 = PREVIEW_RADIUS + GAP;
+const PANEL_RADIUS: f32 = CARD_RADIUS + GAP;
+const STRIDE: f32 = CARD + GAP;
+const HEIGHT: f32 = 166.0;
 
 pub(crate) struct Switcher {
     origin: Option<TabId>,
@@ -67,6 +76,7 @@ pub(crate) fn cycle_key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> 
     reconcile(state, tx);
     if let Some(switcher) = &mut state.tab_switcher {
         switcher.advance(event.mods.shift);
+        tx.motion(theme::TAB_REORDER_MOTION);
     } else {
         let candidates = state.browser.recent_tabs();
         if candidates.len() < 2 {
@@ -87,16 +97,9 @@ pub(crate) fn cycle_key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> 
         state.dismiss_page_menu();
         state.tab_switcher = Some(switcher);
         tx.focus(PANEL, false);
+        tx.motion(theme::TAB_PRESENCE_MOTION);
     }
-    if let Some(switcher) = &state.tab_switcher {
-        tx.scroll_into_view_in(LIST, entry_key(switcher.selected));
-    }
-    animate(tx);
     true
-}
-
-fn animate(tx: &mut Tx) {
-    tx.instant();
 }
 
 pub(crate) fn finish(state: &mut AppState, target: Option<TabId>, tx: &mut Tx) {
@@ -109,7 +112,7 @@ pub(crate) fn finish(state: &mut AppState, target: Option<TabId>, tx: &mut Tx) {
             && state
                 .browser
                 .tab(id)
-                .is_some_and(|tab| tab.in_space(state.browser.active_space()))
+                .is_some_and(|tab| state.browser.shows(tab))
     }) {
         state.omnibox.close();
         state.dismiss_find();
@@ -121,7 +124,7 @@ pub(crate) fn finish(state: &mut AppState, target: Option<TabId>, tx: &mut Tx) {
             false,
         );
     }
-    animate(tx);
+    tx.instant();
 }
 
 pub(crate) fn reconcile(state: &mut AppState, tx: &mut Tx) -> bool {
@@ -171,6 +174,12 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match event.key {
         Key::Escape => finish(state, None, tx),
+        Key::Left | Key::Right => {
+            if let Some(switcher) = &mut state.tab_switcher {
+                switcher.advance(matches!(event.key, Key::Left));
+                tx.motion(theme::TAB_REORDER_MOTION);
+            }
+        }
         Key::Enter => {
             let selected = state
                 .tab_switcher
@@ -192,26 +201,41 @@ pub(crate) fn view(
     state: &AppState,
     cx: &mut Cx<AppState>,
     theme: &Theme,
-    _reduced: bool,
+    reduced: bool,
 ) -> Option<El> {
     let switcher = state.tab_switcher.as_ref()?;
-    if !switcher.candidates.contains(&switcher.selected) {
-        return None;
-    }
-    let motion = Spring::NONE;
-    let items = TabRows {
-        key: "quick-tab-items",
-        tabs: &switcher.candidates,
-        selected: Some(switcher.selected),
-        option_key: entry_key,
-    }
-    .build(state, theme, entry);
-    let height = super::window::size(state)[1];
-    let list_height = (switcher.candidates.len().min(VISIBLE_ROWS) as f32 * ROW)
-        .min((height - 3.0 * space::S6).max(0.0));
+    let tabs = &switcher.candidates;
+    let selected = tabs.iter().position(|&id| id == switcher.selected)?;
+    let available = super::window::size(state)[0] - 2.0 * (space::S6 + GAP);
+    let visible = ((available + GAP) / STRIDE).floor().clamp(1.0, 5.0) as usize;
+    let visible = visible.min(tabs.len());
+    let width = visible as f32 * STRIDE - GAP;
+    let first = selected
+        .saturating_sub(visible / 2)
+        .min(tabs.len() - visible);
+    let x = |index: usize| (index as f32 - first as f32) * STRIDE;
+    let motion = theme::spatial_motion(reduced, theme::TAB_REORDER_MOTION);
+    let range = first.saturating_sub(1)..(first + visible + 1).min(tabs.len());
+    let items = range.filter_map(|i| {
+        let tab = state.browser.tab(tabs[i])?;
+        Some(
+            entry(state, tab, i == selected, theme)
+                .key(entry_key(tabs[i]))
+                .position_in_set(i + 1, tabs.len())
+                .absolute(x(i), 0.0)
+                .frame_motion(motion),
+        )
+    });
 
     let native_glass = theme::panel_glass(&state.settings) && !cx.system_reduced_transparency();
-    let panel = tab_panel(PANEL, theme)
+    let mut reveal = Transition::identity();
+    if !reduced {
+        reveal.insertion.scale = 0.92;
+    }
+    let panel = surface::popover(col(), PANEL_RADIUS, theme.overlay_panel, theme)
+        .key(PANEL)
+        .w(width + 2.0 * GAP)
+        .padding(GAP)
         .liquid_glass(
             native_glass,
             theme.overlay_glass,
@@ -228,23 +252,31 @@ pub(crate) fn view(
         .on_physical_input(physical)
         .on_key(key)
         .transition(Transition::none())
-        .token_motion(motion)
         .child(
-            col()
-                .key(LIST)
-                .w_full()
-                .h(list_height)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(items),
+            el().key(LIST)
+                .size(width, HEIGHT)
+                .continuous_corners()
+                .clip_rounded(CARD_RADIUS)
+                .child(
+                    el().key("quick-tab-selection")
+                        .absolute(x(selected), 0.0)
+                        .size(CARD, HEIGHT)
+                        .radius(CARD_RADIUS)
+                        .continuous_corners()
+                        .fill(theme.accent.alpha(0.13))
+                        .border(2.0, theme.accent)
+                        .frame_motion(motion)
+                        .inert(),
+                )
+                .children(items),
         );
 
-    let panel = theme.native_glass_panel(cx, native_glass, PANEL, radius::LG, panel);
+    let panel = theme.native_glass_panel(cx, native_glass, PANEL, PANEL_RADIUS, panel);
 
     Some(
         col()
             .key("quick-tab-overlay")
+            .transition(reveal)
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
@@ -264,15 +296,64 @@ pub(crate) fn view(
     )
 }
 
-fn entry(entry: El, tab: &Tab) -> El {
+fn entry(state: &AppState, tab: &Tab, selected: bool, theme: &Theme) -> El {
     let id = tab.id();
-    entry
+    let (title, address) = tab_labels(tab);
+    let preview = col()
+        .w_full()
+        .h(112.0)
+        .center()
+        .gap(GAP)
+        .fill(theme.address_field)
+        .radius(PREVIEW_RADIUS)
+        .continuous_corners()
+        .clip_rounded(PREVIEW_RADIUS);
+    let preview = if let Some(pixels) = state.browser.thumbnail(id) {
+        preview.pixels_fit(&pixels, SurfaceFit::Fill)
+    } else {
+        preview.child(tab_symbol(tab, 32.0, theme)).child(
+            text(address)
+                .font(elaris_ui::tok::type_::LABEL)
+                .color(theme.text_muted)
+                .single_line()
+                .truncate(),
+        )
+    };
+    col()
+        .size(CARD, HEIGHT)
+        .padding(GAP)
+        .role("option")
+        .label(if selected {
+            format!("{title}, selected")
+        } else {
+            title.to_owned()
+        })
+        .preserve_focus_on_press(true)
+        .child(preview)
+        .child(
+            row()
+                .w_full()
+                .grow(1.0)
+                .items_center()
+                .gap(GAP)
+                .px(space::S1)
+                .child(tab_symbol(tab, 16.0, theme))
+                .child(
+                    text(title)
+                        .min_w(0.0)
+                        .grow(1.0)
+                        .font(theme::row_type(selected))
+                        .color(theme.text)
+                        .single_line()
+                        .truncate(),
+                ),
+        )
         .on_pointer_move_local(move |state: &mut AppState, _, tx| {
             if let Some(switcher) = &mut state.tab_switcher
                 && switcher.selected != id
             {
                 switcher.selected = id;
-                animate(tx);
+                tx.motion(theme::TAB_REORDER_MOTION);
             }
         })
         .on_press_tx(move |state: &mut AppState, tx| finish(state, Some(id), tx))
@@ -330,6 +411,7 @@ mod tests {
         let (mut runtime, ids) = runtime();
         assert_eq!(runtime.state.browser.recent_tabs(), ids);
         cycle(&mut runtime, false);
+        runtime.frame(1.0);
         assert_eq!(
             runtime.state.tab_switcher.as_ref().unwrap().selected,
             ids[1]
@@ -346,8 +428,8 @@ mod tests {
                 .iter()
                 .find(|node| node.key.as_deref() == Some(LIST) && !node.exiting)
                 .unwrap()
-                .rect[3],
-            3.0 * ROW
+                .rect[2],
+            3.0 * STRIDE - GAP
         );
         for _ in 0..16 {
             cycle(&mut runtime, true);
@@ -424,7 +506,10 @@ mod tests {
     fn switching_skips_recent_tabs_in_other_spaces_but_keeps_favourites() {
         let (mut runtime, ids) = runtime();
         runtime.update(|state, _| {
-            let work = state.browser.create_space("Work", None, None).unwrap();
+            let work = state
+                .browser
+                .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+                .unwrap();
             state.activate(ids[2]);
             state.activate(ids[0]);
             assert!(state.browser.move_tab_to_space(ids[2], work));
@@ -443,7 +528,10 @@ mod tests {
         let (mut runtime, ids) = runtime();
         cycle(&mut runtime, true);
         runtime.update(|state, tx| {
-            let work = state.browser.create_space("Work", None, None).unwrap();
+            let work = state
+                .browser
+                .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+                .unwrap();
             assert!(state.browser.move_tab_to_space(ids[2], work));
             assert!(reconcile(state, tx));
             assert!(state.tab_switcher.is_none());
@@ -490,14 +578,15 @@ mod tests {
         release(&mut runtime);
         assert_eq!(runtime.state.browser.recent_tabs(), [ids[0], ids[2]]);
         cycle(&mut runtime, false);
+        runtime.frame(1.0);
         assert_eq!(
             runtime
                 .elements()
                 .iter()
                 .find(|node| node.key.as_deref() == Some(LIST) && !node.exiting)
                 .unwrap()
-                .rect[3],
-            2.0 * ROW
+                .rect[2],
+            2.0 * STRIDE - GAP
         );
         release(&mut runtime);
         assert_eq!(runtime.state.browser.active_tab().unwrap().id(), ids[2]);
@@ -545,6 +634,34 @@ mod tests {
     }
 
     #[test]
+    fn selection_glides_then_overflow_scrolls_one_card() {
+        let (mut ui, _) = runtime();
+        for i in 0..6 {
+            ui.state
+                .browser
+                .open_tab(&format!("tab{i}.example"))
+                .unwrap();
+        }
+        cycle(&mut ui, false);
+        ui.frame(1.0);
+        let left = |ui: &Runtime<AppState>, key: &str| ui.presented(key).unwrap().0[0];
+        let ring = "quick-tab-selection";
+        let start = left(&ui, ring);
+        cycle(&mut ui, false);
+        ui.frame(0.04);
+        assert!((start..start + STRIDE).contains(&left(&ui, ring)) && left(&ui, ring) > start);
+        ui.frame(1.0);
+        let card = entry_key(ui.state.tab_switcher.as_ref().unwrap().selected);
+        let x = left(&ui, &card);
+        assert!((x - start - STRIDE).abs() < 0.5);
+        cycle(&mut ui, false);
+        ui.frame(0.04);
+        assert!(left(&ui, &card) < x && left(&ui, &card) > x - STRIDE);
+        ui.frame(1.0);
+        assert!((left(&ui, &card) - start).abs() < 0.5);
+    }
+
+    #[test]
     fn reduced_motion_long_list_reveals_the_wrapped_selection() {
         let (mut runtime, _) = runtime();
         runtime.set_system_reduced_motion(true);
@@ -566,7 +683,9 @@ mod tests {
             .iter()
             .find(|node| node.key.as_deref() == Some(&entry_key(selected)))
             .unwrap();
-        assert_eq!(list.rect[3], VISIBLE_ROWS as f32 * ROW);
+        assert_eq!(list.rect[2], 4.0 * STRIDE - GAP);
+        assert!(entry.rect[0] >= list.rect[0]);
+        assert!(entry.rect[0] + entry.rect[2] <= list.rect[0] + list.rect[2] + 0.01);
         assert!(entry.rect[1] >= list.rect[1]);
         assert!(entry.rect[1] + entry.rect[3] <= list.rect[1] + list.rect[3] + 0.01);
         release(&mut runtime);
@@ -577,6 +696,26 @@ mod tests {
                 .any(|node| node.key.as_deref() == Some(PANEL))
         );
     }
+    #[test]
+    fn panel_scales_up_only_on_open_unless_motion_is_reduced() {
+        for reduced in [false, true] {
+            let (mut runtime, _) = runtime();
+            runtime.set_system_reduced_motion(reduced);
+            cycle(&mut runtime, false);
+            runtime.frame(0.04);
+            let scale = runtime.presented_pose(LIST).unwrap().scale();
+            if reduced {
+                assert_eq!(scale, 1.0);
+            } else {
+                assert!((0.92..1.0).contains(&scale), "{scale}");
+            }
+            runtime.frame(1.0);
+            assert_eq!(runtime.presented_pose(LIST).unwrap().scale(), 1.0);
+            cycle(&mut runtime, false);
+            assert_eq!(runtime.presented_pose(LIST).unwrap().scale(), 1.0);
+        }
+    }
+
     #[test]
     fn selected_row_changes_without_moving_entries_and_panel_closes_at_once() {
         let (mut runtime, ids) = runtime();
@@ -629,6 +768,7 @@ mod tests {
         let (mut glass, _) = runtime();
         glass.state.settings.glass_enabled = true;
         cycle(&mut glass, false);
+        glass.frame(1.0);
         let panel = glass
             .elements()
             .iter()
@@ -643,6 +783,7 @@ mod tests {
         opaque.state.settings.glass_enabled = true;
         opaque.set_system_reduced_transparency(true);
         cycle(&mut opaque, false);
+        opaque.frame(1.0);
         let panel = opaque
             .elements()
             .iter()

@@ -142,7 +142,11 @@ pub(super) fn screen(name: &str) -> AppState {
         "downloads" => {
             for index in 0..count_in(name, 5_000) {
                 let path = format!("/tmp/file-{index}.bin");
-                state.browser.add_saved_file(active, Ok(path.into()));
+                state.browser.add_saved_file(
+                    active,
+                    elaris_core::context::ProfileId::DEFAULT,
+                    Ok(path.into()),
+                );
             }
         }
         "pages" => {

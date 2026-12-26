@@ -2,6 +2,8 @@
 
 //! Drop geometry: where a pointer lands in the tab lists and which insertion slot that means.
 
+use std::collections::HashSet;
+
 use crate::browser::folders::{LineKind, MAX_FOLDER_DEPTH};
 use crate::tab::{FolderId, Tab, TabId, TabSection};
 use crate::ui::theme;
@@ -22,6 +24,8 @@ pub(super) struct Placement {
     pub(super) top_level: bool,
     /// The folder dragged whole, which stays within the depth limit.
     pub(super) folder: Option<FolderId>,
+    /// How many rows or tiles it fills.
+    pub(super) rows: usize,
 }
 
 /// Where a drop lands: the tab index, the folder, and the exact entry slot when the list knows it.
@@ -34,13 +38,14 @@ impl TabDragState {
         // A tab from another window lands outside every folder.
         let (index, folder, slot) = self.insertion_target(
             tabs,
-            &[],
+            &HashSet::new(),
             section,
             point,
             self.incoming.map(|(_, target)| target),
             Placement {
                 top_level: true,
                 folder: None,
+                rows: 1,
             },
         );
         Some(TabDropTarget {
@@ -54,7 +59,7 @@ impl TabDragState {
     pub(crate) fn target_rect(
         &self,
         tabs: &[Tab],
-        dragged: &[TabId],
+        dragged: &HashSet<TabId>,
         target: TabDropTarget,
     ) -> [f32; 4] {
         if target.section == TabSection::Favourite
@@ -178,7 +183,7 @@ impl TabDragState {
     pub(super) fn insertion_target(
         &self,
         tabs: &[Tab],
-        dragged: &[TabId],
+        dragged: &HashSet<TabId>,
         section: TabSection,
         pointer: [f32; 2],
         previous: Option<TabDropTarget>,
@@ -188,7 +193,14 @@ impl TabDragState {
         if section == TabSection::Favourite
             && let Some(grid) = self.favourite_grid
         {
-            let index = self.favourite_insertion_index(tabs, dragged, pointer, previous, grid);
+            let index = self.favourite_insertion_index(
+                tabs,
+                dragged,
+                pointer,
+                previous,
+                grid,
+                placement.rows,
+            );
             return (index, None, None);
         }
         if self.horizontal && section == TabSection::Favourite {
@@ -237,7 +249,7 @@ impl TabDragState {
         &self,
         tabs: &[Tab],
         section: TabSection,
-        dragged: &[TabId],
+        dragged: &HashSet<TabId>,
         pointer: [f32; 2],
         previous: Option<TabDropTarget>,
         placement: Placement,
@@ -356,7 +368,7 @@ impl TabDragState {
 
     /// Where each favourite tile starts among the favourite tabs, leaving out `dragged`. A split
     /// the grid joins is one tile, placed where its first tab is.
-    fn favourite_starts(&self, tabs: &[Tab], dragged: &[TabId]) -> Vec<usize> {
+    fn favourite_starts(&self, tabs: &[Tab], dragged: &HashSet<TabId>) -> Vec<usize> {
         let mut joined = Vec::new();
         let mut starts = Vec::new();
         for (index, tab) in tabs
@@ -383,10 +395,11 @@ impl TabDragState {
     fn favourite_insertion_index(
         &self,
         tabs: &[Tab],
-        dragged: &[TabId],
+        dragged: &HashSet<TabId>,
         pointer: [f32; 2],
         previous: Option<TabDropTarget>,
         grid: [f32; 4],
+        tiles: usize,
     ) -> usize {
         let starts = self.favourite_starts(tabs, dragged);
         let tab_count = tabs
@@ -395,7 +408,7 @@ impl TabDragState {
             .count();
         let index = |slot: usize| starts.get(slot).copied().unwrap_or(tab_count);
         let existing_count = starts.len();
-        let final_count = existing_count + 1;
+        let final_count = existing_count + tiles;
         let columns = favourite_columns(grid[2]);
         let center = |slot: usize| {
             let rect = favourite_slot_rect(grid, slot, final_count, columns);

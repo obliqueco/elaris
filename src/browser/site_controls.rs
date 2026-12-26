@@ -24,6 +24,7 @@ pub(crate) enum SiteControlsPage {
     /// The site's less common actions.
     More,
     Extension(u64),
+    ConfirmExtensionRemoval(u64),
     InstalledExtension(String),
 }
 
@@ -144,6 +145,7 @@ impl SiteControlPresentation {
             ShieldsAction::TogglePause => site.enabled && !site.excluded,
             ShieldsAction::ToggleLog => !self.private,
             ShieldsAction::Pick => site.picker,
+            ShieldsAction::Restore => site.hidden && !self.private,
             ShieldsAction::Settings => true,
         }
     }
@@ -159,6 +161,7 @@ impl SiteControlPresentation {
             .as_deref()
             .is_some_and(|url| url.starts_with("https://"));
         let private = state.browser.private;
+        let (settings, store) = state.site_preferences();
         let private_permissions = state
             .browser
             .active_tab()
@@ -168,7 +171,7 @@ impl SiteControlPresentation {
                 private_permissions.map_or(PermissionState::Ask, |states| states[kind.index()])
             } else {
                 origin.as_deref().map_or(PermissionState::Ask, |origin| {
-                    match state.permission_decision(origin, kind) {
+                    match store.decision(origin, kind) {
                         PermissionDecision::Prompt => PermissionState::Ask,
                         PermissionDecision::Allow => PermissionState::Allow,
                         PermissionDecision::Block => PermissionState::Block,
@@ -180,9 +183,7 @@ impl SiteControlPresentation {
         let autoplay = if private {
             None
         } else {
-            origin
-                .as_deref()
-                .and_then(|origin| state.permission_store.autoplay(origin))
+            origin.as_deref().and_then(|origin| store.autoplay(origin))
         };
         let force_dark = if private {
             state
@@ -195,16 +196,16 @@ impl SiteControlPresentation {
             origin
                 .as_deref()
                 .and_then(PermissionStore::host)
-                .and_then(|host| state.settings.site_force_dark.get(&host).copied())
+                .and_then(|host| settings.site_force_dark.get(&host).copied())
                 .unwrap_or(SiteForceDark::FollowGlobal)
         };
         let permissions_ready = origin.is_some() && (!private || private_permissions.is_some());
         Self {
             autoplay,
-            autoplay_default: state.settings.autoplay,
+            autoplay_default: settings.autoplay,
             force_dark,
             horizontal: state.horizontal_tabs(),
-            pins: state.settings.pinned_extensions.clone(),
+            pins: state.pinned_extensions(),
             extensions: state
                 .extension_actions_allowed()
                 .then(|| {
@@ -219,7 +220,7 @@ impl SiteControlPresentation {
                                 .browser
                                 .active_tab()
                                 .is_some_and(|tab| tab.is_internal());
-                            (internal && !private && state.browser.engine_ready()).then(|| {
+                            (internal && state.extensions_manageable()).then(|| {
                                 state
                                     .extensions_page
                                     .list
@@ -259,23 +260,30 @@ impl SiteControlPresentation {
 
 impl AppState {
     /// The tab whose extension buttons the site controls show: the active tab, or on a native
-    /// page, which has no web view of its own, the first website tab that has them.
+    /// page, which has no web view of its own, the first website tab of its profile that has
+    /// them.
     pub(crate) fn extension_source_tab(&self) -> Option<&crate::tab::Tab> {
         let active = self.browser.active_tab()?;
+        if active.container().is_some() {
+            return None;
+        }
         if !active.is_internal() {
             return Some(active);
         }
         if self.browser.private {
             return None;
         }
-        self.browser
-            .tabs()
-            .iter()
-            .find(|tab| !tab.is_internal() && tab.extensions.is_some())
+        self.browser.tabs().iter().find(|tab| {
+            tab.profile() == active.profile()
+                && tab.container().is_none()
+                && !tab.is_internal()
+                && tab.extensions.is_some()
+        })
     }
 
-    /// Applies an edit from the site controls. `site` is the page they showed, so a private
-    /// site's permissions aren't changed on whichever tab became active since.
+    /// Applies an edit from the site controls. `site` is the page they showed: an edit that
+    /// changes a site is dropped once another tab, origin or mode is on screen, so it never lands
+    /// on a page or profile the user did not see.
     pub(crate) fn apply_site_control(
         &mut self,
         event: SiteControlEvent,
@@ -293,14 +301,17 @@ impl AppState {
             return;
         }
         self.site_controls_page = event.page(&self.site_controls_page);
-        let current = !site.private || site.matches_active_site(self);
+        let current = site.matches_active_site(self);
         match event {
             SiteControlEvent::Page(_) => {}
             SiteControlEvent::Shields(action) => {
                 if !site.matches_active_site(self) || !site.allows_shields(action) {
                     return;
                 }
-                if matches!(action, ShieldsAction::Pick | ShieldsAction::Settings) {
+                if matches!(
+                    action,
+                    ShieldsAction::Pick | ShieldsAction::Restore | ShieldsAction::Settings
+                ) {
                     self.site_permissions_open = false;
                 }
                 self.apply_shields(action, tx);
@@ -340,7 +351,8 @@ impl AppState {
                 }
             }
             SiteControlEvent::OpenExtension(serial) | SiteControlEvent::RemoveExtension(serial) => {
-                use elaris::ladybird::ExtensionCommand;
+                use crate::engine::{ExtensionTarget, ViewCommand};
+                use elaris::ladybird::{ExtensionCommand, ExtensionManagement};
                 if !site.matches_active_site(self) || site.extensions.is_none() {
                     return;
                 }
@@ -351,45 +363,67 @@ impl AppState {
                 else {
                     return;
                 };
-                let command = if matches!(event, SiteControlEvent::RemoveExtension(_)) {
-                    ExtensionCommand::Remove(serial)
+                let id = tab.id();
+                if matches!(event, SiteControlEvent::RemoveExtension(_)) {
+                    if !self.extensions_manageable() {
+                        return;
+                    }
+                    self.browser
+                        .send(id, ViewCommand::Extension(ExtensionCommand::Remove(serial)));
+                    // The view reports only running extensions. Pins also belong to disabled ones.
+                    self.browser.manage_extensions(
+                        id,
+                        ExtensionTarget::Removal(button.id.clone()),
+                        ExtensionManagement::List,
+                    );
                 } else if button.enabled {
-                    ExtensionCommand::Click(serial)
+                    self.browser
+                        .send(id, ViewCommand::Extension(ExtensionCommand::Click(serial)));
                 } else {
                     return;
-                };
-                let id = tab.id();
+                }
                 self.extensions_page.pin_launch = None;
                 self.site_permissions_open = false;
-                self.browser
-                    .send(id, crate::engine::ViewCommand::Extension(command));
             }
             SiteControlEvent::Close => self.site_permissions_open = false,
             SiteControlEvent::Permission(kind, permission) if current => {
-                self.set_site_permission(kind, permission);
+                self.as_page_owner(|state| state.set_site_permission(kind, permission));
             }
-            SiteControlEvent::ForceDark(choice) if site.matches_active_site(self) => {
-                self.set_site_force_dark(choice);
+            SiteControlEvent::ForceDark(choice) if current => {
+                self.as_page_owner(|state| state.set_site_force_dark(choice));
             }
-            SiteControlEvent::Reset if current => self.reset_site_permissions(),
+            SiteControlEvent::Reset if current => {
+                self.as_page_owner(Self::reset_site_permissions);
+            }
+            SiteControlEvent::Autoplay(policy) if current => {
+                self.as_page_owner(|state| state.set_site_autoplay(policy));
+            }
+            SiteControlEvent::ClearCache if current => {
+                let cache = BrowsingData {
+                    cache: true,
+                    ..BrowsingData::default()
+                };
+                let lease = self
+                    .browser
+                    .active_tab()
+                    .and_then(|tab| tab.site().container);
+                self.cache_clear_answer = self
+                    .as_page_owner(|state| {
+                        state
+                            .browser
+                            .clear_browsing_data(None, cache, lease.as_ref())
+                    })
+                    .flatten();
+            }
             SiteControlEvent::Permission(..)
             | SiteControlEvent::ForceDark(_)
-            | SiteControlEvent::Reset => {}
-            SiteControlEvent::Autoplay(policy) => self.set_site_autoplay(policy),
+            | SiteControlEvent::Reset
+            | SiteControlEvent::Autoplay(_)
+            | SiteControlEvent::ClearCache => {}
             SiteControlEvent::CopyAddress => {
                 if let Some(url) = &site.url {
                     tx.copy(crate::clean_link::for_copy(url));
                 }
-            }
-            SiteControlEvent::ClearCache => {
-                self.browser.clear_browsing_data(
-                    None,
-                    BrowsingData {
-                        cache: true,
-                        ..BrowsingData::default()
-                    },
-                );
-                self.toasts.show(tx, "Cache cleared");
             }
             SiteControlEvent::Action(action) => {
                 self.run_site_action(action, site, tx);

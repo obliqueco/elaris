@@ -12,18 +12,22 @@ Start with [development setup](../SETUP.md):
 The bridge is Elaris's C ABI over the pinned `vendor/ladybird` checkout. Ladybird stays the top-level
 CMake project because its Rust rules use `CMAKE_SOURCE_DIR`; Elaris adds its bridge target after
 Ladybird's libraries are declared. Patches are applied in the build tree, not to the source checkout.
-Elaris leaves the spare WebContent process off to reduce idle memory. Enable **Keep a spare
-renderer** in the default profile or force it on with `ELARIS_PREWARM_WEB_CONTENT=1` in development.
+Elaris leaves the spare WebContent process off to reduce idle memory. Turn on **Open new
+tabs faster** in the default profile, or in any profile while profiles share Performance, but not in a
+private window. `ELARIS_PREWARM_WEB_CONTENT=1` forces it on in development. Whoever turns it on, only
+ordinary tabs in the default profile's own session use the spare process.
 
 ## Ladybird 2026.52.0
 
-The default profile owns Ladybird's installed extensions. Its ordinary Spaces share the engine's
-default session and registry. Only the default profile's ordinary windows can manage it.
+The default profile owns Ladybird's installed extensions. Ordinary Default tabs share the
+engine's default session and registry, regardless of their Space. Only the default profile's
+ordinary tabs can manage it: Elaris checks the manager tab's owner before showing cached
+extensions or sending commands, since a native page has no Ladybird view to check.
 `elaris_ladybird_create_default_private_view` allows extensions with an explicit private-window
-grant. Other profiles, their private windows and `elaris_ladybird_create_private_view` stay
+grant. Named containers, other profiles, their private windows and `elaris_ladybird_create_private_view` stay
 isolated. Native messaging uses Ladybird's permission and host manifest checks. Elaris reserves
-browser shortcuts before dispatching extension commands and uses new-tab overrides only in
-ordinary windows of the default profile.
+browser shortcuts before dispatching extension commands and uses new-tab overrides only for
+ordinary tabs of the default profile.
 An extension sidebar has its own view alongside the active page. It stays open across tab
 switches and can be resized without adding a tab to the user's session.
 
@@ -34,6 +38,13 @@ Ladybird view IDs. Window requests are delivered as application events and answe
 the engine thread after the UI reports the changes. Extension popouts use mini windows;
 moving a live tab uses the same handoff as detaching a tab. The engine-features fixture
 queries the current window, pins a tab and opens, resizes and removes a popup.
+
+Extensions run only in the default profile, so a window takes part only while it uses that
+profile. Tabs of other profiles are reported as unnamed slots and never as the current tab,
+and requests cannot name them. New windows and popouts open in the default profile, whichever
+space is on screen. An extension cannot close a window that also holds another profile's tabs, or
+one a tab is moving to or from. Requests that name a window no longer taking part are refused, as
+is an ordinary popout when only private windows take part.
 
 The build-tree `extension-registry` patch selects profile ownership in manual mode. The
 `extension-sessions` and `extension-resources` patches restrict the manager, content scripts,
@@ -52,9 +63,10 @@ The same test clicks a clipboard button in the popup and in an inline login pick
 that both form fields receive the selected fixture login through extension messaging.
 It also checks webpage `writeText()` and HTML `ClipboardItem` writes, form validation messages,
 and the screen wake-lock callbacks Ladybird uses for video. Elaris forwards text, HTML and PNG
-from focused, user-activated pages. The test drops a file through the UI's enter, move, leave,
-drop sequence and checks its contents, then drags text between elements within the page.
-After a leave, the bridge sends a fresh drag move before dropping so the page can accept it.
+from focused, user-activated pages. For a file drag, enter and move supply one empty, unnamed
+placeholder per path. Drop starts a fresh drag with only the files supplied at that point and
+sends a move so the page can accept it. The test checks the placeholders, dropping after a
+leave, changing files during a drag, and dragging text between elements within the page.
 Elaris forwards plain text from a focused, user-activated extension document only when Ladybird
 attributes the write to that extension's origin. The host treats these copies as sensitive, asks
 clipboard managers not to retain them and clears them after one minute if unchanged. Background
@@ -71,25 +83,54 @@ so even a restart within the 30-second write interval sees the latest cookies.
 On a fresh start the cookie jar discards session cookies, not persistent cookies. The native
 `cargo test --locked --features ladybird-bridge --test ladybird_forms` fixture uses a loopback
 server to exercise HTTP authentication, datalist selection and both restart paths.
+It also checks the Global Privacy Control signal after restart in ordinary and private views,
+comparing page JavaScript with the headers on navigation, page fetch and dedicated worker fetch.
+
+The pinned engine exposes `globalPrivacyControl` on `Navigator` only. A dedicated worker
+shares its page's loader settings, so enabling GPC adds `Sec-GPC: 1` to its script load
+and fetches even though `navigator.globalPrivacyControl` is `undefined` in the worker.
+Service workers and separately hosted shared workers do not inherit the page's loader
+settings. A service worker forwarding `fetch(event.request)` can therefore omit `Sec-GPC`
+even when the page reports `true`.
 
 The runtime keeps a profile's session until its last download completion has reached Rust.
 Retirement asks only that session's RequestServer children to quit gracefully. Closing the
 control connection alone can leave a child waiting for another client after a renderer crash.
 The bridge still waits for those children to exit before releasing or clearing the profile.
 
+Elaris closes private views before reset. Its `private-request-servers` patch then disconnects
+the retired session's clients. Ladybird's `request_server_client_sessions` test expects old
+clients to remain connected for views that survive reset, so that assertion does not apply to
+the patched engine. Use `elaris_ladybird_download_smoke` to check the private reset in Elaris.
+
+## macOS media keys
+
+Play/Pause targets the first playing view in creation order, even when another tab has focus.
+After a key pauses a session, Play or Toggle resumes only that page's session. Same-document
+history traversal preserves the target. Replacing the document, closing the view or a renderer
+crash clears it. Ladybird dispatches the site's Media Session handlers
+when present. Its default action remembers which elements it paused in the active document.
+
+Ladybird's `ActiveMediaSessionTracker` admits audible media elements with a duration of at
+least five seconds and excludes `MediaStream` sources. A shorter clip stays ineligible even
+when it loops for longer than five seconds. Such a clip can light the tab's audio indicator
+without being controllable through media keys.
+
+The `elaris_media_keys_test` CTest exercises routing and Now Playing updates against Ladybird's
+coordinator without a window. On macOS, also play two eligible tracks in tab A, pause one on
+the page, then play and manually pause a track in tab B. With B focused, press Play/Pause
+twice. Only A's playing track should pause and resume.
+
 ## Focused local C++ checks
 
-On macOS, after Ladybird's vcpkg dependencies have been installed and built for the host architecture:
+On macOS, build the dependencies and tests through Elaris so the native library pins below apply:
 
 ```sh
-./elaris cpp-configure
-cmake --build build/cpp-ladybird --target elaris_ladybird_smoke \
-  WebContent RequestServer Hub ImageDecoder Compositor SystemProbe \
-  AudioServer MediaServer VideoDecoderServer ProcessReaper -j 8
+./elaris engine build --tests
 ctest --test-dir build/cpp-ladybird --output-on-failure -R elaris_ladybird_smoke
 ```
 
-`cpp-configure` selects the local vcpkg triplet and Ladybird's pinned Rust toolchain. The smoke test needs Ladybird's resources and helper executables. CMake wires the helper runtime paths to the build libraries and the installed vcpkg libraries.
+`cpp-configure` alone selects the installed vcpkg triplet and Ladybird's pinned Rust toolchain; it does not update native dependencies. The smoke test needs Ladybird's resources and helper executables. CMake wires the helper runtime paths to the build libraries and the installed vcpkg libraries.
 
 The smoke executable checks invalid arguments and a failed profile initialization, then creates three views in one application. Each view loads the deterministic `tests/smoke.html`, observes navigation, title, loading start/finish and ready-to-paint callbacks, pumps without blocking, resizes, waits with a timeout and until woken from another thread, and is closed and destroyed. It also destroys and reinitializes the application. The test verifies invalid dimensions and rejects a resize from a non-owner thread. CTest passes resource, profile and page paths to the executable.
 
@@ -145,15 +186,19 @@ not report `no supported DRM format modifiers for shared image`. The bridge reso
 node before probing Vulkan and passes that same identity to Ladybird's system probe and Compositor.
 
 [Normal CI](../.github/workflows/ci.yml) formats Elaris-owned C++, and runs Rust formatting, check,
-Clippy and tests without building Ladybird. The bridge workflows cache vcpkg, ccache, and the tested
-runtime for exact engine inputs. Only main saves them; pull requests restore them.
+Clippy and tests without building Ladybird. The bridge workflows cache vcpkg, ccache and the tested
+runtime with the headers and build rules needed to relink the bridge. Only main saves them; pull requests restore them.
 
 A change limited to the smoke tests and fixtures listed in `TEST_ONLY` in
-[release_engine.py](../tools/elaris_cli/release_engine.py) reuses that runtime. Any other bridge change,
-including a new file in `tests/`, builds everything. Both paths then run
-[bridge_tests.py](../tools/elaris_cli/bridge_tests.py), which compiles the current smoke tests against
-the runtime before CTest runs them. The macOS engine feature test is the only cached test executable,
-and its sources are part of the cache key. Release engines use a separate key that covers every test.
+[release_engine.py](../tools/elaris_cli/release_engine.py) reuses that runtime. If only the contents of
+`bridge.cpp` or its existing `.inc` files changed, [bridge_tests.py](../tools/elaris_cli/bridge_tests.py)
+recompiles that source and relinks both the shipping and session-probe libraries before running any tests.
+Linux also runs clang-tidy on the changed translation unit. Other native inputs, including headers, patches
+and new files, require a full build. Reruns and manual runs bypass the runtime cache.
+
+Every path builds the current smoke tests and fixtures. The macOS engine feature test is the only cached
+test executable, and its sources are part of the cache key. Release engines use a separate exact key
+that covers every test and bridge source.
 
 ## Runtime layout and previous checks
 
@@ -175,7 +220,49 @@ and its sources are part of the cache key. Release engines use a separate key th
 
 `./elaris patches refresh` regenerates every fuzzy patch against the checkout so it applies cleanly again; conflicts still need fixing by hand.
 
+CMake also applies each `THEN` sequence to the same staged files, with fuzz disabled.
+Run `./elaris cpp-configure` after refreshing patches: a patch can apply on its own but
+depend on context that an earlier patch in the sequence changed.
+
 The weekly `Ladybird patches` workflow runs the `--upstream` check so drift shows up before a bump.
+
+The [Rust dependencies patch](patches/rust-dependencies.patch) updates the `2026.52.0` engine's
+Rust dependencies without writing to the Ladybird checkout. CMake stages `Cargo.lock` and the
+build and license modules together. The pinned Cargo uses `CARGO_RESOLVER_LOCKFILE_PATH` for
+the engine workspace; the separate content blocker keeps its own lockfile. Builds use `--locked`.
+After `./elaris cpp-configure`, audit the effective inputs from the repository root:
+
+```sh
+cargo audit -f build/cpp-ladybird/elaris-rust-dependencies/compiled/Cargo.lock
+cargo audit -f bridge/content-blocker/Cargo.lock
+```
+
+Recheck both when updating Ladybird. Remove the patch and its staging block once the upstream
+lockfile includes the fixed versions of `serde_json`, `url` and `curve25519-dalek` (via `dtls`).
+
+The [compact tile surfaces patch](patches/compact-tile-surfaces.patch) builds `compositor_core`
+from a staged Rust workspace, linking unchanged crates back to the pin. Partial tiles use the
+smallest power-of-two surface that fits the painted area, its offset within the cell and the
+sampling border. This keeps tiles ready for scrolling without allocating a full surface for
+each narrow edge. Remove the patch and compositor staging when Ladybird sizes partial tiles
+to their contents and accounts for their actual size in the spare pool.
+
+`./elaris engine build` applies the [native dependencies patch](patches/native-dependencies.patch)
+to temporary copies of Ladybird's build scripts, manifests and ports. It updates FreeType,
+HarfBuzz, libdwarf, libvpx, D-Bus on Linux and Sparkle on macOS. Running `Meta/ladybird.py deps`
+directly would install the upstream versions instead. Elaris's own macOS updater uses the
+separately pinned [Sparkle SDK](../packaging/macos/sparkle.py).
+
+The build also patches temporary copies of three ports from the pinned vcpkg registry:
+
+- [Expat](vcpkg/expat.patch) uses a SHA-512 verified [upstream revision](https://github.com/libexpat/libexpat/commit/d2fde09e5503f8ff70750f92f37292be2748b15c) with fixes after 2.11.0.
+- [PCRE2](vcpkg/pcre2.patch) uses [vcpkg's 10.50 update](https://github.com/microsoft/vcpkg/commit/a12ffa608788dcb9e27f89666f50e78dff2d9cb7) for Ladybird's Qt host, without the Windows-only patch.
+- [SPIRV-Tools](vcpkg/spirv-tools.patch) carries [Khronos's constant folding fix](https://github.com/KhronosGroup/SPIRV-Tools/commit/9e470e2dd60ede8cbf2222cbe0e3a05e139ecf88) for the shader compiler used while building FFmpeg on Linux.
+
+`patches check` covers the Ladybird inputs; the dependency build checks the registry patches.
+Verify resolved sources in each installed port's `share/<port>/vcpkg.spdx.json`. Retire each
+override when the pin includes its fixes, checking font rendering and the Qt build before
+adopting new font library versions.
 
 Elaris also applies [disable-reporting.patch](patches/disable-reporting.patch) to LibWebView. It keeps Ladybird's crash capture running but never keeps or submits crash reports, and it makes web-compatibility report submissions fail before any network request. The two switches are `reporting_enabled` in `ReportSubmission.cpp` and the `crash_report_sending()` getter in `Settings.h`.
 
@@ -186,7 +273,11 @@ and Cmd+Option-click on macOS or Ctrl+Alt-click on Linux (mini window)
 on HTTP, HTTPS and file links. Normal links, downloads and other modifier combinations keep
 their upstream activation paths.
 
-The `session-policies`, `session-policies-view` and `session-policies-network` patches give a `BrowsingSession` its own autoplay settings, blocking policy and filter snapshot. `Application::apply_session_policies` updates only that session's live clients; newly launched clients receive the same snapshot. Elaris opts out of Ladybird's profile-wide list loading and updates. The `session-filter-loader` patch selects the session's matcher for navigations, service worker script and preload requests, extension identity requests and CSP directives in the UI process. Each loader retains its snapshot through in-flight work. The renderer still uses Ladybird's existing process-local matcher; a renderer belongs to only one session. `persistent-session` also lets `ClearBrowsingDataOptions` name one session, so `clear_browsing_data` clears that session's stores, request-server caches and downloads and never another's. Drop each patch with the code that reads the new fields.
+The `session-policies`, `session-policies-view` and `session-policies-network` patches give a `BrowsingSession` its own autoplay settings, blocking policy and filter snapshot. `Application::apply_session_policies` updates only that session's live clients; newly launched clients receive the same snapshot. Elaris opts out of Ladybird's profile-wide list loading and updates. The `session-filter-loader` patch selects the session's matcher for navigations, service worker script and preload requests, extension identity requests and CSP directives in the UI process. Each loader retains its snapshot through in-flight work. The renderer still uses Ladybird's existing process-local matcher; a renderer belongs to only one session. `persistent-session` also lets `ClearBrowsingDataOptions` name one session, so `clear_browsing_data` clears that session's stores, request-server caches and downloads and never another's. A session whose `storage_guard` says the host no longer owns its directories is refused before anything is cleared. Drop each patch with the code that reads the new fields.
+
+The [session-download-path patch](patches/session-download-path.patch) lets a `BrowsingSession` choose where it saves what nobody picked a path for, through `BrowsingSession::choose_download_path`. The `download-session` and `save-session` patches resolve page downloads and screenshots through the session they belong to, so both need this one. Without a choice a session uses `Application::default_path_for_downloaded_file`, which is the default profile's folder. The bridge therefore gives every other session a choice when it opens, and an empty one means the platform Downloads directory. It changes `BrowsingSession.h`, so applying it rebuilds LibWebView and everything that includes it. Drop it when Ladybird resolves download paths per session.
+
+The [private-session-blocks patch](patches/private-session-blocks.patch) gives a private session's `PermissionManager` a list of blocked sites to honor in place of the ordinary session's. Ladybird's private session inherits the blocks of `Application::default_session`, which is the default profile's, so another profile's private windows would follow the wrong profile. The bridge sets the list for those windows only, from their own profile's blocks and never its grants. The patch stands alone and changes `PermissionManager.h`, so applying it rebuilds everything that includes that header. Drop it when Ladybird lets a private session name the session it inherits from.
 
 The [wheel-scroll-result patch](patches/wheel-scroll-result.patch) lets the host tell a wheel event that scrolled something sideways from one that did not. `LocalNavigable` counts the compositor's scroll offsets it adopts that moved a box along the x axis, and `EventLoop` finishes a wheel event the compositor scrolled with the new `EventResult::HandledScrolledHorizontally` when that count rose since the last wheel event. The bridge reports it as `WHEEL_RESULT` value 2 and Elaris keeps that gesture a scroll. The new value stays last in the enum: LibWeb's Rust code has its own `EventResult` and the two convert by value, so a value added earlier makes a key press the page cancelled read as dropped. Elastic overscroll moves no box, so it still allows a history swipe. Scrolling that another wheel event or a rendering update adopts in between can be counted for the neighbouring event.
 
@@ -236,7 +327,7 @@ bundle and the desktop notification daemon on the Linux session bus.
 
 Set `ELARIS_TEST_CAMERA=1` for the example to also check the camera: a blocked
 site gets `NotAllowedError`, and an unset one gets a `camera` prompt whose
-denial is saved. It needs no camera hardware. Run it with a real camera and
+denial the page accepts. It needs no camera hardware. Run it with a real camera and
 allow the prompt by hand to check the picture and the tab's camera indicator.
 
 Defaults can be edited in Elaris's `config.toml` using `ask` or `block`.
@@ -259,8 +350,9 @@ notifications = "allow"
 autoplay = "allow"
 ```
 
-The same fixture server also serves `external.html` (external link prompts and the missing-handler
-notice) and `storage.html` (site data clearing); the example exercises both.
+The same fixture server also serves `external.html` and `storage.html`. The example checks that an
+unhandled page link does not raise a dialog, but opening it from the browser's context menu shows
+the missing-handler notice. It also checks external link prompts on macOS and site data clearing.
 
 ## Elaris Shields
 
@@ -293,4 +385,8 @@ Remove these hooks when upstream provides per-navigation totals and equivalent
 privacy controls. `elaris_ladybird_pick_element` uses the existing inspector's
 one-shot node hit test and tree callback. It returns only the selected ancestor
 path, refuses private views and times out rather than taking over an active picker.
+`elaris_ladybird_preview_element` uses device coordinates at depth −1 to highlight
+the hovered node. A nonnegative depth highlights the picked node (0) or one of
+its ancestors. Depth −2 cancels any outstanding pick and clears the highlight.
+Only unique IDs from the top document are used as selector anchors.
 No script resources are loaded by the bridge.

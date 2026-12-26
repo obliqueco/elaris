@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from . import ui
-from .common import ROOT, run_step
+from .common import ROOT, cargo_environment, run_step
 
 DEFAULT_OUTPUT = ROOT / "target" / "shots" / "current"
 
@@ -33,10 +33,11 @@ def shots(args: argparse.Namespace) -> None:
     for stale in args.out.glob("*.diff.png"):
         stale.unlink()
     os.environ.update(shots_environment(args))
-    run_step(
-        "Screenshots",
-        "cargo", "test", "--locked", "--bin", "elaris", "settings_screenshots", "--", "--ignored", "--nocapture",
-    )
+    with cargo_environment("debug"):
+        run_step(
+            "Screenshots",
+            "cargo", "test", "--locked", "--bin", "elaris", "settings_screenshots", "--", "--ignored", "--nocapture",
+        )
     count = len([path for path in args.out.glob("*.png") if not path.name.endswith(".diff.png")])
     ui.success(f"Captured {count} image(s) in {args.out}")
     if args.baseline:

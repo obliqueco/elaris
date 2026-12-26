@@ -77,26 +77,36 @@ impl AppState {
         if self.bookmark_import.running.is_some() {
             return;
         }
-        tx.open_file(
-            file.options(),
-            self.profile_dialog(move |state, result, _| {
-                if state.bookmark_import.running.is_some() {
-                    return;
-                }
-                match result {
-                    Ok(Some(path)) => {
-                        if let Some(setup) = state.setup.as_mut() {
-                            setup.transfer = None;
-                        }
-                        state
-                            .bookmark_import
-                            .start("File", true, move || file.read(&path));
+        let profile = self.window_profile();
+        tx.open_file(file.options(), move |state: &mut AppState, result, _| {
+            if state.bookmark_import.running.is_some() {
+                return;
+            }
+            match result {
+                Ok(Some(path)) => {
+                    if let Some(setup) = state.setup.as_mut() {
+                        setup.transfer = None;
                     }
-                    Ok(None) => {}
-                    Err(error) => state.file_error(error.to_string()),
+                    state
+                        .bookmark_import
+                        .start("File", true, profile, move || file.read(&path));
                 }
-            }),
-        );
+                Ok(None) => {}
+                Err(error) => state.file_error(error.to_string()),
+            }
+        });
+    }
+
+    /// Reads a picked bookmarks file into `profile`, without the dialog.
+    #[cfg(test)]
+    pub(in crate::app) fn import_bookmark_file(
+        &mut self,
+        path: std::path::PathBuf,
+        profile: elaris_core::context::ProfileId,
+    ) {
+        self.bookmark_import.start("File", true, profile, move || {
+            File::BrowserExport.read(&path)
+        });
     }
 
     fn file_error(&mut self, message: String) {

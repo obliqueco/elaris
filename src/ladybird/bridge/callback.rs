@@ -238,7 +238,7 @@ pub(super) unsafe extern "C" fn dispatch(context: *mut c_void, raw: *const RawEv
                     },
                 }))
             }
-            24 | 25 => {
+            24 => {
                 let key = if raw.selection.is_null() {
                     String::new()
                 } else {
@@ -253,30 +253,21 @@ pub(super) unsafe extern "C" fn dispatch(context: *mut c_void, raw: *const RawEv
                 } else {
                     key
                 };
-                if raw.kind == 24 {
-                    Event::PermissionPrompt((raw.value != 0).then_some(
-                        crate::ladybird::PermissionPrompt {
-                            request_id: raw.request_id,
-                            requesting_origin: if raw.destination.is_null() {
-                                text.clone()
-                            } else {
-                                // SAFETY: The bridge lends this NUL-terminated string through callback return.
-                                unsafe { CStr::from_ptr(raw.destination) }
-                                    .to_string_lossy()
-                                    .into_owned()
-                            },
-                            origin: text,
-                            key,
-                            os_denied: raw.value == 2,
-                        },
-                    ))
-                } else {
-                    Event::PermissionSaved {
-                        origin: text,
-                        key,
-                        allowed: raw.value == 1,
-                    }
-                }
+                let prompt = (raw.value != 0).then(|| crate::ladybird::PermissionPrompt {
+                    request_id: raw.request_id,
+                    requesting_origin: if raw.destination.is_null() {
+                        text.clone()
+                    } else {
+                        // SAFETY: The bridge lends this NUL-terminated string through callback return.
+                        unsafe { CStr::from_ptr(raw.destination) }
+                            .to_string_lossy()
+                            .into_owned()
+                    },
+                    origin: text,
+                    key,
+                    os_denied: raw.value == 2,
+                });
+                Event::PermissionPrompt(prompt)
             }
             26 => Event::PermissionUse {
                 key: text,

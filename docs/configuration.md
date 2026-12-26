@@ -2,7 +2,7 @@
 
 Most preferences are in Settings. A few advanced ones are set only in `config.toml`. The file's location is listed in
 [the architecture notes](architecture.md#storage-and-privacy). Settings → Advanced has **Open File** and **Reveal** for `config.toml`, **Reload** to apply
-changes without restarting, and **Reset…** to restore every setting to its default after a confirmation.
+most changes without restarting, and **Reset…** to restore every setting to its default after a confirmation.
 Invalid entries are reported on the Settings
 page and skipped; the rest of the file still applies.
 See [profile migrations](profile-migrations.md) for how Elaris handles older or newer config files.
@@ -27,10 +27,21 @@ glass_style = "frosted" # or "liquid"
 
 On Linux, the interface follows the desktop font family and accent colour when available, unless set explicitly.
 
+New and reset profiles start with a **Solid** window. Right-click the sidebar and choose
+**Customize → Frosted** to show the desktop through a tint. This uses the same Glass switch as
+**Settings → Appearance → Window effects**. Existing profiles keep their saved choice.
+
+The compositor controls the blur. If it offers no blur support or the system asks for reduced
+transparency, Elaris uses a solid background. On Hyprland, Elaris also checks the desktop’s
+blur switch at startup and when the window regains focus. Glass returns when blur is available
+again. The tint keeps a minimum strength even at maximum transparency for compositors that
+advertise blur without applying it.
+
 ## Spare renderer
 
 **Open new tabs faster** in the default profile trades idle memory for faster new tabs.
-The setting applies to the whole engine and is off by default.
+The setting applies to the whole engine and is off by default. While profiles share Performance,
+it can be changed from any of them, but only the default profile's ordinary tabs open faster.
 
 ```toml
 [performance]
@@ -39,28 +50,83 @@ keep_spare_renderer = false
 
 ## Switching profiles
 
-In **Settings → General → Profiles**, **Same window** saves the current session, closes
-its pages and loads the selected profile in the same native window. Finish active downloads
-first. **Open a new window** always creates a fresh window. Turn on **Close previous window**
-to request closing the original once the new one is ready. Pages can still ask about unsaved
-work. These preferences belong to the profile you switch from.
-
-Spaces within a profile share site data. Use separate profiles for different accounts.
-System credentials and passkeys are shared across profiles.
-
-Extensions belong to the default profile. In a regular window, open `elaris://extensions`
-and select an extension's details to **Allow in private windows**. Access is off by default;
-granting it lets that extension see or change private browsing activity in this profile.
-Other profiles do not inherit the grant.
-
-Session cookies survive a restart only when Elaris restores tabs for that profile.
-Clearing cookies on quit takes precedence over restoration.
+In **Settings → General → Profiles**, **Same window** gives the current space the selected
+profile and reopens its pinned and regular tabs there, except those in a named container.
+Other spaces do not change. The space's favourites stay with their profile and return when
+a space uses it again. **Open a new window** always creates a fresh window. Turn on
+**Close previous window** to request closing the original once the new one is ready. Pages
+can still ask about unsaved work. These preferences belong to the profile you switch from.
 
 ```toml
 [profiles]
 switch = "same-window" # or "new-window"
 close_previous_window = false
 ```
+
+## Sharing settings across profiles
+
+Each profile has its own settings. To use the same ones in every profile, turn on **Settings →
+General → Profiles → Share settings across profiles** and choose what to share: Appearance, Tabs &
+sidebar, Search, Performance or Keyboard shortcuts. What you choose starts from the profile on
+screen, reaches every open window at once and applies to profiles you create later. Changing a
+shared setting in any profile then changes it in all of them. The sidebar's width, and whether it is
+hidden, are what new windows start with. Windows already open keep their own.
+
+**Edit…** changes the choice. Groups that stay shared keep their values, and a newly chosen one
+starts from the profile on screen. Leaving a group out, or turning the switch off, gives each
+profile back the settings it had. Private windows follow shared settings but can't choose what is
+shared.
+
+While Search is shared, a space that chose its own search engine keeps using it, including one only
+its profile has. Spaces set to **Default** use the shared engine.
+
+History, bookmarks, downloads, sign-ins, site data, containers, permissions and a space's own search
+engine are never shared. Neither are per-site exceptions, link rules, page zoom, content blocking,
+Clear on quit or how long before inactive tabs are archived.
+
+Shared values are kept in `shared-settings.toml` beside the default profile's `config.toml`, and
+each profile's own values stay in its own `config.toml`. While a group is shared, editing it in a
+profile's `config.toml` has no effect until sharing is turned off. Elaris reads
+`shared-settings.toml` only at startup, and **Reset…** also resets the groups you share, in every
+profile.
+
+## Site containers
+
+In **Settings → General → Profiles → Site containers**, choose **New Container**, enter
+a name and pick a colour. In an ordinary window, right-click a tab or a link and choose
+**Open in Container**. The address opens in a new tab. Your original tab and its form
+stay in place. Choose **Default** to open a copy outside a named container. On a
+focused tab, Shift+F10 opens the same menu; use the arrow keys and Enter to choose.
+The New Tab menu also lists containers.
+
+The name and colour appear at the end of the address field while the tab is active;
+the tab itself looks like any other. A new tab opened
+from a named tab inherits its container. Choosing a profile explicitly starts in
+that profile’s default container. Spaces organise tabs; moving one keeps its sign-in.
+Changing a Space’s profile leaves tabs in a named container open with their own
+profile and container. The tab archive cannot record a container, so these tabs are
+never archived; reopen a closed one with Reopen Closed Tab.
+Elaris never assigns a container based on the website.
+
+Each container uses its own Ladybird session for cookies, website storage and cache.
+Bookmarks, history, settings, site permission decisions and the downloads list belong
+to the profile. System credentials and passkeys are shared across profiles. Containers
+provide no network anonymity. Private windows cannot use named containers.
+
+Close the container’s tabs in every window and finish its downloads before deleting
+it in Settings. Saved windows can also keep it in use. Deletion erases the container’s
+site data. Shared history and files you downloaded remain. **Clear browsing data**
+includes every container of the selected profile. A page’s cache command targets
+only its own session.
+
+Extensions belong to the default profile’s default container. In a regular window,
+open `elaris://extensions` and select an extension's details to **Allow in private
+windows**. Access is off by default;
+granting it lets that extension see or change private browsing activity in this profile.
+Other profiles do not inherit the grant.
+
+Session cookies are requested on startup for the sessions whose web tabs Elaris restores.
+Clearing cookies on quit takes precedence over restoration.
 
 ## Elaris Shields
 
@@ -87,12 +153,39 @@ news.example##.sponsor
 """
 ```
 
+## Global Privacy Control
+
+Global Privacy Control (GPC) asks websites not to sell or share your personal information.
+It is on by default. In a regular window of the default profile, go to **Settings → Privacy
+& security → Website privacy** and switch **Ask websites not to sell or share my personal
+information** on or off. You can also set it in the default profile's `config.toml`:
+
+```toml
+[privacy]
+global_privacy_control = true
+```
+
+Quit and reopen Elaris after changing the setting. All profiles and private windows share
+the setting. When enabled, pages see `navigator.globalPrivacyControl` as `true`.
+Ladybird sends `Sec-GPC: 1` on page navigations, page fetches, dedicated worker
+script loads and fetches from dedicated workers. Requests from service workers
+and separately hosted shared workers can omit the header. This includes page
+requests forwarded by a service worker.
+
+An existing `false` value stays off. If Elaris cannot read the configuration or the
+GPC value is invalid at startup, it leaves the signal off. When off, Elaris omits the
+header and pages see `false`. Removing the key or resetting settings in a regular
+window of the default profile restores the default. A private reset preserves the
+choice. The signal is independent of Elaris Shields and does not itself block trackers.
+
 ## Clear browsing data on quit
 
 Under **Settings → Privacy & security → Clear on quit**, select the categories Elaris
-should clear at the end of a normal quit. Nothing is selected by default. Clearing cookies
-and site data signs you out. Clearing history or finished download records does not remove
-bookmarks, open tabs, or downloaded files. Closing one of several windows never triggers it.
+should clear at the end of a normal quit. Nothing is selected by default. Each profile used
+during the session has its own selection. Closing a window doesn't trigger cleanup, but a
+profile whose windows were all closed earlier is still cleared on quit if you opted in.
+Clearing cookies and site data signs you out. Clearing history or finished download records
+does not remove bookmarks, open tabs, or downloaded files.
 Force quit and power loss can interrupt cleanup. Elaris reports an unconfirmed cleanup in
 Privacy settings the next time it starts.
 
@@ -123,6 +216,18 @@ with **Command+Shift+J** on macOS or **Ctrl+J** on Linux by default.
 ```toml
 [downloads]
 hide_idle_button = true
+```
+
+## Separate favourites by space
+
+Spaces with the same profile share their favourites. In **Settings → Tabs & sidebar → Pinned tabs**,
+turn on **Separate favourites by space** to show each favourite only in its own space. It
+applies to every profile and window. No favourite is lost either way, and turning it on
+again puts each back in its space.
+
+```toml
+[pinned_tabs]
+separate_favourites = true
 ```
 
 ## Page zoom
@@ -237,16 +342,19 @@ it in Site Control Center and choose **Pin to Address Bar**. Choose **Unpin from
 to remove it. Address bar pins have `location = "address-bar"` in the same list.
 A pinned extension's button runs the extension on the active website tab, and
 opens the Extensions page where that website has no button for it. On Elaris pages the icon is
-dimmed and inactive. Buttons are matched to pins by extension ID. Pins are kept in `[extensions]` and
-drop out when the extension is removed:
+dimmed and inactive. Buttons are matched to pins by extension ID, so one drawn before another window
+removed its pin does nothing. Pins are kept in `[extensions]` of
+the default profile, whichever profile's space you pin from, and drop out when the extension is
+removed:
 
 ```toml
 [extensions]
 pinned = [{ id = "uBlock0@raymondhill.net", name = "uBlock Origin" }]
 ```
 
-A hidden sidebar always keeps its toggle atop the window. A mini window shows only back, forward
-and reload.
+A hidden sidebar always keeps its toggle atop the window. The toolbar it leaves there has the
+sidebar layout's `start` buttons and the horizontal layout's `end` buttons. A mini window shows only
+the page's address and reload.
 
 ## Custom search engines
 
@@ -299,6 +407,9 @@ Nothing is sent:
 - for text over 100 characters
 - while you search only bookmarks or commands
 - for a custom search engine
+
+Each profile has its own switch, shared with the rest of Search when you share those settings. A tab
+follows its own profile, even in a space of another one.
 
 The start of an address, such as `git` in `github.com`, looks like a search until you type the dot,
 so it can be sent. Enter still does what it did before; a suggestion is used only when you pick it.
@@ -489,7 +600,9 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `move_pane_right` | `mod+alt+shift+]` |
 | `move_pane_left` | `mod+alt+shift+[` |
 
-Menus and the shortcut hints in Elaris's own menus follow the keymap after Reload config.toml.
+Menus and the shortcut hints in Elaris's own menus follow the keymap after Reload config.toml. Each
+profile has its own `[keybindings]` unless you [share them](#sharing-settings-across-profiles), and
+the profile shown in the focused window decides which apply.
 
 ## Editing bookmarks
 

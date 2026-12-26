@@ -7,6 +7,66 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use elaris_core::settings::Settings;
 use elaris_ui::{DesktopSetting, DesktopSettingWatch, desktop_setting};
 
+/// Hyprland advertises Wayland blur even when its global blur switch is off.
+#[derive(Default)]
+pub(crate) struct Blur {
+    check: Option<(std::path::PathBuf, elaris_ui::Latest<bool>)>,
+    pub(crate) disabled: bool,
+}
+
+impl Blur {
+    pub(crate) fn start(&mut self, waker: elaris_ui::Waker) {
+        let (Some(runtime), Some(instance)) = (
+            std::env::var_os("XDG_RUNTIME_DIR"),
+            std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE"),
+        ) else {
+            return;
+        };
+        if std::path::Path::new(&instance).file_name() != Some(instance.as_os_str()) {
+            return;
+        }
+        let socket = std::path::PathBuf::from(runtime)
+            .join("hypr")
+            .join(instance)
+            .join(".socket.sock");
+        self.disabled = true;
+        self.check = Some((socket, elaris_ui::Latest::new(waker)));
+        self.refresh();
+    }
+
+    pub(crate) fn refresh(&self) {
+        if let Some((socket, check)) = &self.check {
+            check.request_opt(socket.clone(), hyprland_blur);
+        }
+    }
+
+    pub(crate) fn poll(&mut self) -> bool {
+        let Some(enabled) = self.check.as_ref().and_then(|(_, check)| check.take()) else {
+            return false;
+        };
+        let disabled = !enabled;
+        std::mem::replace(&mut self.disabled, disabled) != disabled
+    }
+}
+
+fn hyprland_blur(socket: std::path::PathBuf) -> Option<bool> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let timeout = Some(std::time::Duration::from_millis(250));
+    let mut stream = UnixStream::connect(socket).ok()?;
+    stream.set_read_timeout(timeout).ok()?;
+    stream.set_write_timeout(timeout).ok()?;
+    stream
+        .write_all(b"j/getoption decoration:blur:enabled")
+        .ok()?;
+    let mut bytes = Vec::new();
+    stream.take(1024).read_to_end(&mut bytes).ok()?;
+    let reply: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    reply["bool"]
+        .as_bool()
+        .or_else(|| reply["int"].as_i64().map(|value| value != 0))
+}
+
 struct Appearance {
     font: Option<String>,
     accent: Option<[u8; 3]>,

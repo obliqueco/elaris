@@ -96,7 +96,7 @@ zeroize = "1.8"
 # App release version, inherited by the browser's supporting crates. Elaris UI
 # crates keep independent versions in their own manifests and only bump when changed.
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.89"
@@ -278,14 +278,54 @@ debug = 1
 
 [profile.dev.package."*"]
 debug = "line-tables-only"
-
-[profile.dev.package.harfrust]
 opt-level = 1
 
-[profile.dev.package.read-fonts]
+[profile.dev.package.elaris-ui]
 opt-level = 1
 
-[profile.dev.package.skrifa]
+[profile.dev.package.elaris-ui-core]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-edit]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-glass]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-gpu]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-highlights]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-image]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-kit]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-media]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-mermaid]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-motion]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-spell]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-staging]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-taffy]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-text]
+opt-level = 1
+
+[profile.dev.package.elaris-ui-theme-opencode]
 opt-level = 1
 
 [profile.release]

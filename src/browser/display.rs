@@ -9,15 +9,6 @@ use crate::engine::{Command, ViewCommand};
 use crate::tab::{Tab, TabId};
 
 impl Browser {
-    pub(crate) fn inherit_window_display(&mut self, previous: &Self) {
-        self.display = previous.display;
-        self.window.size = previous.window.size;
-        self.window.viewport = previous.window.viewport;
-        self.window.scale.set(previous.window.scale.get());
-        self.window.focused = previous.window.focused;
-        self.window.suspended = previous.window.suspended;
-    }
-
     pub(crate) fn fullscreen_tab(&self) -> Option<&Tab> {
         self.active_tab().filter(|tab| tab.web_fullscreen)
     }
@@ -107,11 +98,19 @@ impl Browser {
     }
 
     pub(crate) fn set_viewport(&mut self, size: [f32; 2]) {
+        self.update_viewport(size, true);
+    }
+
+    pub(crate) fn resize_viewport_async(&mut self, size: [f32; 2]) {
+        self.update_viewport(size, false);
+    }
+
+    fn update_viewport(&mut self, size: [f32; 2], wait_for_frame: bool) {
         let previous = std::mem::replace(&mut self.window.viewport, size);
         // Leave first loads to the normal poll. During a resize, let Ladybird
         // start layout before the host presents the new bounds.
         if previous != size && previous.into_iter().all(|extent| extent > 0.0) {
-            self.sync_engine();
+            self.sync_engine_with_resize(wait_for_frame);
         }
     }
 
@@ -152,10 +151,10 @@ impl Browser {
         self.set_window_focus(false);
         self.window.suspended = true;
         self.dismiss_peek();
-        let Some(engine) = &self.engine else {
-            return;
-        };
         for tab in &mut self.tabs {
+            let Some(engine) = tab.handle(&self.engines) else {
+                continue;
+            };
             if tab.is_internal() || !tab.engine.opened {
                 continue;
             }

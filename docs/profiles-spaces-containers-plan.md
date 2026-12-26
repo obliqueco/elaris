@@ -1,6 +1,8 @@
 # Profiles, Spaces and Containers: implementation plan
 
-Status: steps 0 and 1 are done and green on macOS and Linux x86_64 CI at `8770f36a4` (see the closing assessment in [browsing-contexts.md](browsing-contexts.md)). Step 2 is next. Production admission stays closed until every gate in the last section passes. Evidence and limits for what exists today are in [browsing-contexts.md](browsing-contexts.md).
+Steps 0 and 1 passed macOS and Linux x86_64 CI at `8770f36a4`. The host now supports
+profiles per Space and per-tab ownership. See [current behavior and historical test
+limits](browsing-contexts.md). The starting point below describes Stage 4.
 
 ## Starting point
 
@@ -19,7 +21,7 @@ What Stage 4 leaves in place, so this plan builds on it and does not redo it:
 
 In scope: user-visible profiles, per-profile containers, and Spaces as tab organisation. Out of scope: syncing, sharing data between profiles, a process per Space, extensions per profile, enterprise policy, and anything that would let a Space or container loosen a profile's security setting.
 
-Rules carried over from the admission contract: a Space selects a container and owns layout and appearance only. A container may only tighten what its profile allows. A private window never persists anything, whatever its profile prefers.
+A Space owns layout and appearance and selects the default profile for new tabs. A future container may only tighten what its profile allows. Private windows never save a window session.
 
 ## Order of work
 
@@ -28,7 +30,7 @@ Each step ships behind the closed gate and has its own tests. Do not start a ste
 ### 0. Clear what blocks everything (done)
 
 - Linux x86_64 bridge job green. It has crashed in `native_session_leases` (SIGSEGV) on several commits, before the two-profile tests run. Fix the cause first.
-- Tag `PermissionSaved` and `ContentBlockerRulesRejected` with their origin context, as downloads are, and audit that neither can reach another profile's window.
+- Tag `ContentBlockerRulesRejected` with its origin context, as downloads are, save the answer to a permission prompt to the profile of the page that asked, and audit that neither can reach another profile's window.
 - Bound the download updates held for windows that never poll.
 
 ### 1. A production bridge that can open a second session, closed by default (done)
@@ -41,8 +43,8 @@ Done when: tests pass with the switch on, the shipped binary's exports show it o
 
 - Split configuration into application and profile settings. Application owns platform preferences. Profile owns history, downloads and security defaults.
 - Create, rename and delete (registry already supports them). Deletion goes through the lease fence and the runtime's retirement.
-- A window belongs to one profile for life. A profile switcher opens a window of that profile. Nothing moves a tab between profiles (already enforced).
-- Download start path per session, so Retry and Save Link As work outside the default profile (done: they start in the originating window's session).
+- The profile switcher changes the current Space's profile, as Edit Space does. The Space's pinned and regular tabs reopen in that profile, except those in a named container. Favourites stay with theirs, hidden while no Space has it. Only ordinary Default tabs can manage extensions through the connected engine.
+- Save Link As uses the source tab's profile. Retry uses the owner of the download record.
 - Task Manager shows each process's contexts (already carried, not displayed).
 
 Done when: two profiles run side by side with separate history, settings, downloads, bookmarks and website storage, survive a restart, and delete cleanly while another profile is live.
@@ -58,11 +60,11 @@ Done when: the same site in two containers has separate cookies, storage and cac
 
 ### 4. Spaces
 
-- A Space owns tab organisation and appearance and selects one container. It owns no engine state and costs no process.
-- Persist the Space in the session format (new version, old versions read as Space 1) and refuse a session that names a Space it does not have, whole and preserved, like any other identity.
-- Switching Space changes which container's tabs are shown. It never changes a tab's container.
+- A Space groups tabs and sets their default profile. Its layout does not need its own engine process.
+- Version 7 saves Space profiles and tab owners together in the application's window collection. [Startup and restore](multi-window.md#startup-and-restore) covers older sessions and unavailable profiles.
+- Switching Spaces changes which tabs are shown. It never changes a tab's owner.
 
-Done when: Space persistence round-trips, a deleted Space's session is refused and kept, and switching Spaces opens no new native session by itself.
+Done when: Space layouts and mixed-profile tabs round-trip, missing owners cannot redirect tabs to another profile, and switching Spaces preserves existing tabs.
 
 ### 5. Lifecycle and budgets
 
@@ -85,8 +87,8 @@ Every isolation claim needs a positive same-context control beside its negative 
 | --- | --- |
 | Storage | Cookies, Web Storage, IndexedDB, OPFS, HTTP cache, permissions, downloads: independent across profiles and across containers, survive restart, clear independently. |
 | Lifecycle | Retire, reopen, delete under load, interrupted creation and deletion, stale callbacks after retirement. |
-| Restore | Each profile, container and Space restores its own tabs. Unknown, deleted and foreign identities are refused whole and preserved. Legacy sessions restore as defaults. Private never persists. |
-| Authority | Every new command has a scope. Tabs bind once. No window of one profile can act on another's views, downloads or processes. |
+| Restore | Restore mixed-owner tabs in their original Spaces. Skip unavailable owners without overwriting the file. Refuse a foreign container. Check legacy sessions and exclude private windows. |
+| Authority | Every new command has a scope. Tabs bind once. Switching Spaces must not redirect pending actions to another profile's views, downloads or processes. |
 | Platform | All of the above on macOS and Linux x86_64 in CI, plus fmt, clippy and the full test suite. |
 | Performance | Dormant, active and many-container runs with the benchmark harness on both platforms. |
 

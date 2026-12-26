@@ -19,6 +19,24 @@ impl super::AppState {
             tx.focus(crate::ui::HISTORY_SEARCH, false);
             return;
         }
+        if self.active_extensions_tab().is_some()
+            && self.extension_controls_allowed()
+            && let Some(list) = &self.extensions_page.list
+            && (self.extensions_page.catalog.open || !list.is_empty())
+        {
+            self.dismiss_find();
+            self.omnibox.close();
+            let page = &mut self.extensions_page;
+            let (input, key) = if page.catalog.open {
+                (&mut page.catalog.input, crate::ui::DISCOVER_SEARCH)
+            } else {
+                (&mut page.search, crate::ui::EXTENSIONS_SEARCH)
+            };
+            input.anchor = 0;
+            input.focus = input.text.len();
+            tx.focus(key, false);
+            return;
+        }
         let id = tab.id();
         let internal = tab.is_internal();
         let query = if internal {

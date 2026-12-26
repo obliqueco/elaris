@@ -61,6 +61,15 @@ pub(super) struct Strip {
     section: TabSection,
     pub(super) units: Vec<Unit>,
     pub(super) lines: Vec<StripLine>,
+    /// The held tab of a selection that lands elsewhere. Its press lives on here without room.
+    pub(super) outgoing: Option<TabId>,
+}
+
+impl Strip {
+    /// Whether the section shows nothing and stays only for the held tab's press, without room.
+    pub(super) fn only_holds_press(&self) -> bool {
+        self.lines.is_empty() && self.outgoing.is_some()
+    }
 }
 
 /// The tabs hidden in closed folders, which take no room in the strip.
@@ -84,8 +93,15 @@ pub(super) fn hidden_tabs(outline: &[Line]) -> HashMap<TabId, FolderId> {
 /// The tabs and folders from a section `outline`, with the drag's slots in
 /// place.
 pub(super) fn strip(state: &AppState, section: TabSection, outline: &[Line]) -> Strip {
-    let rows = state.tab_drag.preview_rows(section, outline);
-    build(state, section, &rows)
+    let mut rows = state.tab_drag.preview_rows(section, outline);
+    let outgoing = state.tab_drag.gathered_away(section);
+    if outgoing.is_some() {
+        rows.retain(|row| !matches!(row.kind, RowKind::Item(PreviewItem::SourceSlot(_))));
+    }
+    Strip {
+        outgoing,
+        ..build(state, section, &rows)
+    }
 }
 
 fn build(state: &AppState, section: TabSection, rows: &[PreviewRow]) -> Strip {
@@ -158,6 +174,7 @@ fn build(state: &AppState, section: TabSection, rows: &[PreviewRow]) -> Strip {
         section,
         units,
         lines,
+        outgoing: None,
     };
     // A run is the entries under one outermost open folder; it draws a line once it shows a tab.
     let mut start = 0;
@@ -235,6 +252,26 @@ pub(super) fn strip_width(state: &AppState, strip: &Strip, widths: &HashMap<TabI
         .map(|line| entry_width(state, strip, line.entry, widths))
         .sum::<f32>();
     entries + strip.lines.len().saturating_sub(1) as f32 * theme::TAB_GAP
+}
+
+/// Where each entry of `strip` starts and how wide it is, from the section's start.
+pub(super) fn spans(
+    state: &AppState,
+    strip: &Strip,
+    widths: &HashMap<TabId, f32>,
+) -> Vec<(PreviewItem, [f32; 2])> {
+    let mut x = 0.0;
+    let mut spans = Vec::new();
+    for line in &strip.lines {
+        let width = entry_width(state, strip, line.entry, widths);
+        if let Entry::Unit(unit) = line.entry
+            && let Unit::Item(item) = strip.units[unit]
+        {
+            spans.push((item, [x, width]));
+        }
+        x += width + theme::TAB_GAP;
+    }
+    spans
 }
 
 /// Holds `element`, the entry at `index` of `strip`, with its part of the folder line under it:

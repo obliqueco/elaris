@@ -30,9 +30,14 @@ pub(super) fn session_host_downloads(
     for dir in &dirs {
         std::fs::create_dir_all(dir).unwrap();
     }
-    let mut browsers = handles.each_ref().map(|handle| {
+    let mut browsers = [0, 1].map(|index| {
         let mut browser = Browser::default();
-        browser.connect(handle.clone());
+        let profile = profiles[index];
+        browser.start_in_profile(profile, Some(Arc::new(registry.acquire(profile).unwrap())));
+        let downloads = Arc::default();
+        browser.share_downloads(profile, Arc::clone(&downloads));
+        browser.share_profile_downloads(profile, downloads);
+        browser.connect(handles[index].clone());
         browser
     });
     for (handle, dir) in handles.iter().zip(&dirs) {
@@ -65,7 +70,11 @@ pub(super) fn session_host_downloads(
             if done(browsers) {
                 return;
             }
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {what}: {:?}",
+                browsers.each_ref().map(Browser::downloads)
+            );
         }
     };
     let status = |browser: &Browser, id| {
@@ -81,7 +90,9 @@ pub(super) fn session_host_downloads(
         let request =
             elaris_core::downloads::Request::new(servers[index].url(&format!("file-{index}")))
                 .destination(dirs[index].join("saved.txt"));
-        browsers[index].start_download(request).unwrap()
+        browsers[index]
+            .start_download(request, profiles[index])
+            .unwrap()
     });
     run_until(runtime, &mut browsers, "both saves", &|browsers| {
         (0..2).all(|i| status(&browsers[i], saved[i]) == Some(Status::Completed))
@@ -110,9 +121,10 @@ pub(super) fn session_host_downloads(
     let address = reserved.local_addr().unwrap();
     drop(reserved);
     let failed = browsers[0]
-        .start_download(elaris_core::downloads::Request::new(format!(
-            "http://{address}/retry"
-        )))
+        .start_download(
+            elaris_core::downloads::Request::new(format!("http://{address}/retry")),
+            profiles[0],
+        )
         .unwrap();
     run_until(
         runtime,
@@ -144,9 +156,10 @@ pub(super) fn session_host_downloads(
     private.connect(handles[0].clone());
     assert!(
         private
-            .start_download(elaris_core::downloads::Request::new(
-                servers[0].url("private")
-            ))
+            .start_download(
+                elaris_core::downloads::Request::new(servers[0].url("private")),
+                elaris_core::context::ProfileId::DEFAULT
+            )
             .is_err()
     );
     assert!(deliver(runtime, fake).is_empty());

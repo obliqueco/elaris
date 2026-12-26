@@ -10,32 +10,38 @@
 //! compositor shows each frame as it is committed, or scans it out, with no copy and no frame of
 //! the window's.
 //!
-//! The surfaces live on the windows' own display connection, in a queue of their own that a
-//! thread dispatches. A backing store's buffer is made once, asynchronously, so that a dmabuf the
+//! The surfaces live on the windows' own display connection. The UI thread dispatches surface
+//! and presentation events; a separate queue handles buffer imports and releases even while the
+//! UI is busy. A backing store's buffer is made once, asynchronously, so that a dmabuf the
 //! compositor can't import fails that buffer alone instead of the connection the windows use. The
 //! compositor may read a buffer until it releases it; until then the store stays out of Ladybird's
 //! hands.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::os::fd::{AsFd, OwnedFd};
+use std::fs::File;
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use elaris_ui::native_surface::linux::WaylandSurface;
-use wayland_backend::client::Backend;
-use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_backend::client::{Backend, WaylandError};
+use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_buffer::{self, WlBuffer};
 use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_subcompositor::WlSubcompositor;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+use wayland_client::{Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::{
     self, ZwpLinuxBufferParamsV1,
 };
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1;
+use wayland_protocols::wp::presentation_time::client::wp_presentation::WpPresentation;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 
@@ -46,6 +52,10 @@ mod device;
 pub(super) use device::IMPLICIT_MODIFIER;
 #[cfg(feature = "ladybird-bridge")]
 pub(super) use device::presentation as compositor_presentation;
+mod presentation;
+#[cfg(feature = "ladybird-bridge")]
+pub(super) use presentation::Refresh;
+use presentation::State;
 
 /// The longest a frame waits for the window to give the page a new place.
 const PLACE_WAIT: Duration = Duration::from_millis(100);
@@ -56,12 +66,23 @@ const KEPT_BUFFERS: usize = 32;
 struct Presenter {
     conn: Connection,
     queue: QueueHandle<State>,
+    // Keep cached wl_buffer proxies alive even if their dispatch thread exits.
+    buffer_conn: Connection,
+    buffer_queue: QueueHandle<BufferEvents>,
+    flush_wake: Arc<File>,
     compositor: WlCompositor,
     viewporter: WpViewporter,
     dmabuf: ZwpLinuxDmabufV1,
+    presentation: Option<WpPresentation>,
 }
 
 static PRESENTER: OnceLock<Option<Presenter>> = OnceLock::new();
+static BUFFER_FAILED: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    // Shared by every window. Rune unregisters the callbacks before closing the display.
+    static WATCH: std::cell::Cell<Option<elaris_ui::DisplayQueueWatch>> = const { std::cell::Cell::new(None) };
+}
 
 /// The page colour, which Rune fills each window with under its pages
 /// (`WaylandSurface::backdrop`): where a page leaves its place uncovered, as while Hyprland
@@ -90,17 +111,116 @@ pub(crate) fn session() -> bool {
     })
 }
 
+/// Each backend dispatches its whole libwayland queue, even with separate Rust event queues.
+/// Only buffer events may run concurrently with winit destroying wl_outputs: wl_surface
+/// enter/leave and feedback.sync_output can reference any output binding.
+///
+/// # Safety
+/// The owner must keep `display` alive for both connections.
+unsafe fn page_connections(display: NonNull<c_void>) -> (Connection, Connection) {
+    let connection = || {
+        // SAFETY: The caller keeps the shared display alive; a foreign backend never closes it.
+        let backend = unsafe { Backend::from_foreign_display(display.as_ptr().cast()) };
+        Connection::from_backend(backend)
+    };
+    (connection(), connection())
+}
+
+fn flush_wake() -> Option<Arc<File>> {
+    // SAFETY: eventfd takes only an initial count and flags.
+    let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+    (fd >= 0).then(|| {
+        // SAFETY: a successful call returns a new descriptor owned by this file.
+        Arc::new(unsafe { File::from_raw_fd(fd) })
+    })
+}
+
+/// Both queues write to the same display. The worker may already be waiting only for
+/// input, so have it retry a blocked flush or observe a terminal display error.
+fn flush_or_wake(conn: &Connection, mut wake: &File) -> Result<(), WaylandError> {
+    let Err(error) = conn.flush() else {
+        return Ok(());
+    };
+    if let Err(e) = wake.write_all(&1u64.to_ne_bytes())
+        && e.kind() != ErrorKind::WouldBlock
+    {
+        return Err(WaylandError::Io(e));
+    }
+    match error {
+        WaylandError::Io(e) if e.kind() == ErrorKind::WouldBlock => Ok(()),
+        error => Err(error),
+    }
+}
+
+/// A full send buffer must not stop us reading releases. Wait for either direction until
+/// the flush succeeds, then go back to waiting only for input.
+fn dispatch_buffers(
+    queue: &mut EventQueue<BufferEvents>,
+    pages: &Connection,
+    mut flush_wake: &File,
+    wake_ui: impl FnOnce(),
+) -> Result<(), DispatchError> {
+    queue.dispatch_pending(&mut BufferEvents)?;
+    let events = match queue.flush() {
+        Ok(()) => libc::POLLIN,
+        Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
+            libc::POLLIN | libc::POLLOUT
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let Some(read) = queue.prepare_read() else {
+        return Ok(());
+    };
+    let mut fds = [
+        libc::pollfd {
+            fd: read.connection_fd().as_raw_fd(),
+            events,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: flush_wake.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    // SAFETY: both descriptors stay live and `fds` is writable for the entire call.
+    while unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, -1) } < 0 {
+        let error = std::io::Error::last_os_error();
+        if error.kind() != ErrorKind::Interrupted {
+            return Err(WaylandError::Io(error).into());
+        }
+    }
+    if fds[1].revents != 0 {
+        // One eventfd read drains all producers' wakes before the next flush.
+        flush_wake
+            .read_exact(&mut [0; 8])
+            .map_err(WaylandError::Io)?;
+    }
+    if fds[0].revents & !libc::POLLOUT != 0 {
+        match read.read() {
+            // The socket may now be empty just as winit goes to sleep. Probe the page
+            // queue without dispatching any of its output references on this thread.
+            Ok(_) if pages.prepare_read().is_none() => wake_ui(),
+            Ok(_) => {}
+            Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
 /// Starts showing page frames on `display`, the windows' `wl_display`. Only the first call does
 /// anything; without the protocols it needs, frames go through Rune as before.
 ///
 /// # Safety
 /// `display` is the live `wl_display` of every window Elaris opens, which outlives them.
-unsafe fn start(display: NonNull<c_void>) {
+unsafe fn start(display: NonNull<c_void>, window: &elaris_ui::WindowHandle) {
     PRESENTER.get_or_init(|| {
-        // SAFETY: the caller promises a `wl_display` that outlives the windows; a foreign
-        // backend never closes it.
-        let backend = unsafe { Backend::from_foreign_display(display.as_ptr().cast()) };
-        let conn = Connection::from_backend(backend);
+        // SAFETY: The caller provides the event loop's live display.
+        let (conn, buffers) = unsafe { page_connections(display) };
+        let mut buffer_events = buffers.new_event_queue::<BufferEvents>();
+        let buffer_queue = buffer_events.handle();
+        let registry = buffers.display().get_registry(&buffer_queue, ());
         let (globals, mut queue) = registry_queue_init::<State>(&conn).ok()?;
         let handle = queue.handle();
         let compositor = globals
@@ -113,19 +233,73 @@ unsafe fn start(display: NonNull<c_void>) {
         let viewporter = globals
             .bind::<WpViewporter, _, _>(&handle, 1..=1, ())
             .ok()?;
-        let dmabuf = globals
-            .bind::<ZwpLinuxDmabufV1, _, _>(&handle, 3..=3, ())
-            .ok()?;
+        // Both registries see the same globals on this display. One round trip suffices.
+        let dmabuf = globals.contents().with_list(|list| {
+            let global = list
+                .iter()
+                .find(|g| g.interface == ZwpLinuxDmabufV1::interface().name && g.version >= 3)?;
+            Some(registry.bind(global.name, 3, &buffer_queue, ()))
+        })?;
+        let mut state = State::default();
+        let presentation = if cfg!(feature = "ladybird-bridge") {
+            state.bind_presentation(
+                globals.registry(),
+                &globals.contents().clone_list(),
+                &handle,
+            )
+        } else {
+            None
+        };
+        let pages = conn.clone();
+        let flush_wake = flush_wake()?;
+        let wake = flush_wake.clone();
+        let wake_queued = Arc::new(AtomicBool::new(false));
+        let queued = wake_queued.clone();
+        let window = window.clone();
         std::thread::Builder::new()
             .name("elaris-wayland".to_owned())
-            .spawn(move || while queue.blocking_dispatch(&mut State).is_ok() {})
+            .spawn(move || {
+                let wake_ui = || {
+                    if !queued.swap(true, Ordering::AcqRel) {
+                        window.wake_display_queue();
+                    }
+                };
+                let error = loop {
+                    if let Err(error) = dispatch_buffers(&mut buffer_events, &pages, &wake, wake_ui)
+                    {
+                        break error;
+                    }
+                };
+                BUFFER_FAILED.store(true, Ordering::Release);
+                elaris_core::log::warn!("engine", "Wayland buffer events: {error}");
+                #[cfg(feature = "ladybird-bridge")]
+                super::thread::wake_running();
+            })
             .ok()?;
+        let pending = conn.clone();
+        let watch = elaris_ui::watch_display_queue(
+            move || {
+                // Rearm before probing, including when a previous turn already drained the queue.
+                wake_queued.store(false, Ordering::Release);
+                pending.prepare_read().is_none()
+            },
+            move || {
+                if let Err(error) = queue.dispatch_pending(&mut state) {
+                    elaris_core::log::warn!("engine", "Wayland page events: {error}");
+                }
+            },
+        );
+        WATCH.set(Some(watch));
         Some(Presenter {
             conn,
             queue: handle,
+            buffer_conn: buffers,
+            buffer_queue,
+            flush_wake,
             compositor,
             viewporter,
             dmabuf,
+            presentation,
         })
     });
 }
@@ -138,13 +312,13 @@ pub(crate) fn start_for(window: &elaris_ui::WindowHandle) {
     });
     if let Ok(Some(display)) = display {
         // SAFETY: winit owns the `wl_display` for the event loop, which outlives every window.
-        unsafe { start(display) };
+        unsafe { start(display, window) };
     }
 }
 
 /// Whether page frames can show in subsurfaces.
 pub(crate) fn available() -> bool {
-    PRESENTER.get().is_some_and(Option::is_some)
+    PRESENTER.get().is_some_and(Option::is_some) && !BUFFER_FAILED.load(Ordering::Acquire)
 }
 
 /// A dmabuf's buffer, made once for the backing store it belongs to.
@@ -165,7 +339,7 @@ impl Drop for Buffer {
         if let Made::Ready(buffer) = self.made.get_mut().unwrap_or_else(PoisonError::into_inner) {
             buffer.destroy();
             if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref) {
-                let _ = presenter.conn.flush();
+                let _ = flush_or_wake(&presenter.buffer_conn, &presenter.flush_wake);
             }
         }
     }
@@ -217,6 +391,7 @@ struct Held {
     /// False after a detach, until the next buffer attachment.
     mapped: bool,
     resize_pending: bool,
+    feedback: presentation::Feedback,
 }
 
 struct Attachment {
@@ -260,6 +435,7 @@ impl Held {
     }
 
     fn unmap(&mut self) {
+        self.feedback.cancel();
         self.mapped = false;
         self.place_pending = false;
         self.resize_pending = false;
@@ -293,8 +469,7 @@ struct Page {
 
 impl Page {
     fn released(&self, buffer: &Arc<Buffer>) {
-        let completed = self.completion.completed();
-        let (freed, inactive) = {
+        let (freed, inactive, advanced) = {
             let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
             let freed = held
                 .buffers
@@ -316,8 +491,8 @@ impl Page {
                 Some(oldest) => oldest.saturating_sub(1),
                 None => held.newest,
             };
-            self.completion.wayland_finished(done);
-            (freed, !held.mapped || held.current.is_none())
+            let advanced = self.completion.wayland_finished(done);
+            (freed, !held.mapped || held.current.is_none(), advanced)
         };
         if freed
             && inactive
@@ -327,7 +502,7 @@ impl Page {
         }
         // A freed buffer can be attached again even when the shown frame holds every serial, and a
         // frame waiting for it must hear so.
-        if freed || self.completion.completed() > completed {
+        if freed && !advanced {
             (self.wake)();
         }
     }
@@ -335,7 +510,7 @@ impl Page {
 
 /// A tab's surface for its frames, with the buffers made for its backing stores.
 pub(super) struct PageSurface {
-    failed: std::sync::atomic::AtomicBool,
+    failed: AtomicBool,
     surface: WlSurface,
     viewport: WpViewport,
     buffers: Mutex<HashMap<BufferKey, Arc<Buffer>>>,
@@ -343,6 +518,7 @@ pub(super) struct PageSurface {
 }
 
 impl PageSurface {
+    #[cfg(any(test, feature = "ladybird-bridge"))]
     pub(super) fn buffer_pending(&self, key: BufferKey) -> bool {
         self.buffers
             .lock()
@@ -371,7 +547,7 @@ impl PageSurface {
         surface.set_input_region(Some(&region));
         region.destroy();
         Some(Arc::new_cyclic(|surface_ref| Self {
-            failed: std::sync::atomic::AtomicBool::new(false),
+            failed: AtomicBool::new(false),
             surface,
             viewport,
             buffers: Mutex::default(),
@@ -407,7 +583,7 @@ impl PageSurface {
             .backdrop(|| *BACKDROP.lock().unwrap_or_else(PoisonError::into_inner))
             .on_failure(move || {
                 if let Some(this) = failed.upgrade()
-                    && !this.failed.swap(true, std::sync::atomic::Ordering::AcqRel)
+                    && !this.failed.swap(true, Ordering::AcqRel)
                 {
                     (this.page.wake)();
                 }
@@ -416,7 +592,7 @@ impl PageSurface {
     }
 
     pub(super) fn failed(&self) -> bool {
-        self.failed.load(std::sync::atomic::Ordering::Acquire)
+        self.failed.load(Ordering::Acquire) || BUFFER_FAILED.load(Ordering::Acquire)
     }
 
     /// Attaches `frame` and commits it.
@@ -442,7 +618,7 @@ impl PageSurface {
                 });
                 let params = presenter
                     .dmabuf
-                    .create_params(&presenter.queue, buffer.clone());
+                    .create_params(&presenter.buffer_queue, buffer.clone());
                 params.add(
                     frame.fd.as_fd(),
                     0,
@@ -457,7 +633,9 @@ impl PageSurface {
                     format,
                     zwp_linux_buffer_params_v1::Flags::empty(),
                 );
-                let _ = presenter.conn.flush();
+                if flush_or_wake(&presenter.buffer_conn, &presenter.flush_wake).is_err() {
+                    return Presented::Failed;
+                }
                 buffers.insert(frame.key, buffer);
                 return Presented::Pending;
             }
@@ -495,12 +673,12 @@ impl PageSurface {
             return Presented::Shown;
         }
         held.attach(buffer.clone(), frame.serial, &self.page.completion);
-        self.show(&current, held.place);
+        self.show(&current, &mut held);
         held.current = Some(current);
         self.surface.commit();
         drop(held);
         drop(made);
-        if presenter.conn.flush().is_err() {
+        if flush_or_wake(&presenter.conn, &presenter.flush_wake).is_err() {
             return Presented::Failed;
         }
         Presented::Shown
@@ -546,21 +724,39 @@ impl PageSurface {
             .unwrap_or_else(PoisonError::into_inner);
         held.place_pending = false;
         held.current = None;
+        held.feedback.cancel();
         drop(held);
         let mut buffers = self.buffers.lock().unwrap_or_else(PoisonError::into_inner);
         self.forget_unheld(&mut buffers, false);
     }
 
-    /// Attaches `current` and cuts it to `place`, for the caller to commit.
-    fn show(&self, current: &Current, place: Option<(i32, i32)>) {
+    /// Attaches `current` and cuts it to the page's place, for the caller to commit.
+    fn show(&self, current: &Current, held: &mut Held) {
         self.surface.attach(Some(&current.buffer), 0, 0);
         let ([source_width, source_height], [width, height]) =
-            crop(current.size, current.scale, place);
+            crop(current.size, current.scale, held.place);
         self.surface
             .damage_buffer(0, 0, current.size[0] as i32, current.size[1] as i32);
         self.viewport
             .set_source(0.0, 0.0, source_width, source_height);
         self.viewport.set_destination(width, height);
+        if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref)
+            && let Some(presentation) = &presenter.presentation
+        {
+            let _ =
+                held.feedback
+                    .request(presentation, &presenter.queue, &self.surface, &self.page);
+        }
+    }
+
+    #[cfg(feature = "ladybird-bridge")]
+    pub(super) fn take_refresh(&self) -> Option<Refresh> {
+        self.page
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .feedback
+            .take()
     }
 
     /// Cuts the frame on screen to the page's new place and commits it, for Rune's window commit
@@ -579,6 +775,9 @@ impl PageSurface {
     }
 
     fn resize_held(&self, held: &mut Held) {
+        if self.failed() {
+            return;
+        }
         if let Some(current) = held.current.take() {
             // A continuously mapped dmabuf stays locked by Hyprland. After a detach its
             // release may be queued, so consume that release before starting a new read.
@@ -590,12 +789,12 @@ impl PageSurface {
                 return;
             }
             held.attach(current.owner.clone(), current.serial, &self.page.completion);
-            self.show(&current, held.place);
+            self.show(&current, held);
             held.current = Some(current);
         }
         self.surface.commit();
         if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref) {
-            let _ = presenter.conn.flush();
+            let _ = flush_or_wake(&presenter.conn, &presenter.flush_wake);
         }
     }
 
@@ -630,7 +829,7 @@ impl PageSurface {
         self.release();
         self.unmap();
         if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref) {
-            let _ = presenter.conn.flush();
+            let _ = flush_or_wake(&presenter.conn, &presenter.flush_wake);
         }
     }
 
@@ -659,7 +858,7 @@ impl Drop for PageSurface {
         self.viewport.destroy();
         self.surface.destroy();
         if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref) {
-            let _ = presenter.conn.flush();
+            let _ = flush_or_wake(&presenter.conn, &presenter.flush_wake);
         }
     }
 }
@@ -685,14 +884,16 @@ fn buffer_format(format: u32, modifier: u64) -> (u32, u64) {
     }
 }
 
-/// The dispatch thread's state: everything it needs is in the objects' own data.
-struct State;
-
 /// A buffer's data: the backing store it shows, set once it is made.
 #[derive(Default)]
 struct BufferData(OnceLock<Weak<Buffer>>);
 
-impl Dispatch<ZwpLinuxBufferParamsV1, Arc<Buffer>> for State {
+struct BufferEvents;
+
+wayland_client::delegate_noop!(BufferEvents: ignore WlRegistry);
+wayland_client::delegate_noop!(BufferEvents: ignore ZwpLinuxDmabufV1);
+
+impl Dispatch<ZwpLinuxBufferParamsV1, Arc<Buffer>> for BufferEvents {
     fn event(
         _: &mut Self,
         params: &ZwpLinuxBufferParamsV1,
@@ -724,12 +925,12 @@ impl Dispatch<ZwpLinuxBufferParamsV1, Arc<Buffer>> for State {
         }
     }
 
-    wayland_client::event_created_child!(State, ZwpLinuxBufferParamsV1, [
+    wayland_client::event_created_child!(BufferEvents, ZwpLinuxBufferParamsV1, [
         zwp_linux_buffer_params_v1::EVT_CREATED_OPCODE => (WlBuffer, BufferData::default()),
     ]);
 }
 
-impl Dispatch<WlBuffer, BufferData> for State {
+impl Dispatch<WlBuffer, BufferData> for BufferEvents {
     fn event(
         _: &mut Self,
         _: &WlBuffer,
@@ -766,11 +967,11 @@ macro_rules! ignore_events {
 
 ignore_events!(
     WlCompositor,
+    WlOutput,
     WlSubcompositor,
     WlSurface,
     WpViewporter,
     WpViewport,
-    ZwpLinuxDmabufV1,
     wayland_client::protocol::wl_region::WlRegion
 );
 
@@ -781,23 +982,99 @@ ignore_events!(
     wayland_client::protocol::wl_shm_pool::WlShmPool
 );
 
-impl Dispatch<WlRegistry, GlobalListContents> for State {
-    fn event(
-        _: &mut Self,
-        _: &WlRegistry,
-        _: <WlRegistry as Proxy>::Event,
-        _: &GlobalListContents,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{ErrorKind, Read};
     use std::os::unix::net::UnixStream;
+
+    fn fill_socket(mut client: &UnixStream) -> usize {
+        let mut filled = 0;
+        loop {
+            match client.write(&[0; 4096]) {
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return filled,
+                Err(e) => panic!("{e}"),
+            }
+        }
+    }
+
+    #[test]
+    fn blocked_producer_wakes_input_only_worker_without_a_server_event() {
+        let (client, server) = UnixStream::pair().unwrap();
+        client.set_nonblocking(true).unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let host = Connection::from_socket(client.try_clone().unwrap()).unwrap();
+        let display = NonNull::new(host.backend().display_ptr().cast()).unwrap();
+        // SAFETY: The host outlives both guest queues and the scoped worker.
+        let (pages, buffers) = unsafe { page_connections(display) };
+        let mut queue = buffers.new_event_queue::<BufferEvents>();
+        let handle = queue.handle();
+        let wake = flush_wake().unwrap();
+        let _marker = buffers.display().get_registry(&handle, ());
+        std::thread::scope(|scope| {
+            // Close the peer before joining the worker, even on timeout.
+            let mut server = server;
+            scope.spawn(|| {
+                while dispatch_buffers(&mut queue, &pages, &wake, || panic!("unexpected input"))
+                    .is_ok()
+                {}
+            });
+            // Only the worker can flush this marker. Its poll mask is now input-only.
+            server.read_exact(&mut [0; 12]).unwrap();
+            let filled = fill_socket(&client);
+            let registry = buffers.display().get_registry(&handle, ());
+            assert!(matches!(
+                buffers.flush(),
+                Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock
+            ));
+            flush_or_wake(&buffers, &wake).unwrap();
+            server.read_exact(&mut vec![0; filled]).unwrap();
+            let mut request = [0; 12];
+            server.read_exact(&mut request).unwrap();
+            assert_eq!(request[8..], registry.id().protocol_id().to_ne_bytes());
+        });
+    }
+
+    #[test]
+    fn buffer_worker_reads_while_flush_is_backpressured_then_retries() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        client.set_nonblocking(true).unwrap();
+        let host = Connection::from_socket(client.try_clone().unwrap()).unwrap();
+        let display = NonNull::new(host.backend().display_ptr().cast()).unwrap();
+        // SAFETY: The host outlives both guest queues.
+        let (pages, buffers) = unsafe { page_connections(display) };
+        let mut queue = buffers.new_event_queue::<BufferEvents>();
+        let registry = buffers.display().get_registry(&queue.handle(), ());
+        let wake = flush_wake().unwrap();
+        let dispatch = |queue: &mut _| {
+            dispatch_buffers(queue, &pages, &wake, || {
+                panic!("buffer-only read woke the UI")
+            })
+        };
+        // Fill the outbound socket while leaving a get_registry request in libwayland.
+        let filled = fill_socket(&client);
+        assert!(matches!(
+            queue.flush(),
+            Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock
+        ));
+        let send = |mut peer: &UnixStream| {
+            for word in [registry.id().protocol_id(), (12 << 16) | 1, 42] {
+                peer.write_all(&word.to_ne_bytes()).unwrap();
+            }
+        };
+        send(&server);
+        dispatch(&mut queue).unwrap();
+        assert_eq!(queue.dispatch_pending(&mut BufferEvents).unwrap(), 1);
+        server.read_exact(&mut vec![0; filled]).unwrap();
+        send(&server);
+        dispatch(&mut queue).unwrap();
+        server.set_nonblocking(true).unwrap();
+        server.read_exact(&mut [0; 12]).unwrap();
+        drop(server);
+        assert!(dispatch(&mut queue).is_err());
+    }
 
     struct Replay {
         surface: Arc<PageSurface>,
@@ -821,13 +1098,14 @@ mod tests {
                 registry.bind::<wayland_client::protocol::wl_shm::WlShm, _, _>(3, 1, &handle, ());
             let fd = std::fs::File::open("/dev/zero").unwrap();
             let pool = shm.create_pool(fd.as_fd(), 800 * 600 * 4, &handle, ());
+            let buffer_events = connection.new_event_queue::<BufferEvents>();
             let wl_buffer = pool.create_buffer(
                 0,
                 800,
                 600,
                 3200,
                 wayland_client::protocol::wl_shm::Format::Argb8888,
-                &handle,
+                &buffer_events.handle(),
                 BufferData::default(),
             );
             let wl_surface = compositor.create_surface(&handle, ());
@@ -836,7 +1114,7 @@ mod tests {
             let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let counted = wakes.clone();
             let surface = Arc::new_cyclic(|surface_ref| PageSurface {
-                failed: std::sync::atomic::AtomicBool::new(false),
+                failed: AtomicBool::new(false),
                 surface: wl_surface,
                 viewport,
                 buffers: Mutex::default(),

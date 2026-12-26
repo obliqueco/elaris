@@ -206,6 +206,7 @@ pub(super) fn session_policies(
     // Clearing X's site data leaves Y's, and leaves both views open.
     assert!(runtime.views[&tx].view.session_stores(1, true));
     assert!(runtime.views[&ty].view.session_stores(2, true));
+    let (reply, cleared) = ClearReply::new();
     hx.send(Command::ClearBrowsingData(
         None,
         elaris::engine_api::BrowsingData {
@@ -213,12 +214,14 @@ pub(super) fn session_policies(
             site_data: true,
             download_history: false,
         },
+        reply,
     ));
     assert!(deliver(runtime, fake).is_empty());
     let settled = std::time::Instant::now() + Duration::from_millis(500);
     while std::time::Instant::now() < settled {
         pump(runtime);
     }
+    assert_eq!(cleared.try_recv(), Ok(Ok(())));
     assert!(runtime.views[&tx].view.session_stores(0, false));
     assert!(runtime.views[&ty].view.session_stores(2, false));
     assert!(is_open(
@@ -231,7 +234,7 @@ pub(super) fn session_policies(
     // A profile cannot clear another's data by naming its scope.
     hy.send(Command::InSession(
         hx.session_scope().unwrap(),
-        SessionCommand::ClearBrowsingData(None, Default::default()),
+        SessionCommand::ClearBrowsingData(None, Default::default(), ClearReply::new().0),
     ));
     assert_eq!(fake.commands.try_iter().count(), 0);
 

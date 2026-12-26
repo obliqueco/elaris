@@ -47,7 +47,7 @@ const DOWNLOADS: Entry = Entry::new(
 const PROFILE_SWITCH: Entry = Entry::new(
     "profile-switch",
     "Switching profiles",
-    "Choose where the other profile opens.",
+    "Set the current space’s profile, or open the other profile in a new window.",
 )
 .keywords(&["profiles", "window", "personal", "work"]);
 const CLOSE_PREVIOUS: Entry = Entry::new(
@@ -79,6 +79,9 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &PROFILE_SWITCH,
     &CLOSE_PREVIOUS,
     &super::profiles::PROFILES,
+    &super::profiles::SHARE_SETTINGS,
+    &super::profiles::ASK_NEW_TAB_PROFILE,
+    &super::profiles::PROFILE_TABS_IN_OWN_SPACE,
 ];
 
 pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
@@ -109,7 +112,7 @@ fn startup(cx: &mut PageContext) -> El {
     let select = Dropdown::new("settings-startup", "Startup behavior")
         .width(super::shell::control_width(cx))
         .options(OPTIONS.map(|option| (option, option.label())))
-        .current(cx.state.settings.startup)
+        .current(cx.state.app_setting(|settings| settings.startup))
         .on_choose(AppState::set_startup)
         .build(cx.state, cx.theme, cx.overlays);
     setting(cx, &STARTUP, select)

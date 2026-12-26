@@ -14,7 +14,7 @@ mod session;
 mod windows;
 
 pub use session::{
-    PinnedPage, Restore, Session, SessionFavicon, SessionFolder, SessionIdentity, SessionSpace,
-    SessionSplit, SessionTab, decode, encode,
+    PinnedPage, Restore, SavedWindows, Session, SessionFavicon, SessionFolder, SessionIdentity,
+    SessionSpace, SessionSplit, SessionTab, decode, encode, read,
 };
 pub use windows::WindowSessions;

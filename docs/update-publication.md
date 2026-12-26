@@ -26,8 +26,11 @@ lengths, hashes, and role versions. The signed target name maps to an exact URL 
 `https://github.com/obliqueco/elaris/releases/download/vVERSION/ASSET`. The client does
 not use GitHub's mutable `latest` URL or the release API for trust. It follows only the HTTPS
 redirect to `release-assets.githubusercontent.com`. Sparkle verifies the signed appcast,
-Ed25519 artifact signature, Developer ID identity, and notarized DMG. The publisher derives the
-signing key's public half and requires it to match the selected appcast's configured public key;
+bundle identifier, Ed25519 artifact signature, Developer ID identity, and notarized DMG.
+The publisher accepts an older signed appcast without an identifier only to compare its
+build number before replacing it. Every new appcast must identify only `org.elarisbrowser.Elaris`.
+The publisher derives the signing key's public half and requires it to match the selected
+appcast's configured public key;
 it separately validates the DMG's embedded channel key and feed. GitHub Release API digests are
 an additional publication check, not the clients' trust root.
 
@@ -135,14 +138,14 @@ appcasts after a published release; they are not needed in an alpha build or pul
 
 ### 3. Generate Linux TUF repositories
 
-Create separate roots and online role keys for each architecture and channel. Keep each
+Use Python 3.10 or newer. Create separate roots and online role keys for each architecture and channel. Keep each
 `root.pem` offline; the JSON root is public. The role private keys are protected environment
 secrets used to sign target, snapshot, and timestamp metadata.
 
 ```sh
 work=$(mktemp -d "${TMPDIR:-/tmp}/elaris-tuf-keys.XXXXXX")
 python3 -m venv "$work/venv"
-"$work/venv/bin/pip" install 'tuf==6.0.0' 'securesystemslib[crypto]==1.3.1' 'cryptography==51.0.1'
+"$work/venv/bin/pip" install 'tuf==7.0.1' 'securesystemslib[crypto]==1.3.1' 'cryptography==51.0.1'
 for arch in x86_64 aarch64; do
   for channel in beta stable; do
     "$work/venv/bin/python" packaging/linux/init-tuf-root.py "$work/$arch-$channel"
@@ -308,7 +311,7 @@ production keys.
 ```sh
 work=$(mktemp -d "${TMPDIR:-/tmp}/elaris-publication-test.XXXXXX")
 python3 -m venv "$work/venv"
-"$work/venv/bin/pip" install 'tuf==6.0.0' 'securesystemslib[crypto]==1.3.1' 'cryptography==51.0.1'
+"$work/venv/bin/pip" install 'tuf==7.0.1' 'securesystemslib[crypto]==1.3.1' 'cryptography==51.0.1'
 "$work/venv/bin/python" packaging/linux/test-publication.py
 ```
 

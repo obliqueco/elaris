@@ -70,8 +70,11 @@ fn remember(state: &mut AppState, url: &str) {
         section: TabSection::Regular,
         pinned_page: None,
         custom_title: None,
+        profile: elaris_core::context::ProfileId::DEFAULT,
+        container: elaris_core::context::ContainerId::DEFAULT,
         folder: None,
         space: state.browser.active_space(),
+        favourite_space: None,
         slot: 0,
         reopened: Default::default(),
         order: 0,
@@ -869,7 +872,10 @@ fn undo_trims_a_split_across_subfolders_without_moving_its_tabs() {
 fn keyboard_reopens_a_folder_once_in_its_original_space() {
     let (mut state, tabs, outer, _) = three_pane_split_in_nested_folder();
     let space = state.browser.active_space();
-    let work = state.browser.create_space("Work", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
     let before = urls(&state, outer);
     confirm_close(&mut state, outer);
     state.switch_space(work, &mut Tx::default());

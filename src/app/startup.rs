@@ -9,11 +9,11 @@ impl AppState {
         if self.setup.is_some() || self.browser.private || !self.browser.engine_ready() {
             return;
         }
-        if let Some(storage) = &self.storage {
-            let profile = self.window_profile();
+        // The browser was upgraded once, whichever profile is on screen.
+        if let Some(storage) = self.session_storage() {
             storage.record_launch(env!("ELARIS_BUILD_VERSION"), move || {
                 window.update(move |state, tx| {
-                    if state.window_profile() == profile && !state.browser.private {
+                    if !state.browser.private {
                         state.open_release_notes(tx);
                     }
                 });
@@ -41,28 +41,50 @@ impl AppState {
         self.focus_after_navigation(tx);
     }
 
+    /// Applies what each profile's storage loaded at launch, see [`Self::apply_startup_data`].
+    /// Tests apply it themselves, as it lands whenever the storage worker gets to it.
     pub(crate) fn poll_startup_data(&mut self) -> bool {
-        #[cfg(not(test))]
-        {
-            let Some(storage) = self.storage.clone() else {
-                return false;
-            };
-            let Some(data) = storage.take_startup_data() else {
-                return false;
-            };
+        !cfg!(test) && self.apply_startup_data()
+    }
 
+    /// Applies what storage loaded at launch: the window's own profile's, and that of other
+    /// profiles its tabs and downloads use, whose history writes wait for it.
+    pub(super) fn apply_startup_data(&mut self) -> bool {
+        let window = self.window_profile();
+        let owners: Vec<_> = self
+            .storage
+            .iter()
+            .map(|storage| (window, storage.clone(), self.shared.clone()))
+            .chain(
+                self.represented
+                    .iter()
+                    .filter(|(profile, _)| **profile != window)
+                    .map(|(profile, services)| {
+                        (
+                            *profile,
+                            services.storage().clone(),
+                            services.shared().clone(),
+                        )
+                    }),
+            )
+            .collect();
+        let mut applied = false;
+        for (profile, storage, shared) in owners {
+            let Some(data) = storage.take_startup_data() else {
+                continue;
+            };
             let downloads = std::sync::Arc::unwrap_or_clone(data.download_history);
-            let persist_downloads = self.shared.apply_startup_download_history(downloads);
-            self.bookmarks.shared_list().apply_startup(data.bookmarks);
-            self.passport.apply_startup(data.passport);
+            let persist_downloads = shared.apply_startup_download_history(downloads);
+            shared.bookmarks(true).apply_startup(data.bookmarks);
+            super::passport::apply_startup(&shared.passport(true), data.passport);
             storage.mark_startup_data_applied();
             if persist_downloads {
-                self.shared
-                    .persist_download_history(&storage, &self.browser);
+                shared.persist_download_history(&storage, || {
+                    self.browser.ordinary_downloads_of(profile)
+                });
             }
-            true
+            applied = true;
         }
-        #[cfg(test)]
-        false
+        applied
     }
 }

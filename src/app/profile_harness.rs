@@ -3,29 +3,13 @@
 //! Starts a window of a given profile the way production does, for tests that restart the
 //! application against real native sessions. Nothing here is built outside tests.
 
-use std::sync::Arc;
-
 use super::AppState;
 use crate::engine::Engine;
-use crate::profiles::ProfileServices;
 use crate::tab::TabId;
 
 impl AppState {
-    /// A window of `services`' profile, started as production starts one: the profile's own
-    /// storage, its saved session taken and the first window restored from it.
-    pub(crate) fn for_profile(services: &Arc<ProfileServices>) -> Self {
-        let mut state = Self::new_in(services.shared(), None);
-        state.storage = Some(Arc::clone(services.storage()));
-        state._profile = Some(Arc::clone(services));
-        let initial = services
-            .storage()
-            .take_sessions()
-            .unwrap_or_default()
-            .into_iter()
-            .next();
-        state.last_saved_session.clone_from(&initial);
-        state.open_start_page(None, initial.as_ref());
-        state
+    pub(crate) fn for_profile(profile: elaris_core::context::ProfileId) -> Self {
+        Self::build_inner(None, false, profile)
     }
 
     /// The engine handle this window sends through: its owner and its profile's lease.
@@ -34,10 +18,10 @@ impl AppState {
         engine.owned_by(self.engine_owner()).leased_by(lease)
     }
 
-    /// Saves the window's session and waits for the profile's storage to write it.
+    /// Waits for the application session file to include this window.
     pub(crate) fn save_session_now(&mut self) -> Result<(), String> {
         self.persist_session();
-        let storage = self.storage.as_ref().ok_or("no storage")?;
+        let storage = self.session_storage().ok_or("no storage")?;
         storage.flush_on_close()
     }
 

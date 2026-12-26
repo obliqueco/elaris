@@ -29,7 +29,48 @@ one, so without a warm cache each release recompiles Ladybird (about an hour on 
    and fails if any Apple credential is missing or invalid.
 4. Download each artifact's `.sha256` file and check it. Also validate the macOS DMG's stapled ticket, then run the
    browser from its archive on a clean machine; see [macOS code signing and notarization](macos-signing.md).
+   [Check the installed helpers](#check-the-installed-helpers) on each native target before publication.
 5. Publish the draft on GitHub, with release notes listing the limitations of the tested builds.
+
+## Check the installed helpers
+
+Use a clean test account with one installed release running normally. Linux needs `ss` from iproute2 to
+identify the renderer launcher. From the matching source checkout, serve a
+local image with `python3 -m http.server 8765 --bind 127.0.0.1 --directory assets`. Open
+`http://127.0.0.1:8765/dmg-background.png` in Elaris. Once the image appears, run this in a second terminal
+within 30 seconds, before the idle decoder exits:
+
+```sh
+python3 -m tools.check_sandbox "$(pgrep -ix elaris)"
+```
+
+Use the UI PID if a launcher also matches. To cover media helpers, start a known test clip in another tab,
+reload the image and repeat during playback. Stop the server with Ctrl+C. Keep the output privately with the
+artifact checksum, `BUILD-INFO.txt`, OS version, architecture and scenario. Exclude server logs and process listings.
+
+The [check](../tools/check_sandbox.py) matches direct children to the installed `libexec` (Linux) or `Contents/MacOS`
+(macOS) directory. [Elaris embeds Hub](../bridge/src/bridge/startup.inc), which launches the helpers. The UI/Hub,
+SystemProbe and macOS ProcessReaper are exceptions. The pinned
+[macOS CameraServer](https://github.com/LadybirdBrowser/ladybird/blob/839165a3e293f736395ac4268ce3c5ea1f489e99/Services/CameraServer/SandboxMacOS.cpp)
+is also an exception. Review these against
+[Ladybird's process model](https://github.com/LadybirdBrowser/ladybird/blob/839165a3e293f736395ac4268ce3c5ea1f489e99/Documentation/ProcessArchitecture.md#sandboxing)
+and service implementations when changing the pin.
+
+On Linux the [zygote](https://github.com/LadybirdBrowser/ladybird/blob/839165a3e293f736395ac4268ce3c5ea1f489e99/Libraries/LibCore/Zygote.cpp)
+also runs as `ladybird-render`. It waits before sandbox setup. The check exempts a single-threaded launcher only
+when its sole non-stdio socket is an anonymous `SOCK_SEQPACKET` pair with Elaris. Each renderer closes that socket
+and receives stream IPC. The launcher never satisfies the WebContent requirement.
+
+- **OBSERVED (0):** WebContent, RequestServer, Compositor and ImageDecoder were seen, and every sampled helper
+  subject to policy showed the expected indicators. Linux checks the process leader's `/proc` status for
+  `NoNewPrivs=1`, `Seccomp=2` and a higher filter count than Elaris. macOS checks `sandbox_check(pid, NULL, 0)`
+  for Seatbelt presence against an unsandboxed parent. Neither establishes the actual rules, Linux Landlock or
+  file broker enforcement, or coverage of on-demand helpers marked `NOT SEEN`.
+- **PARTIAL or UNKNOWN (2):** required helpers missing, unreadable or unexpected children, unavailable OS
+  interfaces, or protections indistinguishable from inherited ones. Reload and repeat. Record unresolved gaps
+  for release review; do not count them as verified.
+- **FAIL (1):** an expected indicator was absent. Hold publication, repeat after startup settles and
+  [report confirmed problems privately](../.github/SECURITY.md).
 
 ## Manual updates and security releases
 
@@ -298,7 +339,7 @@ and relaunch on each supported architecture before enabling publication.
 
 ### macOS Sparkle 2
 
-Elaris opts into Sparkle at build and packaging time. The pinned Sparkle 2.10.1 framework
+Elaris opts into Sparkle at build and packaging time. The pinned Sparkle 2.11.1 framework
 contains arm64 and x86_64 slices with a macOS 12.0 minimum. Elaris retains its macOS 14.4
 minimum. The Objective-C driver uses Sparkle's scheduler, download and installer, and sends
 state events to the shared Rust service. The native sidebar and About page use that service.
@@ -315,8 +356,9 @@ The application requires an HTTPS appcast, an embedded Ed25519 public key, a sig
 and archive verification before extraction. The pinned version's fallback to unsigned feeds
 after prolonged signature failure is disabled. Use a separate feed and signing key for each
 release channel. Rust rejects releases outside the installed semantic-version channel.
-Sparkle 2.10.1 predates appcast bundle-identifier binding. Use Sparkle's archive validation
-and Developer ID identity checks, and keep test and production keys separate.
+Sparkle requires a signed `sparkle:bundleIdentifier` for the installed app and rejects
+installer packages. Production appcasts name only `org.elarisbrowser.Elaris`. The fixture
+uses its own identifier, feed and key.
 
 #### Isolated developer test
 
@@ -371,14 +413,14 @@ failure leaves the verified replacement at its installed path.
 
 #### Disposable Linux fixture
 
-On x86_64 or ARM64 Linux with a working FUSE setup and an existing Elaris Linux prefix, prepare signed
+On x86_64 or ARM64 Linux with Python 3.10+, a working FUSE setup and an existing Elaris Linux prefix, prepare signed
 AppImages and a loopback repository. These debug fixtures exercise the UI and updater with
 isolated versions and an isolated profile. The loopback mode cannot be built in release mode.
 
 ```sh
 work=$(mktemp -d)
 python3 -m venv "$work/venv"
-"$work/venv/bin/pip" install 'tuf==6.0.0' 'securesystemslib[crypto]==1.3.1'
+"$work/venv/bin/pip" install 'tuf==7.0.1' 'securesystemslib[crypto]==1.3.1'
 "$work/venv/bin/python" packaging/linux/tuf-fixture.py "$work/fixture" \
   --prefix build/linux/Elaris --appimagetool /absolute/path/to/appimagetool
 ```

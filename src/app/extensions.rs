@@ -8,23 +8,40 @@ mod catalog;
 mod mozilla;
 mod pins;
 
+pub(crate) use mozilla::Addon as CatalogAddon;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use elaris::ladybird::{
     ExtensionManagement, ExtensionPrompt, ExtensionPromptKind, InstalledExtension,
 };
+use elaris_core::context::ProfileId;
 use elaris_session::internal::{InternalPage, InternalRoute};
-use elaris_ui::Tx;
+use elaris_ui::{TextEdit, Tx};
 
 use super::AppState;
 use crate::browser::Polled;
-use crate::tab::TabId;
+use crate::engine::ExtensionTarget;
+use crate::tab::{ExtensionPageWait, TabId};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ExtensionFilter {
+    #[default]
+    All,
+    Enabled,
+    Disabled,
+    Pinned,
+    Private,
+    Attention,
+}
 
 #[derive(Default)]
 pub(crate) struct ExtensionsPage {
     pub(crate) pin_launch: Option<(TabId, String)>,
-    pub(super) pending_new_tab: Option<TabId>,
     pub(crate) catalog: catalog::Catalog,
+    pub(crate) search: TextEdit,
+    pub(crate) filter: ExtensionFilter,
+    pub(crate) removing: Option<String>,
     /// The installed extensions, once the engine has listed them.
     pub(crate) list: Option<Vec<InstalledExtension>>,
     /// Why they could not be listed.
@@ -40,6 +57,34 @@ pub(crate) struct ExtensionsPage {
 }
 
 impl AppState {
+    /// Gives the waiting New Tab on screen the extension's page once the engine has named it. The
+    /// others wait until they are shown, and one the user typed in or navigated keeps its own page.
+    pub(super) fn finish_pending_new_tab(&mut self) -> bool {
+        let Some(tab) = self
+            .browser
+            .active_tab()
+            .filter(|tab| tab.extension_page_wait != ExtensionPageWait::None)
+        else {
+            return false;
+        };
+        let (id, fresh) = (tab.id(), tab.is_fresh_default_new_tab());
+        // The omnibox can still hold what was typed in the tab shown before.
+        self.sync_omnibox_tab();
+        let typed = self.omnibox.open && !self.omnibox.input.text.is_empty();
+        if fresh && !typed {
+            if self.browser.awaiting_extension_bindings(ProfileId::DEFAULT) {
+                return false;
+            }
+            if self.browser.finish_initial_new_tab() {
+                return true;
+            }
+        }
+        if let Some(tab) = self.browser.tab_mut(id) {
+            tab.extension_page_wait = ExtensionPageWait::None;
+        }
+        false
+    }
+
     pub(crate) fn open_toolbar_extensions(&mut self) {
         self.open_keyed_dropdown("toolbar-extensions");
         if self.extensions_manageable()
@@ -50,22 +95,40 @@ impl AppState {
         }
     }
 
-    fn active_extensions_tab(&self) -> Option<TabId> {
+    pub(super) fn active_extensions_tab(&self) -> Option<TabId> {
         let tab = self.browser.active_tab()?;
         (tab.internal == Some(InternalRoute::Page(InternalPage::Extensions))).then(|| tab.id())
     }
 
+    /// Whether the page on screen may use extension controls: only the default profile's pages
+    /// in an ordinary window.
     pub(crate) fn extension_controls_allowed(&self) -> bool {
-        self.engine_owner().key() == elaris_core::context::ContextKey::DEFAULT
+        !self.browser.private && self.extension_actions_allowed()
     }
 
+    /// Extensions are confined to Default, with a separate grant for private windows.
     pub(crate) fn extension_actions_allowed(&self) -> bool {
-        self.engine_owner().is_engine_default()
+        self.browser.active_tab().map_or_else(
+            || self.engine_owner().is_engine_default(),
+            crate::tab::Tab::default_context,
+        )
     }
 
-    /// Only the default profile's ordinary windows can manage extensions.
+    pub(crate) fn extension_actions_loading(&self) -> bool {
+        self.extension_actions_allowed()
+            && (self.browser.engine_ready() || cfg!(feature = "ladybird-bridge"))
+            && self.browser.engine_error().is_none()
+            && self
+                .browser
+                .active_tab()
+                .is_some_and(|tab| !tab.is_internal() && tab.extensions.is_none())
+    }
+
+    /// Whether the page on screen can manage the installed extensions now.
     pub(crate) fn extensions_manageable(&self) -> bool {
-        self.extension_controls_allowed() && self.browser.manages_extensions()
+        self.browser
+            .active_tab()
+            .is_some_and(|tab| self.browser.extension_engine(tab.id()).is_some())
     }
 
     /// Lists the extensions when the page is shown, and takes in the engine's answers.
@@ -86,6 +149,7 @@ impl AppState {
         if let Some(error) = self.browser.engine_error() {
             polled.extensions.clear();
             let page = &mut self.extensions_page;
+            page.removing = None;
             if page.list.is_none() && page.load_error.as_deref() == Some(error) {
                 return false;
             }
@@ -96,6 +160,7 @@ impl AppState {
         if polled.engine_restarted {
             polled.extensions.clear();
             self.extensions_page.list = None;
+            self.extensions_page.removing = None;
         }
         let active = self.active_extensions_tab();
         // Navigation can leave and return to the same tab between polls.
@@ -106,6 +171,7 @@ impl AppState {
                 .is_some_and(|tab| tab.is_internal() && tab.extension_review.is_none());
         let mut changed = active != self.extensions_page.active || (active.is_some() && needs_list);
         if changed {
+            self.extensions_page.removing = None;
             self.extensions_page.active = active;
             if active.is_some() {
                 self.extensions_page.load_error = None;
@@ -125,8 +191,17 @@ impl AppState {
                 self.request_extensions(tab, ExtensionManagement::List);
             }
         }
-        for (tab, visit, result) in std::mem::take(&mut polled.extensions) {
+        for (tab, target, result) in std::mem::take(&mut polled.extensions) {
             changed = true;
+            let visit = match target {
+                ExtensionTarget::Visit(visit) => visit,
+                ExtensionTarget::Removal(id) => {
+                    if let Ok(list) = result {
+                        self.confirm_extension_removal(&id, &list.extensions);
+                    }
+                    continue;
+                }
+            };
             let Some(review) = self
                 .browser
                 .tab_mut(tab)
@@ -136,11 +211,10 @@ impl AppState {
                 if let Ok(list) = result
                     && let Some(prompt) = list.prompt.map(|p| p.into_prompt())
                     && prompt.kind == ExtensionPromptKind::Install
-                    && self.extensions_manageable()
                 {
                     self.browser.manage_extensions(
                         tab,
-                        visit,
+                        ExtensionTarget::Visit(visit),
                         ExtensionManagement::Answer(prompt.token, false),
                     );
                 }
@@ -153,10 +227,17 @@ impl AppState {
                     page.load_error = None;
                     page.expanded
                         .retain(|id| list.extensions.iter().any(|extension| extension.id == *id));
+                    page.removing.take_if(|id| {
+                        !list
+                            .extensions
+                            .iter()
+                            .any(|e| e.id == *id && !e.removal_pending)
+                    });
                     page.list = Some(list.extensions);
                     if let Some(prompt) = list.prompt {
                         review.prompts.push_back(prompt.into_prompt());
                     }
+                    self.sync_pinned_extensions();
                 }
                 Err(error)
                     if self.extensions_page.list.is_some() || !review.packages.is_empty() =>
@@ -165,18 +246,42 @@ impl AppState {
                 }
                 Err(error) => self.extensions_page.load_error = Some(error),
             }
-            self.sync_pinned_extensions();
             self.advance_extension_review(tab);
         }
         self.poll_catalog() || changed || icons_changed
     }
 
+    /// Only reconcile the requested extension: another window may have pinned a new install
+    /// since the engine took this snapshot.
+    fn confirm_extension_removal(&mut self, id: &str, installed: &[InstalledExtension]) {
+        if installed.iter().any(|e| e.id == id && !e.removal_pending) {
+            return;
+        }
+        self.set_toolbar_pin(id, "", false);
+        self.extensions_page.expanded.remove(id);
+        if let Some(cached) = &mut self.extensions_page.list {
+            cached.retain(|e| e.id != id);
+        }
+    }
+
     /// Asks the engine to do `action` for the page, which it answers with the list after.
     fn send_extension_action(&mut self, action: ExtensionManagement) {
-        let Some(tab) = self.extensions_page.active else {
+        let Some(tab) = self
+            .active_extensions_tab()
+            .filter(|id| Some(*id) == self.extensions_page.active)
+        else {
             return;
         };
-        if !self.extensions_manageable() {
+        if !self.browser.engine_ready() {
+            #[cfg(feature = "ladybird-bridge")]
+            if self.shields.starting {
+                return;
+            }
+            self.extensions_page.load_error =
+                Some("Extensions require a build with Ladybird.".into());
+            return;
+        }
+        if !self.browser.extensions_allowed(tab) {
             self.extensions_page.load_error =
                 Some("Manage extensions in a non-private window of the default profile.".into());
             return;
@@ -191,7 +296,10 @@ impl AppState {
         let review = page.extension_review.get_or_insert_default();
         let visit = review.visit;
         review.pending += 1;
-        if !self.browser.manage_extensions(tab, visit, action) {
+        if !self
+            .browser
+            .manage_extensions(tab, ExtensionTarget::Visit(visit), action)
+        {
             self.extensions_page.load_error = Some("This build has no web engine.".into());
             if let Some(page) = self.browser.tab_mut(tab) {
                 page.extension_review = None;
@@ -201,6 +309,23 @@ impl AppState {
 
     pub(crate) fn set_extension_enabled(&mut self, id: &str, enabled: bool) {
         self.send_extension_action(ExtensionManagement::SetEnabled(id.to_owned(), enabled));
+    }
+
+    pub(crate) fn retry_extensions(&mut self) {
+        self.extensions_page.load_error = None;
+        self.send_extension_action(ExtensionManagement::List);
+    }
+
+    pub(crate) fn reset_extension_filters(&mut self, tx: &mut Tx) {
+        self.extensions_page.search.clear();
+        self.extensions_page.filter = ExtensionFilter::All;
+        tx.scroll_to_instant(crate::ui::EXTENSIONS_SCROLL, 0.0, 0.0);
+    }
+
+    pub(crate) fn show_extension_details(&mut self, id: &str, tx: &mut Tx) {
+        open_extensions(self, tx);
+        self.extensions_page.expanded.insert(id.to_owned());
+        tx.focus_when_shown(format!("extension-permissions-{id}"), true);
     }
 
     pub(crate) fn set_extension_private_browsing_allowed(&mut self, id: &str, allowed: bool) {
@@ -230,7 +355,10 @@ impl AppState {
     }
 
     pub(crate) fn choose_extension_to_install(&mut self, tx: &mut Tx) {
-        let Some(tab) = self.active_extensions_tab() else {
+        let Some(tab) = self
+            .active_extensions_tab()
+            .filter(|_| self.extensions_manageable())
+        else {
             return;
         };
         let Some(review) = self
@@ -250,7 +378,7 @@ impl AppState {
             options,
             move |state: &mut AppState, result, tx| match result {
                 Ok(Some(paths)) => {
-                    if state.extensions_manageable()
+                    if state.browser.extension_engine(tab).is_some()
                         && let Some(page) = state.browser.tab_mut(tab)
                         && let Some(review) = &mut page.extension_review
                         && review.visit == visit
@@ -309,7 +437,7 @@ impl AppState {
             );
         } else if on_extensions
             && prompt.kind == ExtensionPromptKind::Install
-            && self.extensions_manageable()
+            && self.browser.extension_engine(tab).is_some()
         {
             self.request_extensions(tab, ExtensionManagement::Answer(token, accepted));
         } else {
@@ -327,18 +455,27 @@ fn notice(error: &str) -> ExtensionPrompt {
     }
 }
 
-/// Opens the existing Extensions tab, or creates it once.
+/// Opens the existing Extensions tab, or creates it once. From a page that may manage extensions
+/// that is a tab of the default profile, whichever profile the space browses with.
 pub(crate) fn open_extensions(state: &mut AppState, tx: &mut Tx) {
     state.dismiss_find();
     state.omnibox.close();
-    let tab = state
-        .browser
-        .internal_tab(InternalPage::Extensions)
-        .unwrap_or_else(|| {
-            state
-                .browser
-                .open_tab(InternalPage::Extensions.address())
-                .expect("valid built-in Extensions route")
-        });
+    state.extensions_page.catalog.open = false;
+    state.extensions_page.removing = None;
+    state.reset_extension_filters(tx);
+    let page = InternalPage::Extensions;
+    let (existing, owner) = if state.extension_controls_allowed() {
+        let owner = ProfileId::DEFAULT;
+        (state.browser.internal_tab_of(page, owner), owner)
+    } else {
+        let owner = state.browser.active_profile();
+        (state.browser.internal_tab(page), owner)
+    };
+    let tab = existing.unwrap_or_else(|| {
+        state
+            .open_tab_as(page.address(), owner)
+            .expect("valid built-in Extensions route")
+    });
     state.activate_internal_tab(tab, tx);
+    tx.focus_when_shown(crate::ui::EXTENSIONS_SEARCH, false);
 }

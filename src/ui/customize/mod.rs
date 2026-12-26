@@ -24,6 +24,8 @@ pub(crate) struct Customize {
 /// One edit from the popover.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Change {
+    #[cfg(target_os = "linux")]
+    Glass(bool),
     /// Glass tint, 0 through 100. On macOS this also blends in the frosted material.
     Blur(u8),
 }
@@ -114,8 +116,7 @@ pub(crate) fn view(
     }
     let ([ax, ay, aw, ah], side) = anchor(state, crate::ui::window::size(state));
     let gap = theme::CUSTOMIZE_ANCHOR_GAP;
-    // Use the actual laid-out popover size: without blur support it contains only the
-    // "Glass unavailable" label, not the taller slider and caption.
+    // The popover changes height as glass is enabled or becomes unavailable.
     layer.push(
         el().key("customize-point")
             .absolute(ax, ay)
@@ -152,16 +153,31 @@ pub(crate) fn panel<S: 'static>(
     padding: f32,
     apply: fn(&mut S, Change, &mut Tx),
 ) -> El {
-    col()
+    let panel = col()
         .key("customize")
         .w(theme::CUSTOMIZE_WIDTH - (theme::CUSTOMIZE_PADDING - padding) * 2.0)
         .padding(padding)
-        .items_start()
-        .child(if theme::glass_supported() {
-            glass(cx, settings, theme, apply)
-        } else {
-            elaris_ui::text("Glass unavailable").color(theme.text_muted)
-        })
+        .items_start();
+    if !theme::glass_supported() {
+        return panel.child(elaris_ui::text("Glass unavailable").color(theme.text_muted));
+    }
+    #[cfg(target_os = "linux")]
+    let panel = {
+        let material = elaris_ui_kit::SegmentedControl::new(
+            &["Solid", "Frosted"],
+            Some(usize::from(settings.glass_enabled)),
+        )
+        .width(None)
+        .label("Window background")
+        .on_pick(move |state: &mut S, index, tx| apply(state, Change::Glass(index == 1), tx))
+        .build(&theme.kit(theme.overlay_panel));
+        let panel = panel.gap(theme::CUSTOMIZE_PADDING).child(material);
+        if !settings.glass_enabled {
+            return panel;
+        }
+        panel
+    };
+    panel.child(glass(cx, settings, theme, apply))
 }
 fn glass<S: 'static>(
     cx: &mut Cx<S>,
@@ -199,18 +215,33 @@ fn glass<S: 'static>(
 mod tests {
     use super::*;
     use elaris_ui::{Env, Runtime};
-    #[cfg(elaris_ui = "linux")]
+    #[cfg(target_os = "linux")]
     #[test]
     fn linux_customize_follows_blur_support_and_displays_transparency_not_tint() {
         let mut state = AppState::new(None);
-        state.settings.glass_enabled = true;
-        state.settings.tint_opacity = 20;
         state.open_customize();
         let mut ui = Runtime::new(state, crate::ui::view, (1000.0, 720.0), Env::default());
         ui.set_system_reduced_motion(true);
         ui.set_window_backdrop_supported(elaris_ui::WindowBackdrop::Blur, true);
         ui.frame(0.016);
         ui.frame(0.016);
+        let option = |ui: &Runtime<AppState>, label: &str| {
+            ui.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.role == "radio" && e.label.as_deref() == Some(label))
+        };
+        let pick = |ui: &mut Runtime<AppState>, label: &str| {
+            let [x, y, w, h] = option(ui, label).unwrap().rect;
+            let (x, y) = (x + w / 2., y + h / 2.);
+            ui.pointer_move(x, y);
+            ui.pointer_down(x, y);
+            ui.pointer_up(x, y);
+            ui.frame(0.016);
+            ui.frame(0.016);
+        };
+        assert!(ui.find("customize-blur").is_none());
+        pick(&mut ui, "Frosted");
+        assert!(ui.state.settings.glass_enabled);
         let (x, y) = ui.find("customize-blur").unwrap();
         let (thumb, _) = ui.find("customize-blur-thumb").unwrap();
         assert!(thumb > x);
@@ -219,11 +250,20 @@ mod tests {
         ui.pointer_up(x, y);
         ui.frame(0.016);
         assert_eq!(ui.state.settings.tint_opacity, 50);
+        pick(&mut ui, "Solid");
+        assert!(!ui.state.settings.glass_enabled);
+        assert!(ui.find("customize-blur").is_none());
+        pick(&mut ui, "Frosted");
+        assert_eq!(ui.state.settings.tint_opacity, 50);
+        assert!(ui.find("customize-blur").is_some());
         ui.set_window_backdrop_supported(elaris_ui::WindowBackdrop::Blur, false);
         ui.frame(0.016);
-        assert!(ui.find("customize-tile-glass").is_none());
+        assert!(ui.state.settings.glass_enabled);
+        assert!(option(&ui, "Frosted").is_none());
         assert!(ui.find("customize-blur").is_none());
-        assert!(ui.find("customize-color-input").is_none());
+        ui.set_window_backdrop_supported(elaris_ui::WindowBackdrop::Blur, true);
+        ui.frame(0.016);
+        assert!(ui.find("customize-blur").is_some());
     }
 
     #[cfg(not(elaris_ui = "macos"))]
@@ -302,8 +342,7 @@ mod tests {
                 );
             };
             assert_anchored(&runtime);
-            // The unavailable-blur label is shorter than the slider. Both must remain
-            // centered when the compositor's blur support changes while Customize is open.
+            // Keep the popover centered as the compositor's blur support changes.
             #[cfg(elaris_ui = "linux")]
             for supported in [true, false] {
                 runtime.set_window_backdrop_supported(elaris_ui::WindowBackdrop::Blur, supported);

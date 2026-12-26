@@ -36,10 +36,6 @@ impl PinnedExtensions {
         self.0.is_empty()
     }
 
-    pub fn get(&self, index: usize) -> Option<&PinnedExtension> {
-        self.0.get(index)
-    }
-
     pub fn is_pinned(&self, id: &str) -> bool {
         self.0.iter().any(|pin| pin.id == id)
     }
@@ -197,7 +193,7 @@ mod tests {
         let installed = [("b", "Bravo")];
         assert!(pinned.sync(installed.iter().copied()));
         assert_eq!(ids(&pinned), ["b"]);
-        assert_eq!(pinned.get(0).unwrap().name, "Bravo");
+        assert_eq!(pinned.iter().next().unwrap().name, "Bravo");
         assert!(!pinned.sync(installed.iter().copied()));
     }
 

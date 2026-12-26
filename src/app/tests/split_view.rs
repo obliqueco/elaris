@@ -192,6 +192,7 @@ fn a_config_reload_trimming_the_split_keeps_focus_on_the_page() {
         runtime.update(|state, tx| {
             state.apply_config_load(
                 elaris_core::config::parse("[split_view]\nmax_panes = 2").unwrap(),
+                0,
                 tx,
             );
         });

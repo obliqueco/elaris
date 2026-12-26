@@ -1,4 +1,66 @@
-# Browsing identities at d43b0f6e (2026.50.2)
+# Browsing identities
+
+## Current host behavior
+
+An ordinary window can show Spaces from several profiles. The Space chooses the default
+for new tabs. Each tab keeps its own profile and container on restore. Switching profiles,
+or choosing one in Edit Space, reopens the Space's pinned and regular tabs that use another
+profile in fresh views, except those in a named container, which stay with their owner. Its
+favourites keep their profile. A named container holds a lease on its profile and a second
+one on its own registry entry. Its persistent session uses distinct `data/Identity-N` and
+`cache/Identity-N` roots under that entry. See
+[Site containers](configuration.md#site-containers). The application stores ordinary window
+snapshots together in Default, separately from each profile's history and download records.
+See [Profiles and Spaces](multi-window.md#profiles-and-spaces) for switching, missing owners
+and relaunch behavior.
+
+The Extensions manager checks the tab owner even on native pages without a web view.
+Private tabs, named containers and other profiles cannot list or manage Default's extensions. UI-only builds
+cannot install packages. Host tests exercise command routing and restore, not native
+website storage isolation. Platform passkeys still use shared OS services.
+
+### Verifying site containers
+
+With the [bridge and helper processes](../bridge/README.md) built for testing,
+run the probes separately so each process owns its Ladybird application:
+
+```sh
+export ELARIS_SESSION_PROBES=1 ELARIS_LADYBIRD_LIB_DIR="$PWD/build/cpp-ladybird/lib"
+cargo test --locked -p elaris --features ladybird-bridge --lib two_profiles_keep_native_website_data_apart_and_across_restarts
+cargo test --locked -p elaris --features ladybird-bridge --bin elaris views_open_in_their_own_profiles_session_and_never_the_default
+cargo test --locked -p elaris --features ladybird-bridge --bin elaris site_containers_keep_one_origins_sign_ins_storage_and_workers_apart
+ctest --test-dir build/cpp-ladybird --output-on-failure -R 'elaris_ladybird_(download_smoke|session_tls)'
+```
+
+The library test checks partitioned cookies and HSTS in sibling containers and a
+second profile. The browser test checks restored owners, shared settings and which
+reloads reach the network.
+
+The site container test opens two named containers of one profile and the ordinary
+session on one loopback origin. Each signs in as someone else, then must keep its own
+cookie on the network, local storage, IndexedDB, service worker and Cache Storage. Both
+containers must still have all of it after a restart, and one of them after closing and
+reopening while the browser runs. It fails if the engine has no service workers.
+
+The ordinary session of the default profile keeps only its cookies and local storage
+across a restart. Its IndexedDB, service workers and Cache Storage last until the browser
+quits: Elaris starts Ladybird with `--headless=manual`, and Ladybird holds those stores in
+memory for any headless run, since another process may share the profile. The test pins
+this limit. Containers and other profiles have locked storage directories of their own and
+are not affected.
+
+Each Cargo command must report `1 passed`: without `ELARIS_SESSION_PROBES=1` these tests
+are not compiled, and Cargo succeeds having run none.
+
+The C++ fixtures exercise native sessions directly for HTTP cookies, local storage,
+IndexedDB, OPFS, Cache Storage and service worker registration, fetch and retirement.
+A Rust type check cannot establish those results. Earlier measurements below apply
+only to the named builds.
+
+## Historical evidence at d43b0f6e (2026.50.2) and later milestones
+
+The admission gates, window ownership rules and measurements below describe the builds
+tested at each stage.
 
 The original evidence below applies to Ladybird 2026.50.2. After the 2026.51.0 pin,
 secure pages can register service workers. The native download smoke now exercises
@@ -56,7 +118,7 @@ With matching helpers rebuilt at d43b0f6e, CTest passed elaris_ladybird_smoke (4
 * The bridge resolves the original two entry points to native sessions. ViewImplementation, HeadlessWebView, child frames, popups and picture-in-picture receive the session object. Only the default session may take the spare renderer. CanonicalNavigable already compares the session before process reuse. Page attachment checks exact session equality. The existing sandbox and origin checks remain in force.
 * BroadcastChannel takes ownership from the sending WebContentClient or the worker's live weak session. Disconnected IPC endpoints are excluded. Native session equality is checked alongside the canonical storage key. Shared workers already include the session ID in their lookup. Worker quotas still use private mode, leaving possible resource contention.
 * Session creation opens separate SQLite stores and uses Ladybird's exclusive OPFS lock. Secondary paths are derived from a numeric key below the explicit profile's data and cache roots. The default layout is unchanged. The bridge rejects duplicate active roots, symlinks, non-private root permissions, unexpected file types and hard-linked files. This assumes a trusted, private fixture tree. Path inspection does not protect against concurrent filesystem replacement or all mount aliases.
-* RequestServerManager scopes connections by session and optional site. It rejects mismatched client bindings and retired sessions. Site cache directories use the existing keyed site digest under the session root. Secondary caches do not enter the default dormant cache list. Cache quota accounting and the site digest secret remain shared. Default clearing now targets only default site data, cache clients and views.
+* RequestServerManager scopes connections by session and optional site. It rejects mismatched client bindings and retired sessions. Site cache directories use the existing keyed site digest under the session root. Secondary caches do not enter the default dormant cache list. Cache quota accounting and the site digest secret remain shared. Clearing targets one session's site data, cache clients and views. It also removes that session's site caches that no RequestServer uses any more, if they were used within the range, and only while the session's roots pass validation. Anything left behind makes the clear fail.
 * Contexts records the stable container identity separately from the nonzero native ID. Registration follows successful creation. A WebView retains its lease through native destruction. Close refuses live views, retires network instances and pumps until the last content references drain. This matters because CookieJar and HSTSStore synchronize in their destructors. Destruction leaves the files intact. Stage 3B adds a separate clear barrier and post-close verification below.
 
 ### Test evidence
@@ -97,7 +159,7 @@ Median bridge initialization took 30.8 ms. Opening A took 6.5 ms and B took 6.7 
 | Operation | Implemented behavior and local macOS evidence | Remaining boundary |
 | --- | --- | --- |
 | Secondary downloads | A session owns its FileDownloader and SQLite DownloadStore. Response adoption and destination continuations retain the session or reject retirement. Rust keys active leases by native session and download ID. Two same-name transfers reached different paths. Cancelling A left B's completed file intact. Neither entered the default or private event stream. The Rust loopback test holds back the last three bytes, drops the initiating view, verifies that the lease prevents close, then completes the transfer and compares the saved bytes after close. | Normal close and clear refuse active downloads or pending fetches. Finish or cancel first. Forced shutdown pauses resumable transfers and cancels the rest. Explicitly saved files belong to the user. The default and private streams still use Ladybird's existing downloader. Resume, delayed destination prompts and interrupted shutdown need additional coverage. |
-| Permissions | Each secondary uses its own Permissions.json, expiry scheduling and OS authorization observer. Replies check the prompt ID, originating view, live document and decision generation. Concurrent geolocation requests at one origin accepted different decisions after a wrong-view reply. Decisions survived restart and site data clearing. | The fixture uses a test location provider. Camera, microphone and notifications use the same question path. OS grants remain necessary. File pickers use their own document checks. Clipboard, real devices, passkeys and OS dialogs lack two-session coverage. Legacy bulk settings target the ordinary profile. Private decisions stay in the private manager and respect ordinary blocks. |
+| Permissions | Each secondary uses its own Permissions.json, expiry scheduling and OS authorization observer. Replies check the prompt ID, originating view, live document and decision generation. Concurrent geolocation requests at one origin accepted different decisions after a wrong-view reply. Decisions survived restart and site data clearing. | The fixture uses a test location provider. Camera, microphone and notifications use the same question path. OS grants remain necessary. File pickers use their own document checks. Clipboard, real devices, passkeys and OS dialogs lack two-session coverage. Legacy bulk settings target the ordinary profile. Private decisions stay in the private manager and respect the site blocks of the profile it serves. |
 | Delayed work | Bridge-wide IDs prevent an old dialog response resolving a replacement view at the same host tab ID. Renderer crash drops pending navigation descriptors, menus, find requests, source requests, dialogs, permissions and pickers. | Host queues, arbitrary authentication and long-lived worker races still require generation checks and coverage. |
 | Recovery | Killing A's renderer and site RequestServer in turn required replacement child IDs, B's original child, correct redirect and worker cookies, local storage and IndexedDB values. Rust also checked the recovered view's original lease. | Controlled termination covers selected children. It does not exhaust crash timing, pending IPC or simultaneous failures. |
 
@@ -189,19 +251,32 @@ Verified (probe builds on macOS; the Linux bridge job runs the same tests):
 - Each profile and container opens a native session in `Identity-N` roots the profile owns, and
   website data stays apart across restarts
   (`two_profiles_keep_native_website_data_apart_and_across_restarts`).
-- The shared runtime opens views through `BindTab` then `Open`. The host refuses an `Open` from an
-  owner the engine does not serve by default when no context was named, and the runtime reports an
-  error rather than using the default session (`engine::runtime::tests::two_profiles`).
+- Every `Open` carries the context its view belongs to and that profile's lease. The host refuses an
+  `Open` whose context is not its sender's, and the runtime reports an error rather than using
+  another session or a view the tab already has in one (`engine::runtime::tests::two_profiles`).
 - A session opened for another profile blocks every permission prompt until that profile's
-  defaults arrive; each session keeps its own set (`download_smoke`, permissions phase).
+  defaults arrive; each session keeps its own set (`download_smoke`, permissions phase). A private
+  window blocks what its profile blocks, by default and for a site, and takes none of its grants
+  and nothing of the default profile's.
+- A profile's own list of site decisions replaces what its session's file kept each time the session
+  opens, so a decision reset while the session was closed stays reset. A lasting answer to a page's
+  prompt goes to the engine with the reply and holds the page's profile open, so its tab and window
+  can close. The engine thread saves it to that profile once the page's document has taken the
+  reply; a page that navigated or lost the frame that asked takes none, and nothing is saved. A
+  decision for the site or a new default made before then stands instead, a reset included, as does
+  any made later. A private session of the profile takes over a block at once.
 - Autoplay, content blocking and browsing data clearing are session commands for any other
-  profile. Autoplay and the blocking switch live on its `BrowsingSession` (`session-policies`
+  profile. Autoplay and the Shields policy live on its `BrowsingSession` (`session-policies`
   patches). Clearing runs against that session only, with its views open: its cookies, storage,
   IndexedDB, HSTS, file system, HTTP cache and downloads, never another session's or the
   application's crash reports and history (`persistent-session` patch, `ClearBrowsingDataOptions::session`).
-  Other engine-wide commands (settings, download directory, permission defaults,
-  host downloads) are admitted only from the default profile's default container, so another profile
-  cannot change what the default profile browses with
+- Every session saves to its own profile's folder: host-started downloads, the ones a page starts
+  and screenshots (`session-download-path` patch, `BrowsingSession::choose_download_path`). A
+  private window saves to the folder of its profile. A session with no folder set uses the platform
+  Downloads directory, never the default profile's choice.
+- Other engine-wide commands (settings, permission defaults) are admitted only from
+  the default profile's default container, so another profile cannot change what the default profile
+  browses with
   (`only_the_engines_own_profile_changes_engine_wide_state`).
 
 Blockers before Profiles can be admitted:
@@ -209,9 +284,9 @@ Blockers before Profiles can be admitted:
 | Area | State |
 |---|---|
 | Autoplay, force-dark, content blocking | Per session. Each profile owns its [Shields](content-blocking.md) lists, subscriptions and rules. A private session inherits its profile's filters but has separate temporary pauses. The two-profile fixture checks opposing policies and per-view blocked request counts. |
-| Downloads | Every update carries the context that started it and reaches only windows of that context. Actions need a matching privacy kind. Host-started downloads (retry, Save Link As) start in the session of the window that asked and are refused in a private window. Verified by `download_updates_reach_only_their_own_contexts_windows`, and the native `session_downloads` and `session_host_downloads` tests. |
+| Downloads | Every update carries the context that started it and reaches only windows of that context. An action names the context of the window that sent it, which must be the one the transfer belongs to, and one the engine refuses is shown as failed. Host-started downloads (retry, Save Link As) start in the session of the window that asked and are refused in a private window. Destinations come from the session the transfer belongs to, except for downloads an extension starts, which use the default profile's folder because extensions run only there. Verified by `download_updates_reach_only_their_own_contexts_windows`, and the native `session_downloads` and `session_host_downloads` tests. |
 | Private session | One native session, single owner. A second profile's private window is refused while another profile's private generation lives. |
-| Lifecycle | Sessions open lazily through `bind`, and `retire_idle` closes the ones nothing uses. A close that outlasts its wait is remembered, and the next use of the context finishes it before opening afresh. Profile deletion waits for every lease. |
+| Lifecycle | Sessions open lazily through `bind`, and `retire_idle` closes the ones nothing uses. A close that outlasts its wait is remembered, and the next use of the context finishes it before opening afresh. A closed profile's storage worker keeps its services until the last queued write is done, so reopening the profile meanwhile gets the same storage back and the UI thread never waits for the disk. Profile deletion is refused while a lease is held, and one confirmed while those last writes run is carried out when they finish. |
 | Restoration | A window's session records its profile and container (the default pair is left implicit). A session naming any other identity is refused whole, never restored into the default, and its file is kept. Spaces own no tab or engine state yet, so none is recorded. |
 | Credentials, autofill, passkeys | Audited: requests and answers are bound to their view and profile (`prompt_replies_stay_with_the_profile_that_owns_the_view`). The OS keychain and Secret Service entries behind platform passkeys are shared by every profile, container and private window, so they are not isolated and stay a blocker for any isolation claim. See `passkeys.md`. |
 | Linux | Native suites run on Linux arm64 locally (Docker) and on x86_64 in CI. See the closing assessment. |
@@ -246,10 +321,10 @@ Each row names the test that fails without the fix. Results are from macOS Apple
 
 | Boundary | Change | Evidence |
 | --- | --- | --- |
-| Tab ownership | A host `TabId` binds once, to the owner that names it. `Open` consumes only its own pending naming, a popup joins only its opener's owner and a closed tab keeps its owner. | `a_tab_binds_only_once_to_the_owner_that_names_it`, `another_owner_cannot_consume_a_pending_binding`, `popups_join_only_their_openers_owner` |
-| Cache clearing | Reloading without cache clears the tab's own session cache. A private tab only bypasses cache. | Native `session_cache_reload` over two profiles, a container, the default and the private session. Forcing the default session makes it fail. |
+| Tab ownership | A host `TabId` binds once, to the owner that names it. `Open` carries its context and lease, which must be that owner's, a popup joins only its opener's owner and a closed tab keeps its owner. | `an_open_carries_its_own_context_and_lease`, `a_forged_or_released_tab_cannot_open`, `popups_join_only_their_openers_owner` |
+| Cache clearing | Reloading without cache clears the tab's own session cache. A private tab only bypasses cache. The dormant-cache probe checks files left on disk by a profile's exited network processes. | Native `session_cache_reload` over two profiles, a container, the default and the private session. Forcing the default session makes it fail. `session_dormant_cache_clear` was added but has not been run. |
 | Command authority | Every command has a scope. Appearance is open. Clear on quit and diagnostics (processes) need the application handle. Default-session scope is for the default non-private owner. | `a_private_window_cannot_change_the_default_sessions_state`, `process_commands_need_the_applications_authority` |
-| Download events | Updates and failures are tagged with the originating context and held for windows that do not match. Stale callbacks from retired sessions are dropped. | Native `session_downloads`, `download_actions_stay_with_their_own_kind_of_window` |
+| Download events | Updates and failures are tagged with the originating context and held for windows that do not match. Stale callbacks from retired sessions are dropped. A private transfer belongs to the profile whose private session ran it, and nothing more is reported of it once that profile's last private window closes. | Native `session_downloads` and `a_private_transfer_stays_with_the_profile_that_ran_it`, `forgotten_private_downloads_stay_gone_until_the_engine_answers`, `download_actions_stay_with_their_own_kind_of_window` |
 | Task Manager | Listing carries each process's contexts. Ending a process re-reads the list and refuses a changed pid or the browser process. An ordinary handle is refused. | Native `session_processes`: ending one profile's renderer leaves the default's alone and the tab recovers in its own session. |
 | Filesystem | Data directories are restricted on one open handle (`O_DIRECTORY|O_NOFOLLOW`, `fstat`, `fchmod` on that descriptor), so a swapped symlink cannot redirect the chmod. The original reports were not available, so this covers the two sites an audit found. Other candidates were reviewed and left as they are. | `restricting_a_directory_never_changes_what_a_symlink_points_at` |
 | Probes | The session probes inspect the selected session's own root instead of a derived path. | `download_smoke` phase `outside-clear`. The old derivation fails it. |
@@ -274,8 +349,8 @@ Closed in this stage:
 | Blocker | Change | Evidence |
 | --- | --- | --- |
 | Linux x86_64 crash | The Rust test binary bundles SQLite and Ladybird links its own. With probes the binary exported only the symbols the probe library referenced, so a database could be opened by one copy and used by the other (`sqlite3_mutex_enter` through a null mutex method in `Database::create`). Probe builds on Linux now export every `sqlite3_*` symbol, so every caller shares the binary's copy. | `native_session_leases` and the native `two_profiles` suite pass on x86_64. A build without probes exports none (`nm -D` counts 0 on arm64) and the bridge library references none, so the shipped binary has no mixed copies. Verified on arm64 with 287 exported symbols. An earlier attempt to hide the bundled copy (`--exclude-libs`) aborted with `free(): invalid size`, so it was not used. |
-| Event ownership | Permission and rule errors stay in the originating context. Shields updates name the sender's own context; snapshots require an owned tab. A private window stores no permission choice. | `saved_permissions_and_rejected_rules_reach_only_their_own_contexts_windows`, `only_the_application_manages_content_blocker_lists`, `a_private_window_stores_no_permission_choice` |
-| Retained events | Updates held for windows that never poll are bounded: a download keeps its announcement and its newest report (each report is a whole snapshot), finished downloads are dropped first beyond 256 and running ones last, a private cancellation leaves only itself, and failures, saved permissions and rejected rulesets are capped at 32 per context with the newest kept. Held updates name a context and hold no lease, so closing a window frees its lease at once. | `what_is_held_for_a_window_that_never_polls_is_bounded`, `held_private_downloads_collapse_and_closed_windows_release_their_lease`, `progress_held_for_absent_windows_keeps_the_announcement_and_the_newest_report` |
+| Event ownership | `ContentBlockerRulesRejected` carries the context that produced it and is delivered only to windows of that context. The answer to a permission prompt is saved to the profile of the page that asked once the page has taken it, and a private window stores nothing. Shields updates name the sender's own context; snapshots require an owned tab. | `rejected_rules_reach_only_their_own_contexts_windows`, `a_prompt_answer_goes_to_its_pages_profile`, `a_prompt_answer_the_page_no_longer_takes_is_not_saved`, `a_prompt_answer_yields_to_a_reset_made_before_the_page_took_it`, `shields_commands_stay_in_their_own_context`, `a_private_window_stores_no_permission_choice` |
+| Retained events | Updates held for windows that never poll are bounded: a download keeps its announcement and its newest report (each report is a whole snapshot), finished downloads are dropped first beyond 256 and running ones last, a private cancellation leaves only itself, and failures and rejected rulesets are capped at 32 per context with the newest kept. Held updates name a context and hold no lease, so closing a window frees its lease at once. | `what_is_held_for_a_window_that_never_polls_is_bounded`, `held_private_downloads_collapse_and_closed_windows_release_their_lease`, `progress_held_for_absent_windows_keeps_the_announcement_and_the_newest_report` |
 | Host-started downloads | Retry and Save Link As start in the originating window's own session, never the default, and a private window starts nothing. | `session_host_downloads` over two profiles: each saves what its own server sends, where it chose, the other never lists it, a retry replaces the failed record, and a private window sends no request |
 | Pending close | A session whose close outlasted its wait stayed registered while Ladybird was closing it, so a view for that context failed to open (seen on the slower x86_64 runner). The context now remembers the close and finishes it before it opens afresh. | `two_profiles` on x86_64 (run 49583831846) |
 | Native session path | See the table above. | See above. |
@@ -321,7 +396,7 @@ Remaining filesystem sites, reviewed against the threat model (a malicious page 
 ### Ownership audit
 
 * **Open, navigate and restore.** Runtime::apply_tab_command dispatches by host TabId. The WebView retains its immutable lease. Adoption additionally requires the original request, live opener, identical native session and no pending clear. Discarded snapshots carry the native session. Renderer recovery keeps that view. Ordinary View, Close, ForgetSleep and delayed navigation commands have no independent context generation. Host reuse of a TabId with pending commands must be fenced before multi-profile dispatch.
-* **Prompts and callbacks.** Permission, dialog and picker replies check pending requests on their originating view. Document checks and crash invalidation are described above. Host bulk permission settings, download directory and runtime/downloads.rs still target the application service. Never route secondary operations through those APIs. The session observer keys secondary progress by native session and download ID. Explicit close refuses active transfers. Resume requires the original store. Legacy and private actions still require host-side prompt ownership tests.
+* **Prompts and callbacks.** Permission, dialog and picker replies check pending requests on their originating view. Document checks and crash invalidation are described above. Host bulk permission settings still target the application service, as does the bridge's `elaris_ladybird_set_download_directory`. Never route secondary operations through those APIs: a session's folder is set with `elaris_ladybird_set_session_download_directory`, or `elaris_ladybird_set_private_download_directory` for the private session. The session observer keys secondary progress by native session and download ID. Explicit close refuses active transfers. Resume requires the original store. Legacy and private actions still require host-side prompt ownership tests.
 * **Background work.** The native session selects renderer, worker clients, storage and RequestServer. Normal secondary close now retains directory locks until tracked network children exit and strong session references drain. Clear also fences admission and consumes the old handle. The failure test makes each pending directory nonempty after fencing. Removal fails, reopening stays fenced, and retry after removing the obstruction must succeed. The interrupt child calls _exit with a distinct status after fencing A while B is live. The parent requires that exact exit and restarts without running bridge destructors. The `crashwrite` and `recover` phases of D end the process inside an open write transaction on A's `Ladybird.db` (cache forced to spill, no commit) while B is live. The next start opens both, passes `PRAGMA integrity_check`, shows none of the interrupted rows and keeps A's and B's stored values. Power loss, torn writes below SQLite and interruption inside Ladybird's own writers remain untested.
 * **Private reset.** Close private views first. Native reset returns pending until the prior weak session expires and tracked RequestServers exit. Rust pumps the owner loop with a bounded wait and preserves the generation fence on failure. Independent overlapping private generations are deliberately unavailable. Temporary OPFS contents can occupy disk under Ladybird's per-process temporary directory. Destruction and later dead-process cleanup are best effort. User-saved downloads remain.
 * **Filesystem.** POSIX openat walks each component with O_NOFOLLOW and O_DIRECTORY. Separate 0700 secondary data and cache directories have advisory exclusive locks, owner/device/inode checks and link validation. Cache deletion uses held descriptors and unlinkat. It keeps the root and never traverses the legacy profile for removal. The migrator reads only the fixed V1 size, compares an opened file against both path observations on Unix and refuses aliases. The default layout stays in place. Locks require cooperating processes and local filesystem semantics. SQLite, OPFS and the network child still receive paths. A replacement during an internal open is outside the proof provided by preflight and postflight checks. macOS has no way to open a path relative to a directory descriptor for SQLite, so the boundary is the user account: ancestors must not be writable by anyone else, and `BrowsingSession::storage_guard` re-validates the roots before each RequestServer launch. A process running as the same user can already read every profile, so it is outside the isolation threat model.

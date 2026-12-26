@@ -87,8 +87,8 @@ Seatbelt profile before accepting IPC; its filesystem access and helper connecti
 RequestServer and image/media helpers have their own platform sandboxes. The UI and Hub are privileged and are not
 sandboxed. Network access and local-file access are brokered through those privileged services. Elaris adds no OS
 sandbox around the UI or Hub; its bridge checks C ABI pointers and owner-thread use, which does not harden Ladybird's
-internal IPC. This is source evidence; this audit did not independently inspect the live sandbox state of a packaged
-release on macOS and Linux.
+internal IPC. This is source evidence. Record the [installed helper check](release.md#check-the-installed-helpers)
+on macOS and Linux for each candidate; this audit has no live release results.
 
 ### Upstream comparison and proposed remediation
 

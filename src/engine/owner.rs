@@ -6,15 +6,17 @@
 //! Every window sends through its own [`Engine`](super::Engine) handle, which carries the owner it
 //! was given. Opening a view registers the tab to that owner. A later command for the tab from any
 //! other owner is refused before it is queued, so it cannot reach another profile's page, and a
-//! view cannot open in a session its window does not belong to. Tab identities are never reused,
-//! so a command for a tab that has closed finds no entry and is left for the engine to drop.
+//! view cannot open in a session its window does not belong to. A tab stays its owner's while it
+//! sleeps, resets or moves between windows, until the browser releases its identity as it closes
+//! for good. Identities are never reused, so a released one cannot open again, and a command for it
+//! that finds no entry is left for the engine to drop.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use elaris_core::context::{ContainerId, ContextKey, ProfileId};
 
-use super::Command;
+use super::{Command, SessionCommand};
 use crate::tab::TabId;
 
 /// The profile, container and browsing mode a window's views belong to.
@@ -42,7 +44,7 @@ impl Owner {
 
     /// Whether this is the default profile's ordinary session, whose data and settings the
     /// engine-wide commands change. A private window of that profile is not.
-    pub(super) fn default_session(self) -> bool {
+    pub(crate) fn default_session(self) -> bool {
         self.is_engine_default() && !self.private
     }
 
@@ -84,9 +86,13 @@ impl Command {
             Self::ColorScheme(_) | Self::SelectionColors { .. } => Scope::Appearance,
             #[cfg(feature = "ladybird-bridge")]
             Self::ClearOnQuit(..) => Scope::Application,
-            Self::Processes(_) | Self::EndProcess(..) | Self::Shutdown => Scope::Diagnostic,
+            #[cfg(any(test, feature = "ladybird-bridge"))]
+            Self::Shutdown => Scope::Diagnostic,
+            Self::Processes(_) | Self::EndProcess(..) => Scope::Diagnostic,
             Self::Extensions(..) | Self::SetSpareRenderer(_) => Scope::DefaultApplication,
-            Self::StartDownload(..) | Self::DownloadAction(..) => Scope::Transfer,
+            Self::StartDownload(..)
+            | Self::DownloadAction(..)
+            | Self::ForgetPrivateDownloads(_) => Scope::Transfer,
             Self::SetDownloadDirectory(_)
             | Self::SetAutoplay(..)
             | Self::SetForceDark(..)
@@ -98,6 +104,18 @@ impl Command {
             Self::SetPermissions(_) => Scope::DefaultSession,
             Self::InSession(..) => Scope::Session,
             _ => Scope::View,
+        }
+    }
+
+    /// Whether the command names a view or transfer of the engine its sender last knew, or creates
+    /// one, which waits until the sender has given a restarted engine its settings.
+    pub(super) fn needs_noticed_engine(&self) -> bool {
+        match self {
+            Self::InSession(_, command) => matches!(
+                command,
+                SessionCommand::Start(..) | SessionCommand::Action(..)
+            ),
+            _ => matches!(self.scope(), Scope::View | Scope::Transfer),
         }
     }
 
@@ -129,26 +147,25 @@ pub(super) struct Caller {
 
 #[derive(Default)]
 pub(super) struct Ownership {
-    /// Every tab that has opened a view, closed or not, and who it belongs to. An identity is
-    /// never reused, so it stays its owner's for good, which is what lets a sleeping tab wake.
+    /// Every tab that has opened a view and who it belongs to. A view that closed keeps its entry
+    /// while the browser keeps the tab, which is what lets a sleeping tab wake.
     tabs: Mutex<Registry>,
 }
 
 #[derive(Default)]
 struct Registry {
     owners: HashMap<TabId, Owner>,
-    /// Tabs whose context has been named to the engine and whose view has not opened yet, with
-    /// who named it. The naming is used up by one `Open`, so it cannot be replayed.
-    pending: HashMap<TabId, Owner>,
+    /// How many tabs to hold before looking for released ones again.
+    prune_at: usize,
 }
 
 impl Registry {
+    /// The fewest tabs worth looking through.
+    const MIN_PRUNE: usize = 64;
+
     /// Who the tab belongs to, if anyone has claimed it.
     fn owner(&self, tab: &TabId) -> Option<Owner> {
-        self.owners
-            .get(tab)
-            .or_else(|| self.pending.get(tab))
-            .copied()
+        self.owners.get(tab).copied()
     }
 
     /// Whether `owner` may command the tab: it is theirs, or nobody's, in which case no view
@@ -162,10 +179,27 @@ impl Registry {
     fn claimable(&self, owner: Owner, tab: &TabId) -> bool {
         tab.is_live() && self.owner(tab).is_none_or(|current| current == owner)
     }
+
+    /// Gives `tab` to `owner`. Released tabs are forgotten each time the registry doubles, which
+    /// bounds it without every claim looking through every tab. One still held grants nothing:
+    /// claims check that a tab is live.
+    fn claim(&mut self, owner: Owner, tab: TabId) {
+        if self.owners.len() >= self.prune_at.max(Self::MIN_PRUNE) {
+            self.owners.retain(|tab, _| tab.is_live());
+            self.prune_at = self.owners.len() * 2;
+        }
+        self.owners.insert(tab, owner);
+    }
 }
 
 impl Ownership {
-    /// Whether the caller may send `command`. Registers tabs as they bind and open.
+    /// The tabs the registry holds.
+    #[cfg(test)]
+    pub(super) fn tabs(&self) -> Vec<TabId> {
+        self.tabs.lock().unwrap().owners.keys().copied().collect()
+    }
+
+    /// Whether the caller may send `command`. Registers tabs as they open.
     pub(super) fn admit(&self, caller: Caller, command: &Command) -> bool {
         let Caller { owner, application } = caller;
         let mut registry = self
@@ -173,51 +207,39 @@ impl Ownership {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match command {
+            // Extensions, which run only in the default profile, see and change windows through it.
             Command::ReportWindow(report) => {
                 application && owner.is_engine_default() && owner.private == report.private
             }
             Command::WindowRequestDone(..) => application && owner.is_engine_default(),
-            Command::BindTab(tab, key, lease) => {
+            Command::Open(tab, _, context, ..) => {
                 // The lease must be of the profile the context is in, or it protects another's.
-                let leased = lease
-                    .as_ref()
-                    .is_none_or(|lease| lease.id() == key.profile());
-                // One naming at a time: a second one is a duplicate, or a replay.
-                if *key != owner.key()
-                    || !leased
-                    || !registry.claimable(owner, tab)
-                    || registry.pending.contains_key(tab)
-                {
-                    return false;
-                }
-                registry.pending.insert(*tab, owner);
-                true
-            }
-            Command::Open(tab, _, private, ..) => {
-                // An owner the engine does not serve by default must have named its context, so
-                // a view can never open in the default session by omission. A naming is used up
-                // by the open it was for, whether or not that open is admitted.
-                let named = registry.pending.get(tab) == Some(&owner);
-                if named {
-                    registry.pending.remove(tab);
-                }
-                let admitted = *private == owner.private
-                    && registry.claimable(owner, tab)
-                    && (owner.is_engine_default() || named);
+                let leased = context.lease.as_ref().map_or(
+                    owner.container == ContainerId::DEFAULT,
+                    |lease| {
+                        lease.id() == context.key.profile()
+                            && lease.container_id() == owner.container
+                    },
+                );
+                let admitted =
+                    context.key == owner.key() && leased && registry.claimable(owner, tab);
                 if admitted {
-                    registry.owners.insert(*tab, owner);
+                    registry.claim(owner, *tab);
                 }
                 admitted
             }
             Command::AdoptPopup { source, tab, .. }
             | Command::AdoptExtensionSidebar { source, tab, .. } => {
                 // A popup joins its opener's session, so the opener has to be this owner's, and
-                // the popup's identity must be a new one.
-                let admitted = registry.owners.get(source) == Some(&owner)
-                    && tab.is_live()
-                    && registry.owner(tab).is_none();
+                // the popup's identity must be a new one. An opener that is released and forgotten
+                // has no view either, and the engine answers by closing the popup.
+                let joins = match registry.owner(source) {
+                    Some(opener) => opener == owner,
+                    None => !source.is_live(),
+                };
+                let admitted = joins && tab.is_live() && registry.owner(tab).is_none();
                 if admitted {
-                    registry.owners.insert(*tab, owner);
+                    registry.claim(owner, *tab);
                 }
                 admitted
             }
@@ -226,13 +248,7 @@ impl Ownership {
                     && registry.owners.get(tab) == Some(&owner)
                     && !key.is_empty()
             }
-            Command::Close(tab) => {
-                if !registry.owns(owner, tab) {
-                    return false;
-                }
-                registry.pending.remove(tab);
-                true
-            }
+            Command::Close(tab) => registry.owns(owner, tab),
             Command::Shields(key, _) => {
                 *key == owner.key() && (owner.private || owner.default_session())
             }
@@ -258,10 +274,14 @@ impl Ownership {
                 }
                 Scope::DefaultSession => owner.default_session(),
                 // The default profile starts and acts on its own transfers, and a private window
-                // only on private ones, whichever identifier it names.
+                // acts on those of its profile's private session. The engine then checks whose
+                // the identifier names.
                 Scope::Transfer => match command {
-                    Command::DownloadAction(_, _, private) => {
-                        owner.is_engine_default() && *private == owner.private
+                    Command::DownloadAction(_, _, key) => {
+                        *key == owner.key() && (owner.private || owner.is_engine_default())
+                    }
+                    Command::ForgetPrivateDownloads(profile) => {
+                        owner.private && *profile == owner.profile
                     }
                     _ => owner.default_session(),
                 },
@@ -272,6 +292,7 @@ impl Ownership {
                             && !owner.private
                             && !owner.is_engine_default()
                             && scope.lease.id() == owner.profile
+                            && scope.lease.container_id() == owner.container
                     }
                     _ => false,
                 },

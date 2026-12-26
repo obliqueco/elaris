@@ -1,0 +1,22 @@
+--- a/expat/portfile.cmake
++++ b/expat/portfile.cmake
+@@ -1,9 +1,7 @@
+-string(REPLACE "." "_" REF "R_${VERSION}")
+-
+ vcpkg_from_github(
+     OUT_SOURCE_PATH SOURCE_PATH
+     REPO libexpat/libexpat
+-    REF "${REF}"
+-    SHA512 9cd22f4d3ecca14a13159b8da264b75333bca318d984224618ea5d71f8ccdce3ad5d849ec09ea4ba419f4b5d41bc21fb8ebb286b6cdec4364cfc76e435506895
++    REF "d2fde09e5503f8ff70750f92f37292be2748b15c"
++    SHA512 4f057d701d010af5c7d4aca91a3908beae3799c12564b0ad42d02f91d7c50d60b7f859a0ced131e5db36deb845e3fea6e9bf6062f7466d79a4968e557a1c40e4
+     HEAD_REF master
+ )
+--- a/expat/vcpkg.json
++++ b/expat/vcpkg.json
+@@ -2,4 +2,5 @@
+   "name": "expat",
+   "version": "2.11.0",
++  "port-version": 1,
+   "description": "XML parser library written in C",
+   "homepage": "https://github.com/libexpat/libexpat",

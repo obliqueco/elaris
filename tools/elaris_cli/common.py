@@ -8,8 +8,9 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from . import ui
 
@@ -19,6 +20,7 @@ CPP_BUILD_DIR = ROOT / "build" / "cpp-ladybird"
 VCPKG_INSTALLED = ENGINE / "Build" / "release" / "vcpkg_installed"
 LOG_DIR = ROOT / "build" / "logs"
 LOG_TAIL_LINES = 25
+_XCRUN_DEFAULTS = os.environ.pop("_ELARIS_XCRUN_DEFAULTS", None) == "1" and sys.platform == "darwin"
 # Ninja and CMake report progress as "[done/total] description".
 _PROGRESS = re.compile(r"\[\s*(\d+)/(\d+)\]")
 
@@ -30,6 +32,18 @@ def vcpkg_triplet() -> Optional[str]:
         return None
     arch = "arm64" if platform.machine().lower() in {"arm64", "aarch64"} else "x64"
     return f"{arch}-{os_name}-dynamic"
+
+
+@contextmanager
+def cargo_environment(profile: str) -> Iterator[None]:
+    """Undo the Apple Python launcher's implicit compiler paths, not the caller's settings."""
+    saved = {}
+    if _XCRUN_DEFAULTS and profile == "debug":
+        saved = {key: os.environ.pop(key) for key in ("SDKROOT", "CPATH", "LIBRARY_PATH") if key in os.environ}
+    try:
+        yield
+    finally:
+        os.environ.update(saved)
 
 
 def run(*command: str, cwd: Path = ROOT) -> None:

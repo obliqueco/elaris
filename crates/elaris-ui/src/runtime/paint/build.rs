@@ -177,7 +177,9 @@ impl RuntimeCore {
                 own
             };
             let g_hov = group_factor(&self.scene, self.kbd.focus.keyboard(), self.kbd.focus.path(), n, 1.0);
-            let g_now = group_factor(&self.scene, self.kbd.focus.keyboard(), self.kbd.focus.path(), n, group_lit(&self.scene, n, pinh.group));
+            let lit = group_lit(&self.scene, n, pinh.group);
+            let g_now = group_factor(&self.scene, self.kbd.focus.keyboard(), self.kbd.focus.path(), n, lit);
+            let (group_k, group_scaling) = group_scale(n, lit, self.kbd.focus.keyboard(), self.kbd.focus.path());
             let mut hit_own = entering_own * g_hov;
             own *= g_now;
             let group_hidden = pcold.group_hidden || g_now < g_hov;
@@ -235,7 +237,7 @@ impl RuntimeCore {
             };
             let loop_scale = track.and_then(|l| l.scale(lnow, self.reduced_motion));
             let static_k = if n.scale_track { self.scene.get(n.id, P_SCALE).unwrap_or(n.static_scale) } else { n.static_scale };
-            let own_sc_rest = p.transform.scale.x * press_k * loop_scale.unwrap_or(1.0);
+            let own_sc_rest = p.transform.scale.x * press_k * group_k * loop_scale.unwrap_or(1.0);
             let own_sc = own_sc_rest * static_k;
             // An `El::scale` or `El::live_scale` an app drives from a slider, wheel or pinch
             // counts as moving until it holds still, then rasterizes crisp at its resting scale.
@@ -258,6 +260,7 @@ impl RuntimeCore {
                 pose::step_static_scale(&mut self.paint.static_scales, &mut self.paint.scale_frame, n.id, tracked_scale, self.t, self.settled, has_live_scale)
             } else { false };
             let own_scale_anim = ((has_press_scale || press_src.is_some()) && store.is_animating(press_id, P_PRESS_SCALE))
+                || group_scaling
                 || (n.scale_track && store.is_animating(n.id, P_SCALE))
                 || p_scale_anim
                 || (loop_scale.is_some() && track.is_some_and(|l| !self.reduced_motion && l.active(lnow)));

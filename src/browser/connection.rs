@@ -3,17 +3,23 @@
 //! Connecting the browser to its engine, and sending commands to the engine.
 
 use super::Browser;
-#[cfg(any(feature = "ladybird-bridge", test))]
 use crate::engine::Engine;
 use crate::engine::{Command, ViewCommand};
-use crate::tab::{Tab, TabId};
+#[cfg(any(feature = "ladybird-bridge", test))]
+use crate::tab::ExtensionPageWait;
+use crate::tab::{Site, Tab, TabId};
+use elaris_core::context::{ContainerId, ProfileId};
+use elaris_core::profiles::ProfileLease;
+use elaris_session::spaces::SpaceId;
+use std::sync::Arc;
 
 /// Window policy captured before borrowing the tab list. Every new or reopened page
 /// receives the same initial commands, before its first viewport and load.
 pub(super) struct ViewSetup {
     private: bool,
     display: elaris::engine_api::DisplayMetadata,
-    zoom: u16,
+    /// Each profile's default page zoom.
+    zoom: Vec<(ProfileId, u16)>,
     accessibility: bool,
 }
 
@@ -42,7 +48,12 @@ impl ViewSetup {
             tab.engine.deferred_load = false;
         }
         tab.engine.opened = true;
-        let zoom = tab.zoom_override.unwrap_or(self.zoom);
+        let default = self
+            .zoom
+            .iter()
+            .find(|(profile, _)| *profile == tab.profile())
+            .map_or(100, |(_, zoom)| *zoom);
+        let zoom = tab.zoom_override.unwrap_or(default);
         if zoom != 100 {
             engine.send(Command::View(id, ViewCommand::SetZoom(zoom)));
         }
@@ -55,22 +66,65 @@ impl ViewSetup {
     }
 }
 
+impl Tab {
+    pub(super) fn handle(
+        &self,
+        engines: &std::collections::HashMap<ProfileId, Engine>,
+    ) -> Option<Engine> {
+        let engine = engines.get(&self.profile())?;
+        match self.site().container {
+            Some(lease) => engine.in_container(&lease),
+            None => Some(engine.clone()),
+        }
+    }
+}
+
 impl Browser {
+    pub(crate) fn profile_lease(&self, profile: ProfileId) -> Option<&Arc<ProfileLease>> {
+        self.profiles
+            .iter()
+            .find(|(id, _)| *id == profile)?
+            .1
+            .as_ref()
+    }
+
+    pub(crate) fn site(&self, profile: ProfileId, container: ContainerId) -> Option<Site> {
+        if container == ContainerId::DEFAULT {
+            return Some(profile.into());
+        }
+        if self.private {
+            return None;
+        }
+        let lease = self.profile_lease(profile)?;
+        let lease = lease.in_container(container).ok()?;
+        Some(Site {
+            profile,
+            container: Some(Arc::new(lease)),
+        })
+    }
+
     pub(super) fn view_setup(&self) -> ViewSetup {
         ViewSetup {
             private: self.private,
             display: self.display,
-            zoom: self.default_zoom,
+            zoom: self
+                .zoom
+                .iter()
+                .map(|(profile, zoom)| (*profile, zoom.default))
+                .collect(),
             accessibility: self.accessibility,
         }
     }
 
-    /// Sends a command that belongs to the application rather than to this window's profile: the
-    /// Task Manager's. The engine still refuses it from a private
-    /// window when it would change what persists.
-    pub(crate) fn send_application(&self, command: Command) {
+    /// Sets whether the engine keeps a spare renderer, one choice for the whole app, whichever
+    /// profile this window shows. It goes through the default profile's application handle, the
+    /// only one the engine takes it from, and never from a private window.
+    pub(crate) fn set_spare_renderer(&self, keep: bool) {
         if let Some(engine) = &self.engine {
-            engine.application().send(command);
+            engine
+                .for_profile(ProfileId::DEFAULT, None)
+                .application()
+                .send(Command::SetSpareRenderer(keep));
         }
     }
 
@@ -92,20 +146,29 @@ impl Browser {
     pub(crate) fn set_display(&mut self, display: elaris::engine_api::DisplayMetadata) {
         if self.display != display {
             self.display = display;
-            let tabs = self
+            // The engine accepts views only from their own profile's handle.
+            let mut by_profile: std::collections::HashMap<ProfileId, Vec<TabId>> =
+                Default::default();
+            for tab in self
                 .tabs
                 .iter()
                 .filter(|tab| tab.engine.opened)
                 .chain(self.peek.as_ref().map(|peek| peek.page.as_ref()))
-                .chain(
-                    self.extension_sidebar
-                        .iter()
-                        .chain(&self.hidden_sidebars)
-                        .map(|p| p.page.as_ref()),
-                )
-                .map(|tab| tab.id())
-                .collect();
-            self.send_engine(Command::SetDisplay(tabs, display));
+                .chain(self.sidebar_pages())
+            {
+                if tab.container().is_some() {
+                    if let Some(engine) = tab.handle(&self.engines) {
+                        engine.send(Command::SetDisplay(vec![tab.id()], display));
+                    }
+                } else {
+                    by_profile.entry(tab.profile()).or_default().push(tab.id());
+                }
+            }
+            for (profile, tabs) in by_profile {
+                if let Some(engine) = self.engines.get(&profile) {
+                    engine.send(Command::SetDisplay(tabs, display));
+                }
+            }
         }
     }
 
@@ -118,26 +181,34 @@ impl Browser {
     #[cfg(any(feature = "ladybird-bridge", test))]
     pub(crate) fn connect(&mut self, engine: Engine) {
         // Whether its views are private is the browser's own, whichever handle it was given.
-        let engine = engine.in_mode(self.private);
-        self.engine = Some(engine.clone());
+        let engine = engine.in_mode(self.private).for_browser();
         self.engine_error = None;
         self.engine_failure_revision = 0;
-        self.engine_restarts = engine.restarts();
+        let active = self.active_profile();
+        // A private window reaches only its own profile.
+        self.engines = self
+            .profiles
+            .iter()
+            .filter(|(profile, _)| !self.private || *profile == active)
+            .map(|(profile, lease)| (*profile, engine.for_profile(*profile, lease.clone())))
+            .collect();
+        self.engine = self.engines.get(&active).cloned();
+        self.settle_extension_page_waits();
         // Ladybird creates each view with its current global appearance. Set it before creating
         // any views, so their initial surface uses the interface's scheme too.
         self.send_color_scheme();
         let visible = self.visible_tabs();
         let setup = self.view_setup();
-        let engine = engine.batch();
         for tab in &mut self.tabs {
+            let Some(engine) = tab.handle(&self.engines) else {
+                continue;
+            };
             if !tab.is_internal()
                 && !tab.asleep
                 && (!tab.engine.deferred_load || visible.contains(&Some(tab.id())))
             {
-                setup.open(&engine, tab, None);
+                setup.open(&engine.batch(), tab, None);
             }
-        }
-        for tab in &mut self.tabs {
             if tab.is_internal() || !tab.engine.opened {
                 continue;
             }
@@ -152,6 +223,146 @@ impl Browser {
                 },
             ));
         }
+    }
+
+    /// The engine may have named its extension pages before this window connected, so tabs opened
+    /// until then take what it names now instead of its first answer.
+    #[cfg(any(feature = "ladybird-bridge", test))]
+    fn settle_extension_page_waits(&mut self) {
+        if self.awaiting_extension_bindings(ProfileId::DEFAULT) {
+            return;
+        }
+        let wait = if self.extension_new_tab_of(ProfileId::DEFAULT).is_some() {
+            ExtensionPageWait::Named
+        } else {
+            ExtensionPageWait::None
+        };
+        for tab in &mut self.tabs {
+            if tab.extension_page_wait != ExtensionPageWait::None {
+                tab.extension_page_wait = wait;
+            }
+        }
+    }
+
+    /// The profile `space`'s pages live in. Every space's profile is one this window registered;
+    /// the default stands in only for a space the session layer never gave one.
+    pub(crate) fn space_profile(&self, space: SpaceId) -> ProfileId {
+        let raw = self
+            .spaces
+            .profile_of(space)
+            .unwrap_or(ProfileId::DEFAULT.raw());
+        self.profile_by_raw(raw).unwrap_or(ProfileId::DEFAULT)
+    }
+
+    /// A registered profile by the number sessions store.
+    pub(crate) fn profile_by_raw(&self, raw: u64) -> Option<ProfileId> {
+        self.profiles
+            .iter()
+            .map(|(profile, _)| *profile)
+            .find(|profile| profile.raw() == raw)
+    }
+
+    pub(crate) fn active_profile(&self) -> ProfileId {
+        self.space_profile(self.active_space)
+    }
+
+    /// The profiles this window's spaces may use.
+    pub(crate) fn profiles(&self) -> impl Iterator<Item = ProfileId> + '_ {
+        self.profiles.iter().map(|(profile, _)| *profile)
+    }
+
+    /// Lets this window's spaces use `profile`. Once connected, returns the new handle for it, so
+    /// the caller can give that profile's session its settings.
+    pub(crate) fn add_profile(
+        &mut self,
+        profile: ProfileId,
+        lease: Option<Arc<ProfileLease>>,
+    ) -> Option<Engine> {
+        if self.private || self.profile_by_raw(profile.raw()).is_some() {
+            return None;
+        }
+        self.profiles.push((profile, lease.clone()));
+        let engine = self.engines.values().next()?.for_profile(profile, lease);
+        self.engines.insert(profile, engine.clone());
+        Some(engine)
+    }
+
+    /// Lets go of each profile `keep` rejects that no space, tab, peek, page fetch or running
+    /// download uses, with its handle and lease. The profiles let go.
+    pub(crate) fn retire_unused_profiles(
+        &mut self,
+        keep: impl Fn(ProfileId) -> bool,
+    ) -> Vec<ProfileId> {
+        let in_use = |profile: ProfileId| {
+            keep(profile)
+                || self
+                    .spaces
+                    .all()
+                    .iter()
+                    .any(|space| self.spaces.profile_of(space.id) == Some(profile.raw()))
+                || self.tabs.iter().any(|tab| tab.profile() == profile)
+                || self
+                    .peek
+                    .as_ref()
+                    .is_some_and(|peek| peek.page.profile() == profile)
+                || self.sidebar_pages().any(|page| page.profile() == profile)
+                || self.fetches.iter().any(|fetch| fetch.profile() == profile)
+                || self
+                    .downloads_of(profile)
+                    .visible(false)
+                    .any(|item| item.status.is_active())
+        };
+        let retired: Vec<_> = self
+            .profiles()
+            .filter(|profile| !in_use(*profile))
+            .collect();
+        self.profiles
+            .retain(|(profile, _)| !retired.contains(profile));
+        for profile in &retired {
+            self.engines.remove(profile);
+            self.profile_downloads.remove(profile);
+        }
+        retired
+    }
+
+    /// The handle that reaches `id`'s view: its own profile's.
+    pub(crate) fn tab_engine(&self, id: TabId) -> Option<Engine> {
+        self.page(id)?.handle(&self.engines)
+    }
+
+    /// The handle that reaches `profile`'s session, once connected.
+    pub(crate) fn profile_engine(&self, profile: ProfileId) -> Option<&Engine> {
+        self.engines.get(&profile)
+    }
+
+    /// Makes `profile`'s handle the one commands go through, for one action on a page of that
+    /// profile. Returns the handle it replaced, to put back with [`Self::restore_engine`].
+    pub(crate) fn engine_as(&mut self, profile: ProfileId) -> Option<Engine> {
+        let engine = self.engines.get(&profile).cloned();
+        std::mem::replace(&mut self.engine, engine)
+    }
+
+    /// Puts back the handle [`Self::engine_as`] replaced.
+    pub(crate) fn restore_engine(&mut self, engine: Option<Engine>) {
+        self.engine = engine;
+    }
+
+    /// The active space's handle, once connected.
+    #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
+    pub(crate) fn engine(&self) -> Option<&Engine> {
+        self.engine.as_ref()
+    }
+
+    /// Makes `profile` this window's only one, for a window opened in it before it restores or
+    /// opens anything.
+    pub(crate) fn start_in_profile(
+        &mut self,
+        profile: ProfileId,
+        lease: Option<Arc<ProfileLease>>,
+    ) {
+        self.profiles = vec![(profile, lease)];
+        self.spaces = elaris_session::spaces::Spaces::starting_in(profile.raw());
+        self.active_space = self.spaces.first();
     }
 
     pub(crate) fn engine_error(&self) -> Option<&str> {
@@ -190,13 +401,14 @@ impl Browser {
         if self.engine.is_none() || self.engine_error.is_some() {
             return false;
         }
+        let engine = self.tab_engine(id);
         let Some(tab) = self.tab_mut(id).filter(|tab| {
             !tab.is_internal() && tab.engine.opened && tab.engine.pending_load.is_none()
         }) else {
             return false;
         };
         if !std::mem::replace(&mut tab.awaiting_close, true)
-            && let Some(engine) = &self.engine
+            && let Some(engine) = engine
         {
             engine.send(Command::PreflightClose(id));
         }
@@ -204,6 +416,7 @@ impl Browser {
     }
 
     /// Asks the engine to close every page and stop, without waiting for it.
+    #[cfg(test)]
     pub(crate) fn shut_down(&mut self) {
         if let Some(engine) = &self.engine {
             engine.shut_down();
@@ -212,11 +425,13 @@ impl Browser {
 
     /// Sends `command` to the tab's view, if the tab is open and there is an engine.
     pub(crate) fn send(&self, id: TabId, command: ViewCommand) {
-        if let Some(engine) = &self.engine
-            && let Some(tab) = self.page(id)
+        if let Some(tab) = self.page(id)
+            && let Some(engine) = tab.handle(&self.engines)
         {
-            if command.invalidates_preview() {
-                tab.surface.request_preview_invalidation();
+            if command.invalidates_preview()
+                && let Some(surface) = tab.surface.current()
+            {
+                surface.request_preview_invalidation();
             }
             engine.send(Command::View(id, command));
         }

@@ -157,7 +157,11 @@ For editor integration, open the repository as a [Dev Container](.devcontainer/d
 | `./elaris clean --stale --days 1` | Remove only Cargo incremental caches nothing has used for a day. They grow without bound as flags change. |
 | `./elaris engine status` | See the pinned Ladybird revision and build status. |
 
-Rebuilding with nothing changed is fast on both sides: Cargo's no-op build takes under a second, and `./elaris build --ladybird` skips CMake and Ninja when the bridge configuration, the Ladybird pin, Elaris's patches and the C++ toolchain are unchanged.
+`./elaris build --ui` and `cargo build --locked` share the debug build. On macOS the launcher keeps Apple's implicit Python SDK paths out of debug Cargo commands and respects explicit compiler settings. `./elaris run --linux-ui` shares intermediate files but keeps its executable under `target/linux-ui/`, separate from the normal executable.
+
+If `target/` reaches 50 GiB, the CLI has a 10% chance of running `cargo clean` before a build. For a repeatable warm build, use `ELARIS_AUTO_CLEAN_CHANCE=0 ./elaris build --ui`. To preview what you can reclaim without clearing the entire build, run `./elaris clean --stale --dry-run`.
+
+`./elaris build --ladybird` skips unchanged dependency and configure steps and lets Ninja check which targets need rebuilding.
 
 ### Logging
 
@@ -171,7 +175,7 @@ ELARIS_LOG=off ./elaris run                       # silence
 
 Subsystems are `storage`, `engine`, `browser`, `lifecycle`, `platform`, `commands` and `ui`. Add `-v` to `./elaris run` to stream the application's output; without it a macOS bundle run writes to `build/elaris-run.log`.
 
-Pass `--jobs N` to `setup --build`, `setup --run`, `build`, `run`, or a `linux-*` command. Without an explicit value, Ladybird uses `ELARIS_JOBS` or four jobs, and Cargo chooses its own default. Use `./elaris --verbose build` to stream full output. Interactive build steps save their output to `build/logs/`.
+Pass `--jobs N` to `setup --build`, `setup --run`, `engine build`, `build`, `run`, or a `linux-*` command. Otherwise Cargo chooses its own default and Ladybird uses `ELARIS_JOBS` if set. Native builds default to one job per available CPU, capped at one per 3 GiB of memory and 12 jobs total. Docker commands default to four jobs. Native builds also cap the default at four when resource detection fails or Linux uses legacy cgroups. Use `./elaris --verbose build` to stream full output. Interactive build steps save their output to `build/logs/`.
 
 For an isolated full-browser test, keep Elaris's data and Ladybird's profile in the same temporary directory. The explicit profile override protects the test even if your shell already points Ladybird elsewhere:
 

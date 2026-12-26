@@ -4,12 +4,13 @@
 
 use std::collections::BTreeSet;
 
+use elaris_core::context::ProfileId;
 use elaris_core::history::{Cursor, Page};
 use elaris_ui::{TextEdit, Tx};
 
 use super::AppState;
 use crate::storage::{HistoryEvent, HistoryMutation};
-use crate::tab::TabId;
+use crate::tab::{Tab, TabId};
 use elaris_session::internal::{InternalPage, InternalRoute};
 
 /// The destructive action awaiting confirmation in a modal.
@@ -19,8 +20,9 @@ pub(crate) enum HistoryConfirm {
     Delete,
 }
 
-#[derive(Default)]
 pub(crate) struct HistoryPage {
+    /// The profile whose history the page shows and changes.
+    pub(super) owner: ProfileId,
     pub(crate) archive: bool,
     pub(crate) input: TextEdit,
     pub(crate) page: Option<Page>,
@@ -37,6 +39,35 @@ pub(crate) struct HistoryPage {
 }
 
 impl HistoryPage {
+    pub(super) fn new(owner: ProfileId) -> Self {
+        Self {
+            owner,
+            archive: false,
+            input: TextEdit::default(),
+            page: None,
+            loading: false,
+            load_error: None,
+            action_error: None,
+            confirming: None,
+            writing: false,
+            active: None,
+            previous: Vec::new(),
+            selected: BTreeSet::new(),
+            revision: 0,
+        }
+    }
+
+    /// Shows the history of `owner` from now on. Nothing of another profile's stays, and results
+    /// still on their way for it no longer match the revision.
+    pub(super) fn bind(&mut self, owner: ProfileId) {
+        if self.owner != owner {
+            *self = Self {
+                revision: self.revision.wrapping_add(1),
+                ..Self::new(owner)
+            };
+        }
+    }
+
     pub(crate) fn request(&mut self) -> u64 {
         self.revision = self.revision.wrapping_add(1);
         self.loading = true;
@@ -71,11 +102,15 @@ impl HistoryPage {
 impl AppState {
     /// Removes one address from history, including when the request comes from the omnibox.
     pub(crate) fn remove_history_address(&mut self, url: String) {
-        if let Some(storage) = &self.storage {
-            self.history_page.writing = storage
+        let owner = self.omnibox_profile();
+        if let Some(storage) = self.history_storage(owner) {
+            let sent = storage
                 .history()
                 .mutate(self.window_id, HistoryMutation::Remove(vec![url]))
                 .is_ok();
+            if owner == self.history_page.owner {
+                self.history_page.writing = sent;
+            }
         }
     }
 
@@ -84,14 +119,39 @@ impl AppState {
         (tab.internal == Some(InternalRoute::Page(InternalPage::History))).then(|| tab.id())
     }
 
+    /// Binds the page to the profile of the history tab on screen, if there is one.
+    pub(super) fn bind_history_page(&mut self) {
+        if self.browser.private || self.active_history_tab().is_none() {
+            return;
+        }
+        if let Some(owner) = self.browser.active_tab().map(Tab::profile) {
+            self.history_page.bind(owner);
+        }
+    }
+
+    /// Whether what the page holds belongs to the profile of `tab`.
+    pub(crate) fn history_page_belongs_to(&self, tab: TabId) -> bool {
+        self.browser.private
+            || self
+                .browser
+                .tab(tab)
+                .is_none_or(|tab| tab.profile() == self.history_page.owner)
+    }
+
+    /// Whether the page shows the window's own profile, the only one Clear Browsing Data clears.
+    pub(crate) fn history_page_is_own(&self) -> bool {
+        self.browser.private || self.history_page.owner == self.window_profile()
+    }
+
     /// Loads the page's visits. A private window shows none of the saved ones.
     pub(crate) fn request_history_page(&mut self) {
         if self.browser.private {
             return;
         }
-        let history = &mut self.history_page;
-        let revision = history.request();
-        let result = self.storage.as_ref().is_some_and(|storage| {
+        self.bind_history_page();
+        let revision = self.history_page.request();
+        let history = &self.history_page;
+        let result = self.history_storage(history.owner).is_some_and(|storage| {
             storage
                 .history()
                 .request_list(
@@ -104,12 +164,21 @@ impl AppState {
                 .is_ok()
         });
         if !result {
-            history.receive(HistoryEvent::Page(
+            self.history_page.receive(HistoryEvent::Page(
                 self.window_id,
                 revision,
                 Err("Browsing history is unavailable.".into()),
             ));
         }
+    }
+
+    /// Loads the page again from its newest visit, with nothing ticked.
+    pub(super) fn restart_history_page(&mut self, tx: &mut Tx) {
+        self.history_page.previous.clear();
+        self.history_page.selected.clear();
+        self.history_page.page = None;
+        self.request_history_page();
+        tx.scroll_to_instant(crate::ui::HISTORY_SCROLL, 0.0, 0.0);
     }
 
     pub(crate) fn toggle_archive(&mut self, tx: &mut Tx) {
@@ -162,7 +231,9 @@ impl AppState {
 
     pub(crate) fn mutate_history(&mut self, mutation: HistoryMutation) {
         if self.browser.private
-            || self.active_history_tab().is_none()
+            || !self
+                .active_history_tab()
+                .is_some_and(|tab| self.history_page_belongs_to(tab))
             || self.history_page.writing
             || (matches!(mutation, HistoryMutation::Clear)
                 && self.history_page.confirming != Some(HistoryConfirm::Clear))
@@ -171,6 +242,12 @@ impl AppState {
         }
         self.history_page.confirming = None;
         self.history_page.action_error = None;
+        if matches!(mutation, HistoryMutation::Clear)
+            && let Err(error) = self.clear_saved_history(self.history_page.owner)
+        {
+            self.history_page.action_error = Some(format!("Could not clear saved tabs: {error}"));
+            return;
+        }
         let mutation = match mutation {
             HistoryMutation::Remove(urls) if self.history_page.archive => {
                 HistoryMutation::RemoveArchived(urls)
@@ -178,8 +255,7 @@ impl AppState {
             other => other,
         };
         self.history_page.writing = self
-            .storage
-            .as_ref()
+            .history_storage(self.history_page.owner)
             .is_some_and(|storage| storage.history().mutate(self.window_id, mutation).is_ok());
         if !self.history_page.writing {
             self.history_page.action_error =
@@ -202,13 +278,28 @@ impl AppState {
         }
     }
 
+    /// Opens a page behind the active one, in the profile whose history lists it.
+    fn open_from_history(&mut self, url: &str, owner: ProfileId) -> Result<TabId, String> {
+        self.open_tab_as(url, owner)
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) fn open_history_entry(&mut self, url: &str, background: bool, tx: &mut Tx) {
-        let Some(tab) = self.active_history_tab() else {
+        let Some(tab) = self
+            .active_history_tab()
+            .filter(|tab| self.history_page_belongs_to(*tab))
+        else {
             return;
+        };
+        // A private window has one profile, whatever the page last showed.
+        let owner = if self.browser.private {
+            self.browser.active_profile()
+        } else {
+            self.history_page.owner
         };
         let mods = tx.mods();
         let result = if background || mods.cmd {
-            self.browser.open_tab(url).map(|opened| {
+            self.open_from_history(url, owner).map(|opened| {
                 if !background && mods.shift {
                     self.activate(opened);
                 }
@@ -220,31 +311,32 @@ impl AppState {
                 .as_ref()
                 .and_then(|page| page.entries.iter().find(|row| row.entry.url == url))
                 .and_then(|row| row.space.as_deref())
-                .and_then(|name| self.browser.spaces().all().iter().find(|s| s.name == name))
+                .and_then(|name| {
+                    self.browser.spaces().all().iter().find(|space| {
+                        space.name == name && self.browser.space_has_profile(space.id, owner)
+                    })
+                })
                 .map(|space| space.id);
             if let Some(id) = destination {
                 self.switch_space(id, tx);
             }
-            self.open_tab_in_front(url).map(|_| ())
+            self.open_tab_in_front_as(url, owner)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
         } else {
-            self.browser.navigate(tab, url)
+            self.browser
+                .navigate(tab, url)
+                .map_err(|error| error.to_string())
         };
         if let Err(error) = result {
-            self.history_page.action_error = Some(error.to_string());
+            self.history_page.action_error = Some(error);
         } else if self.active_history_tab().is_none() {
             tx.focus(crate::ui::viewport::focus_key(&self.browser), false);
         }
     }
 
-    fn history_cleared(&mut self, tx: &mut Tx) {
-        self.history_page.previous.clear();
-        self.history_page.selected.clear();
-        self.history_page.page = None;
-        self.request_history_page();
-        tx.scroll_to_instant(crate::ui::HISTORY_SCROLL, 0.0, 0.0);
-    }
-
     pub(super) fn poll_history_page(&mut self, tx: &mut Tx, visits_changed: bool) -> bool {
+        self.bind_history_page();
         let active = self.active_history_tab();
         let mut changed = active != self.history_page.active;
         if changed {
@@ -256,50 +348,49 @@ impl AppState {
             self.request_history_page();
             changed = true;
         }
-        let events = self.storage.as_ref().map_or_else(Vec::new, |storage| {
-            storage.history().take_events(self.window_id)
-        });
-        if let Some(storage) = &self.storage {
+        for (profile, storage) in self.history_storages() {
             changed |= self
                 .browser
-                .forget_cleared_downloads(&storage.history().cleared_downloads());
+                .forget_cleared_downloads(profile, &mut storage.history().cleared_downloads());
         }
-        for event in events {
+        let events: Vec<_> = self
+            .history_storages()
+            .flat_map(|(profile, storage)| {
+                let events = storage.history().take_events(self.window_id);
+                events.into_iter().map(move |event| (profile, event))
+            })
+            .collect();
+        for (profile, event) in events {
+            // A result for a profile the page no longer shows is announced, never shown there.
+            let shown = self.browser.private || profile == self.history_page.owner;
             match event {
-                HistoryEvent::DataCleared {
-                    history_cleared,
-                    error,
-                    ..
-                } => {
-                    changed = true;
-                    if history_cleared {
-                        self.history_cleared(tx);
-                    }
-                    self.clear_data_status = error;
-                    if self.clear_data_status.is_none() {
-                        self.toasts.show(tx, "Browsing data cleared");
-                    }
-                }
                 HistoryEvent::Mutation(_, result) => {
                     changed = true;
-                    self.history_page.writing = false;
+                    if shown {
+                        self.history_page.writing = false;
+                    }
                     match result {
-                        Ok(HistoryMutation::Clear) => {
-                            self.history_cleared(tx);
+                        Ok(HistoryMutation::Clear | HistoryMutation::ClearSince(_)) => {
+                            if shown {
+                                self.restart_history_page(tx);
+                            }
                             self.toasts.show(tx, "Browsing history cleared");
                         }
                         Ok(
-                            HistoryMutation::Remove(urls) | HistoryMutation::RemoveArchived(urls),
+                            ref removed @ (HistoryMutation::Remove(ref urls)
+                            | HistoryMutation::RemoveArchived(ref urls)),
                         ) => {
-                            if let Some(page) = &mut self.history_page.page {
-                                page.entries.retain(|row| !urls.contains(&row.entry.url));
+                            if shown {
+                                if let Some(page) = &mut self.history_page.page {
+                                    page.entries.retain(|row| !urls.contains(&row.entry.url));
+                                }
+                                for url in urls {
+                                    self.history_page.selected.remove(url);
+                                }
+                                self.request_history_page();
+                                tx.animated();
                             }
-                            for url in &urls {
-                                self.history_page.selected.remove(url);
-                            }
-                            self.request_history_page();
-                            tx.animated();
-                            let message = if self.history_page.archive {
+                            let message = if matches!(removed, HistoryMutation::RemoveArchived(_)) {
                                 "Removed from tab archive"
                             } else if urls.len() == 1 {
                                 "History entry removed"
@@ -309,11 +400,17 @@ impl AppState {
                             self.toasts.show(tx, message);
                         }
                         Err(error) => {
-                            self.history_page.action_error = Some(error);
+                            if !shown {
+                                self.toasts
+                                    .show(tx, "Could not save changes to browsing history.");
+                            } else {
+                                self.history_page.action_error = Some(error);
+                            }
                         }
                     }
                 }
-                page => changed |= self.history_page.receive(page),
+                page if shown => changed |= self.history_page.receive(page),
+                _ => {}
             }
         }
         if active.is_some()
@@ -344,7 +441,7 @@ mod tests {
     fn stale_results_cannot_replace_the_active_search() {
         let db = History::open(std::path::Path::new(":memory:")).unwrap();
         db.record_visit("https://example.org/", "Example").unwrap();
-        let mut state = HistoryPage::default();
+        let mut state = HistoryPage::new(ProfileId::DEFAULT);
         let initial = state.request();
         assert!(state.loading);
         state.input.replace_text("missing");

@@ -18,12 +18,7 @@ use crate::ui::theme::{self, Theme};
 pub(super) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El>) {
     if let Some(peek) = &state.browser.peek {
         build(state, &peek.page, theme, None, overlays);
-    } else if let Some(panel) = state
-        .browser
-        .extension_sidebar
-        .as_ref()
-        .filter(|p| p.visible)
-    {
+    } else if let Some(panel) = state.browser.shown_sidebar() {
         build(
             state,
             &panel.page,
@@ -168,10 +163,12 @@ fn answer(state: &mut AppState, id: TabId, request_id: u64, accepted: bool) {
     {
         return;
     }
-    let response = tab
-        .page_dialog
-        .take()
-        .and_then(|mut dialog| accepted.then(|| std::mem::take(&mut dialog.response.text)));
+    let Some(mut dialog) = tab.page_dialog.take() else {
+        return;
+    };
+    let stay = !accepted && dialog.request.kind == PageDialogKind::BeforeUnload;
+    let response = accepted.then(|| std::mem::take(&mut dialog.response.text));
+    state.page_prompt_answered(id, stay);
     state.browser.send(
         id,
         ViewCommand::ReplyToDialog {

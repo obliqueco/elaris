@@ -4,10 +4,11 @@ use super::history_cache::HISTORY_SEARCH_CACHE_LIMIT;
 use super::session::{load_session, load_sessions, write_session_atomic, write_sessions_atomic};
 use super::session_saves::{SessionSaves, Snapshot};
 use super::*;
+use elaris_core::config::ResetScope;
 use elaris_core::downloads::{Download, Status};
 use elaris_core::history::History;
 use elaris_core::paths::Platform;
-use elaris_session::{PinnedPage, Session, SessionFavicon, SessionTab};
+use elaris_session::{PinnedPage, Session, SessionTab, WindowSessions};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -263,6 +264,14 @@ fn saved_downloads() -> Vec<Download> {
     elaris_core::download_history::load(&path).unwrap()
 }
 
+fn saved_names(paths: &Paths) -> Vec<String> {
+    elaris_core::download_history::load(&paths.download_history_file)
+        .unwrap()
+        .into_iter()
+        .map(|download| download.filename)
+        .collect()
+}
+
 #[test]
 fn missing_and_valid_download_history_accept_ordinary_saves() {
     let temp = TempDir::new();
@@ -301,23 +310,18 @@ fn unreadable_download_history_survives_saves_until_an_explicit_reset() {
             downloads: Vec::new(),
             since: Some(std::time::UNIX_EPOCH),
         };
-        storage
-            .history()
-            .clear_data(7, false, Some(0), Some(bounded))
-            .unwrap();
+        let refused = storage.clear_download_history(bounded);
         storage.save_download_history(Vec::new()).unwrap();
         storage.flush_on_close().unwrap();
         assert_eq!(fs::read(path).unwrap(), original.as_bytes());
+        assert!(refused.recv().unwrap().is_err());
 
-        storage
-            .history()
-            .clear_data(7, false, None, Some(DownloadClear::default()))
-            .unwrap();
-        storage.flush_on_close().unwrap();
+        let reset = storage.clear_download_history(DownloadClear::default());
+        reset.recv().unwrap().unwrap();
         assert_eq!(fs::read(path).unwrap(), b"[]");
         storage.save_download_history(saved_downloads()).unwrap();
         storage.flush_on_close().unwrap();
-        assert_eq!(fs::read(path).unwrap(), DOWNLOAD_HISTORY.as_bytes());
+        assert_eq!(saved_names(&paths), ["file.zip"]);
     }
 }
 
@@ -364,11 +368,9 @@ fn clearing_download_history_before_launch_data_is_applied_stays_cleared() {
     fs::write(&paths.download_history_file, DOWNLOAD_HISTORY)
         .expect("write existing download history");
     let storage = Storage::open(paths.clone()).expect("open isolated storage");
-    storage
-        .history()
-        .clear_data(7, false, None, Some(DownloadClear::default()))
-        .unwrap();
+    let answer = storage.clear_download_history(DownloadClear::default());
     storage.flush_on_close().unwrap();
+    answer.recv().unwrap().unwrap();
     assert_eq!(fs::read(&paths.download_history_file).unwrap(), b"[]");
 
     let data = storage
@@ -389,6 +391,126 @@ fn clearing_download_history_before_launch_data_is_applied_stays_cleared() {
 }
 
 #[test]
+fn a_range_clear_reaches_the_saved_downloads_before_launch_data_is_applied() {
+    use std::time::{Duration, SystemTime};
+    let started = |filename: &str, seconds| Download {
+        filename: filename.into(),
+        started_at: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+        ..saved_downloads().remove(0)
+    };
+    let both = [
+        started("old.zip", 1_700_000_000),
+        started("new.zip", 1_700_001_000),
+    ];
+    for listed in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::for_profile_root(root.path());
+        paths.create_directories().unwrap();
+        let on_disk = if listed { &[][..] } else { &both[..] };
+        let encoded = elaris_core::download_history::encode(on_disk).unwrap();
+        fs::write(&paths.download_history_file, encoded).unwrap();
+        let storage = Storage::open(paths.clone()).unwrap();
+        let answer = storage.clear_download_history(DownloadClear {
+            downloads: if listed { both.to_vec() } else { Vec::new() },
+            since: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_500)),
+        });
+        // Closed without the launch data ever being taken.
+        storage.flush_on_close().unwrap();
+        drop(storage);
+
+        answer.recv().unwrap().unwrap();
+        assert_eq!(
+            saved_names(&paths),
+            ["old.zip"],
+            "listed this session: {listed}"
+        );
+    }
+}
+
+#[test]
+fn a_clear_after_a_reload_spares_the_transfer_resumed_from_a_saved_record() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    let failed = Download {
+        status: Status::Failed,
+        ..saved_downloads().remove(0)
+    };
+    let other = saved_downloads().remove(0);
+    let first = Storage::open(paths.clone()).unwrap();
+    first
+        .save_download_history(vec![failed.clone(), other.clone()])
+        .unwrap();
+    first.flush_on_close().unwrap();
+    drop(first);
+
+    let storage = Storage::open(paths.clone()).unwrap();
+    let mut resumed = Download {
+        status: Status::Downloading,
+        ..failed
+    };
+    let answer = storage.clear_download_history(DownloadClear {
+        downloads: vec![resumed.clone()],
+        since: None,
+    });
+    answer.recv().unwrap().unwrap();
+    assert_eq!(
+        *storage.history().cleared_downloads(),
+        [other.id].into(),
+        "the profile kept its identifiers, and the running one is not cleared"
+    );
+
+    storage.wait_startup_data().unwrap();
+    storage.mark_startup_data_applied();
+    resumed.status = Status::Completed;
+    resumed.filename = "resumed.zip".into();
+    storage.save_download_history(vec![other, resumed]).unwrap();
+    storage.flush_on_close().unwrap();
+    assert_eq!(saved_names(&paths), ["resumed.zip"]);
+}
+
+#[test]
+fn only_clearing_every_download_replaces_an_unreadable_download_history() {
+    let unreadable = "not a download history";
+    for since in [None, Some(std::time::UNIX_EPOCH)] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::for_profile_root(root.path());
+        paths.create_directories().unwrap();
+        fs::write(&paths.download_history_file, unreadable).unwrap();
+        let storage = Storage::open(paths.clone()).unwrap();
+        let answer = storage.clear_download_history(DownloadClear {
+            downloads: Vec::new(),
+            since,
+        });
+        storage.wait_startup_data().unwrap();
+        assert_eq!(answer.recv().unwrap().is_ok(), since.is_none());
+        storage.mark_startup_data_applied();
+        storage.save_download_history(saved_downloads()).unwrap();
+        storage.flush_on_close().unwrap();
+        if since.is_none() {
+            assert_eq!(saved_names(&paths), ["file.zip"]);
+        } else {
+            let file = fs::read_to_string(&paths.download_history_file).unwrap();
+            assert_eq!(file, unreadable);
+        }
+    }
+}
+
+#[test]
+fn clearing_downloads_on_quit_replaces_an_unreadable_download_history() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    paths.create_directories().unwrap();
+    fs::write(&paths.download_history_file, "not a download history").unwrap();
+    let storage = Storage::open(paths.clone()).unwrap();
+    let file = || fs::read_to_string(&paths.download_history_file).unwrap();
+
+    storage.clear_on_quit(true, false).unwrap();
+    assert_eq!(file(), "not a download history");
+    storage.clear_on_quit(false, true).unwrap();
+    assert_eq!(file(), "[]");
+}
+
+#[test]
 fn work_queued_behind_a_clear_keeps_newer_downloads_without_restoring_cleared_ones() {
     let temp = TempDir::new();
     let paths = Paths::for_profile_root(&temp.0);
@@ -403,34 +525,28 @@ fn work_queued_behind_a_clear_keeps_newer_downloads_without_restoring_cleared_on
     let mut finishing = named("finishing.zip");
     finishing.status = Status::Downloading;
     let clear = |downloads: &[Download], since| {
-        let clear = DownloadClear {
+        storage.clear_download_history(DownloadClear {
             downloads: downloads.to_vec(),
             since,
-        };
-        storage
-            .history()
-            .clear_data(7, false, None, Some(clear))
-            .unwrap();
+        })
     };
     let kept = || {
         storage.flush_on_close().unwrap();
-        elaris_core::download_history::load(&paths.download_history_file)
-            .unwrap()
-            .into_iter()
-            .map(|download| download.filename)
-            .collect::<Vec<_>>()
+        saved_names(&paths)
     };
 
-    clear(&[cleared.clone(), finishing.clone()], None);
+    let answer = clear(&[cleared.clone(), finishing.clone()], None);
     // The live list still holds the cleared record until the window polls.
     finishing.status = Status::Completed;
     let listed = [cleared, finishing, named("newer.zip")];
     storage.save_download_history(listed.to_vec()).unwrap();
     assert_eq!(kept(), ["finishing.zip", "newer.zip"]);
+    answer.recv().unwrap().unwrap();
 
     // Too recent a cutoff to clear anything itself.
-    clear(&listed, Some(std::time::SystemTime::now()));
+    let answer = clear(&listed, Some(std::time::SystemTime::now()));
     assert_eq!(kept(), ["finishing.zip", "newer.zip"]);
+    answer.recv().unwrap().unwrap();
 }
 
 #[test]
@@ -470,16 +586,11 @@ fn history_worker_reports_failed_writes_and_refreshes_omnibox_after_success() {
     );
     assert_eq!(history.search("github", 10).len(), 1);
 
-    history
-        .clear_data(7, true, None, Some(DownloadClear::default()))
-        .unwrap();
-    storage.flush_on_close().unwrap();
+    let failed = history.clear(None);
+    let downloads = storage.clear_download_history(DownloadClear::default());
+    assert!(failed.recv().unwrap().is_err());
+    downloads.recv().unwrap().unwrap();
     assert_eq!(fs::read(&paths.download_history_file).unwrap(), b"[]");
-    assert!(matches!(
-        history.take_events(7).as_slice(),
-        [HistoryEvent::DataCleared { window: 7, history_cleared: false, error: Some(error) }]
-            if error == "Could not clear browsing history."
-    ));
 
     for operation in [
         HistoryMutation::Remove(vec!["https://github.com/".into()]),
@@ -564,64 +675,6 @@ fn shared_history_page_results_stay_with_the_requesting_window() {
 }
 
 #[test]
-fn session_round_trips_order_and_active_tab() {
-    let session = Session::new(
-        vec![
-            SessionTab {
-                url: "https://one.example/".into(),
-                title: "One".into(),
-                custom_title: None,
-                pinned_page: None,
-                favicon: None,
-            },
-            SessionTab {
-                url: "https://two.example/".into(),
-                title: "Two".into(),
-                custom_title: None,
-                pinned_page: None,
-                favicon: Some(std::sync::Arc::new(SessionFavicon::new(
-                    1,
-                    1,
-                    vec![1, 2, 3, 4],
-                ))),
-            },
-            SessionTab {
-                url: "https://three.example/".into(),
-                title: "Three".into(),
-                custom_title: None,
-                pinned_page: None,
-                favicon: None,
-            },
-        ],
-        1,
-    );
-    let bytes = serde_json::to_vec(&session).unwrap();
-    let encoded: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(encoded["tabs"][1]["favicon"]["rgba"], "01020304");
-    let restored: Session = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(restored.tabs[0].url, "https://one.example/");
-    assert_eq!(restored.tabs[2].url, "https://three.example/");
-    assert_eq!(restored.tabs[1].favicon, session.tabs[1].favicon);
-    assert_eq!(restored.active_tab, 1);
-
-    let legacy = serde_json::json!({
-        "version": 4,
-        "tabs": [{
-            "url": "https://legacy.example/",
-            "title": "Legacy",
-            "favicon": {"width": 1, "height": 1, "rgba": [1, 2, 3, 4]}
-        }],
-        "active_tab": 0,
-        "favourites": []
-    });
-    let restored: Session = serde_json::from_value(legacy).unwrap();
-    assert_eq!(
-        restored.tabs[0].favicon.as_ref().unwrap().rgba(),
-        [1, 2, 3, 4]
-    );
-}
-
-#[test]
 fn session_round_trips_a_changed_favicon_without_changing_the_queued_save() {
     let temp = TempDir::new();
     let path = temp.0.join("session.json");
@@ -674,24 +727,6 @@ fn session_round_trips_a_changed_favicon_without_changing_the_queued_save() {
 }
 
 #[test]
-fn session_metadata_keeps_internal_page_addresses() {
-    let session = Session::new(
-        vec![SessionTab {
-            url: "elaris://settings".into(),
-            title: "Settings".into(),
-            custom_title: None,
-            pinned_page: None,
-            favicon: None,
-        }],
-        0,
-    );
-    let bytes = serde_json::to_vec(&session).expect("serialize session");
-    let restored: Session = serde_json::from_slice(&bytes).expect("restore session");
-    assert_eq!(restored.tabs[0].url, "elaris://settings");
-    assert_eq!(restored.tabs[0].title, "Settings");
-}
-
-#[test]
 fn configuration_reload_runs_on_storage_worker_and_returns_typed_values() {
     let temp = TempDir::new();
     let data_dir = temp.0.join("data");
@@ -725,13 +760,8 @@ fn configuration_reload_runs_on_storage_worker_and_returns_typed_values() {
         notifications
             .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
             .expect("storage worker wakes the UI");
-        if let Some(event) = storage.take_config_events().into_iter().next() {
-            match event {
-                ConfigEvent::Reloaded(result) => {
-                    break result.expect("configuration reload succeeds");
-                }
-                ConfigEvent::Saved(_) => continue,
-            }
+        if let Some((result, _)) = storage.take_config_updates().reloads.into_iter().next() {
+            break result.expect("configuration reload succeeds");
         }
         assert!(
             std::time::Instant::now() < deadline,
@@ -908,11 +938,14 @@ fn acknowledged_session_commit_is_a_snapshot_coalescing_barrier() {
         .save_session(queued)
         .expect("queue ordinary snapshot");
     storage
-        .commit_merged_session(vec![committed.clone()])
+        .commit_merged_session(&std::iter::once(committed.clone()).collect())
         .expect("wait for acknowledged snapshot");
     assert_eq!(
-        load_sessions(&session_file).expect("read acknowledged snapshot"),
-        Some(vec![committed])
+        load_sessions(&session_file)
+            .expect("read acknowledged snapshot")
+            .unwrap()
+            .windows,
+        vec![committed]
     );
 
     storage
@@ -1050,18 +1083,25 @@ fn multi_window_sessions_round_trip_and_legacy_single_sessions_still_load() {
         }],
         0,
     );
-    write_sessions_atomic(&path, &[first.clone(), second.clone()], true).unwrap();
+    write_sessions_atomic(
+        &path,
+        &[first.clone(), second.clone()].into_iter().collect(),
+    )
+    .unwrap();
     assert_eq!(
-        load_sessions(&path).unwrap(),
-        Some(vec![first.clone(), second])
+        load_sessions(&path).unwrap().unwrap().windows,
+        vec![first.clone(), second]
     );
 
     // A saved collection explicitly marked not to restore still stays closed.
-    write_sessions_atomic(&path, std::slice::from_ref(&first), false).unwrap();
-    assert!(load_sessions(&path).unwrap().is_none());
+    let closed = elaris_session::encode(std::slice::from_ref(&first), false).unwrap();
+    fs::write(&path, closed).unwrap();
+    let closed = load_sessions(&path).unwrap().unwrap();
+    assert!(!closed.restore_on_launch);
+    assert_eq!(closed.windows, [first]);
 
     fs::write(&path, r#"{"version":4,"tabs":[],"active_tab":0}"#).unwrap();
-    assert_eq!(load_sessions(&path).unwrap().unwrap().len(), 1);
+    assert_eq!(load_sessions(&path).unwrap().unwrap().windows.len(), 1);
 }
 
 #[test]
@@ -1204,8 +1244,8 @@ fn history_search_cache_stays_bounded_when_typing_one_long_query() {
 fn unreadable_or_future_sessions_survive_background_and_acknowledged_saves() {
     for contents in [
         "{ malformed",
-        r#"{"format":2,"windows":[]}"#,
-        r#"{"format":1,"restore_on_launch":false,"windows":[{"version":7,"tabs":[],"active_tab":0}]}"#,
+        r#"{"format":3,"windows":[]}"#,
+        r#"{"format":1,"restore_on_launch":false,"windows":[{"version":8,"tabs":[],"active_tab":0}]}"#,
     ] {
         let temp = TempDir::new();
         let paths = Paths::resolve_with(
@@ -1221,11 +1261,72 @@ fn unreadable_or_future_sessions_survive_background_and_acknowledged_saves() {
         paths.create_directories().unwrap();
         fs::write(&paths.session_file, contents).unwrap();
         let storage = Storage::open(paths.clone()).unwrap();
-        assert!(storage.save_sessions_for_launch(Vec::new(), false).is_err());
-        assert!(storage.commit_merged_session(Vec::new()).is_err());
+        assert!(
+            storage
+                .save_sessions_for_launch(&WindowSessions::default())
+                .is_err()
+        );
+        assert!(
+            storage
+                .commit_merged_session(&WindowSessions::default())
+                .is_err()
+        );
         storage.flush_on_close().unwrap();
         assert_eq!(fs::read_to_string(&paths.session_file).unwrap(), contents);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unmerged_session_is_kept_beside_unrelated_files_with_its_name() {
+    use std::os::unix::fs::MetadataExt;
+
+    let temp = TempDir::new();
+    let paths = Paths::resolve_with(
+        Platform::MacOs,
+        Some(&temp.0),
+        None,
+        None,
+        None,
+        None,
+        false,
+    )
+    .unwrap();
+    paths.create_directories().unwrap();
+    let contents = br#"{"format":1,"restore_on_launch":true,"windows":[]}"#;
+    fs::write(&paths.session_file, contents).unwrap();
+    let source = fs::metadata(&paths.session_file).unwrap();
+    let written = source
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let named = |suffix: &str| {
+        paths
+            .session_file
+            .with_file_name(format!("session-unmerged-{written}{suffix}.json"))
+    };
+    let missing = temp.0.join("missing");
+    fs::write(named(""), "sentinel").unwrap();
+    fs::create_dir(named("-1")).unwrap();
+    std::os::unix::fs::symlink(&missing, named("-2")).unwrap();
+
+    for _launch in 0..2 {
+        let storage = Storage::open(paths.clone()).unwrap();
+        storage.keep_unmerged_session().unwrap();
+    }
+
+    assert_eq!(fs::read_to_string(named("")).unwrap(), "sentinel");
+    assert!(named("-1").is_dir());
+    assert_eq!(fs::read_link(named("-2")).unwrap(), missing);
+    let kept = fs::metadata(named("-3")).unwrap();
+    assert_eq!((kept.dev(), kept.ino()), (source.dev(), source.ino()));
+    assert!(fs::symlink_metadata(named("-4")).is_err());
+
+    // Saves replace the session file without touching the kept one.
+    write_sessions_atomic(&paths.session_file, &WindowSessions::default()).unwrap();
+    assert_eq!(fs::read(named("-3")).unwrap(), contents);
 }
 
 #[test]
@@ -1242,7 +1343,7 @@ fn old_multi_window_snapshot_keeps_tabs_selection_and_favicons_on_upgrade() {
     }"#;
     fs::write(&path, legacy).unwrap();
 
-    let windows = load_sessions(&path).unwrap().unwrap();
+    let windows = load_sessions(&path).unwrap().unwrap().windows;
     assert_eq!(fs::read_to_string(&path).unwrap(), legacy);
     assert_eq!(windows.len(), 2);
     assert_eq!(windows[0].active_tab, 1);
@@ -1253,8 +1354,8 @@ fn old_multi_window_snapshot_keeps_tabs_selection_and_favicons_on_upgrade() {
         [17, 34, 51, 255]
     );
     assert_eq!(windows[1].tabs[0].url, "https://other.test");
-    write_sessions_atomic(&path, &windows, true).unwrap();
-    assert_eq!(load_sessions(&path).unwrap().unwrap(), windows);
+    write_sessions_atomic(&path, &windows.iter().cloned().collect()).unwrap();
+    assert_eq!(load_sessions(&path).unwrap().unwrap().windows, windows);
 }
 
 #[test]
@@ -1310,13 +1411,11 @@ fn layout_adoption_retries_without_rewriting_legacy_files() {
     assert_eq!(fs::read_to_string(marker).unwrap(), "version = 99");
 }
 
-fn wait_for_reload(storage: &Storage) -> Box<elaris_core::config::ConfigLoad> {
+fn wait_for_reload(storage: &Storage) -> elaris_core::config::ConfigLoad {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        for event in storage.take_config_events() {
-            if let ConfigEvent::Reloaded(result) = event {
-                return result.expect("configuration reload succeeds");
-            }
+        if let Some((result, _)) = storage.take_config_updates().reloads.into_iter().next() {
+            return result.expect("configuration reload succeeds");
         }
         assert!(
             std::time::Instant::now() < deadline,
@@ -1324,6 +1423,113 @@ fn wait_for_reload(storage: &Storage) -> Box<elaris_core::config::ConfigLoad> {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+/// Changes the file could not take are saved in order with the next one, and a newer one to the
+/// same value wins. One that can never be saved is reported and holds nothing back.
+#[test]
+fn failed_configuration_changes_are_saved_before_the_file_is_loaded_again() {
+    use elaris_core::settings::SettingsChange;
+
+    let temp = TempDir::new();
+    let paths = Paths::for_profile_root(&temp.0);
+    paths.create_directories().expect("create profile");
+    let config = paths.config_file.clone();
+    let storage = Storage::open(paths).expect("open profile storage");
+    let updates = || {
+        storage.flush_on_close().unwrap();
+        storage.take_config_updates()
+    };
+
+    let original = fs::read(&config).unwrap();
+    fs::remove_file(&config).unwrap();
+    fs::create_dir(&config).unwrap();
+    for change in [
+        SettingsChange::PageZoom(150),
+        SettingsChange::ForceDark(true),
+        SettingsChange::PageZoom(90),
+    ] {
+        storage.save_setting(change).unwrap();
+    }
+    storage.reload_configuration().unwrap();
+    storage.reset_settings(ResetScope::All).unwrap();
+    let refused = updates();
+    assert!(refused.save_issue.is_some());
+    assert_eq!(refused.reloads.len(), 2);
+    assert!(
+        refused.reloads.iter().all(|(load, _)| load.is_err()),
+        "nothing is loaded over unsaved changes"
+    );
+
+    fs::remove_dir(&config).unwrap();
+    fs::write(&config, original).unwrap();
+    // An unrelated change saves the earlier ones first.
+    storage
+        .save_setting(SettingsChange::ReduceMotion(true))
+        .unwrap();
+    assert!(updates().save_issue.is_none());
+    storage.reload_configuration().unwrap();
+    let loaded = wait_for_reload(&storage);
+    assert_eq!(loaded.settings.page_zoom, 90);
+    assert!(loaded.settings.force_dark && loaded.settings.reduce_motion);
+
+    let gone = SettingsChange::SearchKeyword("gone".to_owned(), Some("g".to_owned()));
+    storage.save_setting(gone).unwrap();
+    assert!(updates().save_issue.is_some());
+    storage.save_setting(SettingsChange::PageZoom(110)).unwrap();
+    assert!(updates().save_issue.is_none());
+    storage.reload_configuration().unwrap();
+    let loaded = wait_for_reload(&storage);
+    assert_eq!(loaded.settings.page_zoom, 110);
+    assert_eq!(
+        loaded.issues.len(),
+        1,
+        "the refused change is still reported"
+    );
+
+    storage.reset_settings(ResetScope::All).unwrap();
+    let loaded = wait_for_reload(&storage);
+    assert_eq!(loaded.settings.page_zoom, 100);
+    assert!(loaded.issues.is_empty());
+}
+
+/// A site decision the file has no place for is kept until the file is mended, and holds no other
+/// change back.
+#[test]
+fn a_blocked_site_decision_outlasts_the_broken_permissions_of_the_file() {
+    use elaris_core::permissions::{PermissionKind, PermissionState};
+    use elaris_core::settings::SettingsChange;
+
+    let temp = TempDir::new();
+    let paths = Paths::for_profile_root(&temp.0);
+    paths.create_directories().expect("create profile");
+    let config = paths.config_file.clone();
+    let origin = "https://example.com";
+    let allowed = "[permissions.\"https://example.com\"]\ncamera = \"allow\"\n";
+    fs::write(&config, allowed).unwrap();
+    let storage = Storage::open(paths).expect("open profile storage");
+
+    fs::write(&config, "permissions = false\n").unwrap();
+    storage
+        .save_permission(origin.into(), PermissionKind::Camera, PermissionState::Ask)
+        .unwrap();
+    storage.save_setting(SettingsChange::PageZoom(90)).unwrap();
+    storage.reload_configuration().unwrap();
+    storage.flush_on_close().unwrap();
+    let updates = storage.take_config_updates();
+    assert!(updates.save_issue.is_some());
+    assert!(matches!(updates.reloads[..], [(Err(_), _)]));
+    let written = elaris_core::config::load_or_create(&config).unwrap();
+    assert_eq!(written.settings.page_zoom, 90);
+
+    fs::write(&config, allowed).unwrap();
+    storage.reload_configuration().unwrap();
+    let loaded = wait_for_reload(&storage);
+    assert_eq!(
+        loaded.permissions.state(origin, PermissionKind::Camera),
+        PermissionState::Ask
+    );
+    assert!(!fs::read_to_string(&config).unwrap().contains("camera"));
 }
 
 #[test]
@@ -1349,7 +1555,7 @@ fn a_configuration_reload_belongs_to_one_profile_and_survives_another_closing() 
         elaris_core::address::SearchEngine::Brave
     );
     assert!(
-        second.take_config_events().is_empty(),
+        second.take_config_updates().reloads.is_empty(),
         "another profile's reload never reaches this one"
     );
 
@@ -1423,8 +1629,7 @@ fn unsaved_sessions_yield_only_to_newer_saved_state() {
     let writable = Arc::new(AtomicBool::new(true));
     let mut saves = SessionSaves::new(path.clone(), Arc::clone(&writable), Arc::default());
     let snapshot = |title| Snapshot {
-        sessions: vec![titled_session(title)],
-        restore_on_launch: true,
+        sessions: std::iter::once(titled_session(title)).collect(),
         queued_at: std::time::Instant::now(),
     };
 
@@ -1466,8 +1671,7 @@ fn unsaved_sessions_yield_only_to_newer_saved_state() {
 
 fn ticking_snapshot(title: &str) -> Snapshot {
     Snapshot {
-        sessions: vec![session_on("https://timer.example/", title)],
-        restore_on_launch: true,
+        sessions: std::iter::once(session_on("https://timer.example/", title)).collect(),
         queued_at: std::time::Instant::now(),
     }
 }
@@ -1499,12 +1703,30 @@ fn title_changes_wait_and_only_the_latest_is_written() {
     saves.save(ticking_snapshot("21")).unwrap();
     saves
         .save(Snapshot {
-            sessions: vec![titled_session("elsewhere")],
+            sessions: std::iter::once(titled_session("elsewhere")).collect(),
             ..ticking_snapshot("")
         })
         .unwrap();
     assert_eq!(on_disk(), Some(titled_session("elsewhere")));
     assert!(saves.retry_in().is_none());
+}
+
+#[test]
+fn a_change_to_skipped_windows_writes_the_waiting_title_immediately() {
+    let temp = TempDir::new();
+    let path = temp.0.join("session.json");
+    let writable = Arc::new(AtomicBool::new(true));
+    let mut saves = SessionSaves::new(path.clone(), writable, Arc::default());
+    saves.save(ticking_snapshot("0")).unwrap();
+    saves.save(ticking_snapshot("1")).unwrap();
+    let mut next = ticking_snapshot("2");
+    next.sessions.guard_skipped([titled_session("closed")]);
+    saves.save(next).unwrap();
+
+    assert!(saves.retry_in().is_none());
+    let saved = load_sessions(&path).unwrap().unwrap();
+    assert_eq!(saved.skipped, [titled_session("closed")]);
+    assert_eq!(saved.windows, [session_on("https://timer.example/", "2")]);
 }
 
 #[test]

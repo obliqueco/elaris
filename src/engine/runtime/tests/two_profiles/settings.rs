@@ -24,6 +24,12 @@ pub(super) fn session_settings(
             .leased_by(Some(Arc::new(registry.acquire(profile).unwrap())))
     };
     let [p, q] = [handle(chosen), handle(unchosen)];
+    let lease = registry.acquire(chosen).unwrap();
+    let named = lease.create_container("Mail", "orange").unwrap();
+    let mail = p
+        .in_container(&Arc::new(lease.in_container(named).unwrap()))
+        .unwrap();
+    let mail_tab = TabId::next();
     let key = ContextKey::Persistent(chosen, ContainerId::DEFAULT);
     let site = "https://example.com";
 
@@ -51,6 +57,7 @@ pub(super) fn session_settings(
 
     let tabs = [TabId::next(), TabId::next()];
     open_tab(&p, tabs[0]);
+    open_tab(&mail, mail_tab);
     open_tab(&q, tabs[1]);
     assert!(deliver(runtime, fake).is_empty());
     let view = |runtime: &Runtime, tab| runtime.views[&tab].view.session_permission(site, "camera");
@@ -69,13 +76,18 @@ pub(super) fn session_settings(
         ready(runtime, tabs[0]),
         ((true, Some(true)), (false, None), (true, 1))
     );
+    assert_eq!(ready(runtime, mail_tab), ready(runtime, tabs[0]));
+    assert_ne!(
+        runtime.views[&mail_tab].view.context(),
+        runtime.views[&tabs[0]].view.context()
+    );
     // A profile that chose nothing fails closed, and never takes the engine's force dark.
     assert_eq!(
         ready(runtime, tabs[1]),
         ((true, None), (true, None), (false, 0))
     );
 
-    // A change while the session is open reaches it, and only it.
+    // Both sessions of the chosen profile follow the edit.
     p.send(Command::SetPermissionDefault(PermissionKind::Camera, false));
     p.send(Command::SetPermission(
         site.into(),
@@ -84,6 +96,8 @@ pub(super) fn session_settings(
     ));
     assert!(deliver(runtime, fake).is_empty());
     assert_eq!(view(runtime, tabs[0]).unwrap(), (false, Some(false)));
+    assert_eq!(view(runtime, mail_tab).unwrap(), (false, Some(false)));
+    mail.send(Command::Close(mail_tab));
     assert_eq!(view(runtime, tabs[1]).unwrap(), (true, None));
     // Force dark only applies while pages see a dark scheme.
     ordinary.send(Command::ColorScheme(false));
@@ -105,6 +119,104 @@ pub(super) fn session_settings(
         ready(runtime, again),
         ((false, Some(false)), (false, None), (true, 1))
     );
+
+    // The profile's list replaces what the session's own file kept: a decision reset while the
+    // session was closed is gone when it opens, and everything in the list is there.
+    let mut store = elaris_core::permissions::PermissionStore::default();
+    store.set(site, PermissionKind::Camera, PermissionState::Allow);
+    store.set(site, PermissionKind::Microphone, PermissionState::Allow);
+    p.send(Command::SetPermissions(store.clone()));
+    assert!(deliver(runtime, fake).is_empty());
+    assert_eq!(view(runtime, again).unwrap(), (false, Some(true)));
+    p.send(Command::Close(again));
+    assert!(deliver(runtime, fake).is_empty());
+    runtime.handle_events();
+    assert!(!is_open(runtime, key));
+    p.send(Command::SetPermission(
+        site.into(),
+        PermissionKind::Microphone,
+        PermissionState::Ask,
+    ));
+    let again = TabId::next();
+    open_tab(&p, again);
+    assert!(deliver(runtime, fake).is_empty());
+    let decided = |runtime: &Runtime, kind: &str| {
+        let view = &runtime.views[&again].view;
+        view.session_permission(site, kind).unwrap().1
+    };
+    assert_eq!(decided(runtime, "camera"), Some(true));
+    assert_eq!(decided(runtime, "microphone"), None);
+    // A decision made one at a time gives way to a later list without it.
+    p.send(Command::SetPermission(
+        site.into(),
+        PermissionKind::Notifications,
+        PermissionState::Allow,
+    ));
+    assert!(deliver(runtime, fake).is_empty());
+    assert_eq!(decided(runtime, "notifications"), Some(true));
+    p.send(Command::SetPermissions(store.clone()));
+    assert!(deliver(runtime, fake).is_empty());
+    assert_eq!(decided(runtime, "notifications"), None);
+
+    // A private window of the profile blocks what the profile blocks, takes none of its grants
+    // and nothing of what the engine's own session decided for the site.
+    p.send(Command::SetPermissionDefault(PermissionKind::Camera, true));
+    let default_blocks = |state| {
+        ordinary.send(Command::SetPermission(
+            site.into(),
+            PermissionKind::Camera,
+            state,
+        ));
+    };
+    default_blocks(PermissionState::Block);
+    let private = p.in_mode(true);
+    let hidden = TabId::next();
+    private.open(hidden, Surface::default(), true, 60.0.into());
+    assert!(deliver(runtime, fake).is_empty());
+    assert_eq!(view(runtime, hidden).unwrap(), (true, None));
+    p.send(Command::SetPermissionDefault(PermissionKind::Camera, false));
+    assert!(deliver(runtime, fake).is_empty());
+    assert_eq!(view(runtime, hidden).unwrap(), (false, None));
+    for (state, decision) in [
+        (PermissionState::Block, Some(false)),
+        (PermissionState::Allow, None),
+    ] {
+        p.send(Command::SetPermission(
+            site.into(),
+            PermissionKind::Camera,
+            state,
+        ));
+        assert!(deliver(runtime, fake).is_empty());
+        assert_eq!(view(runtime, hidden).unwrap(), (false, decision));
+    }
+
+    // An answer the page took is the profile's decision: its private session has the block at
+    // once, and a list a window sent before the answer does not undo it.
+    let shared = crate::profiles::ProfileShared::detached();
+    shared.publish_permissions(&store, || true);
+    let answer = crate::profiles::PermissionAnswer::new(
+        chosen,
+        (site.into(), PermissionKind::Notifications),
+        PermissionState::Block,
+        shared,
+        None,
+        None,
+    );
+    assert!(runtime.keep_permission_answer(&answer).is_none());
+    let blocked = |runtime: &Runtime| {
+        let view = &runtime.views[&hidden].view;
+        view.session_permission(site, "notifications").unwrap().1
+    };
+    assert_eq!(decided(runtime, "notifications"), Some(false));
+    assert_eq!(blocked(runtime), Some(false));
+    p.send(Command::SetPermissions(store));
+    assert!(deliver(runtime, fake).is_empty());
+    assert_eq!(decided(runtime, "notifications"), Some(false));
+    assert_eq!(blocked(runtime), Some(false));
+
+    default_blocks(PermissionState::Ask);
+    private.send(Command::Close(hidden));
+    assert!(deliver(runtime, fake).is_empty());
 
     // A profile's autoplay and content blocking commands become its own session's, never the
     // engine's: each reaches the runtime as a session command for that profile's context.
@@ -131,7 +243,7 @@ pub(super) fn session_settings(
     }
     assert!(deliver(runtime, fake).is_empty());
     runtime.handle_events();
-    drop((p, q));
+    drop((p, q, private, mail, lease));
     for profile in [chosen, unchosen] {
         registry.delete(profile).unwrap();
     }

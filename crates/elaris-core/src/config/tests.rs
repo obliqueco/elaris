@@ -3,21 +3,51 @@
 //! Unit tests for configuration parsing, validation and comment-preserving writes.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use crate::address::SearchEngine;
+use crate::address::{CustomSearchEngine, SearchEngine};
 use crate::appearance::GlassStyle;
 use crate::keybindings::Chord;
 use crate::permissions::{AutoplayPolicy, PermissionKind, PermissionState, PermissionStore};
 use crate::settings::{
-    AddressBarPosition, CompactToolbarStyle, ContentBlockList, DownloadDirectory, NewTabPosition,
-    PageStyle, PinnedClose, ProfileSwitchMode, Settings, SettingsChange, SidebarSide,
-    SiteForceDark, StartupMode, Toolbar, ToolbarArea, ToolbarItem, WindowDecorations,
+    AddressBarPosition, BrowsingDataKind, CompactToolbarStyle, ContentBlockList, DownloadDirectory,
+    NewTabPosition, PageStyle, PinnedClose, ProfileSwitchMode, Settings, SettingsChange,
+    SidebarSide, SiteForceDark, StartupMode, Toolbar, ToolbarArea, ToolbarItem, WindowDecorations,
 };
+
+use crate::shared_settings::{SettingsGroup, SharedSettings};
 
 use super::write::NEXT_TEMP_FILE;
 use super::*;
+
+fn write_one(path: &Path, change: ConfigChange) -> Result<(), WriteError> {
+    write_changes(path, &[change])?.into_iter().collect()
+}
+
+fn write_change(path: &Path, change: &SettingsChange) -> Result<(), WriteError> {
+    write_one(path, ConfigChange::Setting(change.clone()))
+}
+
+fn write_permission(
+    path: &Path,
+    origin: &str,
+    kind: PermissionKind,
+    state: PermissionState,
+) -> Result<(), WriteError> {
+    write_one(
+        path,
+        ConfigChange::Permission(origin.to_owned(), kind, state),
+    )
+}
+
+fn write_autoplay(
+    path: &Path,
+    origin: &str,
+    policy: Option<AutoplayPolicy>,
+) -> Result<(), WriteError> {
+    write_one(path, ConfigChange::Autoplay(origin.to_owned(), policy))
+}
 
 #[test]
 fn keys_of_the_removed_horizontal_layout_load_without_issues() {
@@ -596,6 +626,7 @@ fn pinned_tab_settings_default_like_zen_and_round_trip() {
     );
     assert!(!defaults.settings.pinned_restore_home);
     assert!(defaults.settings.pinned_other_sites_in_new_tab);
+    assert!(!defaults.settings.separate_favourites);
     for close in PinnedClose::ALL {
         write_change(&path, &SettingsChange::PinnedClose(close)).unwrap();
         let settings = parse(&fs::read_to_string(&path).unwrap()).unwrap().settings;
@@ -603,9 +634,11 @@ fn pinned_tab_settings_default_like_zen_and_round_trip() {
     }
     write_change(&path, &SettingsChange::PinnedRestoreHome(true)).unwrap();
     write_change(&path, &SettingsChange::PinnedOtherSitesInNewTab(false)).unwrap();
+    write_change(&path, &SettingsChange::SeparateFavourites(true)).unwrap();
     let settings = parse(&fs::read_to_string(&path).unwrap()).unwrap().settings;
     assert!(settings.pinned_restore_home);
     assert!(!settings.pinned_other_sites_in_new_tab);
+    assert!(settings.separate_favourites);
     let invalid = parse("[pinned_tabs]\nclose = 'archive'").unwrap();
     assert_eq!(invalid.settings.pinned_close, PinnedClose::ResetSleepSwitch);
     assert_eq!(invalid.issues.len(), 1);
@@ -1111,6 +1144,190 @@ fn site_permissions_round_trip_and_ask_removes_the_last_site_entry() {
 }
 
 #[test]
+fn a_site_decision_reaches_every_spelling_of_its_origin() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    let origin = "https://example.com";
+    let original = "# mine\n\
+        [permissions.\"https://EXAMPLE.com:443\"]\n\
+        camera = \"allow\"\n\
+        autoplay = \"allow\"\n\
+        later = \"x\" # unknown\n\
+        \n\
+        [permissions.\"https://example.com\"]\n\
+        camera = \"block\"\n\
+        \n\
+        [permissions.\"https://example.com/\"]\n\
+        camera = \"allow\"\n\
+        \n\
+        [permissions.\"https://example.com:8443\"]\n\
+        camera = \"allow\"\n";
+    let camera = |store: &PermissionStore| store.state(origin, PermissionKind::Camera);
+
+    for state in [PermissionState::Ask, PermissionState::Block] {
+        fs::write(&path, original).unwrap();
+        write_permission(&path, origin, PermissionKind::Camera, state).unwrap();
+        let permissions = load_or_create(&path).unwrap().permissions;
+        assert_eq!(camera(&permissions), state);
+        assert_eq!(permissions.autoplay(origin), Some(AutoplayPolicy::Allow));
+        assert_eq!(
+            permissions.state("https://example.com:8443", PermissionKind::Camera),
+            PermissionState::Allow
+        );
+        let contents = fs::read_to_string(&path).unwrap();
+        assert!(contents.starts_with("# mine\n"));
+        assert!(contents.contains("later = \"x\" # unknown"));
+        assert!(!contents.contains("[permissions.\"https://example.com/\"]"));
+
+        write_autoplay(&path, origin, None).unwrap();
+        let permissions = load_or_create(&path).unwrap().permissions;
+        assert_eq!(permissions.autoplay(origin), None);
+    }
+}
+
+#[test]
+fn a_site_decision_the_file_has_no_place_for_leaves_it_untouched() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    let origin = "https://example.com";
+    for original in [
+        "permissions = false\n",
+        "[permissions]\n\"https://example.com\" = false\n",
+        "[permissions]\n\"https://EXAMPLE.com:443\" = false\n",
+    ] {
+        fs::write(&path, original).unwrap();
+        let camera = write_permission(&path, origin, PermissionKind::Camera, PermissionState::Ask);
+        assert!(matches!(camera, Err(WriteError::Structure(_))));
+        let autoplay = write_autoplay(&path, origin, None);
+        assert!(matches!(autoplay, Err(WriteError::Structure(_))));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+}
+
+#[test]
+fn a_malformed_spelling_of_a_site_never_keeps_an_older_grant_in_the_others() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    let origin = "https://example.com";
+    for (granted, malformed) in [
+        (origin, "https://EXAMPLE.com"),
+        ("https://EXAMPLE.com", origin),
+    ] {
+        let original = format!(
+            "[permissions]\n\"{malformed}\" = false # mine\n\
+             [permissions.\"{granted}\"]\ncamera = \"allow\"\n"
+        );
+        for state in [PermissionState::Ask, PermissionState::Block] {
+            fs::write(&path, &original).unwrap();
+            let change = [ConfigChange::Permission(
+                origin.to_owned(),
+                PermissionKind::Camera,
+                state,
+            )];
+            let written = write_changes(&path, &change).unwrap();
+            assert!(matches!(written[..], [Err(WriteError::Structure(_))]));
+            let contents = fs::read_to_string(&path).unwrap();
+            assert!(contents.contains(&format!("\"{malformed}\" = false # mine")));
+            assert!(!contents.contains("allow"), "{contents}");
+
+            let load = load_with(&path, &change).unwrap();
+            assert_eq!(
+                load.permissions.state(origin, PermissionKind::Camera),
+                state
+            );
+            assert_eq!(load.issues.len(), 1, "the malformed entry is reported");
+            assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        }
+    }
+}
+
+/// Such a change may be saved once the user corrects the table, unlike an invalid one.
+#[test]
+fn a_change_whose_table_is_malformed_waits_instead_of_being_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    let keyword = |engine: &str| SettingsChange::SearchKeyword(engine.to_owned(), None);
+    let engine = CustomSearchEngine::new("kagi", "Kagi", "https://kagi.com/search?q=%s").unwrap();
+    let engines = SettingsChange::SearchEngines(vec![engine]);
+    let bindings = [("new_tab".to_owned(), Vec::new())].into();
+    let site = "https://example.com".to_owned();
+    for (original, change) in [
+        (
+            "privacy = false\n",
+            SettingsChange::ClearOnQuit([BrowsingDataKind::History].into()),
+        ),
+        ("pages = 1\n", SettingsChange::PageZoom(90)),
+        ("toolbar = 1\n", SettingsChange::Toolbar(Toolbar::default())),
+        ("search = 1\n", engines.clone()),
+        ("[search]\nengines = 1\n", engines),
+        ("search = 1\n", keyword("google")),
+        ("[search]\nkeywords = 1\n", keyword("google")),
+        ("search = 1\n", keyword("kagi")),
+        ("[search]\nengines = 1\n", keyword("kagi")),
+        ("[search.engines]\nkagi = 1\n", keyword("kagi")),
+        ("keybindings = 1\n", SettingsChange::KeyBindings(bindings)),
+        ("site_zoom = 1\n", SettingsChange::SiteZoom(site, None)),
+        (
+            "site_force_dark = 1\n",
+            SettingsChange::SiteForceDark("example.com".to_owned(), SiteForceDark::FollowGlobal),
+        ),
+    ] {
+        fs::write(&path, original).unwrap();
+        let written = write_change(&path, &change);
+        assert!(
+            matches!(written, Err(WriteError::Structure(_))),
+            "{original}: {written:?}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+}
+
+#[test]
+fn only_a_change_it_takes_creates_a_missing_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    let refused = write_change(&path, &SettingsChange::SearchKeyword("gone".into(), None));
+    assert!(matches!(refused, Err(WriteError::Refused(_))));
+    assert!(!path.exists());
+
+    let default = Settings::default().address_bar;
+    write_change(&path, &SettingsChange::AddressBar(default)).unwrap();
+    let created = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(created.settings, Settings::default());
+}
+
+#[test]
+fn changes_saved_together_hold_no_other_back_and_count_over_the_file_until_then() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    fs::write(&path, "privacy = false\n[pages]\nzoom = 120 # mine\n").unwrap();
+    let kinds = std::collections::BTreeSet::from([BrowsingDataKind::History]);
+    let changes = [
+        SettingsChange::ClearOnQuit(kinds.clone()),
+        SettingsChange::SearchKeyword("gone".to_owned(), None),
+        SettingsChange::ForceDark(true),
+    ]
+    .map(ConfigChange::Setting);
+    let written = write_changes(&path, &changes).unwrap();
+    assert!(matches!(
+        written[..],
+        [
+            Err(WriteError::Structure(_)),
+            Err(WriteError::Refused(_)),
+            Ok(())
+        ]
+    ));
+    let contents = fs::read_to_string(&path).unwrap();
+    assert!(contents.contains("privacy = false") && contents.contains("zoom = 120 # mine"));
+
+    let load = load_with(&path, &changes).unwrap();
+    assert_eq!(load.settings.clear_on_quit, kinds);
+    assert_eq!(load.settings.page_zoom, 120);
+    assert!(load.settings.force_dark);
+    assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+}
+
+#[test]
 fn permission_defaults_block_kinds_and_keep_site_exceptions() {
     let load = parse(
         "[permission_defaults]\nlocation = \"ask\"\nnotifications = \"block\"\ncamera = \"block\"\n\
@@ -1322,6 +1539,7 @@ fn site_force_dark_rejects_noncanonical_hosts_and_values() {
 #[test]
 fn glass_style_and_grain_default_round_trip_and_reject_bad_values() {
     let defaults = parse("").unwrap().settings;
+    assert_eq!(defaults.glass_enabled, !cfg!(target_os = "linux"));
     assert_eq!(defaults.glass_style, GlassStyle::Frosted);
     assert_eq!(defaults.tint_opacity, 20);
     assert!(!defaults.grain_enabled);
@@ -1443,8 +1661,12 @@ fn reset_restores_defaults_but_keeps_permissions_engines_and_custom_filters() {
          [permissions.\"https://example.com\"]\ncamera = \"allow\"\n",
     )
     .expect("write customised config");
-    reset_settings(&path).expect("reset settings");
+    reset_settings(&path, ResetScope::All).expect("reset settings");
     let loaded = load_or_create(&path).expect("load reset config");
+    assert_eq!(
+        loaded.settings.glass_enabled,
+        Settings::default().glass_enabled
+    );
     assert_eq!(loaded.settings.glass_style, GlassStyle::Frosted);
     assert_eq!(loaded.settings.search_engine, SearchEngine::Google);
     assert_eq!(loaded.settings.custom_search_engines.len(), 1);
@@ -1467,9 +1689,29 @@ fn reset_restores_defaults_but_keeps_permissions_engines_and_custom_filters() {
 }
 
 #[test]
-fn quit_cleanup_is_opt_in_and_categories_round_trip() {
-    use crate::settings::BrowsingDataKind;
+fn global_privacy_control_defaults_on_and_preserves_an_opt_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let settings = || load_or_create(&path).unwrap().settings;
+    assert!(parse("").unwrap().settings.global_privacy_control);
+    assert!(settings().global_privacy_control);
+    write_change(&path, &SettingsChange::GlobalPrivacyControl(false)).unwrap();
+    write_change(&path, &SettingsChange::ClearOnQuit(Default::default())).unwrap();
+    assert!(!settings().global_privacy_control);
+    reset_settings(&path, ResetScope::KeepGlobalPrivacyControl).unwrap();
+    assert!(!settings().global_privacy_control);
+    reset_settings(&path, ResetScope::All).unwrap();
+    assert!(settings().global_privacy_control);
 
+    let invalid =
+        parse("[privacy]\nglobal_privacy_control = 'false'\nclear_on_quit = ['cache']").unwrap();
+    assert!(!invalid.settings.global_privacy_control);
+    assert_eq!(invalid.issues.len(), 1);
+    assert_eq!(invalid.settings.clear_on_quit.len(), 1);
+}
+
+#[test]
+fn quit_cleanup_is_opt_in_and_categories_round_trip() {
     let path = std::env::temp_dir().join(format!(
         "elaris-config-quit-cleanup-{}-{}.toml",
         std::process::id(),
@@ -1518,6 +1760,25 @@ fn update_preferences_have_independent_defaults_and_round_trip() {
     let second = load_or_create(&path).unwrap().settings;
     assert!(!second.automatic_update_checks);
     assert!(!second.automatic_update_downloads);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn new_tab_profile_choices_default_off_and_round_trip() {
+    let directory = std::env::temp_dir().join(format!(
+        "elaris-config-new-tab-profile-{}-{}",
+        std::process::id(),
+        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let path = directory.join("config.toml");
+    let first = load_or_create(&path).unwrap().settings;
+    assert!(!first.ask_new_tab_profile);
+    assert!(!first.profile_tabs_in_own_space);
+    write_change(&path, &SettingsChange::AskNewTabProfile(true)).unwrap();
+    write_change(&path, &SettingsChange::ProfileTabsInOwnSpace(true)).unwrap();
+    let second = load_or_create(&path).unwrap().settings;
+    assert!(second.ask_new_tab_profile);
+    assert!(second.profile_tabs_in_own_space);
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1599,7 +1860,7 @@ fn malformed_and_future_config_are_not_overwritten_even_on_reset() {
         assert!(
             write_autoplay(&path, "https://example.test", Some(AutoplayPolicy::Allow)).is_err()
         );
-        assert!(reset_settings(&path).is_err());
+        assert!(reset_settings(&path, ResetScope::All).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
     }
     fs::remove_dir_all(directory).unwrap();
@@ -1661,5 +1922,70 @@ fn pinned_extensions_round_trip_in_order_and_skip_invalid_pins() {
     );
     assert_eq!(mixed.issues.len(), 2);
     assert_eq!(parse("[extensions]\npinned = 3\n").unwrap().issues.len(), 1);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn shared_settings_load_as_they_were_saved() {
+    let directory = std::env::temp_dir().join(format!(
+        "elaris-shared-settings-{}-{}",
+        std::process::id(),
+        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let path = directory.join("shared-settings.toml");
+    assert_eq!(load_shared(&path).unwrap(), Default::default());
+    assert!(!path.exists());
+
+    let mut settings = Settings::default();
+    let mut shared = SharedSettings::default();
+    shared.choose(SettingsGroup::ALL.into(), &settings);
+    save_shared(&path, &shared).unwrap();
+    assert_eq!(load_shared(&path).unwrap(), (shared.clone(), Vec::new()));
+
+    settings.set_font("Serif");
+    settings.set_accent_color(crate::appearance::AccentColor::Purple);
+    settings.force_dark = true;
+    settings.compact_tabs = true;
+    settings.sidebar_width = Some(300);
+    settings.pinned_close = PinnedClose::ALL[1];
+    settings.toolbar = Toolbar::horizontal();
+    settings
+        .add_custom_search_engine("Kagi", "https://kagi.com/search?q=%s", "k")
+        .unwrap();
+    settings.search_engine = SearchEngine::Custom(0);
+    settings
+        .set_search_keyword(SearchEngine::Google, "goo")
+        .unwrap();
+    settings.memory_saver = elaris_memory_saver::MemorySaver::Off;
+    settings.keep_spare_renderer = true;
+    settings.keybindings = parse("[keybindings]\nnew_tab = \"mod+shift+y\"\n")
+        .unwrap()
+        .settings
+        .keybindings;
+    assert!(!settings.keybindings.is_empty());
+    for group in SettingsGroup::ALL {
+        shared.update(group, &settings);
+    }
+    settings.site_zoom.insert("https://a.test".into(), 150);
+    save_shared(&path, &shared).unwrap();
+    assert_eq!(load_shared(&path).unwrap(), (shared.clone(), Vec::new()));
+    assert!(!fs::read_to_string(&path).unwrap().contains("a.test"));
+
+    shared.choose([SettingsGroup::Search].into(), &settings);
+    save_shared(&path, &shared).unwrap();
+    let (loaded, _) = load_shared(&path).unwrap();
+    let mut seen = Settings::default();
+    loaded.apply_to(&mut seen);
+    assert_eq!(seen.search_engine, SearchEngine::Custom(0));
+    assert!(!seen.compact_tabs && !seen.force_dark);
+
+    fs::write(&path, "[sharing]\ngroups = [\"search\", \"history\"]\n").unwrap();
+    let (loaded, issues) = load_shared(&path).unwrap();
+    assert_eq!(loaded.groups(), &[SettingsGroup::Search].into());
+    assert_eq!(issues.len(), 1);
+    fs::write(&path, "not toml").unwrap();
+    assert!(load_shared(&path).is_err());
+    assert!(save_shared(&path, &shared).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "not toml");
     fs::remove_dir_all(directory).unwrap();
 }

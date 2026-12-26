@@ -7,6 +7,22 @@ use elaris_ui::{Key as RuneKey, KeyEvent, Mods};
 use std::sync::Arc;
 
 #[test]
+fn asynchronous_viewport_changes_reach_the_page_without_waiting_for_poll() {
+    let (mut browser, fake) = ready();
+    let tab = browser.open_tab("example.com").unwrap();
+    browser.poll();
+    let _ = sent(&fake);
+    for width in [96, 91, 94] {
+        browser.resize_viewport_async([width as f32, 50.0]);
+        assert_eq!(sent(&fake), [view(tab, resize(width, 50, 1.0))]);
+        browser.poll();
+        assert!(sent(&fake).is_empty());
+    }
+    browser.set_viewport([110.0, 50.0]);
+    assert_eq!(sent(&fake), [view(tab, resize(110, 50, 1.0))]);
+}
+
+#[test]
 fn only_the_active_tab_is_shown_resized_and_focused() {
     let (mut browser, fake) = ready();
     browser.set_viewport_focus(true);
@@ -16,8 +32,20 @@ fn only_the_active_tab_is_shown_resized_and_focused() {
     assert_eq!(
         sent(&fake),
         [
-            Command::Open(first, surface(&browser, first), false, 60.0.into(), 0),
-            Command::Open(second, surface(&browser, second), false, 60.0.into(), 0),
+            Command::Open(
+                first,
+                surface(&browser, first),
+                ViewContext::DEFAULT,
+                60.0.into(),
+                0,
+            ),
+            Command::Open(
+                second,
+                surface(&browser, second),
+                ViewContext::DEFAULT,
+                60.0.into(),
+                0,
+            ),
             view(first, resize(100, 50, 1.0)),
             view(first, ViewCommand::Load("https://example.com".into())),
             view(first, ViewCommand::Focus(true)),
@@ -85,7 +113,7 @@ fn restored_background_tabs_load_only_when_selected() {
     assert!(commands.contains(&Command::Open(
         second,
         surface(&browser, second),
-        false,
+        ViewContext::DEFAULT,
         60.0.into(),
         0
     )));
@@ -103,7 +131,7 @@ fn restored_background_tabs_load_only_when_selected() {
     assert!(commands.contains(&Command::Open(
         first,
         surface(&browser, first),
-        false,
+        ViewContext::DEFAULT,
         60.0.into(),
         0
     )));
@@ -137,7 +165,7 @@ fn split_views_keep_their_own_sizes_input_and_frames() {
     assert!(commands.contains(&Command::Open(
         right,
         surface(&browser, right),
-        false,
+        ViewContext::DEFAULT,
         60.0.into(),
         0
     )));
@@ -198,7 +226,7 @@ fn the_first_page_waits_for_its_viewport_and_colour_scheme() {
         [Command::Open(
             tab,
             surface(&browser, tab),
-            false,
+            ViewContext::DEFAULT,
             60.0.into(),
             0
         )]

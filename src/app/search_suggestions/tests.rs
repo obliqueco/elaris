@@ -212,6 +212,37 @@ fn text_typed_for_a_custom_engine_is_not_sent_to_another() {
 }
 
 #[test]
+fn a_word_composed_in_another_space_is_not_sent_from_this_one() {
+    use elaris_ui::Ime;
+    let compose = |window: &mut Window, text: &str| {
+        let preedit = Ime::Preedit(text.to_owned(), None, Vec::new());
+        window.state.omnibox.input.ime(&preedit);
+        assert!(!window.poll());
+    };
+    let commit = |window: &mut Window, text: &str| {
+        window
+            .state
+            .omnibox
+            .input
+            .ime(&Ime::Commit(text.to_owned()));
+        window.state.omnibox_edited();
+        window.asked().len()
+    };
+    let mut window = Window::new();
+    let profile = window.state.browser.active_profile();
+    let browser = &mut window.state.browser;
+    let other = browser.create_space("Other", None, None, profile).unwrap();
+
+    compose(&mut window, "かな");
+    window.state.browser.focus_space(other);
+    window.poll();
+    assert_eq!(commit(&mut window, "仮名"), 0);
+    // The next word was composed here, so it asks for the text as it is now.
+    compose(&mut window, "もじ");
+    assert_eq!(commit(&mut window, "文字"), 1);
+}
+
+#[test]
 fn an_engine_that_changes_under_the_text_is_not_asked() {
     let mut window = Window::new();
     window.ask("rust");

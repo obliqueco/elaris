@@ -74,14 +74,15 @@ impl Request {
                     {
                         ViewCommand::AllowPermissionWhileVisiting { request_id }
                     }
-                    _ => ViewCommand::ReplyToPermission {
-                        request_id,
-                        choice: match answer {
+                    _ => {
+                        let choice = match answer {
                             Answer::Allow if !p.os_denied => Some(true),
                             Answer::Block if !p.os_denied => Some(false),
                             _ => None,
-                        },
-                    },
+                        };
+                        state.answer_permission(tab, request_id, choice);
+                        return;
+                    }
                 }
             }
             Self::External(r) => ViewCommand::ReplyToExternalUrl {
@@ -284,6 +285,41 @@ mod tests {
                 ui.frame(0.);
                 assert!(ui.state.1 == armed.then_some(expected));
             }
+        }
+    }
+
+    #[test]
+    fn only_allow_and_block_send_a_lasting_answer() {
+        use crate::engine::{Command, Engine};
+        for (answer, os_denied, choice) in [
+            (Answer::Allow, false, Some(true)),
+            (Answer::Block, false, Some(false)),
+            (Answer::Dismiss, false, None),
+            (Answer::Allow, true, None),
+        ] {
+            let mut state = AppState::new(Some("https://www.hindustantimes.com"));
+            let tab = state.browser.active_tab().unwrap().id();
+            let (engine, fake) = Engine::fake();
+            state.browser.connect(engine);
+            let Request::Permission(mut prompt, kind, private) = notification() else {
+                unreachable!()
+            };
+            prompt.os_denied = os_denied;
+            state.browser.tab_mut(tab).unwrap().permission_prompt = Some(prompt.clone());
+            fake.commands.try_iter().for_each(drop);
+
+            Request::Permission(prompt, kind, private).reply(&mut state, tab, answer);
+            let sent: Vec<_> = fake
+                .commands
+                .try_iter()
+                .filter_map(|command| match command {
+                    Command::View(_, ViewCommand::ReplyToPermission { choice, answer, .. }) => {
+                        Some((choice, answer.is_some()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sent, [(choice, choice.is_some())]);
         }
     }
 

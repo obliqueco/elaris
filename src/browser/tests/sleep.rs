@@ -57,7 +57,7 @@ fn a_sleeping_tab_closes_once_ladybird_keeps_its_state_and_restores_it_when_show
     assert!(commands.contains(&Command::Open(
         second,
         surface(&browser, second),
-        false,
+        ViewContext::DEFAULT,
         60.0.into(),
         0
     )));

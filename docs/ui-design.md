@@ -108,6 +108,14 @@ counts as inside its folder: the gap under an open folder row leads in, the gap 
 last row leads out. A dragged folder that would pass the fifth level goes up until it fits. Tabs
 hidden in a closed folder still count toward the drop index.
 
+Dragging any one of several selected rows moves the whole selection, in the order the lists show it.
+The held row's card follows the pointer, with a badge counting the tabs that move. Each moving row
+opens a box of its own where it would land and leaves its old place, so the rows around the boxes
+don't shift again on release. A split whose tabs the drop brings together opens one box. Over the
+middle of a folder row no boxes open: the folder row lights up instead, as it does for a single tab.
+The browser's order changes only on release. A selection stays within its window's tab lists:
+Escape, or a release over the page, on New Tab or outside the window, leaves it where it was.
+
 ## Alignment lines
 
 Gridline review, 21 November 2026:

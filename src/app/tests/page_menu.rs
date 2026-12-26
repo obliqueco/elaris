@@ -421,6 +421,33 @@ fn a_private_window_keeps_links_private_and_saves_nothing() {
 }
 
 #[test]
+fn save_is_offered_only_for_addresses_that_download() {
+    for (url, image, saves) in [
+        ("https://target.example/a", false, true),
+        ("HTTP://target.example/a.png", true, true),
+        ("mailto:someone@example.com", false, false),
+        ("file:///tmp/a.pdf", false, false),
+        ("data:image/png;base64,AAAA", true, false),
+        ("blob:https://target.example/1", true, false),
+    ] {
+        let (mut runtime, fake, tab) = window(false);
+        let menu = PageMenu {
+            image,
+            copyable_image: image,
+            ..link(url)
+        };
+        open_menu(&mut runtime, &fake, tab, menu);
+        let labels = labels(&runtime);
+        assert!(labels.iter().any(|label| label.starts_with("Copy")));
+        assert_eq!(
+            labels.iter().any(|label| label.starts_with("Save ")),
+            saves,
+            "{url}: {labels:?}"
+        );
+    }
+}
+
+#[test]
 fn links_that_only_work_in_their_page_stay_there() {
     for url in [
         "javascript:alert(1)",

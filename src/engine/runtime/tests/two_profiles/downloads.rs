@@ -259,28 +259,106 @@ pub(super) fn session_downloads(
         assert!(runtime.session_download_update(native, stale()).is_none());
     }
     assert_eq!(runtime.downloads.len(), known);
-    // An action on the engine's own transfers needs the window kind that owns them: a private
-    // download is out of reach of an ordinary window, and an ordinary one of a private window.
-    for private in [false, true] {
+    // An action on the engine's own transfers needs the context that owns them: a private
+    // download is out of reach of an ordinary window and of another profile's private one.
+    let owners = [
+        ContextKey::DEFAULT,
+        ContextKey::Private(ProfileId::DEFAULT),
+        ContextKey::Private(profiles[0]),
+    ];
+    for (owner, native) in owners.into_iter().zip(1_000_000..) {
         let id = DownloadId::next().unwrap();
-        runtime.downloads.insert(
-            id,
-            elaris_core::downloads::Update { private, ..stale() }.into_download(id),
-        );
-        let cancel = || crate::engine::DownloadAction::Cancel;
-        assert!(
-            runtime
-                .engine_download_action(id, cancel(), !private)
-                .is_err()
-        );
-        assert!(
-            runtime
-                .engine_download_action(id, cancel(), private)
-                .is_ok()
-        );
+        runtime.native_ids_by_download.insert(id, (None, native));
+        if let ContextKey::Private(profile) = owner {
+            runtime.private_transfers.insert(native, Some(profile));
+        }
+        for sender in owners {
+            let cancel = crate::engine::DownloadAction::Cancel;
+            let result = runtime.engine_download_action(id, cancel, sender);
+            assert_eq!(result.is_ok(), sender == owner);
+        }
+        // Nobody reaches one its profile has forgotten.
+        if let ContextKey::Private(profile) = owner {
+            runtime.forget_private_downloads(profile);
+            let cancel = crate::engine::DownloadAction::Cancel;
+            let result = runtime.engine_download_action(id, cancel, owner);
+            assert!(result.is_err());
+        }
     }
     drop(handles);
     for profile in profiles {
         registry.delete(profile).unwrap();
     }
+}
+
+/// A download a page starts lands in its own profile's folder, from an ordinary view and a
+/// private one, never in the engine's, which is the default profile's.
+pub(super) fn page_downloads(
+    runtime: &mut Runtime,
+    engine: &Engine,
+    fake: &crate::engine::FakeEngine,
+    registry: &ProfileRegistry,
+    base: &std::path::Path,
+) {
+    use crate::engine::SessionCommand;
+
+    let server = CacheServer::attachments();
+    let profiles = ["Pages X", "Pages Y"].map(|name| registry.create(name).unwrap());
+    let handles = profiles.map(|profile| {
+        engine
+            .owned_by(Owner {
+                profile,
+                container: ContainerId::DEFAULT,
+                private: false,
+            })
+            .leased_by(Some(Arc::new(registry.acquire(profile).unwrap())))
+    });
+    let [engine_dir, x, y, moved] =
+        ["engine", "x", "y", "moved"].map(|name| base.join(format!("pages-{name}")));
+    let set_folder = |index: usize, folder: &std::path::Path| {
+        handles[index].send(Command::InSession(
+            handles[index].session_scope().unwrap(),
+            SessionCommand::Directory(Some(folder.to_owned())),
+        ));
+    };
+    engine
+        .owned_by(Owner::DEFAULT)
+        .send(Command::SetDownloadDirectory(Some(engine_dir.clone())));
+    // One folder is set before its session opens, the other after.
+    set_folder(0, &x);
+    let tabs = [TabId::next(), TabId::next(), TabId::next()];
+    let private = handles[0].in_mode(true);
+    open_tab(&handles[0], tabs[0]);
+    open_tab(&handles[1], tabs[1]);
+    private.open(tabs[2], Surface::default(), true, 60.0.into());
+    set_folder(1, &y);
+    assert!(deliver(runtime, fake).is_empty());
+
+    let save = |runtime: &mut Runtime, tab: TabId, folder: &std::path::Path, name: &str| {
+        let view = &mut runtime.views.get_mut(&tab).unwrap().view;
+        view.load(&server.url(name)).unwrap();
+        let file = folder.join(name);
+        pump_until(runtime, &format!("{}", file.display()), || {
+            std::fs::read(&file).is_ok_and(|saved| saved == b"saved")
+        });
+    };
+    save(runtime, tabs[0], &x, "ordinary-x.bin");
+    save(runtime, tabs[1], &y, "ordinary-y.bin");
+    save(runtime, tabs[2], &x, "private-x.bin");
+
+    // A folder changed while its pages are open reaches both kinds of them, and only them.
+    set_folder(0, &moved);
+    assert!(deliver(runtime, fake).is_empty());
+    save(runtime, tabs[0], &moved, "later-x.bin");
+    save(runtime, tabs[2], &moved, "later-private-x.bin");
+    save(runtime, tabs[1], &y, "later-y.bin");
+    assert_eq!(std::fs::read_dir(&engine_dir).unwrap().count(), 0);
+
+    for (engine, tab) in [&handles[0], &handles[1], &private].into_iter().zip(tabs) {
+        engine.send(Command::Close(tab));
+    }
+    engine
+        .owned_by(Owner::DEFAULT)
+        .send(Command::SetDownloadDirectory(None));
+    assert!(deliver(runtime, fake).is_empty());
 }

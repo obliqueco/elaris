@@ -916,6 +916,63 @@ fn horizontal_extensions_group_address_pins_and_anchor_popups_to_the_launcher() 
 }
 
 #[test]
+fn extensions_menu_appears_as_one_surface_and_waits_for_current_actions() {
+    use crate::engine::{Engine, TabUpdate, Update};
+    let mut state = super::settings_shots::fixture("horizontal-extensions");
+    let tab = state.browser.active_tab().unwrap().id();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.browser.tab_mut(tab).unwrap().extensions = None;
+    state.open_dropdown = None;
+    let mut window = runtime(state, 1080.0);
+    click(
+        &mut window,
+        "toolbar-pinned-extension-bitwarden@example.com",
+    );
+    assert_eq!(window.state.browser.active_tab().unwrap().id(), tab);
+    let [x, y] = center(rect(&window, "manage-extensions"));
+    window.pointer_move(x, y);
+    window.pointer_down(x, y);
+    window.pointer_up(x, y);
+    window.frame(0.016);
+    let panel = "toolbar-extensions-menu";
+    let opacity = |window: &Runtime<AppState>, key: &str| {
+        window
+            .elements()
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap()
+            .opacity
+    };
+    assert!(opacity(&window, panel) < 1.0);
+    assert!(
+        window
+            .find("extensions-run-bitwarden@example.com")
+            .is_none()
+    );
+    for _ in 0..4 {
+        window.frame(0.016);
+    }
+    let middle = opacity(&window, panel);
+    assert!(middle > 0.0 && middle < 1.0);
+    assert_eq!(middle, opacity(&window, "extensions-manage"));
+    for _ in 0..5 {
+        window.frame(0.016);
+    }
+    assert_eq!(opacity(&window, panel), 1.0);
+    fake.updates
+        .send(Update::Tab(tab, TabUpdate::Extension(None)))
+        .unwrap();
+    window.frame(0.016);
+    assert!(
+        window
+            .find("extensions-run-bitwarden@example.com")
+            .is_some()
+    );
+    assert_eq!(opacity(&window, panel), 1.0);
+}
+
+#[test]
 fn many_tabs_and_extensions_leave_room_for_the_page_and_search() {
     for compact in [true, false] {
         let mut state = AppState::new(Some("one.example"));
@@ -1077,7 +1134,15 @@ fn tabs_in_another_space_keep_the_window_open() {
     state.set_tab_layout(TabLayout::Horizontal);
     let here = state.browser.active_tab().unwrap().id();
     let other = state.browser.open_tab("two.example").unwrap();
-    let space = state.browser.create_space("Other", None, None).unwrap();
+    let space = state
+        .browser
+        .create_space(
+            "Other",
+            None,
+            None,
+            elaris_core::context::ProfileId::DEFAULT,
+        )
+        .unwrap();
     state.browser.move_tab_to_space(other, space);
     state.browser.activate_tab(here);
     let mut window = runtime(state, 960.0);
@@ -1086,6 +1151,75 @@ fn tabs_in_another_space_keep_the_window_open() {
     window.frame(0.016);
     assert!(window.shell_request.is_none());
     assert!(window.state.browser.tab(other).is_some());
+}
+
+#[test]
+fn making_a_space_opens_the_creator_in_a_dialog() {
+    let mut state = AppState::new(Some("elaris://newtab"));
+    state.set_tab_layout(TabLayout::Horizontal);
+    state.sidebar.collapsed = true;
+    let mut window = runtime(state, 960.0);
+    window.on_key = Some(crate::shortcuts::on_key);
+    let new_space = || elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Command('n'),
+        mods: Mods {
+            cmd: true,
+            alt: true,
+            ..Default::default()
+        },
+    };
+    let plain = |key| elaris_ui::KeyEvent {
+        key,
+        mods: Mods::default(),
+    };
+
+    let within = |[x, y, w, h]: [f32; 4], [left, top, width, height]: [f32; 4]| {
+        x >= left - 0.5
+            && y >= top - 0.5
+            && x + w <= left + width + 0.5
+            && y + h <= top + height + 0.5
+    };
+    for size in [theme::WINDOW_MIN_SIZE, theme::WINDOW_SIZE, (2560.0, 1440.0)] {
+        window.set_viewport(size, 1.0);
+        settle(&mut window);
+        window.key(new_space());
+        settle(&mut window);
+        let panel = rect(&window, "space-creator");
+        assert!(
+            within(panel, [0.0, 0.0, size.0, size.1]),
+            "{size:?} {panel:?}"
+        );
+        for key in ["space-name", "space-save", "space-cancel"] {
+            let bounds = rect(&window, key);
+            assert!(within(bounds, panel), "{size:?} {key} {bounds:?} {panel:?}");
+        }
+        assert!(
+            window.state.sidebar.collapsed,
+            "the vertical layout's sidebar is left as it was"
+        );
+        let [x, y] = center(rect(&window, "space-cancel"));
+        window.pointer_down(x, y);
+        window.pointer_up(x, y);
+        settle(&mut window);
+        assert!(!window.state.making_space(), "{size:?}");
+    }
+
+    window.key(new_space());
+    settle(&mut window);
+    window.key(plain(elaris_ui::Key::Escape));
+    settle(&mut window);
+    assert!(!window.state.making_space());
+    assert!(window.presented("space-creator").is_none());
+
+    window.key(new_space());
+    settle(&mut window);
+    window.key(plain(elaris_ui::Key::Text("Reading".into())));
+    window.key(plain(elaris_ui::Key::Enter));
+    settle(&mut window);
+    assert!(!window.state.making_space());
+    let browser = &window.state.browser;
+    let made = browser.spaces().get(browser.active_space()).unwrap();
+    assert_eq!(made.name, "Reading");
 }
 
 #[test]

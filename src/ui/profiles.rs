@@ -9,6 +9,96 @@ pub(super) use editor::view as editor;
 use super::components::identity::{DISC_ALPHA, resolve};
 use super::theme::{self, Theme};
 
+use super::components::menu::{Menu, MenuItem, Submenu};
+use crate::app::AppState;
+use elaris_core::profiles::ContainerInfo;
+use elaris_ui::{
+    row, text,
+    tok::{space, type_},
+};
+
+const CHIP_HEIGHT: f32 = 20.0;
+const CHIP_PADDING: f32 = 6.0;
+const CHIP_RADIUS: f32 = 5.0;
+const CHIP_FILL_ALPHA: f32 = 0.08;
+
+pub(super) fn container_dot(info: &ContainerInfo) -> El {
+    el().size(space::S2, space::S2)
+        .radius(space::S1)
+        .fill(theme::accent_color(info.color))
+        .a11y_hidden()
+}
+
+/// The container's dot and name on a faint fill, for the end of the address field.
+pub(super) fn container_chip(info: &ContainerInfo, theme: &Theme) -> El {
+    row()
+        .center_y()
+        .gap(space::S1)
+        .h(CHIP_HEIGHT)
+        .px(CHIP_PADDING)
+        .min_w(space::S2 + 2.0 * CHIP_PADDING)
+        .max_w(theme::ICON_BUTTON * 3.0 + 2.0 * CHIP_PADDING)
+        .shrink()
+        .radius(CHIP_RADIUS)
+        .fill(theme.text.alpha(CHIP_FILL_ALPHA))
+        .label(format!("{} container", info.name))
+        .help(format!("{} container", info.name))
+        .child(container_dot(info))
+        .child(
+            text(info.name.clone())
+                .font(type_::LABEL)
+                .color(theme.text)
+                .single_line()
+                .truncate()
+                .min_w(0.0),
+        )
+}
+
+pub(super) fn container_menu(
+    state: &AppState,
+    menu: Menu,
+    page: Option<&crate::tab::Tab>,
+    url: &str,
+) -> Menu {
+    use elaris_core::context::ContainerId;
+    let profile = page.map_or_else(|| state.browser.active_profile(), crate::tab::Tab::profile);
+    if state.browser.private || state.is_mini() || state.browser.profile_lease(profile).is_none() {
+        return menu;
+    }
+    let mut choices = Submenu::new(if page.is_some() {
+        "Open in Container"
+    } else {
+        "New Tab in Container"
+    });
+    let current = page.map(crate::tab::Tab::container_id);
+    let item = |id, name: &str| {
+        let url = url.to_owned();
+        MenuItem::new(name)
+            .checked(current == Some(id))
+            .disabled(current == Some(id))
+            .on_select_tx(move |state: &mut AppState, tx| {
+                state.open_in_container(profile, id, &url, tx)
+            })
+    };
+    choices = choices.item(item(ContainerId::DEFAULT, "Default"));
+    if let Ok(entries) = state.containers_of(profile) {
+        for info in entries {
+            choices = choices.item(item(info.id, &info.name).lead(container_dot(info)));
+        }
+    }
+    menu.nested(
+        choices
+            .separator()
+            .item(
+                MenuItem::new("New Container…").on_select(move |state: &mut AppState| {
+                    state.dismiss_context_menu();
+                    state.dismiss_page_menu();
+                    state.edit_container(profile);
+                }),
+            ),
+    )
+}
+
 /// A badge's diameter in the sidebar and the profile menu, its glyph, and the dot that marks a
 /// profile with an open window.
 const BADGE: f32 = 20.0;
@@ -34,7 +124,13 @@ pub(super) fn badge(profile: &ProfileInfo, open: bool, theme: &Theme, reduced: b
     disc(profile, open, theme, reduced, BADGE)
 }
 
-fn disc(profile: &ProfileInfo, open: bool, theme: &Theme, reduced: bool, size: f32) -> El {
+pub(super) fn disc(
+    profile: &ProfileInfo,
+    open: bool,
+    theme: &Theme,
+    reduced: bool,
+    size: f32,
+) -> El {
     let look = look_of(profile);
     let color = theme.icon;
     let mut badge = el()

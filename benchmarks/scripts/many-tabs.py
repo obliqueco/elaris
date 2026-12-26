@@ -26,8 +26,15 @@ import sys
 import time
 from pathlib import Path
 
+import gpu_retention
+
 TICKS = os.sysconf("SC_CLK_TCK")
 RULE = "elaris-perf-hidden"
+IDLE_URL = (Path(__file__).resolve().parents[1] / "pages/idle.html").as_uri()
+
+
+def idle_sites(tabs: int) -> list[str]:
+    return [f"{IDLE_URL}#{i}" for i in range(1, tabs + 1)]
 
 
 def hyprctl(*args):
@@ -48,20 +55,44 @@ def available_mb():
     raise RuntimeError("no MemAvailable in /proc/meminfo")
 
 
+def process_fields(pid: int) -> list[str]:
+    """Fields from state (3) onward; the command can contain spaces and parentheses."""
+    stat = Path(f"/proc/{pid}/stat").read_bytes()
+    return stat.rsplit(b")", 1)[1].decode("ascii").split()
+
+
 def descendants(root):
-    """Every process under `root`, at any depth."""
+    """Every process under `root`, with its start tick for safe teardown."""
     parents = {}
     for entry in Path("/proc").iterdir():
         if entry.name.isdigit():
             try:
-                stat = (entry / "stat").read_text()
+                fields = process_fields(int(entry.name))
             except OSError:
                 continue
-            parents[int(entry.name)] = int(stat.rsplit(")", 1)[1].split()[1])
+            parents.setdefault(int(fields[1]), []).append(
+                (int(entry.name), int(fields[19]))
+            )
     pids = [root]
+    starts = {}
     for pid in pids:
-        pids.extend(child for child, parent in parents.items() if parent == pid)
-    return pids[1:]
+        for child, start in parents.get(pid, []):
+            starts[child] = start
+            pids.append(child)
+    return starts
+
+
+def kill_if_current(pid: int, start_tick: int) -> None:
+    # Validate after opening: a PID may be reused during the graceful close.
+    try:
+        fd = os.pidfd_open(pid)
+        try:
+            if int(process_fields(pid)[19]) == start_tick:
+                signal.pidfd_send_signal(fd, signal.SIGKILL)
+        finally:
+            os.close(fd)
+    except (FileNotFoundError, ProcessLookupError):
+        pass
 
 
 def group(pid, root):
@@ -76,7 +107,7 @@ def group(pid, root):
 
 def ticks(pid):
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        fields = process_fields(pid)
     except OSError:
         return None
     return int(fields[11]) + int(fields[12])
@@ -107,24 +138,12 @@ def differs(frame, other):
     return changed > len(other) // 200
 
 
-def memory(pid):
-    values = {}
-    try:
-        for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
-            key, _, rest = line.partition(":")
-            if key in ("Rss", "Pss"):
-                values[key.lower()] = int(rest.split()[0]) // 1024
-    except OSError:
-        return None
-    return values
-
-
 class Run:
     def __init__(self, args):
         self.args = args
         self.out = Path(args.out)
         self.pid = None
-        self.address = None
+        self.start_tick = None
         self.stable_id = None
         self.phases = {}
         self.samples = []
@@ -152,6 +171,8 @@ class Run:
     def write_profile(self, sites):
         data = self.out / "data"
         data.mkdir(parents=True)
+        # A started profile without setup.pending opens directly into the session.
+        (data / "setup.started").touch()
         tabs = [{"url": url, "title": ""} for url in sites]
         session = {
             "format": 1,
@@ -178,60 +199,73 @@ class Run:
             "ELARIS_LADYBIRD_PROFILE_DIR": self.out / "ladybird",
             "LD_LIBRARY_PATH": self.args.library_path,
         }
+        if self.args.gpu_retention:
+            env["ELARIS_LOG"] = "off,engine=info"
         exports = " ".join(
             f"{key}={shlex.quote(str(value))}" for key, value in env.items()
         )
         pid_file = self.out / "pid"
-        script = (
-            f"echo $$ > {shlex.quote(str(pid_file))}; export {exports}; "
-            f"exec {shlex.quote(self.args.binary)} > {shlex.quote(str(self.out / 'log'))} 2>&1"
+        # Hyprland expands dollar signs in exec_cmd. Only Bash should expand these.
+        launcher = self.out / "launch.sh"
+        launcher.write_text(
+            "set -e\n"
+            "read -ra stat < /proc/self/stat\n"
+            f'printf "%s %s\\n" "$BASHPID" "${{stat[21]}}" > {shlex.quote(str(pid_file))}\n'
+            f"export {exports}\n"
+            f"exec {shlex.quote(self.args.binary)} > {shlex.quote(str(self.out / 'log'))} 2>&1\n"
         )
-        command = f"setsid bash -c {shlex.quote(script)}"
+        command = shlex.join(["setsid", "bash", str(launcher)])
         hyprctl(
             "dispatch",
             f'hl.dsp.exec_cmd({lua(command)}, {{ workspace = "special:agent silent", no_initial_focus = true }})',
         )
         for _ in range(100):
-            if pid_file.exists() and pid_file.read_text().strip():
-                self.pid = int(pid_file.read_text())
+            if pid_file.exists() and (record := pid_file.read_text()).endswith("\n"):
+                self.pid, self.start_tick = map(int, record.split())
                 break
             time.sleep(0.1)
         else:
             raise RuntimeError("Elaris did not start")
         for _ in range(300):
+            if not self.running():
+                raise RuntimeError(
+                    "Elaris exited before its window appeared; check the log"
+                )
             clients = json.loads(hyprctl("clients", "-j"))
             mine = [client for client in clients if client["pid"] == self.pid]
             if mine:
-                self.address = mine[0]["address"]
                 self.stable_id = mine[0]["stableId"]
                 workspace = mine[0]["workspace"]["name"]
-                if (
-                    not workspace.startswith("special:")
-                    or workspace in self.special_shown()
-                ):
-                    raise RuntimeError("Elaris window is visible; stopping")
+                if workspace != "special:agent" or workspace in self.special_shown():
+                    raise RuntimeError("Elaris must be hidden on special:agent")
                 return
             time.sleep(0.1)
         raise RuntimeError("Elaris window did not appear")
 
-    def stop(self):
+    def running(self) -> bool:
         if self.pid is None:
+            return False
+        try:
+            fields = process_fields(self.pid)
+            return fields[0] != "Z" and int(fields[19]) == self.start_tick
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+
+    def stop(self):
+        if self.pid is None or self.start_tick is None or not self.running():
             return
         helpers = descendants(self.pid)
-        if self.address:
+        if not self.running():
+            return
+        if self.stable_id:
             try:
-                hyprctl(
-                    "dispatch",
-                    f'hl.dsp.window.close({{ window = "address:{self.address}" }})',
-                )
-            except subprocess.CalledProcessError:
+                self.dispatch("hl.dsp.window.close({ window = target })")
+                time.sleep(2)
+            except (RuntimeError, subprocess.CalledProcessError):
                 pass
-            time.sleep(2)
-        for pid in [self.pid, *helpers]:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+        kill_if_current(self.pid, self.start_tick)
+        for pid, start in helpers.items():
+            kill_if_current(pid, start)
 
     def grab(self, save=None):
         """The window's pixels as raw RGB bytes, sampled sparsely, or None. With `save`, the
@@ -306,10 +340,24 @@ class Run:
 
     # Input
 
+    def dispatch(self, action: str) -> None:
+        if not self.stable_id or not self.running():
+            raise RuntimeError("Elaris exited or lost its window")
+        # Check and dispatch in one compositor call: window addresses can be reused.
+        reply = hyprctl(
+            "eval",
+            f"local target = {lua('stableid:' + str(self.stable_id))}; "
+            "local w = hl.get_window(target); "
+            f"assert(w and w.mapped and w.pid == {self.pid} and w.workspace "
+            'and w.workspace.name == "special:agent" and w.workspace.visible == false); '
+            f"hl.dispatch({action})",
+        )
+        if reply.strip() != "ok":
+            raise RuntimeError("Could not target the hidden Elaris window")
+
     def key(self, key, mods=""):
-        hyprctl(
-            "dispatch",
-            f'hl.dsp.send_shortcut({{ mods = {lua(mods)}, key = {lua(key)}, window = "address:{self.address}" }})',
+        self.dispatch(
+            f"hl.dsp.send_shortcut({{ mods = {lua(mods)}, key = {lua(key)}, window = target }})"
         )
 
     def next_tab(self):
@@ -323,6 +371,23 @@ class Run:
             raise MemoryError(f"MemAvailable fell to {free} MB")
         return free
 
+    def check_engine(self) -> None:
+        # Session titles can survive a page crash, OOM kill or engine restart.
+        if not self.running():
+            raise RuntimeError("Elaris exited during GPU measurement")
+        with (self.out / "log").open("rb") as log:
+            for line in log:
+                if (
+                    b"engine: the page process of tab " in line
+                    or b"engine: the web engine stopped" in line
+                    or b"engine: restarting the web engine" in line
+                    or (
+                        b"engine: web engine ready" in line
+                        and b"after a restart" in line
+                    )
+                ):
+                    raise RuntimeError("Page or engine failed during GPU measurement")
+
     def wait(self, seconds):
         """Sleep `seconds`, checking memory at least once a second."""
         end = time.monotonic() + seconds
@@ -331,6 +396,8 @@ class Run:
             self.phases["lowest_available_mb"] = min(
                 self.check_memory(), self.phases.get("lowest_available_mb", 1 << 30)
             )
+            if self.args.gpu_retention:
+                self.check_engine()
 
     def processes(self):
         found = {}
@@ -395,7 +462,7 @@ class Run:
             if value >= 0.5
         }
 
-    def summarize(self, cpu, seconds, busy=None, sampled=0.0):
+    def summarize(self, cpu, seconds, busy, sampled=0.0):
         """Memory now, and each group's CPU: its peak second, and its average over the sampled
         part of the phase, `sampled` seconds in which it spent `busy` seconds of CPU."""
         by_second = {}
@@ -405,13 +472,13 @@ class Run:
                 by_second[name][second] += percent
         groups = {}
         for pid, name in self.processes().items():
-            usage = memory(pid)
-            if usage is None:
+            usage = gpu_retention.memory_kib(Path(f"/proc/{pid}"))
+            if "Rss" not in usage or "Pss" not in usage:
                 continue
             entry = groups.setdefault(name, {"count": 0, "rss_mb": 0, "pss_mb": 0})
             entry["count"] += 1
-            entry["rss_mb"] += usage["rss"]
-            entry["pss_mb"] += usage["pss"]
+            entry["rss_mb"] += usage["Rss"] // 1024
+            entry["pss_mb"] += usage["Pss"] // 1024
         for name, seconds_map in by_second.items():
             entry = groups.setdefault(name, {"count": 0, "rss_mb": 0, "pss_mb": 0})
             entry["cpu_avg"] = round(busy[name] / sampled * 100, 1)
@@ -441,12 +508,73 @@ class Run:
 
     # Phases
 
+    def check_idle_tabs(
+        self, phase: str, loaded: int, tabs: int, active: int = 0
+    ) -> None:
+        session = json.loads((self.out / "data/session.json").read_text())
+        (window,) = session["windows"]
+        if [tab["url"] for tab in window["tabs"]] != idle_sites(tabs):
+            raise RuntimeError(f"{phase}: expected the first {tabs} idle URLs in order")
+        titles = [tab["title"] for tab in window["tabs"]]
+        if (
+            titles.count("Idle") != loaded
+            or titles[0] != "Idle"
+            or window["active_tab"] != active
+            or window.get("blank")
+        ):
+            raise RuntimeError(
+                f"{phase}: expected {loaded} loaded idle tabs with tab {active + 1} active"
+            )
+
+    def retention_phase(self, phase: str, loaded: int, tabs: int) -> None:
+        assert self.pid is not None
+        start = time.monotonic()
+        counts = {"loaded_tabs": loaded, "hidden_tabs": loaded - 1}
+        incomplete = 0
+        with (self.out / "gpu-retention.jsonl").open("a") as output:
+            for second in (0, 5, 15, 30):
+                self.wait(start + second - time.monotonic())
+                self.check_idle_tabs(phase, loaded, tabs)
+                if not self.running():
+                    raise RuntimeError(f"{phase}: Elaris exited")
+                pids = [self.pid, *descendants(self.pid)]
+                row = {
+                    "phase": phase,
+                    "seconds": round(time.monotonic() - start, 3),
+                    **counts,
+                    "roles": {pid: group(pid, self.pid) for pid in pids},
+                    **gpu_retention.snapshot(pids),
+                }
+                self.check_engine()
+                print(json.dumps(row), file=output, flush=True)
+                if row["unavailable"]:
+                    incomplete += 1
+        self.phases[phase] = {**counts, "samples_with_unavailable_counters": incomplete}
+
+    def retention(self, tabs: int) -> None:
+        self.retention_phase("baseline", 1, tabs)
+        for _ in range(tabs - 1):
+            self.next_tab()
+            self.wait(self.args.load_wait)
+        self.key("1", "CTRL")
+        self.wait(1)
+        self.retention_phase("hidden", tabs, tabs)
+        for remaining in range(tabs, 1, -1):
+            self.key("9", "CTRL")
+            self.wait(0.5)
+            self.check_idle_tabs("closing", remaining, remaining, active=remaining - 1)
+            self.key("w", "CTRL")
+            self.wait(0.5)
+        self.retention_phase("closed", 1, 1)
+
     def run(self, sites):
         args = self.args
         self.write_profile(sites)
         self.check_memory()
         self.launch()
         self.wait(args.load_wait)
+        if args.gpu_retention:
+            return self.retention(len(sites))
         # Tab 1 loads at launch. Load the rest except the last (video) tab, one at a time.
         self.phases["loaded_tabs"] = 1
         for _ in range(len(sites) - 2):
@@ -541,16 +669,19 @@ def main():
     parser.add_argument(
         "--out", required=True, help="empty directory for the profile and results"
     )
-    parser.add_argument("--sites", default=here.parent / "data" / "many-tabs-sites.txt")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--sites", default=here.parent / "data" / "many-tabs-sites.txt")
+    source.add_argument(
+        "--gpu-retention",
+        action="store_true",
+        help="measure loaded local idle tabs before and after hiding and closing them",
+    )
     parser.add_argument(
         "--tabs",
         type=int,
-        default=52,
-        help="tabs to open; the video page is always last",
+        help="tabs to open (default 52 including video, or 10 with --gpu-retention)",
     )
-    parser.add_argument(
-        "--memory-saver", choices=("off", "balanced", "maximum"), default="balanced"
-    )
+    parser.add_argument("--memory-saver", choices=("off", "balanced", "maximum"))
     parser.add_argument(
         "--min-available", type=int, default=2048, help="stop below this many MB"
     )
@@ -574,11 +705,22 @@ def main():
         for entry in args.library_path.split(":")
     )
 
-    lines = [line.strip() for line in Path(args.sites).read_text().splitlines()]
-    sites = [line for line in lines if line and not line.startswith("#")]
-    if not 3 <= args.tabs <= len(sites):
-        parser.error(f"--tabs must be between 3 and {len(sites)}")
-    sites = sites[: args.tabs - 1] + sites[-1:]
+    if args.gpu_retention:
+        if args.memory_saver not in (None, "off"):
+            parser.error("--gpu-retention requires Memory Saver off")
+        args.memory_saver = "off"
+        tabs = args.tabs if args.tabs is not None else 10
+        if tabs < 2:
+            parser.error("--gpu-retention needs at least two tabs")
+        sites = idle_sites(tabs)
+    else:
+        args.memory_saver = args.memory_saver or "balanced"
+        tabs = args.tabs if args.tabs is not None else 52
+        lines = [line.strip() for line in Path(args.sites).read_text().splitlines()]
+        sites = [line for line in lines if line and not line.startswith("#")]
+        if not 3 <= tabs <= len(sites):
+            parser.error(f"--tabs must be between 3 and {len(sites)}")
+        sites = sites[: tabs - 1] + sites[-1:]
     if Path(args.out).exists():
         parser.error(f"{args.out} already exists")
 
@@ -601,7 +743,7 @@ def main():
                     run.run(sites)
                 except MemoryError as error:
                     run.phases["stopped"] = str(error)
-                    run.phases["at_stop"] = run.summarize({}, 0)
+                    run.phases["at_stop"] = run.summarize({}, 0, {})
                     print(f"stopped: {error}", file=sys.stderr)
                 finally:
                     run.stop()

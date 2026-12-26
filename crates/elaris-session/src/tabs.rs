@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Tab identity, section ordering and selection.
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 
@@ -119,6 +119,15 @@ impl Selection {
 
     pub fn hide(&mut self) {
         self.active = None;
+    }
+
+    /// Reopened pages keep their place in the window's last-used order.
+    pub fn rebind(&mut self, copies: &HashMap<TabId, TabId>) {
+        for tab in self.active.iter_mut().chain(&mut self.recent) {
+            if let Some(&copy) = copies.get(tab) {
+                *tab = copy;
+            }
+        }
     }
 
     pub fn select(&mut self, id: TabId) -> bool {

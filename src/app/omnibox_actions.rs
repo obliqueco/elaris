@@ -5,13 +5,17 @@ use elaris_ui::Tx;
 use super::new_tab;
 use crate::browser::Browser;
 use crate::omnibox::{self, Action, Completion, Navigation, Scope, Suggestion};
+use crate::storage::Storage;
 use crate::tab::{Tab, TabId, TabSection};
 use crate::ui::viewport::focus_key;
 use elaris_core::address::{self, Destination, SearchEngine, SearchEngineRef};
+use elaris_core::context::ProfileId;
 use elaris_core::permissions::PermissionStore;
-use elaris_core::settings::NewTabPosition;
+use elaris_core::settings::{NewTabPosition, Settings};
 use elaris_session::internal::InternalRoute;
+use std::borrow::Cow;
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[cfg(test)]
 mod search_tests;
@@ -23,7 +27,7 @@ const HISTORY_SEARCH_LIMIT: usize = 100;
 /// revision counters and booleans, with only the query, the inline completion and the search
 /// engine label as small strings. The cache in [`AppState::suggestions`] compares these, so
 /// a frame that changed none of them reuses its result.
-#[derive(Default, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub(crate) struct SuggestionCacheKey {
     query: String,
     scope: Scope,
@@ -31,6 +35,8 @@ pub(crate) struct SuggestionCacheKey {
     history_revision: u64,
     bookmarks_revision: u64,
     tabs_revision: u64,
+    /// Whose history, bookmarks, tabs and engines these are.
+    profile: ProfileId,
     sidebar_collapsed: bool,
     horizontal: bool,
     search_engine: String,
@@ -43,10 +49,17 @@ impl SuggestionCacheKey {
             query: state.omnibox.query().to_owned(),
             horizontal: state.horizontal_tabs(),
             scope: state.omnibox.scope,
-            ..Self::default()
+            completion: None,
+            history_revision: 0,
+            bookmarks_revision: 0,
+            tabs_revision: 0,
+            profile: state.omnibox_profile(),
+            sidebar_collapsed: false,
+            search_engine: String::new(),
+            search_suggestions_revision: 0,
         };
         if matches!(key.scope, Scope::All | Scope::Engine) {
-            key.search_engine = state.omnibox_engine_name().to_owned();
+            key.search_engine = state.omnibox_engine_name();
             key.search_suggestions_revision = state.search_suggestions.revision();
         }
         if key.scope == Scope::All {
@@ -55,11 +68,11 @@ impl SuggestionCacheKey {
         }
         if key.scope.searches_sites() {
             key.history_revision = state
-                .storage
-                .as_ref()
-                .filter(|_| !state.browser.private)
+                .omnibox_storage()
                 .map_or(0, |storage| storage.history().revision());
-            key.bookmarks_revision = state.bookmarks_revision();
+            key.bookmarks_revision = state
+                .bookmarks_of(key.profile)
+                .map_or(0, |list| list.revision());
             key.tabs_revision = state.browser.tabs_revision();
         }
         key
@@ -67,33 +80,124 @@ impl SuggestionCacheKey {
 }
 
 impl super::AppState {
-    /// The provider a plain search uses here: the one the space on screen chose, or else the
-    /// browser's. A space whose provider was removed since follows the browser's too.
-    pub(crate) fn default_search_engine(&self) -> SearchEngine {
+    /// The profile the omnibox searches and opens pages with: that of the tab it navigates, or
+    /// the space's when it opens a new one.
+    pub(super) fn omnibox_profile(&self) -> ProfileId {
         self.browser
-            .spaces()
-            .get(self.browser.active_space())
-            .and_then(|space| space.search_engine.as_deref())
-            .and_then(|key| {
-                SearchEngine::from_config_key(key, &self.settings.custom_search_engines)
+            .active_tab()
+            .filter(|tab| {
+                !self.browser.private
+                    && (self.omnibox.mode != omnibox::Mode::New
+                        || tab.container().is_some()
+                        || tab.internal.as_ref().is_some_and(InternalRoute::is_new_tab))
             })
-            .unwrap_or(self.settings.search_engine)
+            .map_or_else(|| self.browser.active_profile(), Tab::profile)
     }
 
-    /// The engine the omnibox searches with: the one whose keyword was typed, or else the space's
-    /// default. `None` when the typed one has been removed since.
-    pub(super) fn omnibox_engine(&self) -> Option<SearchEngine> {
-        match self.omnibox.engine() {
-            Some(engine) => engine.resolve(&self.settings.custom_search_engines),
-            None => Some(self.default_search_engine()),
+    /// The storage whose history the omnibox reads. None in a private window, and when its
+    /// profile is not open here.
+    fn omnibox_storage(&self) -> Option<&Arc<Storage>> {
+        if self.browser.private {
+            return None;
         }
+        self.history_storage(self.omnibox_profile())
+    }
+
+    /// The open tabs the omnibox may suggest or switch to: those of its own profile, so one
+    /// profile's pages never surface in another, without favourites no space can show.
+    fn profile_tabs(&self) -> Vec<&crate::tab::Tab> {
+        let profile = self.omnibox_profile();
+        self.browser
+            .tabs()
+            .iter()
+            .filter(|tab| tab.profile() == profile && self.browser.home_space(tab).is_some())
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn default_search_engine(&self) -> SearchEngine {
+        self.plain_search(self.browser.active_profile()).1
+    }
+
+    /// The provider a plain search in `profile` uses, with the settings it is one of: the one the
+    /// space on screen chose, or else the browser's. A space whose provider was removed since
+    /// follows the browser's too, and its choice is only for pages of its own profile.
+    pub(super) fn plain_search(&self, profile: ProfileId) -> (Cow<'_, Settings>, SearchEngine) {
+        let chosen = self
+            .browser
+            .spaces()
+            .get(self.browser.active_space())
+            .filter(|_| profile == self.browser.active_profile())
+            .and_then(|space| space.search_engine.as_deref());
+        let settings = match chosen {
+            Some(_) => self.space_search_settings(profile),
+            None => self.settings_of(profile),
+        };
+        let engine = chosen
+            .and_then(|key| SearchEngine::from_config_key(key, &settings.custom_search_engines))
+            .unwrap_or(settings.search_engine);
+        (settings, engine)
+    }
+
+    /// The name of the provider [`Self::search_from_page`] uses for the page in `source`.
+    pub(crate) fn page_search_label(&self, source: TabId) -> String {
+        let (settings, engine) = self.plain_search(self.page_profile(source));
+        settings.search_engine_label(engine).to_owned()
+    }
+
+    /// Searches for text selected on the page in `source`, with its profile's provider, in a new
+    /// tab of that profile.
+    pub(crate) fn search_from_page(
+        &mut self,
+        source: TabId,
+        query: &str,
+    ) -> Result<TabId, crate::browser::Error> {
+        let site = self
+            .browser
+            .page(source)
+            .ok_or(crate::browser::Error::NoSuchTab(source))?
+            .site();
+        let profile = site.profile;
+        let (settings, engine) = self.plain_search(profile);
+        let url = settings.search_url_with(engine, query);
+        if site.container.is_some() {
+            let tab = self.browser.restore_tab_into(
+                &url,
+                "",
+                false,
+                TabSection::Regular,
+                self.browser.active_space(),
+                site,
+            )?;
+            return self.bring_to_front(tab, true);
+        }
+        self.open_tab_in_front_as(&url, profile)
+    }
+
+    /// The profile the page in `source` browses with, or the space's once it has closed.
+    fn page_profile(&self, source: TabId) -> ProfileId {
+        self.browser
+            .page(source)
+            .map_or_else(|| self.browser.active_profile(), Tab::profile)
+    }
+
+    /// The engine the omnibox searches with, and the settings it is one of: the one whose keyword
+    /// was typed, or else the default. `None` when the typed one has been removed since.
+    pub(super) fn omnibox_engine(&self) -> Option<(Cow<'_, Settings>, SearchEngine)> {
+        let profile = self.omnibox_profile();
+        let Some(typed) = self.omnibox.engine() else {
+            return Some(self.plain_search(profile));
+        };
+        let settings = self.settings_of(profile);
+        let engine = typed.resolve(&settings.custom_search_engines)?;
+        Some((settings, engine))
     }
 
     /// The name of the engine the omnibox searches with, or the typed keyword once it is removed.
-    pub(crate) fn omnibox_engine_name(&self) -> &str {
+    pub(crate) fn omnibox_engine_name(&self) -> String {
         match self.omnibox_engine() {
-            Some(engine) => self.settings.search_engine_label(engine),
-            None => self.omnibox.keyword(),
+            Some((settings, engine)) => settings.search_engine_label(engine).to_owned(),
+            None => self.omnibox.keyword().to_owned(),
         }
     }
 
@@ -119,7 +223,9 @@ impl super::AppState {
         let result = match omnibox::destination_for_input(&address) {
             Ok(Destination::Url(url)) => self.navigate_destination(&url, None),
             Ok(Destination::Search(query)) => {
-                self.submit_search(self.default_search_engine(), &query)
+                let (settings, engine) = self.plain_search(self.omnibox_profile());
+                let url = settings.search_url_with(engine, &query);
+                self.navigate_destination(&url, Some(&query))
             }
             Err(error) => Err(crate::browser::Error::Address(error)),
         };
@@ -136,6 +242,7 @@ impl super::AppState {
         self.downloads_open = false;
         self.shortcut_cheatsheet_open = false;
         self.omnibox.mode = mode;
+        self.omnibox.owner = self.omnibox_profile();
         let use_active_url = mode == omnibox::Mode::Current;
         let query = if use_active_url {
             self.browser
@@ -158,6 +265,7 @@ impl super::AppState {
     /// same frame the tab is.
     pub(crate) fn sync_omnibox_tab(&mut self) {
         self.remember_omnibox_on_tab();
+        self.sync_omnibox_owner();
         let active = self.browser.active_tab();
         if self.omnibox_tab == active.map(Tab::id) {
             return;
@@ -170,6 +278,23 @@ impl super::AppState {
             Some(false) => self.omnibox.close(),
             None => {}
         }
+    }
+
+    /// Drops what the omnibox worked out for another profile once it belongs to a new one: its
+    /// completion, its selection and a search engine that profile may not have.
+    fn sync_omnibox_owner(&mut self) {
+        let owner = self.omnibox_profile();
+        if std::mem::replace(&mut self.omnibox.owner, owner) == owner || !self.omnibox.open {
+            return;
+        }
+        let scope = match self.omnibox.scope {
+            Scope::Engine => Scope::All,
+            scope => scope,
+        };
+        let typed = self.omnibox.input.text.trim().to_owned();
+        self.omnibox.set_scope(scope);
+        self.withhold_from_suggestions(Some(typed));
+        self.request_history_search();
     }
 
     fn remember_omnibox_on_tab(&mut self) {
@@ -199,12 +324,11 @@ impl super::AppState {
         }
         // A search engine's keyword and a space search that engine.
         if let Some((split, engine)) = self.omnibox.keyword_split().and_then(|split| {
-            let engine = self
-                .settings
-                .engine_for_keyword(&self.omnibox.input.text[..split.0])?;
+            let settings = self.settings_of(self.omnibox_profile());
+            let engine = settings.engine_for_keyword(&self.omnibox.input.text[..split.0])?;
+            let engine = SearchEngineRef::new(engine, &settings.custom_search_engines);
             Some((split, engine))
         }) {
-            let engine = SearchEngineRef::new(engine, &self.settings.custom_search_engines);
             self.omnibox.enter_engine(split, engine);
             return;
         }
@@ -227,7 +351,8 @@ impl super::AppState {
         if !omnibox::completes(typed) {
             return;
         }
-        let (completion, pending) = match self.storage.as_ref().filter(|_| !self.browser.private) {
+        let tabs = self.profile_tabs();
+        let (completion, pending) = match self.omnibox_storage() {
             Some(storage) => {
                 let history = storage.history();
                 let pending = !history.has_search(typed);
@@ -235,14 +360,14 @@ impl super::AppState {
                 let frequent = history.frequent(HISTORY_SEARCH_LIMIT);
                 let completion = omnibox::site_completion(
                     typed,
-                    self.browser.tabs(),
+                    &tabs,
                     &self.bookmark_hints(),
                     searched.iter().chain(&frequent),
                 );
                 (completion, pending)
             }
             None => (
-                omnibox::site_completion(typed, self.browser.tabs(), &self.bookmark_hints(), []),
+                omnibox::site_completion(typed, &tabs, &self.bookmark_hints(), []),
                 false,
             ),
         };
@@ -285,25 +410,22 @@ impl super::AppState {
         if key.scope == Scope::Engine {
             return omnibox::engine_suggestions(query, &key.search_engine);
         }
-        let history = self
-            .storage
-            .as_ref()
-            .filter(|_| !self.browser.private)
-            .map_or_else(Vec::new, |storage| {
-                let history = storage.history();
-                if query.is_empty() {
-                    Vec::new()
-                } else {
-                    history.search(query, HISTORY_SEARCH_LIMIT)
-                }
-            });
+        let history = self.omnibox_storage().map_or_else(Vec::new, |storage| {
+            let history = storage.history();
+            if query.is_empty() {
+                Vec::new()
+            } else {
+                history.search(query, HISTORY_SEARCH_LIMIT)
+            }
+        });
         let bookmarks = self.bookmark_hints();
+        let tabs = self.profile_tabs();
         if key.scope == Scope::Bookmarks {
-            return omnibox::bookmark_suggestions(query, self.browser.tabs(), &bookmarks, &history);
+            return omnibox::bookmark_suggestions(query, &tabs, &bookmarks, &history);
         }
         omnibox::suggestions(
             query,
-            self.browser.tabs(),
+            &tabs,
             &bookmarks,
             &history,
             key.completion.as_ref(),
@@ -313,7 +435,11 @@ impl super::AppState {
     }
 
     fn bookmark_hints(&self) -> Rc<[omnibox::BookmarkHint]> {
-        let revision = self.bookmarks_revision();
+        let profile = self.omnibox_profile();
+        let Some(list) = self.bookmarks_of(profile) else {
+            return Rc::new([]);
+        };
+        let revision = (profile, list.revision());
         if let Some((cached, hints)) = self.bookmark_hint_cache.borrow().as_ref()
             && *cached == revision
         {
@@ -347,7 +473,7 @@ impl super::AppState {
         }
         let mut hints = Vec::new();
         let mut path = String::new();
-        for root in self.bookmarks().roots() {
+        for root in list.lock().roots() {
             walk(root, &mut path, &mut hints);
         }
         let hints: Rc<[omnibox::BookmarkHint]> = hints.into();
@@ -356,9 +482,8 @@ impl super::AppState {
     }
 
     pub(crate) fn request_history_search(&self) {
-        if !self.browser.private
-            && self.omnibox.scope.searches_sites()
-            && let Some(storage) = &self.storage
+        if self.omnibox.scope.searches_sites()
+            && let Some(storage) = self.omnibox_storage()
             && let Err(error) = storage.history().request_search(self.omnibox.query())
         {
             elaris_core::log::warn!("storage", "cannot request a history search: {error}");
@@ -370,12 +495,13 @@ impl super::AppState {
             Action::Navigate(url) => self.navigate_destination(&url, None),
             Action::Search(query) => {
                 // The engine is gone: give the text back rather than send it to another one.
-                let Some(engine) = self.omnibox_engine() else {
+                let Some((settings, engine)) = self.omnibox_engine() else {
                     self.leave_omnibox_scope(tx);
                     tx.focus("omnibox-input", false);
                     return;
                 };
-                self.submit_search(engine, &query)
+                let url = settings.search_url_with(engine, &query);
+                self.navigate_destination(&url, Some(&query))
             }
             Action::VisitRecent(url) => self.navigate_destination(&url, None),
             Action::SwitchTab(tab) => {
@@ -431,15 +557,6 @@ impl super::AppState {
         }
     }
 
-    fn submit_search(
-        &mut self,
-        engine: SearchEngine,
-        query: &str,
-    ) -> Result<(), crate::browser::Error> {
-        let url = self.settings.search_url_with(engine, query);
-        self.navigate_destination(&url, Some(query))
-    }
-
     pub(super) fn poll_omnibox_navigation(
         &mut self,
         polled: &crate::browser::Polled,
@@ -451,7 +568,7 @@ impl super::AppState {
         if self.browser.private {
             return false;
         }
-        for (id, url, _) in &polled.committed {
+        for (id, owner, url, _) in &polled.committed {
             let Some(tab) = self.browser.tab_mut(*id) else {
                 continue;
             };
@@ -477,7 +594,7 @@ impl super::AppState {
                 }
                 Navigation::Site(site) => {
                     if site != *url
-                        && let Some(storage) = &self.storage
+                        && let Some(storage) = self.history_storage(*owner)
                         && let Err(error) = storage
                             .history()
                             .record_visit(&site, address::host_for_address(&site))
@@ -575,6 +692,16 @@ impl super::AppState {
                 self.browser.navigate_internal(tab, route)?;
             }
             (omnibox::Mode::Current, Some(tab), _, None) => self.browser.navigate(tab, url)?,
+            // A page beside a pinned one of another profile stays in that profile.
+            (_, _, _, None)
+                if self.omnibox_profile() != self.browser.active_profile()
+                    && self
+                        .browser
+                        .active_tab()
+                        .is_none_or(|tab| tab.container().is_none()) =>
+            {
+                self.open_tab_in_front_as(url, self.omnibox_profile())?;
+            }
             (_, _, _, _) => {
                 self.open_tab_in_front(url)?;
             }
@@ -605,16 +732,41 @@ impl super::AppState {
     pub(crate) fn open_tab_in_front(&mut self, url: &str) -> Result<TabId, crate::browser::Error> {
         let count = self.browser.tabs().len();
         let tab = self.browser.open_tab(url)?;
-        if url == elaris_session::internal::InternalPage::NewTab.address()
-            && self.browser.awaiting_extension_bindings()
-        {
-            self.extensions_page.pending_new_tab = Some(tab);
-        }
-        if !self.horizontal_tabs()
-            && self.settings.new_tab_position == NewTabPosition::Top
-            && self.browser.tabs().len() > count
+        let added = self.browser.tabs().len() > count;
+        self.bring_to_front(tab, added)
+    }
+
+    /// Opens `url` in a new active tab in the space on screen, browsing with `profile`.
+    pub(crate) fn open_tab_in_front_as(
+        &mut self,
+        url: &str,
+        profile: elaris_core::context::ProfileId,
+    ) -> Result<TabId, crate::browser::Error> {
+        let tab = self.browser.open_tab_as(url, profile)?;
+        self.bring_to_front(tab, true)
+    }
+
+    /// Shows `tab`, moved to the top first when it was `added` and new tabs go there. A New Tab
+    /// opened before the engine named the extension page for it waits to be replaced by that page.
+    pub(super) fn bring_to_front(
+        &mut self,
+        tab: TabId,
+        added: bool,
+    ) -> Result<TabId, crate::browser::Error> {
+        if added && !self.horizontal_tabs() && self.settings.new_tab_position == NewTabPosition::Top
         {
             self.browser.move_tab_to(tab, TabSection::Regular, 0)?;
+        }
+        if let Some(page) = self.browser.tab(tab)
+            && page
+                .internal
+                .as_ref()
+                .is_some_and(InternalRoute::is_new_tab)
+            && page.default_context()
+            && self.browser.awaiting_extension_bindings(page.profile())
+            && let Some(page) = self.browser.tab_mut(tab)
+        {
+            page.extension_page_wait = crate::tab::ExtensionPageWait::FirstAnswer;
         }
         self.browser.activate_tab(tab);
         self.sync_downloads_filter();

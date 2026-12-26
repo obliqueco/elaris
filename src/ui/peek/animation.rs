@@ -22,15 +22,22 @@ const OPEN_MOTION: Spring = Spring::new(0.32, 0.0);
 const OPEN_SETTLE: f32 = 0.45;
 const DISMISS_TIME: f64 = 0.20;
 const PROMOTE_TIME: f64 = 0.24;
+const LOADING_DELAY: f64 = 0.15;
 
 #[derive(Default)]
 pub(crate) struct Presentation {
     opening: Option<Opening>,
+    extension: Option<ExtensionOpening>,
     pub(super) animation: Option<PeekAnimation>,
     /// The page's rect while the layer last held a card. The empty layer waits there.
     layer_rect: [f32; 4],
     /// Whether the page moved while the layer was empty, so the next card moves the layer.
     pub(super) layer_behind: bool,
+}
+
+enum ExtensionOpening {
+    Waiting(f64),
+    Loading,
 }
 
 struct Opening {
@@ -39,6 +46,32 @@ struct Opening {
 }
 
 impl Presentation {
+    pub(crate) fn open_extension(&mut self, clock: f64) {
+        *self = Self {
+            extension: Some(ExtensionOpening::Waiting(clock + LOADING_DELAY)),
+            ..Self::default()
+        };
+    }
+
+    pub(super) fn show_extension_loader(&self) -> bool {
+        matches!(self.extension, Some(ExtensionOpening::Loading))
+    }
+
+    fn advance_extension(&mut self, ready: bool, clock: f64, tx: &mut Tx) -> bool {
+        match self.extension {
+            None => return false,
+            Some(_) if ready => self.extension = None,
+            Some(ExtensionOpening::Waiting(deadline)) if clock < deadline => {
+                tx.wake_after(Duration::from_secs_f64(deadline - clock));
+                return false;
+            }
+            Some(ExtensionOpening::Waiting(_)) => self.extension = Some(ExtensionOpening::Loading),
+            Some(ExtensionOpening::Loading) => return false,
+        }
+        tx.animated();
+        true
+    }
+
     pub(crate) fn open(&mut self, clock: f64) {
         self.opening = Some(Opening {
             started_at: clock,
@@ -185,6 +218,9 @@ pub(crate) fn advance(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     }
     let reduced = state.reduced_motion();
     let presentation = &mut state.peek_presentation;
+    if let Some(popup) = state.browser.extension_popup() {
+        return presentation.advance_extension(popup.ready, clock, tx);
+    }
     if let Some(animation) = &mut presentation.animation {
         let start = *animation.started_at.get_or_insert(clock);
         let duration = match animation.kind {

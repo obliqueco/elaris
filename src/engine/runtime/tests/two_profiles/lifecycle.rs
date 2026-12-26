@@ -3,7 +3,7 @@
 use super::*;
 
 /// Opens, retires and reopens independent profiles in one runtime, and checks that deletion
-/// stays fenced for exactly as long as native resources exist.
+/// waits for native resources without disabling the profile.
 pub(super) fn session_lifecycle(
     runtime: &mut Runtime,
     engine: &Engine,
@@ -24,9 +24,34 @@ pub(super) fn session_lifecycle(
     let (mut handle_a, handle_b) = (Some(handle(a)), handle(b));
     let (tab_a, tab_b) = (TabId::next(), TabId::next());
 
+    // Each profile lost a transfer with an earlier engine, and neither session restores it.
+    let lost = elaris_core::downloads::Update {
+        filename: "lost.bin".into(),
+        source_url: "http://127.0.0.1/lost".into(),
+        destination: None,
+        status: elaris_core::downloads::Status::Paused,
+        bytes_downloaded: 1,
+        total_bytes: None,
+        error: None,
+        private: false,
+        can_resume: true,
+        retrying: false,
+        announced: false,
+        native_id: 1,
+    };
+    let lost_id = elaris_core::downloads::DownloadId::next().unwrap();
+    for profile in [a, b] {
+        runtime.interrupted.insert(key(profile), lost_id, &lost);
+    }
+
     // 1. Two independent profiles open lazily and both operate.
     assert!(!is_open(runtime, key(a)) && !is_open(runtime, key(b)));
     open_tab(handle_a.as_ref().unwrap(), tab_a);
+    assert!(deliver(runtime, fake).is_empty());
+    // A has reported what it restored, so only the session still closed is waited for.
+    runtime.handle_events();
+    assert_eq!(runtime.interrupted.take(key(a), &lost), None);
+    assert_eq!(runtime.interrupted.take(key(b), &lost), Some(lost_id));
     open_tab(&handle_b, tab_b);
     assert!(deliver(runtime, fake).is_empty());
     assert!(is_open(runtime, key(a)) && is_open(runtime, key(b)));
@@ -63,22 +88,19 @@ pub(super) fn session_lifecycle(
     assert!(runtime.views[&again].view.session_stores(1, false));
     assert!(!runtime.views[&again].view.session_stores(2, false));
 
-    // 5. Deleting A while its session is open fails and fences the profile.
+    // 5. A failed deletion leaves the profile usable.
     let stale = handle_a.take().unwrap();
     assert_eq!(
         registry.delete(a).unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
-    assert_eq!(registry.get(a).unwrap().state, ProfileState::Deleting);
-    assert!(registry.acquire(a).is_err());
-    // The fence refuses a new view in the open session too, not just a new session.
+    assert_eq!(registry.get(a).unwrap().state, ProfileState::Active);
+    assert!(registry.acquire(a).is_ok());
     let late = TabId::next();
     open_tab(&stale, late);
-    assert!(matches!(
-        deliver(runtime, fake).as_slice(),
-        [Update::Tab(id, TabUpdate::Error(_))] if *id == late
-    ));
-    assert!(!runtime.views.contains_key(&late));
+    assert!(deliver(runtime, fake).is_empty());
+    assert!(runtime.views.contains_key(&late));
+    stale.send(Command::Close(late));
 
     // 6. Deletion completes only once native retirement has.
     stale.send(Command::Close(again));
@@ -96,7 +118,7 @@ pub(super) fn session_lifecycle(
     // Retiring A never touched B.
     assert!(runtime.views[&tab_b].view.session_stores(2, false));
 
-    // 7. A retirement that fails keeps the session, its lease and the fence.
+    // 7. A retirement that fails keeps the session and its lease.
     let held = runtime.ladybird.hold_context(key(b)).unwrap();
     handle_b.send(Command::Close(tab_b));
     assert!(deliver(runtime, fake).is_empty());
@@ -107,7 +129,7 @@ pub(super) fn session_lifecycle(
         registry.delete(b).unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
-    assert!(registry.acquire(b).is_err());
+    assert!(registry.acquire(b).is_ok());
     // Once whatever held it lets go, the next pass retires it and deletion finishes.
     drop(held);
     runtime.handle_events();

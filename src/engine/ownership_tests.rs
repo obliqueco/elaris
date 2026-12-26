@@ -5,7 +5,7 @@ use super::*;
 use elaris_core::context::{ContainerId, ContextKey, ProfileId};
 use elaris_core::downloads::{DownloadId, Request as DownloadRequest, Update as DownloadUpdate};
 use elaris_core::paths::Paths;
-use elaris_core::permissions::{PermissionKind, PermissionState};
+use elaris_core::permissions::PermissionKind;
 use elaris_core::profiles::ProfileRegistry;
 
 /// Two windows of different profiles on one engine, as their own handles would be.
@@ -35,11 +35,13 @@ fn reload(tab: TabId) -> Command {
     Command::View(tab, ViewCommand::Reload)
 }
 
+fn clear() -> Command {
+    Command::ClearBrowsingData(None, Default::default(), ClearReply::new().0)
+}
+
 fn queued(fake: &FakeEngine) -> Vec<String> {
     fake.commands
         .try_iter()
-        // The context a handle names before it opens a view is checked in its own test.
-        .filter(|command| !matches!(command, Command::BindTab(..)))
         .map(|command| match command {
             Command::Open(tab, ..) => format!("open {}", tab.raw()),
             Command::Close(tab) => format!("close {}", tab.raw()),
@@ -101,6 +103,7 @@ fn prompt_replies_stay_with_the_profile_that_owns_the_view() {
             ViewCommand::ReplyToPermission {
                 request_id: 1,
                 choice: Some(true),
+                answer: None,
             },
             ViewCommand::AllowPermissionWhileVisiting { request_id: 1 },
             ViewCommand::ReplyToDialog {
@@ -139,7 +142,7 @@ fn prompt_replies_stay_with_the_profile_that_owns_the_view() {
 }
 
 #[test]
-fn only_the_application_manages_content_blocker_lists() {
+fn shields_commands_stay_in_their_own_context() {
     let (_dir, first, second, fake) = two_profiles();
     let private = first.in_mode(true);
     let a = TabId::next();
@@ -182,7 +185,7 @@ fn only_the_engines_own_profile_changes_engine_wide_state() {
         engine.send(Command::Shields(ContextKey::DEFAULT, Default::default()));
         engine.send(Command::SetDownloadDirectory(None));
         engine.send(Command::SetPermissionDefault(PermissionKind::Camera, true));
-        engine.send(Command::ClearBrowsingData(None, Default::default()));
+        engine.send(clear());
     }
     assert_eq!(queued(&fake).len(), 5);
 }
@@ -204,27 +207,113 @@ fn download(private: bool) -> DownloadUpdate {
     }
 }
 
-/// Actions on transfers stay with the window kind that owns them, whichever identifier is
-/// named, and a profile's session transfers only with its own scope.
+/// Actions on transfers name the sender's own context, whichever identifier they name, and a
+/// profile's session transfers only with its own scope.
 #[test]
 fn download_actions_stay_with_their_own_kind_of_window() {
     let (_dir, first, second, fake) = two_profiles();
-    let private = first.in_mode(true);
+    let (private, other_private) = (first.in_mode(true), second.in_mode(true));
     let id = DownloadId::next().unwrap();
-    let act = |private| Command::DownloadAction(id, DownloadAction::Cancel, private);
-    private.send(act(false));
-    first.send(act(true));
-    second.send(act(false));
-    second.send(act(true));
-    private.send(Command::StartDownload(
-        id,
-        DownloadRequest::new("https://example.com/"),
-    ));
+    let act =
+        |engine: &Engine| Command::DownloadAction(id, DownloadAction::Cancel, engine.owner.key());
+    let windows = [&first, &private, &second, &other_private];
+    for (index, sender) in windows.iter().enumerate() {
+        for (other, owner) in windows.iter().enumerate() {
+            assert!(index == other || !sender.try_send(act(owner)));
+        }
+    }
+    // An ordinary window of another profile acts in that profile's own session instead.
+    assert!(!second.try_send(act(&second)));
+    for private in [&private, &other_private] {
+        assert!(!private.try_send(Command::StartDownload(
+            id,
+            DownloadRequest::new("https://example.com/"),
+        )));
+    }
     assert!(queued(&fake).is_empty());
     // Negative controls: each window's own.
-    first.send(act(false));
-    private.send(act(true));
-    assert_eq!(queued(&fake).len(), 2);
+    for sender in [&first, &private, &other_private] {
+        assert!(sender.try_send(act(sender)));
+    }
+    assert_eq!(queued(&fake).len(), 3);
+}
+
+/// Forgetting a profile's private downloads drops what is queued of them and what the engine still
+/// reports before it has read that, and nothing of another profile's.
+#[test]
+fn forgotten_private_downloads_stay_gone_until_the_engine_answers() {
+    let (_dir, first, second, fake) = two_profiles();
+    let (first, second) = (first.in_mode(true), second.in_mode(true));
+    let profile = second.owner.profile;
+    let report = |engine: &Engine| {
+        let id = DownloadId::next().unwrap();
+        fake.updates
+            .send(Update::Download(id, download(true), engine.owner.key()))
+            .unwrap();
+    };
+    let listed = |engine: &Engine| engine.updates_for(Vec::new, true).len();
+
+    second.send(Command::ForgetPrivateDownloads(ProfileId::DEFAULT));
+    assert!(queued(&fake).is_empty(), "another profile's are refused");
+
+    report(&first);
+    report(&second);
+    second.forget_private_downloads();
+    assert_eq!(
+        fake.commands.try_iter().collect::<Vec<_>>(),
+        [Command::ForgetPrivateDownloads(profile)]
+    );
+    // A transfer first reported after the window closed, before the engine reads the command.
+    report(&first);
+    report(&second);
+    assert_eq!(listed(&second), 0);
+    assert_eq!(listed(&first), 2);
+
+    fake.updates
+        .send(Update::PrivateDownloadsForgotten(profile))
+        .unwrap();
+    report(&second);
+    assert_eq!(listed(&second), 1, "a new private window lists its own");
+}
+
+/// A deleted profile has no window to read what was reported of its transfers, so nothing of them
+/// is held, whether already looked at by another window, still unread or reported later.
+#[test]
+fn a_deleted_profiles_updates_are_dropped_and_later_ones_refused() {
+    let (_dir, first, second, fake) = two_profiles();
+    let deleted = second.owner.profile;
+    let held = || first.updates.pending.lock().unwrap().len();
+    let report = |origin| {
+        let id = DownloadId::next().unwrap();
+        let mut failed = download(matches!(origin, ContextKey::Private(_)));
+        failed.status = elaris_core::downloads::Status::Failed;
+        for update in [
+            Update::Download(id, failed, origin),
+            Update::DownloadStartFailed(id, "lost".into(), origin),
+        ] {
+            fake.updates.send(update).unwrap();
+        }
+    };
+    let kept = ContextKey::Private(ProfileId::DEFAULT);
+    let report_all = || {
+        report(second.owner.key());
+        report(ContextKey::Private(deleted));
+        report(kept);
+    };
+
+    report_all();
+    assert!(first.updates_for(Vec::new, false).is_empty());
+    assert_eq!(held(), 6);
+    report_all();
+    first.forget_profile(deleted);
+    assert_eq!(held(), 4, "only the other owner's are kept");
+
+    first.fake_restart();
+    report_all();
+    assert!(first.updates_for(Vec::new, false).is_empty());
+    assert_eq!(held(), 6);
+    assert_eq!(first.in_mode(true).updates_for(Vec::new, true).len(), 6);
+    assert_eq!(held(), 0);
 }
 
 /// A download update goes only to the windows of the context its session belongs to. It
@@ -432,55 +521,36 @@ fn held_private_downloads_collapse_and_closed_windows_release_their_lease() {
     assert_eq!(Arc::strong_count(&lease), before - 1);
 }
 
-/// A saved permission or a rejected ruleset goes only to the windows of the context it is
-/// about, so another profile never stores another's choice or hears another's error.
+/// A rejected ruleset goes only to the windows of the context it is about, so another profile
+/// never hears another's error.
 #[test]
-fn saved_permissions_and_rejected_rules_reach_only_their_own_contexts_windows() {
+fn rejected_rules_reach_only_their_own_contexts_windows() {
     let (_dir, first, second, fake) = two_profiles();
     let private = first.in_mode(true);
-    let (x, d) = (second.owner.key(), ContextKey::DEFAULT);
     let own = ContextKey::Private(ProfileId::DEFAULT);
-    let saved = |origin: &str, key| {
-        Update::PermissionSaved(
-            origin.into(),
-            PermissionKind::Camera,
-            PermissionState::Allow,
-            key,
-        )
-    };
-    for update in [
-        saved("https://x.test", x),
-        saved("https://d.test", d),
-        saved("https://p.test", own),
-        Update::ContentBlockerRulesRejected("x".into(), x),
-        Update::ContentBlockerRulesRejected("d".into(), d),
+    for (error, key) in [
+        ("x", second.owner.key()),
+        ("d", ContextKey::DEFAULT),
+        ("p", own),
     ] {
-        fake.updates.send(update).unwrap();
+        fake.updates
+            .send(Update::ContentBlockerRulesRejected(error.into(), key))
+            .unwrap();
     }
     let text = |updates: Vec<Update>| -> Vec<String> {
         updates
             .into_iter()
             .map(|update| match update {
-                Update::PermissionSaved(origin, ..) => origin,
                 Update::ContentBlockerRulesRejected(error, _) => error,
                 other => panic!("unexpected {other:?}"),
             })
             .collect()
     };
-    assert_eq!(
-        text(first.updates_for(Vec::new, false)),
-        ["https://d.test", "d"]
-    );
-    assert_eq!(
-        text(private.updates_for(Vec::new, true)),
-        ["https://p.test"]
-    );
+    assert_eq!(text(first.updates_for(Vec::new, false)), ["d"]);
+    assert_eq!(text(private.updates_for(Vec::new, true)), ["p"]);
     // Nothing is redirected to another window once the first ones have taken theirs.
     assert!(first.updates_for(Vec::new, false).is_empty());
-    assert_eq!(
-        text(second.updates_for(Vec::new, false)),
-        ["https://x.test", "x"]
-    );
+    assert_eq!(text(second.updates_for(Vec::new, false)), ["x"]);
 }
 
 /// A private window of the default profile is not the default profile's ordinary session: it
@@ -495,15 +565,13 @@ fn a_private_window_cannot_change_the_default_sessions_state() {
             Command::Shields(ContextKey::DEFAULT, Default::default()),
             Command::SetDownloadDirectory(None),
             Command::SetPermissionDefault(PermissionKind::Camera, true),
-            Command::ClearBrowsingData(None, Default::default()),
+            clear(),
             Command::SetAutoplay(elaris_core::permissions::AutoplayPolicy::Block, Vec::new()),
         ]
     };
     for command in default_session() {
         private.send(command);
-        private
-            .application()
-            .send(Command::ClearBrowsingData(None, Default::default()));
+        private.application().send(clear());
     }
     assert!(queued(&fake).is_empty());
     // Negative control: the same commands from the ordinary window are admitted.
@@ -607,6 +675,30 @@ fn a_suggestion_reply_gives_an_answer_once_and_only_for_its_request() {
     assert!(!format!("{reply:?}").contains("new"));
 }
 
+#[test]
+fn only_the_default_profiles_application_handle_reports_and_answers_for_windows() {
+    let (_dir, first, second, fake) = two_profiles();
+    let report = |private| {
+        Command::ReportWindow(Box::new(elaris::ladybird::WindowReport {
+            private,
+            ..Default::default()
+        }))
+    };
+    let done = || Command::WindowRequestDone(1, Ok(None));
+    for handle in [first.clone(), second.application()] {
+        handle.send(report(false));
+        handle.send(done());
+    }
+    // A window reports its own privacy mode only.
+    first.application().send(report(true));
+    first.in_mode(true).application().send(report(false));
+    assert!(queued(&fake).is_empty());
+    first.application().send(report(false));
+    first.in_mode(true).application().send(report(true));
+    first.in_mode(true).application().send(done());
+    assert_eq!(queued(&fake).len(), 3);
+}
+
 /// Installing and removing extensions changes the default profile, so only the application's
 /// own interface in that profile's ordinary window may, for a tab it owns.
 #[test]
@@ -618,7 +710,14 @@ fn extension_commands_need_the_application_in_the_default_profiles_ordinary_wind
     open(&second, b, false);
     open(&private, p, true);
     let _ = queued(&fake);
-    let list = |tab| Command::Extensions(tab, 0, 1, elaris::ladybird::ExtensionManagement::List);
+    let list = |tab| {
+        Command::Extensions(
+            tab,
+            0,
+            ExtensionTarget::Visit(1),
+            elaris::ladybird::ExtensionManagement::List,
+        )
+    };
     for (handle, tab) in [(&first, a), (&second, b), (&private, p)] {
         handle.send(list(tab));
     }
@@ -633,6 +732,27 @@ fn extension_commands_need_the_application_in_the_default_profiles_ordinary_wind
     assert!(queued(&fake).is_empty());
     first.application().send(list(a));
     assert_eq!(queued(&fake).len(), 1);
+}
+
+#[test]
+fn a_removal_reply_outlives_the_tab_only_in_the_default_ordinary_session() {
+    let (_dir, first, second, fake) = two_profiles();
+    let tab = TabId::next();
+    tab.release();
+    fake.updates
+        .send(Update::Extensions(
+            tab,
+            0,
+            ExtensionTarget::Removal("example".into()),
+            Ok(elaris::ladybird::ExtensionList {
+                extensions: vec![],
+                prompt: None,
+            }),
+        ))
+        .unwrap();
+    assert!(second.updates_for(Vec::new, false).is_empty());
+    assert!(first.in_mode(true).updates_for(Vec::new, true).is_empty());
+    assert_eq!(first.updates_for(Vec::new, false).len(), 1);
 }
 
 #[test]
@@ -679,59 +799,92 @@ fn a_closed_tab_is_not_claimed_by_another_profile_and_a_reset_keeps_its_owner() 
     );
 }
 
-/// A context cannot claim a tab another has named or opened, nor one the browser never issued,
-/// and a naming is used up by the open it was for.
+/// Every open names the context its view belongs to and holds that profile's lease, so nothing
+/// sent before it has to arrive for the view to stay out of the default session.
 #[test]
-fn a_tab_binds_only_once_to_the_owner_that_names_it() {
-    let (_dir, first, second, _fake) = two_profiles();
-    let named = |engine: &Engine, tab: TabId| {
-        engine.admit(&Command::BindTab(
-            tab,
-            engine.owner.key(),
-            engine.lease.clone(),
-        ))
+fn an_open_carries_its_own_context_and_lease() {
+    let (dir, first, second, fake) = two_profiles();
+    let registry = ProfileRegistry::open(Paths::for_profile_root(dir.path())).unwrap();
+    let profile = second.owner.profile;
+    let lease = Arc::new(registry.acquire(profile).unwrap());
+    let second = second.leased_by(Some(Arc::clone(&lease)));
+    let a = TabId::next();
+    open(&second, a, false);
+    let commands: Vec<_> = fake.commands.try_iter().collect();
+    let [Command::Open(tab, _, context, ..)] = commands.as_slice() else {
+        panic!("one open, whole: {commands:?}");
     };
-    let (a, b) = (TabId::next(), TabId::next());
-    // The second profile names a tab first: nobody else can open or name it afterwards.
-    assert!(named(&second, a));
-    assert!(!named(&first, a), "a pending tab is not another's to name");
-    assert!(!named(&second, a), "a naming is not repeated");
-    assert!(
-        !first.admit(&open_command(a)),
-        "nor opened from another context"
-    );
-    assert!(second.admit(&open_command(a)));
-    assert!(!named(&first, a), "an open tab is not another's to name");
-    // The naming was used up: the same owner must name again before reopening.
-    assert!(!second.admit(&open_command(a)));
-    assert!(named(&second, a));
-    assert!(second.admit(&open_command(a)));
-    // A tab the browser never issued cannot be named or opened by anyone.
-    let forged = TabId::from_raw(u64::MAX - 7);
-    assert!(!named(&second, forged));
-    assert!(!first.admit(&open_command(forged)));
-    // A released tab is stale: its identity can no longer be claimed.
-    b.release();
-    assert!(!named(&second, b));
-    assert!(!first.admit(&open_command(b)));
+    assert_eq!((*tab, context.key), (a, second.owner.key()));
+    assert!(Arc::ptr_eq(context.lease.as_ref().unwrap(), &lease));
+
+    // An open that names another context is refused, whether it asks for more or for less.
+    assert!(!second.admit(&open_command(TabId::next())));
+    let ask = |context| Command::Open(TabId::next(), Surface::default(), context, 60.0.into(), 0);
+    assert!(!first.admit(&ask(context.clone())));
+    // So is one holding another profile's lease.
+    let foreign = Arc::new(registry.acquire(ProfileId::DEFAULT).unwrap());
+    assert!(!second.admit(&ask(ViewContext {
+        key: second.owner.key(),
+        lease: Some(foreign),
+    })));
+}
+
+/// Only identities the browser issued and has not released can be claimed.
+#[test]
+fn a_forged_or_released_tab_cannot_open() {
+    let (_dir, first, _second, _fake) = two_profiles();
+    assert!(!first.admit(&open_command(TabId::from_raw(u64::MAX - 7))));
+    let released = TabId::next();
+    released.release();
+    assert!(!first.admit(&open_command(released)));
+}
+
+/// A tab keeps its owner until the browser releases it, however its view closed, and released
+/// ones do not pile up in the registry.
+#[test]
+fn released_tabs_leave_the_registry_and_cannot_come_back() {
+    let (_dir, first, second, _fake) = two_profiles();
+    let (asleep, closed) = (TabId::next(), TabId::next());
+    for tab in [asleep, closed] {
+        assert!(first.admit(&open_command(tab)));
+        assert!(first.admit(&Command::Close(tab)));
+    }
+    closed.release();
+    assert!(first.admit(&Command::ForgetSleep(closed)));
+
+    assert!(!first.admit(&open_command(closed)), "while still held");
+
+    for _ in 0..500 {
+        let fetched = TabId::next();
+        assert!(first.admit(&open_command(fetched)));
+        fetched.release();
+    }
+    let held = first.ownership.tabs();
+    assert!(held.len() <= 64, "{} held", held.len());
+    assert!(held.contains(&asleep) && !held.contains(&closed));
+
+    assert!(!first.admit(&open_command(closed)));
+    assert!(!second.admit(&reload(asleep)));
+    assert!(first.admit(&open_command(asleep)), "a sleeping tab wakes");
+
+    // The engine finds no view for this opener, and closes the popup it was asked to adopt.
+    assert!(first.admit(&Command::AdoptPopup {
+        source: closed,
+        request: 1,
+        tab: TabId::next(),
+        surface: Surface::default(),
+        display: 60.0.into(),
+    }));
 }
 
 fn open_command(tab: TabId) -> Command {
-    Command::Open(tab, Surface::default(), false, 60.0.into(), 0)
-}
-
-/// A tab named by one context cannot be opened by another, and a refused open leaves the
-/// owner's naming in place.
-#[test]
-fn another_owner_cannot_consume_a_pending_binding() {
-    let (_dir, first, second, _fake) = two_profiles();
-    let a = TabId::next();
-    let key = second.owner.key();
-    assert!(second.admit(&Command::BindTab(a, key, second.lease.clone())));
-    // The default profile opens it with no naming of its own, as it always may for a tab
-    // nobody else has claimed. This one is claimed, so it is refused.
-    assert!(!first.admit(&open_command(a)));
-    assert!(second.admit(&open_command(a)));
+    Command::Open(
+        tab,
+        Surface::default(),
+        ViewContext::DEFAULT,
+        60.0.into(),
+        0,
+    )
 }
 
 /// A popup keeps the context of the tab that opened it, and only its owner can adopt one.

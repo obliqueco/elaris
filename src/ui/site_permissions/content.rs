@@ -19,9 +19,31 @@ use elaris_core::settings::SiteForceDark;
 /// The overflow button's key, which its menu anchors to.
 const MORE_KEY: &str = "site-controls-overflow";
 
-/// Where the controls send their edits, so the same panel drives the app's state or a native
-/// popover's copy of it.
-pub(crate) type Apply<S> = fn(&mut S, SiteControlEvent, &mut Tx);
+/// Where the controls send their edits, with the site the panel showed when the edit was made,
+/// so the same panel drives the app's state or a native popover's copy of it.
+pub(crate) type Apply<S> = fn(&mut S, SiteControlEvent, &SiteControlPresentation, &mut Tx);
+
+/// Where the panel's controls send their edits, and the site they were drawn for.
+pub(super) struct Edit<'a, S> {
+    apply: Apply<S>,
+    site: &'a SiteControlPresentation,
+}
+
+impl<S> Clone for Edit<'_, S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for Edit<'_, S> {}
+
+impl<S: 'static> Edit<'_, S> {
+    /// A handler that sends `event` about the site drawn.
+    pub(super) fn on(self, event: SiteControlEvent) -> impl Fn(&mut S, &mut Tx) + 'static {
+        let (apply, site) = (self.apply, self.site.clone());
+        move |state: &mut S, tx: &mut Tx| apply(state, event.clone(), &site, tx)
+    }
+}
 
 /// What the panel draws.
 pub(crate) struct Panel<'a> {
@@ -53,6 +75,10 @@ pub(crate) fn shell(theme: &Theme, reduced_motion: bool, child: El) -> El {
 
 /// The page the panel is on. Its width is the popover's less its padding.
 pub(crate) fn content<S: 'static>(cx: &mut elaris_ui::Cx<S>, panel: &Panel, apply: Apply<S>) -> El {
+    let apply = Edit {
+        apply,
+        site: panel.site,
+    };
     let Panel {
         site,
         ref page,
@@ -86,6 +112,9 @@ pub(crate) fn content<S: 'static>(cx: &mut elaris_ui::Cx<S>, panel: &Panel, appl
                 apply,
             ),
         ),
+        SiteControlsPage::ConfirmExtensionRemoval(serial) => {
+            confirm_extension_removal(theme, site, *serial, apply)
+        }
         SiteControlsPage::More => more_page(theme, site, apply),
     }
     .key(format!("site-controls-page-{}", page_key(page)))
@@ -99,10 +128,11 @@ fn page_key(page: &SiteControlsPage) -> &'static str {
         SiteControlsPage::Shields => "shields",
         SiteControlsPage::More => "more",
         SiteControlsPage::Extension(_) | SiteControlsPage::InstalledExtension(_) => "extension",
+        SiteControlsPage::ConfirmExtensionRemoval(_) => "extension-removal",
     }
 }
 
-fn main_page<S: 'static>(cx: &mut elaris_ui::Cx<S>, panel: &Panel, apply: Apply<S>) -> El {
+fn main_page<S: 'static>(cx: &mut elaris_ui::Cx<S>, panel: &Panel, apply: Edit<'_, S>) -> El {
     let Panel { site, theme, .. } = *panel;
     let mut main = col().w_full().gap(0.0).child(action_tiles(panel, apply));
     if let Some(shields) = &site.shields {
@@ -169,15 +199,15 @@ fn control_group() -> El {
 }
 
 /// `button` sending `event` when pressed.
-pub(super) fn press<S: 'static>(button: El, apply: Apply<S>, event: SiteControlEvent) -> El {
-    button.on_press_tx(move |state: &mut S, tx: &mut Tx| apply(state, event.clone(), tx))
+pub(super) fn press<S: 'static>(button: El, apply: Edit<'_, S>, event: SiteControlEvent) -> El {
+    button.on_press_tx(apply.on(event))
 }
 
 /// The browser's committed origin and connection status, separate from page content.
 fn site_footer<S: 'static>(
     theme: &Theme,
     presentation: &SiteControlPresentation,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let (status, glyph, icon_color) = connection(presentation, theme);
     let origin = origin_label(presentation);
@@ -229,8 +259,8 @@ fn site_footer<S: 'static>(
             SiteControlEvent::Page(SiteControlsPage::Security),
         ))
         .child(more.on_press_tx({
-            let site = presentation.clone();
-            move |state: &mut S, tx: &mut Tx| open_more(tx, &site, apply, state)
+            let (apply, site) = (apply.apply, presentation.clone());
+            move |state: &mut S, tx: &mut Tx| open_more(tx, site.clone(), apply, state)
         }))
 }
 
@@ -250,7 +280,7 @@ fn header_button(
 }
 
 /// A subpage's header: a way back, the title and the site, and a way to close the controls.
-fn page_header<S: 'static>(theme: &Theme, title: &str, subtitle: &str, apply: Apply<S>) -> El {
+fn page_header<S: 'static>(theme: &Theme, title: &str, subtitle: &str, apply: Edit<'_, S>) -> El {
     let back = header_button(
         "site-controls-back",
         "Back to site settings",
@@ -300,7 +330,7 @@ fn subpage<S: 'static>(
     theme: &Theme,
     presentation: &SiteControlPresentation,
     title: &str,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
     body: El,
 ) -> El {
     elaris_ui::col()
@@ -314,7 +344,7 @@ fn subpage<S: 'static>(
 fn security_page<S: 'static>(
     theme: &Theme,
     presentation: &SiteControlPresentation,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let (status, glyph, icon_color) = connection(presentation, theme);
     let description = if presentation.https_scheme {
@@ -383,21 +413,27 @@ fn more_choices(site: &SiteControlPresentation) -> Vec<(String, bool, SiteContro
 /// platform has none, it opens the more page.
 fn open_more<S: 'static>(
     tx: &mut Tx,
-    site: &SiteControlPresentation,
+    site: SiteControlPresentation,
     apply: Apply<S>,
     state: &mut S,
 ) {
     if cfg!(test) || !elaris_ui::popup_menu_supported() {
-        apply(state, SiteControlEvent::Page(SiteControlsPage::More), tx);
+        apply(
+            state,
+            SiteControlEvent::Page(SiteControlsPage::More),
+            &site,
+            tx,
+        );
         return;
     }
-    popup_choices(tx, MORE_KEY, more_groups(site), apply);
+    popup_choices(tx, MORE_KEY, more_groups(&site), site, apply);
 }
 
 fn popup_choices<S: 'static>(
     tx: &mut Tx,
     key: &str,
     groups: impl IntoIterator<Item = Vec<(String, bool, SiteControlEvent)>>,
+    site: SiteControlPresentation,
     apply: Apply<S>,
 ) {
     let mut menu = PopupMenu::new();
@@ -419,7 +455,7 @@ fn popup_choices<S: 'static>(
                 .and_then(|id| id.parse::<usize>().ok())
                 .and_then(|index| events.get(index).cloned());
             if let Some(event) = event {
-                apply(state, event, tx);
+                apply(state, event, &site, tx);
             }
         },
     );
@@ -488,6 +524,9 @@ pub(crate) fn height(site: &SiteControlPresentation, page: SiteControlsPage) -> 
         ),
         SiteControlsPage::Shields => subpage(shields::height(site)),
         SiteControlsPage::Extension(_) => subpage(rows(2, design::ROW_HEIGHT)),
+        SiteControlsPage::ConfirmExtensionRemoval(_) => {
+            subpage(design::NOTE_HEIGHT + design::ROW_HEIGHT)
+        }
         SiteControlsPage::InstalledExtension(_) => subpage(design::ROW_HEIGHT),
         SiteControlsPage::More => subpage(rows(more_choices(site).len(), design::ROW_HEIGHT)),
     }
@@ -496,7 +535,7 @@ pub(crate) fn height(site: &SiteControlPresentation, page: SiteControlsPage) -> 
 fn more_page<S: 'static>(
     theme: &Theme,
     presentation: &SiteControlPresentation,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let actions = more_choices(presentation);
     subpage(
@@ -513,7 +552,7 @@ fn choices_list<S: 'static>(
     theme: &Theme,
     key: &str,
     choices: impl IntoIterator<Item = (String, bool, SiteControlEvent)>,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     elaris_ui::col()
         .w_full()
@@ -616,7 +655,7 @@ fn connection(
     }
 }
 
-fn action_tiles<S: 'static>(panel: &Panel, apply: Apply<S>) -> El {
+fn action_tiles<S: 'static>(panel: &Panel, apply: Edit<'_, S>) -> El {
     let Panel {
         done,
         theme,
@@ -728,7 +767,7 @@ fn cycle_row<S: 'static>(
     glyph: &'static elaris_ui::Icon,
     title: &str,
     (value, tone): (&str, Tone),
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
     event: SiteControlEvent,
 ) -> El {
     let (glyph_color, well) = match tone {
@@ -777,7 +816,7 @@ fn permission_row<S: 'static>(
     theme: &Theme,
     kind: PermissionKind,
     permission: PermissionState,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let glyph = match kind {
         PermissionKind::Microphone => &icons::MICROPHONE,
@@ -809,7 +848,7 @@ fn permission_row<S: 'static>(
 fn autoplay_row<S: 'static>(
     theme: &Theme,
     presentation: &SiteControlPresentation,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let (label, tone) = match presentation.autoplay {
         None => ("Default".to_owned(), Tone::Neutral),
@@ -833,7 +872,7 @@ fn autoplay_row<S: 'static>(
 fn force_dark_row<S: 'static>(
     theme: &Theme,
     presentation: &SiteControlPresentation,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let (label, tone) = match presentation.force_dark {
         SiteForceDark::FollowGlobal => ("Default", Tone::Neutral),
@@ -898,19 +937,67 @@ fn extension_choices(
     )];
     if serial != elaris::ladybird::ExtensionButton::INSTALLED {
         choices.push((
-            "Remove Extension".into(),
+            "Remove Extension…".into(),
             false,
-            SiteControlEvent::RemoveExtension(serial),
+            SiteControlEvent::Page(SiteControlsPage::ConfirmExtensionRemoval(serial)),
         ));
     }
     choices
+}
+
+fn confirm_extension_removal<S: 'static>(
+    theme: &Theme,
+    site: &SiteControlPresentation,
+    serial: u64,
+    apply: Edit<'_, S>,
+) -> El {
+    use elaris_ui_kit::{Button, ButtonVariant};
+    let target = site
+        .extensions
+        .iter()
+        .flatten()
+        .find(|button| button.serial == serial && !site.private);
+    let name = target.map_or("Extension no longer available", |button| {
+        button.name.as_str()
+    });
+    let kit = theme.kit(theme.overlay_panel);
+    let cancel = Button::new("Cancel")
+        .on_press_tx(apply.on(SiteControlEvent::Page(SiteControlsPage::Main)))
+        .build(&kit)
+        .key("site-extension-cancel")
+        .on_mount(|_: &mut S, tx| tx.focus("site-extension-cancel", tx.focus_visible()));
+    let remove = Button::new("Remove")
+        .variant(ButtonVariant::Danger)
+        .disabled(target.is_none())
+        .on_press_tx(apply.on(SiteControlEvent::RemoveExtension(serial)))
+        .build(&kit)
+        .label(format!("Remove {name}"))
+        .key("site-extension-remove");
+    col()
+        .w_full()
+        .child(page_header(theme, "Remove extension?", name, apply))
+        .child(separator(theme).my(design::SECTION_GAP / 2.0))
+        .child(note(
+            "This also deletes its saved data. This can’t be undone.",
+            theme,
+        ))
+        .child(
+            row()
+                .w_full()
+                .h(design::ROW_HEIGHT)
+                .center_y()
+                .justify_end()
+                .gap(design::ACTION_GAP)
+                .child(cancel)
+                .child(remove),
+        )
 }
 
 fn extensions<S: 'static>(
     theme: &Theme,
     site: &SiteControlPresentation,
     buttons: &[std::sync::Arc<crate::tab::TabExtensionButton>],
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let tile = |label: &str| {
         el().size(design::EXTENSION_WIDTH, design::EXTENSION_HEIGHT)
@@ -943,9 +1030,9 @@ fn extensions<S: 'static>(
             Some(icon) => el()
                 .size(design::ACTION_GLYPH, design::ACTION_GLYPH)
                 .pixels(icon),
-            None => text(button.name.chars().next().unwrap_or('?').to_string())
-                .font(design::TITLE)
-                .color(theme.text),
+            None => {
+                crate::ui::components::identity::monogram(&button.name, design::ACTION_GLYPH, theme)
+            }
         };
         let item = tile(&button.name).key(key.clone()).child(glyph);
         let item = if site.private {
@@ -957,12 +1044,13 @@ fn extensions<S: 'static>(
                 SiteControlsPage::Extension(serial)
             };
             let choices = extension_choices(site, &page);
+            let (send, site) = (apply.apply, apply.site.clone());
             item.on_secondary_press(move |state: &mut S, _, tx| {
                 if cfg!(test) || !elaris_ui::popup_menu_supported() {
-                    apply(state, SiteControlEvent::Page(page.clone()), tx);
+                    send(state, SiteControlEvent::Page(page.clone()), &site, tx);
                     return;
                 }
-                popup_choices(tx, &key, [choices.clone()], apply);
+                popup_choices(tx, &key, [choices.clone()], site.clone(), send);
             })
         };
         tiles = tiles.child(if button.enabled {
@@ -980,13 +1068,31 @@ fn extensions<S: 'static>(
     if site.private {
         return section.child(tiles);
     }
-    section.child(
-        tiles.child(press(
-            tile("Manage extensions")
-                .key("site-extensions-add")
-                .child(icon(&icons::PLUS, design::ROW_GLYPH).color(theme.text)),
-            apply,
-            SiteControlEvent::ManageExtensions,
-        )),
-    )
+    let remaining = design::EXTENSION_COLUMNS - buttons.len() % design::EXTENSION_COLUMNS;
+    let mut manage = tile("Manage extensions").key("site-extensions-add");
+    let glyph = icon(&icons::SETTINGS, design::ROW_GLYPH)
+        .color(theme.icon)
+        .a11y_hidden();
+    if remaining >= 3 {
+        let label = if buttons.is_empty() {
+            "Manage extensions"
+        } else {
+            "Manage"
+        };
+        manage = manage
+            .w(
+                remaining as f32 * (design::EXTENSION_WIDTH + design::ACTION_GAP)
+                    - design::ACTION_GAP,
+            )
+            .child(
+                row()
+                    .center()
+                    .gap(design::ICON_GAP)
+                    .child(glyph)
+                    .child(text(label).font(design::ROW_TITLE).color(theme.text)),
+            );
+    } else {
+        manage = manage.child(glyph);
+    }
+    section.child(tiles.child(press(manage, apply, SiteControlEvent::ManageExtensions)))
 }

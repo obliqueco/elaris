@@ -14,8 +14,8 @@ static bool kill_child(ElarisLadybird* bridge, std::string const& origin, std::s
         return false;
     };
     ElarisLadybirdView* raw = nullptr;
-    if (!check(elaris_ladybird_set_download_directory(bridge, destination.c_str()), "destination") ||
-        !check(elaris_ladybird_test_create_private_view(bridge, 240, &raw), "private view") ||
+    if (!check(elaris_ladybird_test_create_private_view(bridge, 240, &raw), "private view") ||
+        !check(elaris_ladybird_set_private_download_directory(bridge, destination.c_str()), "destination") ||
         !check(elaris_ladybird_test_start_private_download(raw, (origin + "/slow").c_str(), "kill.bin"), "download"))
         return false;
     constexpr auto complete = 24U * 1024U * 1024U;

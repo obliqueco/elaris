@@ -96,7 +96,10 @@ frame that arrived just after Rune drew waited a whole refresh, and the next one
   most 320 pixels across to Rust.
 - A paint after a wheel or scrolling key also refreshes the toolbar colour and preview. If the
   previous capture is less than 200 ms old, the engine schedules one refresh for that tab at
-  the end of the interval. A static page needs no further paint. The first notification can
+  the end of the interval. On macOS remote layers, further wheel input pushes the capture
+  back until a 120 ms pause, capped at one second since the last capture. This keeps the
+  Compositor from reading back the page five times a second during continuous scrolling.
+  A static page needs no further paint. The first notification can
   predate the input, so a subsequent paint permits one trailing refresh at the same rate.
   Waiting for that paint schedules no wake. A remote layer supplies no bitmap dimensions,
   so the first paint after a resize uses the same trailing check. Hiding a tab takes a final
@@ -129,8 +132,11 @@ GPU can render into and export one of the desktop's explicit tiled layouts
 (`nvidia_takes_gpu_frames` in `src/engine/gpu.rs`).
 
 **Wayland**, as Ladybird's own Linux UI does (`UI/Qt/WaylandPageSurface.cpp`): each tab's frames
-go to a `wl_surface` of its own (`src/engine/wayland.rs`), on the windows' display connection in a
-queue a thread of Elaris's dispatches. Rune makes it a desynchronized subsurface below the window,
+go to a `wl_surface` of its own (`src/engine/wayland.rs`) on the windows' display connection.
+The UI thread dispatches surface and presentation events alongside winit's output changes.
+A separate thread handles buffer imports and releases while the UI is busy. If it reads
+page events from the shared socket, it wakes the UI to dispatch them without requesting a frame.
+Rune makes it a desynchronized subsurface below the window,
 at the page's place, punches that place out of its pixels, and switches the window to
 premultiplied alpha with no opaque region (`NativeSurface::set_wayland_surface`). Each frame is
 attached and committed as it arrives: the desktop's compositor shows it, or scans it out, with no
@@ -142,6 +148,13 @@ compositor refuses fails only that tab, which then goes back to Rune. A store st
 compositor releases its buffer. Ladybird's Compositor paints on the GPU the compositor presents
 on: its main device from the default dmabuf feedback, matched to a Vulkan device by its DRM node
 (`presentation_gpu_linux.cpp`).
+
+The window reports its Wayland output's registry name and nominal refresh rate to Ladybird,
+including moves between equal-rate monitors and refresh-only changes while chrome is idle.
+Each page asks for `wp_presentation` feedback on one buffer commit at a time. The engine thread forwards a
+VSYNC timestamp and nonzero interval only for `CLOCK_MONOTONIC` and the view's current output.
+Ladybird's timer keeps running without feedback, including on discarded frames and variable-rate
+outputs that report no interval. Feedback never releases a backing store.
 
 Settings → Advanced → **Draw pages in Rune** switches live to Rune's GPU drawing path instead
 of the Wayland layer. This is useful when the layer path misbehaves; both paths still use dmabuf
@@ -247,16 +260,19 @@ processes left, five runs out of five.
 
 - **Thread affinity.** Ladybird requires every call on the thread that initialised it, not the
   main thread; the engine thread is that thread. The bridge checks it on every call.
-- **Shutdown.** Rune ends the process from inside its event loop, so no Elaris code runs after
-  the window goes except exit handlers. Closing the window only asks the engine to close. An
-  `atexit` handler then sends the close if it was not sent, and waits for the engine thread, so no
-  Ladybird code runs while the process tears down Ladybird's statics; it runs before them because
-  they were registered first. The wait is after the window has gone, so nothing is seen to block.
+- **Shutdown.** Closing the last window only asks the engine to close. Rune then ends the process
+  from inside its event loop with `_exit`, which skips exit handlers, so the app's `fast_exit` step
+  sends the close if it was not sent and waits up to 10 seconds for the engine thread. Ladybird
+  writes recent cookies and HSTS policies as it stops, so ending sooner would lose them. An `atexit`
+  handler does the same for any other exit, so no Ladybird code runs while the process tears down
+  Ladybird's statics; it runs before them because they were registered first. The wait is after the
+  window has gone, so nothing is seen to block.
 - **Rune pacing.** A `Pixels::set` alone wakes Rune, but in debug builds that drew only every
   other refresh (30 frames/s). Asking for the next frame (`Tx::wake_after(ZERO)`) while the
   engine's frame count rises keeps Rune on the display link, as the old per-frame pump did.
-- **macOS compositor pacing.** Elaris passes the display ID and refresh rate from the
-  startup window to Ladybird. The ID lets Ladybird use that display's hardware display link.
+- **macOS compositor pacing.** Elaris passes each window's display ID and refresh rate to
+  Ladybird at startup and updates them together from Rune's display link, even on moves
+  between screens with the same refresh rate. The ID lets Ladybird use that display's hardware display link.
   A refresh rate alone selects Ladybird's timer scheduler, which produced recurring 33 ms
   gaps while scrolling elarisbrowser.com on a 60 Hz display.
 

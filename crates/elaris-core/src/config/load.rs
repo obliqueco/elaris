@@ -19,10 +19,11 @@ use crate::settings::{
     ProfileSwitchMode, Settings, SidebarSide, SiteForceDark, StartupMode, TabLayout, Toolbar,
     ToolbarArea, ToolbarItem, WindowDecorations,
 };
+use crate::shared_settings::{SettingsGroup, SharedSettings};
 use elaris_memory_saver::MemorySaver;
 
-use super::write::write_atomic;
-use super::{AUTOPLAY_KEY, DEFAULT_CONFIG, editable_document};
+use super::write::{ConfigChange, overlay, write_atomic};
+use super::{AUTOPLAY_KEY, DEFAULT_CONFIG, SHARING_GROUPS, SHARING_TABLE, editable_document};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigLoad {
@@ -32,8 +33,27 @@ pub struct ConfigLoad {
 }
 
 pub fn load_or_create(path: &Path) -> Result<ConfigLoad, String> {
+    load_with(path, &[])
+}
+
+/// Loads the file as it reads once it holds `changes`, without writing them to it. The issues are
+/// those of the file as it is.
+pub fn load_with(path: &Path, changes: &[ConfigChange]) -> Result<ConfigLoad, String> {
+    let mut document = editable_document(&read_or_create(path)?)?;
+    let load = read(&document);
+    if changes.is_empty() {
+        return Ok(load);
+    }
+    overlay(&mut document, changes);
+    Ok(ConfigLoad {
+        issues: load.issues,
+        ..read(&document)
+    })
+}
+
+fn read_or_create(path: &Path) -> Result<String, String> {
     match fs::read_to_string(path) {
-        Ok(contents) => parse(&contents),
+        Ok(contents) => Ok(contents),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let contents = editable_document(DEFAULT_CONFIG)?.to_string();
             write_atomic(path, contents.as_bytes()).map_err(|error| {
@@ -42,7 +62,7 @@ pub fn load_or_create(path: &Path) -> Result<ConfigLoad, String> {
                     crate::paths::display_path(path)
                 )
             })?;
-            parse(&contents)
+            Ok(contents)
         }
         Err(error) => Err(format!(
             "cannot read configuration {}: {error}",
@@ -51,29 +71,81 @@ pub fn load_or_create(path: &Path) -> Result<ConfigLoad, String> {
     }
 }
 
+/// Loads the settings every profile shares, with what is wrong with them. A missing file shares
+/// nothing.
+pub fn load_shared(path: &Path) -> Result<(SharedSettings, Vec<String>), String> {
+    let name = crate::paths::display_path(path);
+    let contents = match fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(error) => return Err(format!("cannot read shared settings {name}: {error}")),
+    };
+    let document = editable_document(&contents)
+        .map_err(|error| format!("cannot read shared settings {name}: {error}"))?;
+    let load = read(&document);
+    let mut issues = load.issues;
+    let mut groups = std::collections::BTreeSet::new();
+    match document
+        .get(SHARING_TABLE)
+        .and_then(|sharing| sharing.get(SHARING_GROUPS))
+        .and_then(Item::as_array)
+    {
+        Some(listed) => {
+            for group in listed {
+                match group.as_str().and_then(SettingsGroup::from_key) {
+                    Some(group) => {
+                        groups.insert(group);
+                    }
+                    None => issues.push(format!("[sharing].groups holds an unknown group {group}")),
+                }
+            }
+        }
+        None => issues.push("[sharing].groups must be a list".to_owned()),
+    }
+    let issues = issues
+        .into_iter()
+        .map(|issue| format!("Shared settings: {issue}"))
+        .collect();
+    Ok((SharedSettings::new(groups, load.settings), issues))
+}
+
 /// Parses valid settings independently so one invalid value does not discard other preferences.
 pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
-    let document = editable_document(contents)?;
+    Ok(read(&editable_document(contents)?))
+}
+
+fn read(document: &DocumentMut) -> ConfigLoad {
     let defaults = Settings::default();
     let mut settings = defaults.clone();
     let mut issues = Vec::new();
 
-    if let Some(value) = bool_value(&document, "updates", "automatic_checks", &mut issues) {
+    if let Some(value) = bool_value(document, "updates", "automatic_checks", &mut issues) {
         settings.automatic_update_checks = value;
     }
-    if let Some(value) = bool_value(&document, "updates", "automatic_downloads", &mut issues) {
+    if let Some(value) = bool_value(document, "updates", "automatic_downloads", &mut issues) {
         settings.automatic_update_downloads = value;
     }
-    if let Some(value) = bool_value(&document, "general", "confirm_quit", &mut issues) {
+    if let Some(value) = bool_value(document, "general", "confirm_quit", &mut issues) {
         settings.confirm_quit = value;
     }
-    if let Some(value) = bool_value(&document, "general", "confirm_folder_delete", &mut issues) {
+    if let Some(value) = bool_value(document, "general", "confirm_folder_delete", &mut issues) {
         settings.confirm_folder_delete = value;
     }
-    if let Some(value) = bool_value(&document, "appearance", "show_space_name", &mut issues) {
+    if let Some(value) = bool_value(document, "general", "ask_new_tab_profile", &mut issues) {
+        settings.ask_new_tab_profile = value;
+    }
+    if let Some(value) = bool_value(
+        document,
+        "general",
+        "profile_tabs_in_own_space",
+        &mut issues,
+    ) {
+        settings.profile_tabs_in_own_space = value;
+    }
+    if let Some(value) = bool_value(document, "appearance", "show_space_name", &mut issues) {
         settings.show_space_name = value;
     }
-    if let Some(value) = string_value(&document, "appearance", "tab_layout", &mut issues) {
+    if let Some(value) = string_value(document, "appearance", "tab_layout", &mut issues) {
         if let Some(layout) = TabLayout::ALL
             .into_iter()
             .find(|layout| layout.config_key() == value)
@@ -83,7 +155,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             issues.push(format!("Invalid value for [appearance].tab_layout: {value:?}; expected vertical or horizontal"));
         }
     }
-    if let Some(value) = string_value(&document, "appearance", "address_bar", &mut issues) {
+    if let Some(value) = string_value(document, "appearance", "address_bar", &mut issues) {
         if let Some(position) = AddressBarPosition::ALL
             .into_iter()
             .find(|position| position.config_key() == value)
@@ -95,20 +167,20 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = bool_value(&document, "appearance", "compact_tabs", &mut issues) {
+    if let Some(value) = bool_value(document, "appearance", "compact_tabs", &mut issues) {
         settings.compact_tabs = value;
     }
-    if let Some(value) = string_value(&document, "appearance", "font", &mut issues) {
+    if let Some(value) = string_value(document, "appearance", "font", &mut issues) {
         let value = value.trim();
         if !value.is_empty() {
             settings.set_font(value);
         }
     }
-    if let Some(value) = bool_value(&document, "appearance", "collapsed_toolbar", &mut issues) {
+    if let Some(value) = bool_value(document, "appearance", "collapsed_toolbar", &mut issues) {
         settings.collapsed_toolbar = value;
     }
     if let Some(value) = bool_value(
-        &document,
+        document,
         "appearance",
         "show_tab_strip_when_empty",
         &mut issues,
@@ -116,7 +188,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
         settings.show_tab_strip_when_empty = value;
     }
     if let Some(value) = bool_value(
-        &document,
+        document,
         "appearance",
         "horizontal_address_bar_full_width",
         &mut issues,
@@ -124,21 +196,21 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
         settings.horizontal_address_bar_full_width = value;
     }
     if let Some(value) = bool_value(
-        &document,
+        document,
         "appearance",
         "horizontal_full_pinned_tabs",
         &mut issues,
     ) {
         settings.horizontal_full_pinned_tabs = value;
     }
-    if let Some(value) = bool_value(&document, "appearance", "pinned_tabs_grid", &mut issues) {
+    if let Some(value) = bool_value(document, "appearance", "pinned_tabs_grid", &mut issues) {
         settings.pinned_tabs_grid = value;
     }
-    if let Some(value) = bool_value(&document, "appearance", "bookmarks_bar", &mut issues) {
+    if let Some(value) = bool_value(document, "appearance", "bookmarks_bar", &mut issues) {
         settings.bookmarks_bar = value;
     }
     if let Some(value) = bool_value(
-        &document,
+        document,
         "appearance",
         "horizontal_connected_tabs",
         &mut issues,
@@ -146,14 +218,14 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
         settings.horizontal_connected_tabs = value;
     }
     if let Some(value) = bool_value(
-        &document,
+        document,
         "appearance",
         "close_window_with_last_tab",
         &mut issues,
     ) {
         settings.close_window_with_last_tab = value;
     }
-    if let Some(value) = string_value(&document, "appearance", "sidebar_side", &mut issues) {
+    if let Some(value) = string_value(document, "appearance", "sidebar_side", &mut issues) {
         if let Some(side) = SidebarSide::ALL
             .into_iter()
             .find(|side| side.config_key() == value)
@@ -165,7 +237,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = string_value(&document, "appearance", "new_tab_position", &mut issues) {
+    if let Some(value) = string_value(document, "appearance", "new_tab_position", &mut issues) {
         if let Some(position) = NewTabPosition::ALL
             .into_iter()
             .find(|position| position.config_key() == value)
@@ -177,7 +249,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = string_value(&document, "pinned_tabs", "close", &mut issues) {
+    if let Some(value) = string_value(document, "pinned_tabs", "close", &mut issues) {
         if let Some(close) = PinnedClose::ALL
             .into_iter()
             .find(|close| close.config_key() == value)
@@ -189,24 +261,27 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = bool_value(&document, "pinned_tabs", "restore_pinned_page", &mut issues) {
+    if let Some(value) = bool_value(document, "pinned_tabs", "restore_pinned_page", &mut issues) {
         settings.pinned_restore_home = value;
     }
     if let Some(value) = bool_value(
-        &document,
+        document,
         "pinned_tabs",
         "other_sites_in_new_tab",
         &mut issues,
     ) {
         settings.pinned_other_sites_in_new_tab = value;
     }
-    if let Some(hours) = integer_value(&document, "tabs", "archive_hours", &mut issues) {
+    if let Some(value) = bool_value(document, "pinned_tabs", "separate_favourites", &mut issues) {
+        settings.separate_favourites = value;
+    }
+    if let Some(hours) = integer_value(document, "tabs", "archive_hours", &mut issues) {
         match hours {
             0 | 12 | 24 | 72 | 168 | 720 => settings.archive_hours = hours as u16,
             _ => issues.push("tabs.archive_hours must be 0, 12, 24, 72, 168 or 720".into()),
         }
     }
-    if let Some(routes) = scalar_item(&document, "tabs", "link_routes", &mut issues) {
+    if let Some(routes) = scalar_item(document, "tabs", "link_routes", &mut issues) {
         if let Some(routes) = routes.as_array() {
             for entry in routes {
                 if let Some(rule) = entry.as_inline_table()
@@ -232,7 +307,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
         let mut start_listed = false;
         for area in [ToolbarArea::Start, ToolbarArea::End] {
             let key = area.config_key();
-            let Some(item) = scalar_item(&document, table, key, &mut issues) else {
+            let Some(item) = scalar_item(document, table, key, &mut issues) else {
                 continue;
             };
             let Some(keys) = item.as_array() else {
@@ -268,7 +343,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
         other.retain(|item| *item == ToolbarItem::Spacer || !kept.contains(item));
         toolbar.tidy();
     }
-    if let Some(value) = integer_value(&document, "appearance", "sidebar_width", &mut issues) {
+    if let Some(value) = integer_value(document, "appearance", "sidebar_width", &mut issues) {
         if let Ok(width) = u16::try_from(value) {
             settings.sidebar_width = Some(width);
         } else {
@@ -277,13 +352,13 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = bool_value(&document, "appearance", "sidebar_collapsed", &mut issues) {
+    if let Some(value) = bool_value(document, "appearance", "sidebar_collapsed", &mut issues) {
         settings.sidebar_collapsed = value;
     }
-    if let Some(value) = bool_value(&document, "appearance", "show_feedback_bar", &mut issues) {
+    if let Some(value) = bool_value(document, "appearance", "show_feedback_bar", &mut issues) {
         settings.show_feedback_bar = value;
     }
-    if let Some(value) = string_value(&document, "appearance", "page_style", &mut issues) {
+    if let Some(value) = string_value(document, "appearance", "page_style", &mut issues) {
         if let Some(style) = PageStyle::ALL
             .into_iter()
             .find(|style| style.config_key() == value)
@@ -295,12 +370,8 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = string_value(
-        &document,
-        "appearance",
-        "compact_toolbar_style",
-        &mut issues,
-    ) {
+    if let Some(value) = string_value(document, "appearance", "compact_toolbar_style", &mut issues)
+    {
         if let Some(style) = CompactToolbarStyle::ALL
             .into_iter()
             .find(|style| style.config_key() == value)
@@ -312,7 +383,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = string_value(&document, "linux", "decorations", &mut issues) {
+    if let Some(value) = string_value(document, "linux", "decorations", &mut issues) {
         if let Some(mode) = WindowDecorations::from_config_key(&value) {
             settings.window_decorations = mode;
         } else {
@@ -321,16 +392,16 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = bool_value(&document, "linux", "rune_compositor", &mut issues) {
+    if let Some(value) = bool_value(document, "linux", "rune_compositor", &mut issues) {
         settings.rune_compositor = value;
     }
-    if let Some(value) = bool_value(&document, "macos", "show_dock_tag", &mut issues) {
+    if let Some(value) = bool_value(document, "macos", "show_dock_tag", &mut issues) {
         settings.show_dock_tag = value;
     }
-    if let Some(value) = bool_value(&document, "split_view", "all_titles", &mut issues) {
+    if let Some(value) = bool_value(document, "split_view", "all_titles", &mut issues) {
         settings.split_all_titles = value;
     }
-    if let Some(value) = integer_value(&document, "split_view", "max_panes", &mut issues) {
+    if let Some(value) = integer_value(document, "split_view", "max_panes", &mut issues) {
         if (2..=64).contains(&value) {
             settings.split_view_limit = value as usize;
         } else {
@@ -339,7 +410,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = string_value(&document, "appearance", "accent", &mut issues) {
+    if let Some(value) = string_value(document, "appearance", "accent", &mut issues) {
         if let Some(accent) = AccentColor::from_config_key(&value) {
             settings.set_accent_color(accent);
         } else {
@@ -348,10 +419,10 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = bool_value(&document, "appearance", "glass", &mut issues) {
+    if let Some(value) = bool_value(document, "appearance", "glass", &mut issues) {
         settings.glass_enabled = value;
     }
-    if let Some(value) = integer_value(&document, "appearance", "tint_opacity", &mut issues) {
+    if let Some(value) = integer_value(document, "appearance", "tint_opacity", &mut issues) {
         if (0..=100).contains(&value) {
             settings.tint_opacity = value as u8;
         } else {
@@ -360,7 +431,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = string_value(&document, "appearance", "glass_style", &mut issues) {
+    if let Some(value) = string_value(document, "appearance", "glass_style", &mut issues) {
         settings.glass_style = GlassStyle::from_config_key(&value).unwrap_or_else(|| {
             issues.push(format!(
                 "Invalid value for [appearance].glass_style: {value:?}; expected frosted or liquid"
@@ -368,10 +439,10 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             defaults.glass_style
         });
     }
-    if let Some(value) = bool_value(&document, "appearance", "grain_enabled", &mut issues) {
+    if let Some(value) = bool_value(document, "appearance", "grain_enabled", &mut issues) {
         settings.grain_enabled = value;
     }
-    if let Some(value) = integer_value(&document, "appearance", "grain", &mut issues) {
+    if let Some(value) = integer_value(document, "appearance", "grain", &mut issues) {
         if (0..=100).contains(&value) {
             settings.grain = value as u8;
         } else {
@@ -380,7 +451,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = integer_value(&document, "pages", "zoom", &mut issues) {
+    if let Some(value) = integer_value(document, "pages", "zoom", &mut issues) {
         if (30..=500).contains(&value) {
             settings.page_zoom = value as u16;
         } else {
@@ -427,7 +498,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             issues.push("[site_force_dark] must be a TOML table".to_owned());
         }
     }
-    if let Some(value) = string_value(&document, "pages", "autoplay", &mut issues) {
+    if let Some(value) = string_value(document, "pages", "autoplay", &mut issues) {
         settings.autoplay = AutoplayPolicy::from_key(&value).unwrap_or_else(|| {
             issues.push(format!(
                 "Invalid value for [pages].autoplay: {value:?}; expected allow, block-audio or block"
@@ -435,16 +506,23 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             defaults.autoplay
         });
     }
-    if let Some(value) = bool_value(&document, "pages", "force_dark", &mut issues) {
+    if let Some(value) = bool_value(document, "pages", "force_dark", &mut issues) {
         settings.force_dark = value;
     }
-    if let Some(value) = bool_value(&document, "performance", "reduce_motion", &mut issues) {
+    if let Some(value) = bool_value(document, "performance", "reduce_motion", &mut issues) {
         settings.reduce_motion = value;
     }
-    if let Some(value) = bool_value(&document, "performance", "keep_spare_renderer", &mut issues) {
+    if let Some(value) = bool_value(document, "performance", "keep_spare_renderer", &mut issues) {
         settings.keep_spare_renderer = value;
     }
-    if let Some(item) = scalar_item(&document, "privacy", "clear_on_quit", &mut issues) {
+    // Only an absent preference gets the default. Never send a signal for an unreadable choice.
+    if let Some(privacy) = document.get("privacy")
+        && (!privacy.is_table() || privacy.get("global_privacy_control").is_some())
+    {
+        settings.global_privacy_control =
+            bool_value(document, "privacy", "global_privacy_control", &mut issues).unwrap_or(false);
+    }
+    if let Some(item) = scalar_item(document, "privacy", "clear_on_quit", &mut issues) {
         if let Some(kinds) = item.as_array() {
             // An unrecognized category in a destructive preference disables it until corrected.
             let parsed = kinds
@@ -460,7 +538,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             issues.push("[privacy].clear_on_quit must be a list of categories".to_owned());
         }
     }
-    if let Some(item) = scalar_item(&document, "extensions", "pinned", &mut issues) {
+    if let Some(item) = scalar_item(document, "extensions", "pinned", &mut issues) {
         match item.as_array() {
             Some(pins) => {
                 let mut listed = Vec::new();
@@ -497,7 +575,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
                 .is_some()
         })
         .unwrap_or("never_hibernate");
-    if let Some(item) = scalar_item(&document, "performance", never_hibernate, &mut issues) {
+    if let Some(item) = scalar_item(document, "performance", never_hibernate, &mut issues) {
         match item.as_array() {
             Some(sites) => {
                 for site in sites {
@@ -517,7 +595,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             )),
         }
     }
-    if let Some(value) = string_value(&document, "performance", "memory_saver", &mut issues) {
+    if let Some(value) = string_value(document, "performance", "memory_saver", &mut issues) {
         if let Some(mode) = MemorySaver::from_config_key(&value) {
             settings.memory_saver = mode;
         } else {
@@ -526,10 +604,10 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             ));
         }
     }
-    if let Some(value) = bool_value(&document, "content_blocking", "enabled", &mut issues) {
+    if let Some(value) = bool_value(document, "content_blocking", "enabled", &mut issues) {
         settings.content_blocking.enabled = value;
     }
-    if let Some(value) = bool_value(&document, "content_blocking", "aggressive", &mut issues) {
+    if let Some(value) = bool_value(document, "content_blocking", "aggressive", &mut issues) {
         settings.content_blocking.aggressive = value;
     }
     if let Some(sites) = document
@@ -555,12 +633,9 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
         }
     }
     for list in ContentBlockList::ALL {
-        if let Some(value) = bool_value(
-            &document,
-            "content_blocking",
-            list.config_key(),
-            &mut issues,
-        ) {
+        if let Some(value) =
+            bool_value(document, "content_blocking", list.config_key(), &mut issues)
+        {
             if value {
                 settings.content_blocking.lists.insert(list);
             } else {
@@ -568,8 +643,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             }
         }
     }
-    if let Some(filters) =
-        string_value(&document, "content_blocking", "custom_filters", &mut issues)
+    if let Some(filters) = string_value(document, "content_blocking", "custom_filters", &mut issues)
     {
         if filters.len() <= MAX_CUSTOM_CONTENT_BLOCKER_FILTERS_BYTES {
             settings.content_blocking.custom_filters = filters;
@@ -577,12 +651,12 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             issues.push("[content_blocking].custom_filters must not exceed 4 MiB".to_owned());
         }
     }
-    settings.custom_search_engines = parse_search_engines(&document, &mut issues);
-    load_search_keywords(&document, &mut settings, &mut issues);
-    if let Some(value) = bool_value(&document, "search", "suggestions", &mut issues) {
+    settings.custom_search_engines = parse_search_engines(document, &mut issues);
+    load_search_keywords(document, &mut settings, &mut issues);
+    if let Some(value) = bool_value(document, "search", "suggestions", &mut issues) {
         settings.search_suggestions = value;
     }
-    if let Some(value) = string_value(&document, "search", "engine", &mut issues) {
+    if let Some(value) = string_value(document, "search", "engine", &mut issues) {
         let custom = &settings.custom_search_engines;
         settings.search_engine =
             SearchEngine::from_config_key(&value, custom).unwrap_or_else(|| {
@@ -597,7 +671,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
                 defaults.search_engine
             });
     }
-    if let Some(value) = string_value(&document, "downloads", "directory", &mut issues) {
+    if let Some(value) = string_value(document, "downloads", "directory", &mut issues) {
         settings.download_directory = if value == "default" {
             DownloadDirectory::Default
         } else {
@@ -612,10 +686,10 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             }
         };
     }
-    if let Some(value) = bool_value(&document, "downloads", "hide_idle_button", &mut issues) {
+    if let Some(value) = bool_value(document, "downloads", "hide_idle_button", &mut issues) {
         settings.hide_idle_downloads_button = value;
     }
-    if let Some(value) = string_value(&document, "startup", "mode", &mut issues) {
+    if let Some(value) = string_value(document, "startup", "mode", &mut issues) {
         settings.startup = match value.as_str() {
             "restore" => StartupMode::RestoreSession,
             "blank" => StartupMode::BlankWindow,
@@ -627,10 +701,10 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             }
         };
     }
-    if let Some(value) = bool_value(&document, "profiles", "close_previous_window", &mut issues) {
+    if let Some(value) = bool_value(document, "profiles", "close_previous_window", &mut issues) {
         settings.close_previous_window = value;
     }
-    if let Some(value) = string_value(&document, "profiles", "switch", &mut issues) {
+    if let Some(value) = string_value(document, "profiles", "switch", &mut issues) {
         if let Some(mode) = ProfileSwitchMode::ALL
             .into_iter()
             .find(|mode| mode.config_key() == value)
@@ -643,13 +717,13 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
         }
     }
 
-    settings.keybindings = parse_keybindings(&document, &mut issues);
-    let permissions = parse_permissions(&document, &mut issues);
-    Ok(ConfigLoad {
+    settings.keybindings = parse_keybindings(document, &mut issues);
+    let permissions = parse_permissions(document, &mut issues);
+    ConfigLoad {
         settings,
         permissions,
         issues,
-    })
+    }
 }
 
 /// Reads `[search.engines.<key>]` tables, each with a `url` holding `%s` and an optional `name`.

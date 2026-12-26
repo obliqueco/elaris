@@ -75,9 +75,11 @@ fn file_type_tiles_fit_the_suffix_and_never_present_its_prefix_as_a_type() {
     let state = AppState::new(Some("elaris://downloads"));
     let page = state.browser.active_tab().unwrap().id();
     for name in ["scan.pdf", "guide.wwww", "photo.jpegbackup", "image.ßßßß"] {
-        state
-            .browser
-            .add_saved_file(page, Ok(format!("/tmp/{name}").into()));
+        state.browser.add_saved_file(
+            page,
+            elaris_core::context::ProfileId::DEFAULT,
+            Ok(format!("/tmp/{name}").into()),
+        );
     }
     let ui = scene(state, (1080.0, 780.0));
     let items = ui.elements();
@@ -102,9 +104,11 @@ fn file_type_tiles_fit_the_suffix_and_never_present_its_prefix_as_a_type() {
 fn narrow_downloads_keep_the_filename_and_all_file_actions_visible() {
     let mut state = AppState::new(Some("elaris://downloads"));
     let downloads = state.browser.active_tab().unwrap().id();
-    state
-        .browser
-        .add_saved_file(downloads, Ok("/tmp/report.pdf".into()));
+    state.browser.add_saved_file(
+        downloads,
+        elaris_core::context::ProfileId::DEFAULT,
+        Ok("/tmp/report.pdf".into()),
+    );
     let id = state.browser.downloads()[0].id.get();
     let right = state.browser.open_tab("elaris://history").unwrap();
     state.activate(downloads);

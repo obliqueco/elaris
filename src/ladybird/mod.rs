@@ -14,6 +14,13 @@ pub use bridge::{
     Ladybird, Waker, WebView, display_address, gpu_frames_supported, request_gpu_frames,
     set_presentation_device,
 };
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StartupOptions {
+    pub restore_session_cookies: bool,
+    pub global_privacy_control: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtensionButton {
     /// The engine's number for the button, or [`Self::INSTALLED`] for an extension named only
@@ -379,11 +386,6 @@ pub enum Event {
     PermissionUse {
         key: String,
         visible: bool,
-    },
-    PermissionSaved {
-        origin: String,
-        key: String,
-        allowed: bool,
     },
     CloseDecision(bool),
     FormPicker(Option<(u64, FormPicker)>),

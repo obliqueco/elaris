@@ -447,7 +447,9 @@ pub(super) fn prepare_window_render(
     let part = {
         let rt = host.app.rt();
         let copy_dst = l.config.usage.contains(wgpu::TextureUsages::COPY_DST);
-        let whole = if l.alpha.is_some() {
+        let whole = if renderer.release_damage_for_surfaces() {
+            Some("surface")
+        } else if l.alpha.is_some() {
             Some("alpha")
         } else if images_changed {
             Some("image")

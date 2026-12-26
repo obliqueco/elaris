@@ -239,6 +239,11 @@ impl PermissionStore {
             .unwrap_or_default()
     }
 
+    /// Whether the user is asked for `kind` on a site, as neither it nor the default is decided.
+    pub fn prompts(&self, origin: &str, kind: PermissionKind) -> bool {
+        self.state(origin, kind) == PermissionState::Ask && !self.default_blocked(kind)
+    }
+
     pub fn decision(&self, origin: &str, kind: PermissionKind) -> PermissionDecision {
         match self.state(origin, kind) {
             PermissionState::Ask => PermissionDecision::Prompt,

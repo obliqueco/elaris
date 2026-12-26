@@ -22,14 +22,19 @@ fn session_restore_timings() {
         let mut spaces = elaris_session::spaces::Spaces::default();
         for split in [false, true] {
             if split {
-                let second = spaces.create("Work", None, None).unwrap();
-                session.set_spaces(&spaces, spaces.first(), |i| {
-                    Some(if i < count / 2 {
-                        spaces.first()
-                    } else {
-                        second
-                    })
-                });
+                let second = spaces.create("Work", None, None, 1).unwrap();
+                session.set_spaces(
+                    &spaces,
+                    spaces.first(),
+                    |i| {
+                        Some(if i < count / 2 {
+                            spaces.first()
+                        } else {
+                            second
+                        })
+                    },
+                    |_| 1,
+                );
             }
             let mut samples = Vec::new();
             for _ in 0..11 {
@@ -75,12 +80,17 @@ fn restore_keeps_saved_indices_across_skipped_tabs_and_space_reordering() {
     session.pinned = vec![0, 3];
     session.favourites = vec![4];
     let mut spaces = elaris_session::spaces::Spaces::default();
-    let work = spaces.create("Work", None, None).unwrap();
-    session.set_spaces(&spaces, work, |index| match index {
-        0 | 1 => Some(spaces.first()),
-        4 => None,
-        _ => Some(work),
-    });
+    let work = spaces.create("Work", None, None, 1).unwrap();
+    session.set_spaces(
+        &spaces,
+        work,
+        |index| match index {
+            0..=2 => Some(spaces.first()),
+            4 => None,
+            _ => Some(work),
+        },
+        |_| 1,
+    );
     // A duplicate assignment keeps the first space. A stale index is ignored.
     session.spaces[1].tabs.extend([0, 99]);
 

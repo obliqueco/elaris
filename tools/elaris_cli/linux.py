@@ -96,7 +96,7 @@ def _run_in_container(
 
     architecture = args.arch or _host_architecture()
     docker_platform = PLATFORMS[architecture]
-    jobs = engine._jobs(args.jobs)
+    jobs = engine._jobs(args.jobs or os.environ.get("ELARIS_JOBS", "4"))
 
     run("git", "submodule", "update", "--init", "--recursive")
     git_common_dir = _git_common_dir()

@@ -4,7 +4,9 @@
 //!
 //! The engine makes the request and this module decides when: never from a private window, for
 //! something that reads as an address or for a custom search engine, and only once typing pauses.
-//! The omnibox reads the last answer and nothing else, so typing never waits for the network.
+//! The address bar's profile decides whether to ask and which engine, and its session makes the
+//! request. The omnibox reads the last answer and nothing else, so typing never waits for the
+//! network.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -15,6 +17,8 @@ use super::AppState;
 use crate::engine::{Command, SuggestionReply, SuggestionRequest};
 use crate::omnibox::{self, Scope, Section};
 use elaris_core::address::{self, Destination, SearchEngine};
+use elaris_core::context::ProfileId;
+use elaris_session::spaces::SpaceId;
 
 /// How long typing pauses before a request, so a word costs one and not one for each letter.
 const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -25,8 +29,16 @@ const MAX_SUGGESTIONS: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Wanted {
+    profile: ProfileId,
     engine: SearchEngine,
     query: String,
+}
+
+impl Wanted {
+    /// Whom the text goes to, and from which profile.
+    fn target(&self) -> (ProfileId, SearchEngine) {
+        (self.profile, self.engine)
+    }
 }
 
 #[derive(Default)]
@@ -47,6 +59,9 @@ pub(crate) struct SearchSuggestions {
     /// What was typed for a search engine whose keyword is back in the text, until the next edit.
     /// Undoing the keyword leaves this, and it was not typed for the default engine.
     withheld: Option<String>,
+    /// The profile and space an input method began composing a word in. One it commits in another
+    /// was not typed for the engine there.
+    composing_in: Option<(ProfileId, SpaceId)>,
     wanted: Option<Wanted>,
     phase: Phase,
     reply: SuggestionReply,
@@ -87,16 +102,24 @@ impl SearchSuggestions {
 impl AppState {
     /// The user edited the text in the address bar, so what it says now may be asked for.
     pub(super) fn note_omnibox_edit(&mut self) {
+        let here = self.composition_place();
         let text = self.omnibox.input.text.trim();
         let state = &mut self.search_suggestions;
+        if state.composing_in.is_some_and(|began| began != here) {
+            state.withheld = Some(text.to_owned());
+        }
         state.edited = state.withheld.as_deref() != Some(text);
         if state.edited {
             state.withheld = None;
         }
     }
 
-    /// The text in the address bar came from another scope, not from an edit. `typed` is what the
-    /// user wrote for the search engine being left, which may be one that is never sent any.
+    fn composition_place(&self) -> (ProfileId, SpaceId) {
+        (self.omnibox_profile(), self.browser.active_space())
+    }
+
+    /// The text in the address bar came from another scope or profile, not from an edit. `typed` is
+    /// what the user wrote for the search engine being left, which may be one that is never sent any.
     pub(super) fn withhold_from_suggestions(&mut self, typed: Option<String>) {
         self.search_suggestions.edited = false;
         if typed.is_some() {
@@ -114,19 +137,24 @@ impl AppState {
         ));
     }
 
-    /// What may be asked for the text in the address bar, if anything.
+    /// What may be asked for the text in the address bar, if anything. Runs each frame, and another
+    /// profile's settings are a copy, so what needs none is ruled out first.
     fn wanted_search_suggestions(&self) -> Option<Wanted> {
-        if !self.settings.search_suggestions
+        let query = self.omnibox.query().trim();
+        if !self.omnibox.open
             || self.browser.private
-            || !self.omnibox.open
+            || query.is_empty()
             || !matches!(self.omnibox.scope, Scope::All | Scope::Engine)
         {
             return None;
         }
-        let engine = self.omnibox_engine()?;
-        let query = self.omnibox.query().trim();
+        let (settings, engine) = self.omnibox_engine()?;
+        if !settings.search_suggestions {
+            return None;
+        }
         address::suggestions_url(engine, query)?;
         sendable(query).then(|| Wanted {
+            profile: self.omnibox_profile(),
             engine,
             query: query.to_owned(),
         })
@@ -139,17 +167,21 @@ impl AppState {
     pub(super) fn poll_search_suggestions(&mut self, now: Instant, tx: &mut Tx) -> bool {
         static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
+        self.search_suggestions.composing_in = self.omnibox.input.is_composing().then(|| {
+            let began = self.search_suggestions.composing_in;
+            began.unwrap_or_else(|| self.composition_place())
+        });
         let wanted = self.wanted_search_suggestions();
         let edited = std::mem::take(&mut self.search_suggestions.edited);
         let mut changed = false;
         if self.search_suggestions.wanted != wanted {
             if matches!(self.search_suggestions.phase, Phase::Asked(_)) {
-                self.ask_for_suggestions(0, None);
+                self.end_suggestion_request();
             }
             let state = &mut self.search_suggestions;
-            // Another engine's answer, or one to text that is gone, is not kept.
-            let engine = wanted.as_ref().map(|wanted| wanted.engine);
-            if state.answer.as_ref().map(|(asked, _)| asked.engine) != engine {
+            // Another engine's or profile's answer, or one to text that is gone, is not kept.
+            let target = wanted.as_ref().map(Wanted::target);
+            if state.answer.as_ref().map(|(asked, _)| asked.target()) != target {
                 changed = state.set_answer(None);
             }
             let answered = state.answer.as_ref().map(|(asked, _)| asked) == wanted.as_ref();
@@ -164,13 +196,8 @@ impl AppState {
             Phase::Settled => {}
             Phase::Due(at) if now < at => tx.wake_after(at - now),
             Phase::Due(_) => {
-                let url = self
-                    .search_suggestions
-                    .wanted
-                    .as_ref()
-                    .and_then(|wanted| address::suggestions_url(wanted.engine, &wanted.query));
                 let id = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
-                self.ask_for_suggestions(id, url);
+                self.ask_for_suggestions(id);
                 self.search_suggestions.phase = Phase::Asked(id);
             }
             Phase::Asked(id) => {
@@ -193,11 +220,27 @@ impl AppState {
         changed
     }
 
-    fn ask_for_suggestions(&self, id: u64, url: Option<String>) {
+    /// Asks from the session of the profile the text was typed in.
+    fn ask_for_suggestions(&self, id: u64) {
+        let Some(wanted) = &self.search_suggestions.wanted else {
+            return;
+        };
+        if let Some(engine) = self.browser.profile_engine(wanted.profile) {
+            engine.send(Command::SearchSuggestions(SuggestionRequest {
+                id,
+                url: address::suggestions_url(wanted.engine, &wanted.query),
+                reply: self.search_suggestions.reply.clone(),
+            }));
+        }
+    }
+
+    /// Ends the running request, whichever session it is in. The profile that asked may have left
+    /// this window since, so the space's own handle carries this.
+    fn end_suggestion_request(&self) {
         self.browser
             .send_engine(Command::SearchSuggestions(SuggestionRequest {
-                id,
-                url,
+                id: 0,
+                url: None,
                 reply: self.search_suggestions.reply.clone(),
             }));
     }

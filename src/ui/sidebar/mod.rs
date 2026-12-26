@@ -21,14 +21,14 @@ pub(super) mod tabs;
 
 use elaris_ui::SystemMaterial;
 use elaris_ui::tok::type_;
-use elaris_ui::{Cx, El, MotionSource, Transition, Tx, col, el, icon, row, text};
+use elaris_ui::{Cx, El, MotionSource, PointerButton, Transition, Tx, col, el, icon, row, text};
 
 use super::icons;
 use super::permission_prompt;
 use super::theme::{self, Theme};
-use crate::app::{self, AppState, BookmarkEditorOrigin};
+use crate::app::{self, AppState};
 use crate::platform::haptics::{self, Haptic};
-use crate::ui::components::controls::{CommandHint, row_button};
+use crate::ui::components::controls::{CommandHint, row_button_titled, row_title};
 use crate::ui::components::frosted::Frosted;
 use elaris_core::settings::{AddressBarPosition, ToolbarArea};
 
@@ -243,8 +243,7 @@ pub(crate) fn view(
             }
         })
         // While it peeks, the floating panel holds the body.
-        .children(surface)
-        .children(super::spaces::creator(state, theme, overlays));
+        .children(surface);
     let sidebar = if state.sidebar.collapsing {
         let revision = state.sidebar.close_revision;
         sidebar.on_motion_settled_tx(revision, move |state: &mut AppState, _, tx| {
@@ -291,7 +290,7 @@ pub(crate) fn peek(
     let top = if show_peek_header {
         0.0
     } else {
-        theme::HEADER_HEIGHT
+        header::height(state)
     };
     // Pinned to the window's edges, so a window resize carries them along without a view run.
     let along_edge = |el: El| {
@@ -332,6 +331,14 @@ pub(crate) fn peek(
     let width = state.sidebar.width;
     let area_width = width + 2.0 * inset;
     let slide = if right { area_width } else { -area_width };
+    // Tighter than the page's corners at the window's edge, so antialiasing can't let the page
+    // show around them.
+    let outer = (state.page_radius() - inset).max(0.0);
+    let corners = if right {
+        [radius, outer, outer, radius]
+    } else {
+        [outer, radius, radius, outer]
+    };
     let mut panel = col()
         .key("sidebar-peek")
         .on_layout_tx(|state: &mut AppState, rect, tx| {
@@ -345,9 +352,9 @@ pub(crate) fn peek(
         })
         .w_full()
         .h_full()
-        .radius(radius)
+        .corners(corners)
         .continuous_corners()
-        .clip_rounded(radius)
+        .clip_corners(corners)
         // Keep the page covered even when glass blur is enabled.
         .fill(theme.window.alpha(peek_tint_alpha))
         .liquid_glass(
@@ -521,6 +528,11 @@ fn peek_held(state: &AppState) -> bool {
         || state.renaming_folder.is_some()
         || state.context_menu().is_some()
         || state.folder_style_picker().is_some()
+        || state.folder_close_prompt().is_some()
+        || state.spaces_ui.menu_open
+        || state.spaces_ui.editor.is_some()
+        || state.profile_editor
+        || state.feedback.open
         || state.customize.is_some()
         || state.sidebar.overflow_menu_open
         || state.downloads_open
@@ -541,11 +553,7 @@ pub(super) fn address_popover_open(state: &AppState) -> bool {
             state.zoom_menu,
             Some((_, crate::ui::ZoomAnchor::AddressBar))
         )
-        || state
-            .bookmarks
-            .editor
-            .as_ref()
-            .is_some_and(|editor| editor.origin == BookmarkEditorOrigin::Address)
+        || state.address_bookmark_editor_open()
         || state.browser.extension_popup().is_some()
 }
 
@@ -614,6 +622,18 @@ fn body(
         .pr(trailing_padding(state))
         .pb(theme::VIEWPORT_INSET)
         .gap(theme::SIDEBAR_GAP)
+        .on_button(|state: &mut AppState, button, tx| {
+            if !state.has_spaces() {
+                return false;
+            }
+            let offset = match button {
+                PointerButton::Back => -1,
+                PointerButton::Forward => 1,
+                _ => return false,
+            };
+            state.switch_space_beside(offset, tx);
+            true
+        })
         .on_wheel({
             let width = state.sidebar.width;
             move |state: &mut AppState, wheel, tx| state.space_swipe(&wheel, width, tx)
@@ -624,26 +644,14 @@ fn body(
             tx.live_only();
         });
     body = body.children(spaces::edge(state, theme));
-    // The page that makes a space takes the sidebar over: what is under it fades out rather than
-    // showing through, which on glass it would.
-    let making = state.making_space();
-    let fade = |el: El| {
-        if !making {
-            return el;
-        }
-        el.opacity(0.0)
-            .opacity_motion(spaces::settle(state))
-            .inert()
-    };
     if !state.toolbar_address_bar() {
-        body = body.child(fade(search_launcher(
+        body = body.child(search_launcher(
             state,
             theme,
             reduced_motion,
-            native_address_glass,
-            (!theme::glass(&state.settings)).then_some(&mut *cx),
+            native_address_glass.then_some(&mut *cx),
             overlays,
-        )));
+        ));
     } else if state.sidebar.collapsing && state.settings.address_bar == AddressBarPosition::Sidebar
     {
         body = body.child(el().h(theme::FIELD_HEIGHT));
@@ -658,15 +666,15 @@ fn body(
                 .truncate(),
         );
     }
-    body.child(fade(tabs::view(state, theme, reduced_motion, overlays)))
+    body.child(tabs::view(state, theme, reduced_motion, overlays))
         .children(super::downloads::strip(state, theme, reduced_motion))
         .children(super::updates::indicator(
             theme,
             reduced_motion,
             &state.update_outline_trim,
         ))
-        .children(super::feedback::trigger(state, theme).map(fade))
-        .children(player::view(state, cx, theme).map(fade))
+        .children(super::feedback::trigger(state, theme))
+        .children(player::view(state, cx, theme))
         .child(
             elaris_ui::row()
                 .key("sidebar-bottom-controls")
@@ -675,12 +683,13 @@ fn body(
                 .py(theme::SIDEBAR_FOOT_PADDING)
                 .center_y()
                 .children(
-                    super::toolbar::area(
+                    super::toolbar::area_with_glass(
                         state,
                         theme,
                         ToolbarArea::End,
                         super::toolbar::Bar::Vertical,
                         overlays,
+                        native_address_glass.then_some(cx),
                     )
                     .map(|row| super::toolbar::measure(row, ToolbarArea::End)),
                 ),
@@ -691,7 +700,6 @@ fn search_launcher(
     state: &AppState,
     theme: &Theme,
     reduced: bool,
-    native_address_glass: bool,
     native_glass_cx: Option<&mut Cx<AppState>>,
     overlays: &mut Vec<El>,
 ) -> El {
@@ -703,22 +711,13 @@ fn search_launcher(
         .unwrap_or_default();
     marks.extend(super::translate::button(state, theme, overlays));
     marks.extend(header::zoom_indicator(state, theme, overlays));
-    search_field(
-        state,
-        theme,
-        reduced,
-        native_address_glass,
-        native_glass_cx,
-        marks,
-        star,
-    )
+    search_field(state, theme, reduced, native_glass_cx, marks, star)
 }
 
 fn search_field(
     state: &AppState,
     theme: &Theme,
     reduced: bool,
-    native_address_glass: bool,
     native_glass_cx: Option<&mut Cx<AppState>>,
     marks: Vec<El>,
     star: Option<El>,
@@ -730,7 +729,25 @@ fn search_field(
     let label = address
         .map(crate::omnibox::compact_address)
         .unwrap_or("Search or type a URL".into());
-    let launcher = row_button(
+    let container = super::omnibox::container_chip(state, theme);
+    let mut title = row_title(
+        &label,
+        if address.is_some() {
+            theme.text
+        } else {
+            theme.text_muted
+        },
+    );
+    if container.is_some() {
+        // The address truncates before the chip does, down to enough of it to know the site by, and
+        // further when marks such as the zoom level need the room.
+        title = title.w(0.0).min_w(match marks.len() {
+            0 => theme::ICON_BUTTON * 1.5,
+            1 => theme::ICON_BUTTON,
+            _ => 0.0,
+        });
+    }
+    let launcher = row_button_titled(
         "omnibox-launcher",
         address.is_none().then(|| {
             icon(&icons::SEARCH, theme::ICON)
@@ -738,11 +755,7 @@ fn search_field(
                 .color(theme.text_muted)
         }),
         &label,
-        if address.is_some() {
-            theme.text
-        } else {
-            theme.text_muted
-        },
+        title,
         theme,
     )
     .token_motion(if reduced {
@@ -754,6 +767,11 @@ fn search_field(
     .radius(theme::FIELD_RADIUS)
     .continuous_corners()
     .fill(theme.address_field);
+    let launcher = if container.is_some() && !marks.is_empty() {
+        launcher.gap(elaris_ui::tok::space::S1)
+    } else {
+        launcher
+    };
     let launcher = launcher
         .hover(theme.hover)
         .label("Search or type a URL")
@@ -771,23 +789,25 @@ fn search_field(
                 reduced,
             )
         }));
-    let launcher = launcher.children(address_actions(
-        state,
-        theme,
-        reduced,
-        pointer_on_sidebar(state),
-        star,
-    ));
+    let launcher = launcher
+        .children(address_actions(
+            state,
+            theme,
+            reduced,
+            pointer_on_sidebar(state),
+            star,
+        ))
+        .children(container);
 
-    if !native_address_glass {
+    let Some(cx) = native_glass_cx else {
         return launcher;
-    }
-    match native_glass_cx {
-        Some(cx) => {
-            theme.native_glass_panel(cx, true, "omnibox-launcher", theme::FIELD_RADIUS, launcher)
-        }
-        None => launcher.system_material(SystemMaterial::Glass),
-    }
+    };
+    let launcher = if theme::glass(&state.settings) {
+        launcher.system_material(SystemMaterial::Glass)
+    } else {
+        launcher
+    };
+    theme.native_glass_panel(cx, true, "omnibox-launcher", theme::FIELD_RADIUS, launcher)
 }
 
 pub(super) fn address_actions(
@@ -839,6 +859,11 @@ pub(super) fn copy_link(state: &AppState, url: &str, theme: &Theme, reduced: boo
         theme,
         !morph,
     );
+    let glyph = if morph && !copied {
+        glyph.enter_delay(theme::COPY_LINK_RETURN_DELAY)
+    } else {
+        glyph
+    };
     let url = url.to_owned();
     crate::ui::components::hover_highlight::attach(
         elaris_ui::el()

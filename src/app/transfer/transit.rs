@@ -6,14 +6,21 @@
 use crate::app::AppState;
 use crate::browser::{Browser, folders::Node, split::Split};
 use crate::tab::{FolderId, TabId, TabSection};
+use elaris_session::spaces::SpaceId;
 use elaris_session::{PinnedPage, Session};
 
 pub(super) struct InTransit {
     browser: Browser,
     pub(super) source_session: Session,
+    /// The source's session revision `source_session` holds. Later changes still need saving.
+    pub(super) source_revision: u64,
+    /// When `source_session` was taken: a history clear after it outdates its pages.
+    source_taken: std::time::Instant,
     /// Where each moved tab sat in the source, by index within its section.
     origins: Vec<Origin>,
     active: Option<TabId>,
+    /// The space the tabs left, which the source may no longer show when they come back.
+    space: SpaceId,
     split: Option<Split>,
     /// The parked split the tabs left, to put back if the move fails.
     parked: Option<Split>,
@@ -31,6 +38,8 @@ struct Origin {
     recent: Option<usize>,
     deferred_load: bool,
     pinned_page: Option<PinnedPage>,
+    /// Where it is kept while favourites are separate, which sharing them remembers.
+    favourite_space: Option<SpaceId>,
     /// The folder it left (none at the root) and its entry slot there, so a failed transfer
     /// puts it back exactly, even beside an empty folder. None for favourites.
     place: Option<(Option<FolderId>, usize)>,
@@ -50,6 +59,7 @@ impl Origin {
             recent: browser.selection.recent_index(id),
             deferred_load: tab.engine.deferred_load,
             pinned_page: tab.pinned_page().cloned(),
+            favourite_space: tab.favourite_space(),
             place: Self::tree_position(browser, id, section, tab.folder()),
         })
     }
@@ -126,8 +136,11 @@ impl InTransit {
         let mut moved = Self {
             browser: source.browser.transfer_buffer(),
             source_session: source.session_snapshot(),
+            source_revision: source.browser.session_revision(),
+            source_taken: std::time::Instant::now(),
             origins,
             active,
+            space: source.browser.active_space(),
             split: source.browser.split,
             parked: source
                 .browser
@@ -160,8 +173,15 @@ impl InTransit {
                 return None;
             }
         }
-        moved.source_session = source.session_snapshot();
+        moved.refresh_source(source);
         Some(moved)
+    }
+
+    /// Takes the source's session again, with what it did while the tabs were away.
+    pub(super) fn refresh_source(&mut self, source: &AppState) {
+        self.source_session = source.session_snapshot();
+        self.source_revision = source.browser.session_revision();
+        self.source_taken = std::time::Instant::now();
     }
 
     pub(super) fn commit(
@@ -173,6 +193,18 @@ impl InTransit {
         index: usize,
         slot: Option<usize>,
     ) -> Result<(), String> {
+        // The destination may have changed spaces since it accepted the move, and a favourite
+        // shows only with spaces of its own profile.
+        let shown = destination.browser.active_profile();
+        if section == TabSection::Favourite
+            && tabs.iter().any(|tab| {
+                self.browser
+                    .tab(*tab)
+                    .is_some_and(|tab| tab.profile() != shown)
+            })
+        {
+            return Err("the destination now shows another profile".into());
+        }
         let active = destination.browser.active_tab().map(crate::tab::Tab::id);
         let split = destination.browser.split;
         let parked = destination.browser.parked_splits.clone();
@@ -210,7 +242,7 @@ impl InTransit {
                     destination.browser.receive_split(group, shown);
                     shown
                 });
-                destination.persist_transfer(source, &self.source_session)?;
+                destination.persist_transfer(source, &self.source_session, self.source_taken)?;
                 // Pages wake only once the move is saved, so a failed one leaves them asleep.
                 if let Some(shown) = shown {
                     destination.browser.activate_tab(shown);
@@ -250,8 +282,16 @@ impl InTransit {
         Ok(())
     }
 
-    /// Puts every tab still in transit back in the source, with the splits they left.
+    /// Puts every tab still in transit back in the source, with the splits they left. When the
+    /// source moved on to another space, that one stays on screen with the tab it shows.
     pub(super) fn restore(&mut self, source: &mut AppState) {
+        let showing = source.browser.active_space();
+        let away = (showing != self.space && source.browser.spaces().contains(self.space))
+            .then(|| source.browser.active_tab().map(crate::tab::Tab::id));
+        if away.is_some() {
+            // Positions count within the space on screen.
+            source.browser.enter_space(self.space);
+        }
         for origin in &self.origins {
             if self.browser.tab(origin.tab).is_none() {
                 continue;
@@ -265,7 +305,7 @@ impl InTransit {
                 origin.tab,
                 origin.section,
                 index,
-                self.group.is_none(),
+                self.group.is_none() && away.is_none(),
             ) {
                 elaris_core::log::error!(
                     "browser",
@@ -303,16 +343,27 @@ impl InTransit {
                 source.browser.selection.insert_recent(tab, index);
             }
         }
-        if let Some(active) = self.active {
-            source.browser.activate_tab(active);
-        } else {
-            source.browser.clear_active_tab();
+        if away.is_none() {
+            if let Some(active) = self.active {
+                source.browser.activate_tab(active);
+            } else {
+                source.browser.clear_active_tab();
+            }
         }
         for origin in &self.origins {
             if let Some(tab) = source.browser.tab_mut(origin.tab) {
                 tab.engine.deferred_load = origin.deferred_load;
                 tab.set_pinned_page(origin.pinned_page.clone());
+                tab.set_favourite_space(origin.favourite_space);
             }
+        }
+        if let Some(shown) = away {
+            source.browser.enter_space(showing);
+            if let Some(tab) = shown {
+                source.browser.activate_tab(tab);
+            }
+        } else {
+            source.browser.favourites_moved();
         }
     }
 }

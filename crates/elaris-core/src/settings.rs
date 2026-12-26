@@ -840,9 +840,14 @@ pub struct Settings {
     pub confirm_quit: bool,
     /// Deleting a folder that holds tabs asks first.
     pub confirm_folder_delete: bool,
+    /// A left click on the New Tab button asks which profile the tab browses with.
+    pub ask_new_tab_profile: bool,
+    /// A tab opened in another profile from the New Tab menu goes to that profile's space.
+    pub profile_tabs_in_own_space: bool,
     pub show_space_name: bool,
     pub automatic_update_checks: bool,
     pub automatic_update_downloads: bool,
+    pub global_privacy_control: bool,
     pub clear_on_quit: BTreeSet<BrowsingDataKind>,
     pub page_zoom: u16,
     pub site_zoom: BTreeMap<String, u16>,
@@ -884,6 +889,8 @@ pub struct Settings {
     pub pinned_restore_home: bool,
     /// An address typed into a pinned or favourite tab opens in a new tab when it is on another site.
     pub pinned_other_sites_in_new_tab: bool,
+    /// Each favourite shows in one space instead of in every space of its profile.
+    pub separate_favourites: bool,
     pub archive_hours: u16,
     pub link_routes: Vec<(String, String)>,
     pub toolbar: Toolbar,
@@ -895,7 +902,7 @@ pub struct Settings {
     /// Show the sidebar feedback button. Dismissing it only hides it until the next launch.
     pub show_feedback_bar: bool,
     pub window_decorations: WindowDecorations,
-    /// Draw Linux page frames in Rune instead of a Wayland layer.
+    /// Legacy setting retained for config compatibility; Linux no longer draws page frames in Rune.
     pub rune_compositor: bool,
     /// Whether development and alpha builds show their channel tag on the macOS Dock icon.
     pub show_dock_tag: bool,
@@ -946,9 +953,12 @@ impl Default for Settings {
         Self {
             confirm_quit: true,
             confirm_folder_delete: true,
+            ask_new_tab_profile: false,
+            profile_tabs_in_own_space: false,
             show_space_name: true,
             automatic_update_checks: true,
             automatic_update_downloads: true,
+            global_privacy_control: true,
             clear_on_quit: BTreeSet::new(),
             page_zoom: 100,
             site_zoom: BTreeMap::new(),
@@ -976,6 +986,7 @@ impl Default for Settings {
             pinned_close: PinnedClose::default(),
             pinned_restore_home: false,
             pinned_other_sites_in_new_tab: true,
+            separate_favourites: false,
             archive_hours: 0,
             link_routes: Vec::new(),
             toolbar: Toolbar::default(),
@@ -1001,7 +1012,7 @@ impl Default for Settings {
             startup: StartupMode::RestoreSession,
             profile_switch_mode: ProfileSwitchMode::default(),
             close_previous_window: false,
-            glass_enabled: true,
+            glass_enabled: !cfg!(target_os = "linux"),
             glass_style: GlassStyle::Frosted,
             tint_opacity: 20,
             grain_enabled: false,
@@ -1276,11 +1287,14 @@ impl Settings {
 pub enum SettingsChange {
     ConfirmQuit(bool),
     ConfirmFolderDelete(bool),
+    AskNewTabProfile(bool),
+    ProfileTabsInOwnSpace(bool),
     ShowSpaceName(bool),
     AutomaticUpdate {
         checks: bool,
         enabled: bool,
     },
+    GlobalPrivacyControl(bool),
     ClearOnQuit(BTreeSet<BrowsingDataKind>),
     PageZoom(u16),
     SiteZoom(String, Option<u16>),
@@ -1304,6 +1318,7 @@ pub enum SettingsChange {
     PinnedClose(PinnedClose),
     PinnedRestoreHome(bool),
     PinnedOtherSitesInNewTab(bool),
+    SeparateFavourites(bool),
     ArchiveHours(u16),
     LinkRoutes(Vec<(String, String)>),
     Toolbar(Toolbar),
@@ -1351,9 +1366,51 @@ pub enum SettingsChange {
     ContentBlockingCustomFilters(String),
 }
 
+impl SettingsChange {
+    /// Whether saving this change leaves nothing of `older` in the file.
+    pub fn replaces(&self, older: &Self) -> bool {
+        match (self, older) {
+            (Self::SiteZoom(new, _), Self::SiteZoom(old, _))
+            | (Self::SiteForceDark(new, _), Self::SiteForceDark(old, _))
+            | (Self::SearchKeyword(new, _), Self::SearchKeyword(old, _)) => new == old,
+            (Self::ContentBlockingList(new, _), Self::ContentBlockingList(old, _)) => new == old,
+            (
+                Self::AutomaticUpdate { checks: new, .. },
+                Self::AutomaticUpdate { checks: old, .. },
+            ) => new == old,
+            // A custom provider's keyword is saved in its own table.
+            (Self::SearchEngines(_), Self::SearchKeyword(engine, _)) => {
+                SearchEngine::from_config_key(engine, &[]).is_none()
+            }
+            _ => std::mem::discriminant(self) == std::mem::discriminant(older),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_replaces_only_older_ones_to_the_same_value() {
+        let zoom = |site: &str, zoom| SettingsChange::SiteZoom(site.to_owned(), zoom);
+        assert!(zoom("https://a.test", None).replaces(&zoom("https://a.test", Some(150))));
+        assert!(!zoom("https://a.test", None).replaces(&zoom("https://b.test", Some(150))));
+        assert!(SettingsChange::PageZoom(90).replaces(&SettingsChange::PageZoom(120)));
+        assert!(!SettingsChange::PageZoom(90).replaces(&SettingsChange::ForceDark(true)));
+
+        let update = |checks| SettingsChange::AutomaticUpdate {
+            checks,
+            enabled: true,
+        };
+        assert!(update(true).replaces(&update(true)));
+        assert!(!update(true).replaces(&update(false)));
+
+        let engines = SettingsChange::SearchEngines(Vec::new());
+        let keyword = |engine: &str| SettingsChange::SearchKeyword(engine.to_owned(), None);
+        assert!(engines.replaces(&keyword("kagi")));
+        assert!(!engines.replaces(&keyword("google")));
+    }
 
     #[test]
     fn keywords_are_unique_and_ignore_case() {

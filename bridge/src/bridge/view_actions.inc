@@ -16,6 +16,17 @@ extern "C" int32_t elaris_ladybird_set_display_metadata(ElarisLadybirdView* view
     return succeed();
 }
 
+extern "C" void elaris_ladybird_did_refresh_display(ElarisLadybirdView* view, uint32_t display_id, int64_t time_ns,
+                                                    uint32_t interval_ns) {
+    if (!view || !on_owner_thread(view->bridge) || !display_id || time_ns <= 0 || !interval_ns)
+        return;
+    if (view->view->display_id().value_or(0) != display_id)
+        return;
+    WebView::Application::the().notify_compositor_display_refreshed(
+        display_id, MonotonicTime{} + AK::Duration::from_nanoseconds(time_ns),
+        AK::Duration::from_nanoseconds(interval_ns));
+}
+
 extern "C" int32_t elaris_ladybird_load(ElarisLadybirdView* handle, char const* url) {
     if (!handle || !url)
         return fail("view and URL are required");

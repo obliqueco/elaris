@@ -3,6 +3,11 @@
 use super::*;
 
 impl El {
+    pub fn interactive_glass(mut self) -> Self {
+        self.vis.cold_mut().interactive_glass = true;
+        self
+    }
+
     /// Overlay drawn over the fill while hovered.
     #[inline]
     pub fn hover(mut self, c: Color) -> Self {
@@ -187,6 +192,13 @@ impl El {
     /// Opacity factor `rest` normally and `hovered` while the nearest ancestor group is hovered.
     pub fn group_opacity(mut self, rest: f32, hovered: f32) -> Self {
         self.vis.cold_mut().group_opacity = Some([rest, hovered]);
+        self
+    }
+
+    /// Scale the element and its children on the same hover track as [`Self::group_opacity`].
+    pub fn group_scale(mut self, rest: f32, hovered: f32) -> Self {
+        let valid = |k: f32| k.is_finite() && k > 0.0;
+        self.vis.cold_mut().group_scale = (valid(rest) && valid(hovered)).then_some([rest, hovered]);
         self
     }
 

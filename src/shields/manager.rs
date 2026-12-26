@@ -330,4 +330,23 @@ impl Manager {
         self.custom.remove(index);
         Ok(())
     }
+
+    pub(super) fn update(&mut self, identifier: &str) -> Result<(), String> {
+        self.writable()?;
+        let list = self
+            .custom
+            .iter()
+            .find(|list| list.identifier == identifier)
+            .cloned()
+            .ok_or("Filter list not found.")?;
+        let url = list
+            .url
+            .as_deref()
+            .ok_or("Imported filter lists cannot be updated.")?;
+        let data = Downloader::new()?
+            .fetch(url, || false)?
+            .ok_or("Filter list update cancelled.")?;
+        store::save(&self.root, &list, &data.rules, data.skipped, None)?;
+        Ok(())
+    }
 }

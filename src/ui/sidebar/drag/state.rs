@@ -39,6 +39,10 @@ pub(crate) struct TabDragState {
     pub(super) viewport: Option<[f32; 4]>,
     /// Where the sidebar ends, below the list and its foot.
     pub(super) sidebar_end: Option<f32>,
+    /// The right edge of the horizontal strip, which spans the window.
+    pub(super) strip_end: Option<f32>,
+    /// Where the New Tab button under the sidebar's list is.
+    pub(super) new_tab: Option<[f32; 4]>,
     /// The scroll viewport publishes its current offset and range without rebuilding the view.
     pub(super) scroll: Live<[f32; 2]>,
     pub(super) last_scroll_tick: Option<f64>,
@@ -67,6 +71,8 @@ impl Default for TabDragState {
             placeholder: None,
             viewport: None,
             sidebar_end: None,
+            strip_end: None,
+            new_tab: None,
             scroll: Live::new([0.0; 2]),
             last_scroll_tick: None,
         }
@@ -81,6 +87,13 @@ pub(super) enum Gesture {
 pub(super) struct Pressed {
     pub(super) tab: TabId,
     pub(super) members: Vec<TabId>,
+    /// The whole selection a drop moves, `members` included, in displayed order. Empty when the
+    /// pressed row moves alone.
+    pub(super) selection: Vec<TabId>,
+    /// The tabs of each row `selection` fills where it lands, in displayed order.
+    pub(super) rows: Vec<Vec<TabId>>,
+    /// Everything a drop moves: `selection`, or `members` when that is empty.
+    pub(super) moving: HashSet<TabId>,
     /// The folder pressed by its header, which drags whole with `members` as its tabs.
     pub(super) folder: Option<FolderId>,
     pub(super) source: TabDropTarget,
@@ -101,6 +114,9 @@ pub(super) struct Dragging {
     /// The slot the list shows. A drop into a folder that shows nothing inside, shut or empty,
     /// keeps the last one, so the header stays under the pointer instead of sliding away.
     pub(super) shown: Option<TabDropTarget>,
+    /// The New Tab button's place as the pointer reached it. It keeps refusing the drop until the
+    /// pointer leaves it, though the list may shrink and take the button elsewhere.
+    pub(super) on_new_tab: Option<[f32; 4]>,
 }
 
 pub(super) struct Settling {
@@ -115,6 +131,8 @@ pub(super) struct Settling {
     pub(super) to_size: [f32; 2],
     pub(super) start_pending: bool,
     pub(super) incoming: bool,
+    /// The card was held for a whole selection.
+    pub(super) selection: bool,
 }
 
 impl TabDragState {
@@ -133,6 +151,17 @@ impl TabDragState {
         if valid_rect(rect) {
             self.sidebar_end = Some(rect[1] + rect[3]);
         }
+    }
+
+    pub(crate) fn set_strip_rect(&mut self, rect: [f32; 4]) {
+        if valid_rect(rect) {
+            self.strip_end = Some(rect[0] + rect[2]);
+        }
+    }
+
+    /// Where the New Tab button is while it sits under the list, which takes no selection there.
+    pub(crate) fn set_new_tab_rect(&mut self, rect: Option<[f32; 4]>) {
+        self.new_tab = rect.filter(|rect| valid_rect(*rect));
     }
 
     pub(crate) fn set_horizontal_viewport(&mut self, rect: [f32; 4]) {
@@ -167,7 +196,7 @@ impl TabDragState {
     }
 
     /// Whether `tab` shows as an icon tile while it is in the Pinned section.
-    pub(super) fn pinned_tile(&self, tab: TabId) -> bool {
+    pub(crate) fn pinned_tile(&self, tab: TabId) -> bool {
         self.pinned_grid
             .as_ref()
             .is_some_and(|split_rows| !split_rows.contains(&tab))
@@ -456,6 +485,19 @@ impl TabDragState {
         }
     }
 
+    /// The section a dragged selection opens its slots in, and the tabs of each.
+    pub(crate) fn landing_rows(&self) -> Option<(TabSection, &[Vec<TabId>])> {
+        let (drag, target) = self.gathered()?;
+        Some((target.section, &drag.pressed.rows))
+    }
+
+    /// The tabs that show as one row or tile in the slot of `tab`, which a drag opens.
+    pub(crate) fn slot_members(&self, tab: TabId) -> Vec<TabId> {
+        self.landing_rows()
+            .and_then(|(_, rows)| rows.iter().find(|row| row.contains(&tab)))
+            .map_or_else(|| self.members(tab), Clone::clone)
+    }
+
     /// The tabs the floating card stands for, in pane order, while it is dragged or lands.
     pub(crate) fn card_members(&self) -> &[TabId] {
         match &self.gesture {
@@ -465,6 +507,33 @@ impl TabDragState {
                 .as_ref()
                 .map_or(&[], |settling| &settling.members),
         }
+    }
+
+    /// The dragged selection, in displayed order. Empty for any other drag.
+    pub(crate) fn selection(&self) -> &[TabId] {
+        match &self.gesture {
+            Some(Gesture::Dragging(dragging)) => &dragging.pressed.selection,
+            _ => &[],
+        }
+    }
+
+    /// Whether a split changed under the dragged selection, so its rows no longer stand for what a
+    /// drop leaves: one it moves whole has other panes or another order, or it now moves one whole
+    /// that it did not before.
+    pub(crate) fn rows_changed(&self, browser: &crate::browser::Browser) -> bool {
+        let Some(Gesture::Dragging(Dragging { pressed, .. })) = &self.gesture else {
+            return false;
+        };
+        pressed.rows.iter().any(|row| {
+            let split = browser.split_members(row[0]);
+            split != *row && (row.len() > 1 || split.iter().all(|tab| pressed.moving.contains(tab)))
+        })
+    }
+
+    /// Whether the slots the list opens show the drop box, rather than a lit folder header alone
+    /// marking the drop.
+    pub(crate) fn box_shows(&self) -> bool {
+        self.drop_header().is_none()
     }
 
     pub(crate) fn is_hidden(&self, tab: TabId) -> bool {

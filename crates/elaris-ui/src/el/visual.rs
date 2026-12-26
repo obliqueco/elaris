@@ -61,6 +61,7 @@ pub struct VisualCold {
     /// Marks the root of `Cx::native_glass`. Its root decoration is omitted only while the
     /// framework captures the hosted content; the ordinary parent pass keeps the full fallback.
     pub(crate) native_glass_root: bool,
+    pub(crate) interactive_glass: bool,
     /// Marks a layout subtree whose native glass descendants share one AppKit container.
     pub(crate) native_glass_group: Option<(String, f32)>,
     pub surface: Option<(crate::NativeSurface, crate::SurfaceFit)>,
@@ -148,6 +149,7 @@ pub struct VisualCold {
     pub(crate) press_motion: Option<Rc<(Anim, Anim)>>,
     /// Opacity factor (rest, hovered) following the nearest ancestor group's hover.
     pub group_opacity: Option<[f32; 2]>,
+    pub(crate) group_scale: Option<[f32; 2]>,
     /// Text or icon colour while the nearest ancestor group is hovered.
     pub group_color: Option<Color>,
     /// `El::hover_alone`: while the pointer is on this element, the hover tracks of the
@@ -237,6 +239,7 @@ pub struct VisualCold {
 impl Empty for VisualCold {
     const EMPTY: &'static Self = &VisualCold {
         native_glass_root: false,
+        interactive_glass: false,
         native_glass_group: None,
         surface: None,
         surface_place: crate::native_surface::place::SurfacePlace::CENTRED,
@@ -279,6 +282,7 @@ impl Empty for VisualCold {
         hover_within: None,
         press_motion: None,
         group_opacity: None,
+        group_scale: None,
         group_color: None,
         hover_alone: false,
         hover_share: None,

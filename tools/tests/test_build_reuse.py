@@ -1,0 +1,192 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import check_ui_lints
+from cli import parser
+from elaris_cli import common, cpp, engine, project, shots
+
+
+class NativeBuildTests(unittest.TestCase):
+    def test_cmake_inputs_with_preserved_timestamps_invalidate_configuration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "bridge/patches").mkdir(parents=True)
+            with patch.multiple(cpp, ROOT=root, bridge_files=lambda: [], toolchain_identity=lambda: "clang"), \
+                 patch.object(cpp.subprocess, "run", return_value=Mock(stdout="pin")):
+                for filename in ("CMakeLists.txt", "Peek.cmake", "patches/one.patch"):
+                    with self.subTest(filename=filename):
+                        path = root / "bridge" / filename
+                        path.write_text("one")
+                        timestamp = path.stat().st_mtime_ns
+                        before = cpp.configure_fingerprint(["cmake"])
+                        path.write_text("two")
+                        os.utime(path, ns=(timestamp, timestamp))
+                        self.assertNotEqual(cpp.configure_fingerprint(["cmake"]), before)
+                before = cpp.configure_fingerprint(["cmake"])
+                path.rename(path.with_name("two.patch"))
+                self.assertNotEqual(cpp.configure_fingerprint(["cmake"]), before)
+
+    def test_explicit_jobs_override_environment_and_auto_detection(self):
+        with patch.dict(os.environ, ELARIS_JOBS="3"), patch.object(engine, "_default_jobs") as detect:
+            self.assertEqual(engine._jobs("7"), "7")
+            self.assertEqual(engine._jobs(None), "3")
+            for value in ("0", "-1", "many"):
+                self.assertRaises(SystemExit, engine._jobs, value)
+            detect.assert_not_called()
+
+    def test_native_jobs_respect_processor_memory_and_container_limits(self):
+        with patch.object(os, "cpu_count", return_value=16), \
+             patch.object(os, "sched_getaffinity", return_value=set(range(14)), create=True), \
+             patch.object(os, "sysconf", create=True) as sysconf, patch.object(sys, "platform", "darwin"):
+            for gib, expected in ((1, 1), (24, 8), (64, 12)):
+                sysconf.side_effect = [gib * 1024**2 // 4, 4096]
+                self.assertEqual(engine._default_jobs(), expected)
+            sysconf.side_effect = OSError()
+            self.assertEqual(engine._default_jobs(), 4)
+            with patch.object(sys, "platform", "linux"), patch.object(engine, "_linux_limits") as limits:
+                for cpus, gib, expected in ((2, 24, 2), (16, 6, 2), (0, 24, 1)):
+                    sysconf.side_effect = [24 * 1024**2 // 4, 4096]
+                    limits.return_value = (cpus, gib * 1024**3)
+                    self.assertEqual(engine._default_jobs(), expected)
+
+    def test_linux_jobs_follow_parent_limits_and_allow_unrestricted_hosts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            proc = root / "membership"
+            proc.write_text("0::/user.slice/session.scope\n")
+            session = root / "user.slice/session.scope"
+            session.mkdir(parents=True)
+            (root / "cgroup.controllers").write_text("cpu memory")
+            (session / "memory.max").write_text("max")
+            (session / "cpu.max").write_text("max 100000")
+            self.assertEqual(engine._linux_limits(16, 24, root, proc), (16, 24))
+            (session.parent / "cpu.max").write_text("250000 100000")
+            (session.parent / "memory.max").write_text("12")
+            self.assertEqual(engine._linux_limits(16, 24, root, proc), (2, 12))
+            (session / "memory.max").write_text("6")
+            self.assertEqual(engine._linux_limits(16, 24, root, proc), (2, 6))
+            (session / "cpu.max").write_text("50000 100000")
+            self.assertEqual(engine._linux_limits(16, 24, root, proc), (0, 6))
+            (root / "cgroup.controllers").unlink()
+            (root / "memory").mkdir()
+            (root / "memory/memory.limit_in_bytes").write_text("9")
+            self.assertEqual(engine._linux_limits(16, 24, root, proc), (4, 9))
+
+    def test_old_stamp_migrates_but_read_only_probes_never_write(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stamp = root / "stamp"
+            (root / "triplet").mkdir()
+            patches = root / "bridge/patches"
+            patches.mkdir(parents=True)
+            change = patches / "one.patch"
+            change.write_text("before")
+            manifest = root / "vcpkg.json"
+            manifest.write_text("{}")
+            with patch.multiple(engine, DEPENDENCIES_STAMP=stamp, ROOT=root, ENGINE=root, VCPKG_INSTALLED=root), \
+                 patch.object(engine, "patches", PATCH_DIR=patches, PORT_PATCHES=()), \
+                 patch.object(engine, "vcpkg_triplet", return_value="triplet"), \
+                 patch.object(engine, "toolchain_fingerprint", return_value="toolchain"), \
+                 patch.object(engine.subprocess, "run", return_value=Mock(stdout="pin")), \
+                 patch.multiple(cpp, ROOT=root, bridge_files=lambda: [], toolchain_identity=lambda: "toolchain"):
+                old = f"{engine.dependencies_fingerprint(legacy=True)}\ntoolchain\n"
+                stamp.write_text(old)
+                self.assertTrue(engine.dependencies_are_current(upgrade=False))
+                self.assertEqual(stamp.read_text(), old)
+                self.assertTrue(engine.dependencies_are_current())
+                self.assertNotEqual(stamp.read_text(), old)
+                before = cpp.configure_fingerprint(["cmake"])
+                change.write_text("after")
+                self.assertTrue(engine.dependencies_are_current())
+                self.assertNotEqual(cpp.configure_fingerprint(["cmake"]), before)
+                (patches / "native-dependencies.patch").write_text("update a port")
+                self.assertFalse(engine.dependencies_are_current())
+                engine.write_dependencies_stamp()
+                manifest.write_text('{"dependencies": ["new"]}')
+                self.assertFalse(engine.dependencies_are_current())
+
+    def test_one_registry_bootstrap_before_building_dependencies(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, VCPKG_ROOT=folder), \
+             patch.multiple(engine, BUILD_DIR=Path(folder), DEPENDENCIES_STAMP=Mock(), patches=Mock()), \
+             patch.object(engine, "dependencies"), \
+             patch.object(engine, "write_dependencies_stamp") as save, patch.object(engine, "run_step") as run:
+            engine.build_dependencies("3")
+            self.assertEqual([call.args[-5:] for call in run.call_args_list], [
+                ("vcpkg", "--preset", "Release", "--jobs", "3"),
+                ("deps", "--preset", "Release", "--jobs", "3"),
+            ])
+            save.assert_called_once()
+
+
+class PreviewBuildTests(unittest.TestCase):
+    def test_debug_build_uses_cargo_defaults_without_changing_the_stamp_or_release_channel(self):
+        paths = {"SDKROOT": "/sdk", "CPATH": "/include", "LIBRARY_PATH": "/lib"}
+        for release, caller, injected, expected in (
+            (False, {}, True, {}),
+            (False, {"ELARIS_CHANNEL": "canary"}, False, {**paths, "ELARIS_CHANNEL": "canary"}),
+            (True, {}, True, {**paths, "ELARIS_CHANNEL": "beta"}),
+        ):
+            profile = "release" if release else "debug"
+            args = parser().parse_args(["build", "--ui", *(["--release"] if release else [])])
+            with self.subTest(release=release, caller=caller), tempfile.TemporaryDirectory() as folder, \
+                 patch.dict(os.environ, {**paths, **caller}, clear=True), \
+                 patch.object(project, "ROOT", Path(folder)), patch.object(common, "_XCRUN_DEFAULTS", injected), \
+                 patch.object(project.packaging, "macos_release_channel", return_value="beta"), \
+                 patch.object(project, "sync_workspace_lockfile"), \
+                 patch.object(project, "run_step", side_effect=lambda *_: self.assertEqual(dict(os.environ), expected)):
+                executable = project._executable(profile)
+                executable.parent.mkdir(parents=True)
+                executable.touch()
+                project.build(args)
+                self.assertEqual(project._build_stamp(True, profile).read_text(), expected.get("ELARIS_CHANNEL", "dev"))
+                self.assertTrue(project._run_artifacts_are_current(True, profile))
+                self.assertEqual({key: os.environ[key] for key in paths}, paths)
+
+    def test_screenshots_share_the_test_build_and_restore_the_sdk_even_on_failure(self):
+        def capture(*_):
+            self.assertNotIn("SDKROOT", os.environ)
+            self.assertIn("ELARIS_SETTINGS_SHOTS", os.environ)
+            raise SystemExit(1)
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, SDKROOT="/sdk"), \
+             patch.object(common, "_XCRUN_DEFAULTS", True), patch.object(shots, "run_step", side_effect=capture):
+            with self.assertRaises(SystemExit):
+                shots.shots(parser().parse_args(["shots", "--out", folder]))
+            self.assertEqual(os.environ["SDKROOT"], "/sdk")
+
+    def test_shares_intermediates_but_not_the_executable(self):
+        args = parser().parse_args(["run", "--linux-ui", "--jobs", "2", "example.com"])
+        for env in ({}, {"CARGO_TARGET_DIR": "custom dir"}, {"CARGO_BUILD_BUILD_DIR": "/tmp/shared"}):
+            with patch.dict(os.environ, env, clear=True), patch.object(project, "sync_workspace_lockfile"), \
+                 patch.object(project, "run") as run:
+                project.launch(args)
+                command = run.call_args.args
+                target = project._target_dir()
+                self.assertEqual(command[command.index("--target-dir") + 1], str(target / "linux-ui"))
+                config = command[command.index("--config") + 1]
+                self.assertEqual(config, "build.build-dir=" + json.dumps(env.get("CARGO_BUILD_BUILD_DIR", str(target)),
+                                                                         ensure_ascii=False))
+                self.assertEqual(command[-4:], ("--jobs", "2", "--", "example.com"))
+
+
+class ClippyBuildTests(unittest.TestCase):
+    def test_ratchet_isolates_build_script_packages_without_changing_lints_or_features(self):
+        packages = ["elaris-ui-gpu", "elaris-ui-motion"]
+        with tempfile.TemporaryDirectory() as folder, patch.object(check_ui_lints, "ROOT", Path(folder)), \
+             patch.object(check_ui_lints, "framework_packages", return_value=packages), \
+             patch.object(check_ui_lints.subprocess, "run", return_value=Mock(returncode=0, stdout="")) as run:
+            script = Path(folder) / "crates/elaris-ui-gpu/build.rs"
+            script.parent.mkdir(parents=True)
+            script.touch()
+            self.assertEqual(check_ui_lints.measure(), {name: {} for name in packages})
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index("--features") + 1], ",".join(check_ui_lints.FEATURES))
+        self.assertEqual([command[i + 1] for i, arg in enumerate(command) if arg == "-p"], packages)
+        self.assertEqual([command[i + 1] for i, arg in enumerate(command) if arg == "--config"],
+                         ["profile.dev.package.elaris-ui-gpu.debug=0"])
+        self.assertEqual(command[command.index("--") + 1:], [f"-Wclippy::{lint}" for lint in check_ui_lints.LINTS])

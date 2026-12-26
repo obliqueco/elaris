@@ -4,9 +4,8 @@
 
 #include <AK/Function.h>
 #include <AK/NonnullOwnPtr.h>
+#include <AK/String.h>
 #include <AK/kmalloc.h>
-
-#include <string>
 
 namespace Elaris {
 
@@ -26,7 +25,7 @@ class MediaControls {
     ~MediaControls();
 
     // Shows the title in Now Playing, and whether it is playing.
-    void set_now_playing(std::string const& title, bool playing);
+    void set_now_playing(AK::String const& title, bool playing);
     void clear_now_playing();
 
   private:

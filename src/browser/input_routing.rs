@@ -302,7 +302,7 @@ impl Browser {
         );
     }
 
-    pub(crate) fn wheel_page(&mut self, id: TabId, wheel: WheelEvent) -> bool {
+    pub(crate) fn wheel_page(&mut self, id: TabId, mut wheel: WheelEvent) -> bool {
         if !self.accepts_pointer(id) {
             return false;
         }
@@ -313,13 +313,9 @@ impl Browser {
         match step {
             Step::Page => {}
             Step::Swallowed { armed_now } => return armed_now,
-            Step::Navigate(id, Direction::Back) => {
-                self.go_back(id);
-                return false;
-            }
-            Step::Navigate(id, Direction::Forward) => {
-                self.go_forward(id);
-                return false;
+            Step::Release | Step::Navigate(..) => {
+                wheel.dx = 0.0;
+                wheel.dy = 0.0;
             }
         }
         let phase = input::wheel_phase(wheel.precise, wheel.phase, wheel.momentum);
@@ -337,6 +333,12 @@ impl Browser {
             .filter(|(owner, _)| *owner == id)
             .map_or(0, |(_, bits)| bits);
         self.send(id, ViewCommand::Mouse(event));
+        if let Step::Navigate(id, direction) = step {
+            match direction {
+                Direction::Back => self.go_back(id),
+                Direction::Forward => self.go_forward(id),
+            };
+        }
         false
     }
 
@@ -455,10 +457,7 @@ impl Browser {
         self.peek.as_ref().map_or_else(
             || {
                 self.visible_tabs().contains(&Some(id))
-                    || self
-                        .extension_sidebar
-                        .as_ref()
-                        .is_some_and(|p| p.visible && p.page.id() == id)
+                    || self.shown_sidebar().is_some_and(|p| p.page.id() == id)
             },
             |peek| peek.page.id() == id,
         )

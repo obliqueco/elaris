@@ -33,7 +33,10 @@ pub(in crate::ui) use icon::{Speaker, dim_if_asleep, tab_icon, with_audio};
 pub(in crate::ui) use overlay::drag_overlay;
 #[cfg(target_os = "macos")]
 pub(crate) use overlay::floating_drag_preview;
-pub(in crate::ui) use row::{activate_pressed, close_pressed, end_button};
+pub(in crate::ui) use placeholder::{clear_at_once, drop_boxes, outgoing_slot, slot_shows_box};
+pub(in crate::ui) use row::{
+    activate_pressed, close_pressed, end_button, spoken_label, with_owner_badge, with_owner_mark,
+};
 pub(in crate::ui) use sections::line_key;
 use sections::{divider, favourites, new_tab_button, section_rows, shows_pin_spot};
 
@@ -50,7 +53,7 @@ pub(crate) fn reveal_tab(state: &AppState, tab: &Tab, tx: &mut elaris_ui::Tx) {
     if state.horizontal_tabs() {
         tx.scroll_into_view_in(
             crate::ui::horizontal_tabs::SCROLL,
-            crate::ui::horizontal_tabs::key(tab.id()),
+            crate::ui::horizontal_tabs::reveal_key(state, tab),
         );
         return;
     }
@@ -186,7 +189,10 @@ pub(super) fn ghost_page(
         page = page.child(header);
     }
     let new_tab = state.settings.new_tab_position;
-    let has_favourites = tabs(TabSection::Favourite).next().is_some();
+    let profile = state.browser.space_profile(space);
+    let has_favourites = state.browser.tabs().iter().any(|tab| {
+        tab.section() == TabSection::Favourite && state.browser.tab_in_space(tab, space, profile)
+    });
     // The real list opens with this divider when nothing is above its tabs.
     if pinned.is_none() && !has_favourites && regular.is_some() {
         page = page.child(divider("ghost-regular-divider", true, theme));
@@ -280,14 +286,20 @@ pub(super) fn view(
             .is_empty();
     let private = state.browser.private;
     let pin_spot = shows_pin_spot(state);
+    let pinned_emptied = sections::pinned_emptied(state);
     // The spot stands in for the section without its divider, so the list does not shift again
     // as a dragged tab reaches it.
-    let pinned_divider = has_pinned && !pin_spot;
+    let pinned_divider = has_pinned && !pin_spot && !pinned_emptied;
     let has_regular_tabs = state
         .browser
         .section_tabs(TabSection::Regular)
         .next()
-        .is_some();
+        .is_some()
+        || pinned_emptied
+            && state
+                .tab_drag
+                .landing_rows()
+                .is_some_and(|(section, _)| section == TabSection::Regular);
     let reorder_motion = theme::spatial_motion(reduced_motion, theme::TAB_REORDER_MOTION);
     let new_tab_position = state.settings.new_tab_position;
     let fold = theme::spatial_motion(reduced_motion, theme::TAB_FOLD_MOTION);
@@ -322,7 +334,7 @@ pub(super) fn view(
     if has_pinned || pin_spot {
         scroll_content = scroll_content.child(
             section_rows(state, TabSection::Pinned, active, theme, reduced_motion)
-                .pb(theme::TAB_GAP)
+                .pb(if pinned_emptied { 0.0 } else { theme::TAB_GAP })
                 .fold_glide(fold),
         );
     }
@@ -337,8 +349,11 @@ pub(super) fn view(
         section_rows(state, TabSection::Regular, active, theme, reduced_motion).fold_glide(fold),
     );
     if new_tab_position == NewTabPosition::Bottom {
-        scroll_content =
-            scroll_content.child(block("new-tab-slot", new_tab_button(theme)).pt(theme::TAB_GAP));
+        let button = new_tab_button(theme).on_layout_tx(|state: &mut AppState, rect, tx| {
+            state.tab_drag.set_new_tab_rect(Some(rect));
+            tx.live_only();
+        });
+        scroll_content = scroll_content.child(block("new-tab-slot", button).pt(theme::TAB_GAP));
     }
 
     let scroll_live = state.tab_drag.scroll_live();

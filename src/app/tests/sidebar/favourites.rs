@@ -294,3 +294,95 @@ fn favourite_morph_reverses_and_removes_the_overlay_under_both_motion_preference
         assert!(element_rect(&runtime, "tab-drag-visual").is_none());
     }
 }
+
+/// A window on a Work space holding a Default tab above a Work one, with Default's own space
+/// beside it unless `homeless`.
+fn foreign_tab_window(homeless: bool) -> (elaris_ui::Runtime<AppState>, TabId) {
+    let mut state = AppState::new(Some("elaris://newtab"));
+    let work = crate::profiles::other_profile_id();
+    state.browser.add_profile(work, None);
+    let office = state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    let personal = state.browser.active_space();
+    state.browser.focus_space(office);
+    let tab = state
+        .browser
+        .open_tab_as("mail.example", elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
+    state.browser.open_tab_as("work.example", work).unwrap();
+    if homeless {
+        state.browser.set_space_profile(personal, work);
+    }
+    let mut runtime = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (960.0, 640.0),
+        elaris_ui::Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    (runtime, tab)
+}
+
+#[test]
+fn dropping_a_tab_on_favourites_shown_elsewhere_leaves_no_card_behind() {
+    for homeless in [false, true] {
+        let (mut runtime, tab) = foreign_tab_window(homeless);
+        let space = runtime.state.browser.active_space();
+        let row = element_rect(&runtime, &format!("tab-{}", tab.raw())).unwrap();
+        let scroll = element_rect(&runtime, "tabs-scroll").unwrap();
+        let (x, y) = (row[0] + 24.0, row[1] + row[3] / 2.0);
+        runtime.pointer_move(x, y);
+        runtime.pointer_down(x, y);
+        runtime.frame(0.0);
+        runtime.pointer_move(x, scroll[1] - 20.0);
+        runtime.frame(1.0 / 60.0);
+        assert!(runtime.state.tab_drag.is_dragging());
+        runtime.pointer_up(x, scroll[1] - 20.0);
+        for _ in 0..60 {
+            runtime.frame(1.0 / 60.0);
+        }
+        assert!(runtime.state.tab_drag.visual().is_none());
+
+        let state = &runtime.state;
+        let section = if homeless {
+            TabSection::Regular
+        } else {
+            TabSection::Favourite
+        };
+        assert_eq!(state.browser.tab(tab).unwrap().section(), section);
+        assert_eq!(state.browser.active_space(), space);
+        assert_eq!(state.toasts.shown.len(), 1);
+        assert_eq!(state.toasts.shown[0].toast.action.is_some(), !homeless);
+    }
+}
+
+#[test]
+fn a_tab_favourites_cannot_take_says_why() {
+    let (mut runtime, tab) = foreign_tab_window(true);
+    runtime.update(|state, tx| state.move_tab_to_section_animated(tab, TabSection::Favourite, tx));
+    let state = &runtime.state;
+    assert_eq!(
+        state.browser.tab(tab).unwrap().section(),
+        TabSection::Regular
+    );
+    assert!(state.tab_drag.visual().is_none());
+    assert_eq!(
+        state.toasts.shown[0].toast.message,
+        "Favourites need a space with this tab's profile"
+    );
+}
+
+#[test]
+fn showing_a_favourite_that_has_since_closed_changes_nothing() {
+    let (mut runtime, tab) = foreign_tab_window(false);
+    let space = runtime.state.browser.active_space();
+    runtime.update(|state, tx| state.move_tab_to_section_animated(tab, TabSection::Favourite, tx));
+    let toast = runtime.state.toasts.shown[0].id;
+    runtime.update(|state, tx| {
+        state.browser.close_tab(tab);
+        crate::toast::Toasts::run_action(state, toast, tx);
+    });
+    assert_eq!(runtime.state.browser.active_space(), space);
+}

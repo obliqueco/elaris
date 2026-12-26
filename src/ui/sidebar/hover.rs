@@ -109,12 +109,13 @@ pub(in crate::ui) fn attach(tab: El, id: TabId) -> El {
             .tab(id)
             .map(crate::tab::Tab::section)
             .is_some_and(|section| {
-                // The sidebar's rows and tiles light themselves; only a split's panes are read back
-                // by their key. In the horizontal strip any tab may be an icon whose badge is.
-                let read_back = state.horizontal_tabs()
-                    || section != crate::tab::TabSection::Favourite
-                        && state.browser.splits().any(|split| split.contains(id));
-                if inside && !read_back {
+                if !inside && state.hover_highlight.is_none() {
+                    return false;
+                }
+                let pane = (state.horizontal_tabs()
+                    || section != crate::tab::TabSection::Favourite)
+                    && state.browser.splits().any(|split| split.contains(id));
+                if inside && !pane {
                     // A folder, divider or pane this tab takes over from must lose its highlight.
                     let lit = state.hover_highlight.take().is_some();
                     if lit {

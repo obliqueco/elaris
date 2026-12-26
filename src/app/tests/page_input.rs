@@ -40,6 +40,41 @@ fn page_window() -> (Runtime<AppState>, FakeEngine) {
     window(AppState::new(Some("example.com")))
 }
 
+#[test]
+fn mouse_side_buttons_switch_one_space_only_over_the_sidebar() {
+    use elaris_ui::PointerButton::{Back, Forward};
+    let mut state = AppState::new(Some("example.com"));
+    let first = state.browser.active_space();
+    let profile = state.browser.active_profile();
+    let second = state
+        .browser
+        .create_space("Two", None, None, profile)
+        .unwrap();
+    let third = state
+        .browser
+        .create_space("Three", None, None, profile)
+        .unwrap();
+    let (mut window, fake) = window(state);
+    for (at, button, expected) in [
+        (AT, Forward, first),
+        ((100.0, 300.0), Back, first),
+        ((100.0, 300.0), Forward, second),
+        ((100.0, 300.0), Forward, third),
+        ((100.0, 300.0), Forward, third),
+        ((100.0, 300.0), Back, second),
+    ] {
+        window.pointer_move(at.0, at.1);
+        window.button_down(at.0, at.1, button);
+        window.button_up(at.0, at.1, button);
+        settle(&mut window);
+        assert_eq!(window.state.browser.active_space(), expected);
+        let buttons = fake.commands.try_iter().filter(|command| matches!(
+            command, Command::View(_, ViewCommand::Mouse(event)) if matches!(event.kind, MouseKind::Down | MouseKind::Up)
+        )).count();
+        assert_eq!(buttons, if at == AT { 2 } else { 0 });
+    }
+}
+
 fn focus_page(window: &mut Runtime<AppState>) {
     window.update(|state, tx| tx.focus(crate::ui::viewport::page_focus_key(&state.browser), false));
 }

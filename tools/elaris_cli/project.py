@@ -19,6 +19,7 @@ from .common import (
     ROOT,
     VCPKG_INSTALLED,
     bridge_files,
+    cargo_environment,
     command_path,
     prepare_ladybird_paths,
     require,
@@ -37,9 +38,11 @@ def _profile(args: argparse.Namespace) -> str:
     return "release" if getattr(args, "release", False) else "debug"
 
 
-def _default_channel(profile: str) -> str:
-    """Development runs use the dev brand; release builds follow the package version."""
-    return "dev" if profile == "debug" else packaging.macos_release_channel()
+def _configure_channel(profile: str) -> str:
+    """Leave the debug default to build.rs, just like a direct Cargo invocation."""
+    if profile == "debug":
+        return os.environ.get("ELARIS_CHANNEL", "dev")
+    return os.environ.setdefault("ELARIS_CHANNEL", packaging.macos_release_channel())
 
 
 def _run_with_live_log(
@@ -178,7 +181,7 @@ def _run_artifacts_are_current(ui_only: bool, profile: str = "debug", runtime: P
     executable = _executable(profile)
     if not (executable.is_file() and stamp.is_file()):
         return False
-    if stamp.read_text() != _build_stamp_text(ui_only, os.environ.get("ELARIS_CHANNEL", ""), runtime):
+    if stamp.read_text() != _build_stamp_text(ui_only, os.environ.get("ELARIS_CHANNEL", "dev"), runtime):
         return False
 
     # Only what the build compiles in. The Python CLI under tools/ is not, and since a CLI-only change never
@@ -301,27 +304,29 @@ def _bundle_features(sparkle: bool) -> str:
 
 def build(args: argparse.Namespace, *, runtime: Path | None = None, reuse_local: bool = False) -> None:
     sync_workspace_lockfile()
-    os.environ.setdefault("ELARIS_CHANNEL", _default_channel(_profile(args)))
-    release = ["--release"] if _profile(args) == "release" else []
+    profile = _profile(args)
+    channel = _configure_channel(profile)
+    release = ["--release"] if profile == "release" else []
     cargo_jobs = ["--jobs", args.jobs] if args.jobs else []
     features = _bundle_features(getattr(args, "sparkle", False))
     # With neither flag, build both. --ui is the older spelling of --rust without the bridge.
     rust_requested = args.rust or args.ui
     build_rust = rust_requested or not args.ladybird
     build_ladybird = args.ladybird or not rust_requested
-    stamp = _build_stamp(not build_ladybird, _profile(args))
+    stamp = _build_stamp(not build_ladybird, profile)
     # Removed first, so a build that fails or is stopped part way cannot leave artifacts marked as current.
     stamp.unlink(missing_ok=True)
     if build_ladybird and not runtime and not reuse_local:
         engine.build_for_elaris(args.jobs)
     if not build_rust:
         return
-    if build_ladybird:
-        _configure_bridge_environment(dev_engine.library(runtime) if runtime else bridge_lib_dir())
-        run_step("Elaris browser", "cargo", "build", "--locked", *release, *cargo_jobs, "--features", features)
-    else:
-        run_step("Elaris interface", "cargo", "build", "--locked", *release, *cargo_jobs)
-    stamp.write_text(_build_stamp_text(not build_ladybird, os.environ["ELARIS_CHANNEL"], runtime))
+    with cargo_environment(profile):
+        if build_ladybird:
+            _configure_bridge_environment(dev_engine.library(runtime) if runtime else bridge_lib_dir())
+            run_step("Elaris browser", "cargo", "build", "--locked", *release, *cargo_jobs, "--features", features)
+        else:
+            run_step("Elaris interface", "cargo", "build", "--locked", *release, *cargo_jobs)
+    stamp.write_text(_build_stamp_text(not build_ladybird, channel, runtime))
 
 
 def format_sources(_args: argparse.Namespace) -> None:
@@ -514,7 +519,7 @@ def launch(args: argparse.Namespace) -> None:
         os.environ["ELARIS_GALLERY"] = "1"
     sync_workspace_lockfile()
     profile = _profile(args)
-    os.environ.setdefault("ELARIS_CHANNEL", _default_channel(profile))
+    channel = _configure_channel(profile)
     release = ["--release"] if profile == "release" else []
     ui_only = args.ui or args.linux_ui
     if not args.linux_ui:
@@ -526,6 +531,7 @@ def launch(args: argparse.Namespace) -> None:
         if not current or (not ui_only and not release and not (runtime or local)):
             build(argparse.Namespace(ui=ui_only, rust=False, ladybird=False, release=args.release, jobs=args.jobs),
                   runtime=runtime, reuse_local=local)
+        os.environ.setdefault("ELARIS_CHANNEL", channel)
         if not ui_only:
             _configure_bridge_environment(dev_engine.library(runtime) if runtime else bridge_lib_dir())
         executable = dev_engine.stage_app(runtime, _executable(profile)) if runtime else _executable(profile)
@@ -564,18 +570,23 @@ def launch(args: argparse.Namespace) -> None:
         command.extend(args.rune_args)
         run(*command)
         return
-    # A separate target directory keeps this build's executable apart from the normal interface build.
+    target = _target_dir()
+    shared_build = os.environ.get("CARGO_BUILD_BUILD_DIR") or str(target)
     command = [
         "cargo", "run", "--locked", *release,
-        "--features", "linux-ui", "--target-dir", str(ROOT / "target" / "linux-ui"),
+        "--features", "linux-ui", "--target-dir", str(target / "linux-ui"),
+        "--config", f"build.build-dir={json.dumps(shared_build, ensure_ascii=False)}",
     ]
+    if args.jobs:
+        command.extend(("--jobs", args.jobs))
     if args.url:
         command += ["--", args.url]
     if args.rune_args:
         if not args.url:
             command.append("--")
         command.extend(args.rune_args)
-    run(*command)
+    with cargo_environment(profile):
+        run(*command)
 
 
 def rune_dev_launcher() -> Path:
@@ -789,8 +800,9 @@ def check(args: argparse.Namespace) -> None:
         steps = [step for step in steps if step[0] != "types"]
     if not args.only:
         sync_workspace_lockfile()
-    for number, (_, title, command, _) in enumerate(steps, start=1):
-        run_step(title, *command, position=(number, len(steps)))
+    with cargo_environment("debug"):
+        for number, (_, title, command, _) in enumerate(steps, start=1):
+            run_step(title, *command, position=(number, len(steps)))
     ui.success("All checks passed")
 
 
@@ -845,7 +857,7 @@ def register_commands(commands) -> None:
             subcommand.add_argument("--ladybird", action="store_true", help="Build Ladybird and its bridge")
             subcommand.add_argument("--ui", action="store_true", help="Build only the interface, without Ladybird")
             subcommand.add_argument("--release", action="store_true", help="Build Elaris optimised (cargo --release)")
-            subcommand.add_argument("--jobs", help="Parallel build jobs (default: ELARIS_JOBS or 4)")
+            subcommand.add_argument("--jobs", help="Parallel build jobs (Ladybird: ELARIS_JOBS or available CPU and memory)")
         if handler is launch:
             subcommand.add_argument(
                 "-v",
@@ -870,7 +882,7 @@ def register_commands(commands) -> None:
                 action="store_true",
                 help="Show the component gallery instead of the browser (debug builds, implies --ui)",
             )
-            subcommand.add_argument("--jobs", help="Parallel build jobs (default: ELARIS_JOBS or 4)")
+            subcommand.add_argument("--jobs", help="Parallel build jobs (Ladybird: ELARIS_JOBS or available CPU and memory)")
             subcommand.add_argument("url", nargs="?", help="Address to open, such as example.com")
             subcommand.add_argument(
                 "rune_args",

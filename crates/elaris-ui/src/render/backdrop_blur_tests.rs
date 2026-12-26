@@ -1,6 +1,36 @@
 use super::{MAX_BACKDROP_BLURS, SIGMAS, SLOT, SLOTS, levels, target_capacity};
 
 #[test]
+fn clipped_blurs_need_no_copy_and_a_small_blur_releases_an_oversized_pyramid() {
+    use crate::render::{Gpu, Instance, KIND_BACKDROP_BLUR, NO_CLIP, OFFSCREEN_FORMAT, Renderer};
+    let Some(gpu) = Gpu::test_headless_or_noop() else { return };
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    let mut renderer = Renderer::new(device, OFFSCREEN_FORMAT);
+    let mut text = crate::text::TextSystem::new(&[], ("Inter", "Inter"));
+    let mut blur = Instance {
+        rect: [64.0, 64.0, 64.0, 32.0], clip: [0.0, 0.0, 48.0, 48.0],
+        params: [8.0, KIND_BACKDROP_BLUR, 0.0, 1.0], ..bytemuck::Zeroable::zeroed()
+    };
+    let size = (1536, 1024);
+    renderer.prepare(device, queue, &mut text.atlas, &[blur], size);
+    assert!(renderer.backdrops.is_empty());
+    blur.clip = NO_CLIP;
+    blur.rect = [-64.5, 64.0, 64.0, 32.0];
+    renderer.prepare(device, queue, &mut text.atlas, &[blur], size);
+    assert!(renderer.backdrops.is_empty());
+    let mut prepare = |rect| {
+        blur.rect = rect;
+        renderer.prepare(device, queue, &mut text.atlas, &[blur], size);
+        renderer.backdrop_blur.as_ref().and_then(|b| b.pyramid.as_ref()).map(|p| p.size)
+    };
+    let small = [64.0, 64.0, 64.0, 32.0];
+    let first = prepare(small);
+    assert!(first.is_some());
+    assert_eq!(prepare([0.0, 0.0, 1536.0, 1024.0]), Some([768, 512]));
+    assert_eq!(prepare(small), first);
+}
+
+#[test]
 fn levels_cover_the_range_continuously() {
     let top = SIGMAS.len() - 1;
     assert_eq!(levels(0.0, top), (1, 0.0));

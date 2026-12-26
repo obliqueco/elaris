@@ -6,7 +6,9 @@ use elaris_ui::tok::type_;
 use elaris_ui::{El, GrowthSpec, MotionSource, col, el, icon, row, text};
 
 use super::line_view;
-use super::placeholder::{drop_placeholder, outgoing_slot, pin_spot, source_placeholder};
+use super::placeholder::{
+    drop_boxes, drop_placeholder, outgoing_slot, peer_slot, pin_spot, source_placeholder,
+};
 use super::row::{favourite_split_tile, tab_tile};
 use crate::app;
 use crate::app::AppState;
@@ -63,7 +65,8 @@ pub(super) fn favourites(
             state.tab_drag.set_favourite_grid(rect);
             tx.live_only();
         });
-    for range in &ranges {
+    let mut landing = Vec::new();
+    for (row_index, range) in ranges.iter().enumerate() {
         let row_count = range.len();
         let width = favourite_tile_width(content_width, row_count);
         let mut tile_row = row()
@@ -88,6 +91,14 @@ pub(super) fn favourites(
                 }
                 Unit::Item(item) => *item,
             };
+            if let PreviewItem::DropSlot(..) | PreviewItem::PeerSlot(_) = item {
+                landing.push([
+                    (index - range.start) as f32 * (width + theme::FAVOURITE_GAP),
+                    row_index as f32 * (theme::FAVOURITE_TILE_HEIGHT + theme::FAVOURITE_GAP),
+                    width,
+                    theme::FAVOURITE_TILE_HEIGHT,
+                ]);
+            }
             let tile = match item {
                 PreviewItem::Tab(id) => tabs.get(&id).map_or_else(el, |tab| {
                     tab_tile(
@@ -102,6 +113,7 @@ pub(super) fn favourites(
                         theme,
                     )
                 }),
+                PreviewItem::PeerSlot(id) => peer_slot(state, id, TabSection::Favourite, width),
                 PreviewItem::SourceSlot(id) => source_placeholder(
                     id,
                     state.tab_drag.members(id),
@@ -111,6 +123,7 @@ pub(super) fn favourites(
                     width,
                 ),
                 PreviewItem::DropSlot(id, same_section) => drop_placeholder(
+                    state,
                     id,
                     state.tab_drag.members(id),
                     same_section,
@@ -133,6 +146,17 @@ pub(super) fn favourites(
             state.tab_drag.set_section_rect(TabSection::Favourite, rect);
             tx.live_only();
         })
+        .children(
+            drop_boxes(
+                state,
+                TabSection::Favourite,
+                landing,
+                theme::FAVOURITE_TILE_RADIUS,
+                1.0,
+                theme,
+            )
+            .map(El::continuous_corners),
+        )
         .child(grid)
         .diagnostic_animation_source(MotionSource::Favourites)
 }
@@ -188,7 +212,8 @@ pub(super) fn new_tab_button(theme: &Theme) -> El {
     )
     .hover(theme.hover)
     .command_hint(crate::shortcuts::Shortcut::NewTab)
-    .on_press_tx(app::open_new_tab_omnibox)
+    .on_press_tx(app::press_new_tab)
+    .on_secondary_press(app::open_new_tab_menu)
 }
 
 /// Whether the Pinned section shows a spot to drop into: a tab is dragged over a window with no
@@ -197,6 +222,19 @@ pub(super) fn shows_pin_spot(state: &AppState) -> bool {
     !state.browser.private
         && state.tab_drag.drag_over()
         && state.browser.section_root(TabSection::Pinned).is_empty()
+}
+
+/// Whether a dragged selection takes every pinned row elsewhere, which leaves the section at most
+/// the held tab's press. It then takes no room, as after the drop.
+pub(super) fn pinned_emptied(state: &AppState) -> bool {
+    let section = TabSection::Pinned;
+    let drag = &state.tab_drag;
+    !state.browser.section_root(section).is_empty()
+        && drag.landing_rows().is_some_and(|(to, _)| to != section)
+        && drag
+            .preview_rows(section, &state.folder_outline(section))
+            .len()
+            == usize::from(drag.gathered_away(section).is_some())
 }
 
 /// The key of the growth row that holds one line of a pinned or regular list. A tab or folder
@@ -224,6 +262,7 @@ pub(in crate::ui) fn line_key(
         (
             RowKind::Item(
                 PreviewItem::Tab(id)
+                | PreviewItem::PeerSlot(id)
                 | PreviewItem::SourceSlot(id)
                 | PreviewItem::DropSlot(id, true),
             ),
@@ -270,12 +309,7 @@ pub(super) fn section_rows(
             .is_empty();
         return section_holder.child(rows.child(pin_spot(targeted, motion, theme).arrives_whole()));
     }
-    section_holder.child(line_view::populate(
-        rows,
-        state,
-        section,
-        active,
-        theme,
-        reduced_motion,
-    ))
+    let (rows, drop_boxes) =
+        line_view::populate(rows, state, section, active, theme, reduced_motion);
+    section_holder.children(drop_boxes).child(rows)
 }

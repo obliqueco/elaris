@@ -5,7 +5,10 @@
 use super::Browser;
 use super::Error;
 use crate::tab::{Tab, TabId, TabSection};
+use elaris_core::context::ProfileId;
 use elaris_session::internal::{InternalPage, InternalRoute};
+
+mod index;
 
 impl Browser {
     /// Lets every load bar that was just drawn empty grow toward its progress.
@@ -13,13 +16,6 @@ impl Browser {
         self.tabs.iter_mut().fold(false, |released, tab| {
             tab.load_progress.release() | released
         })
-    }
-
-    /// Every tab's load progress, to tell whether a poll moved any load bar.
-    pub(crate) fn load_progress(
-        &self,
-    ) -> impl ExactSizeIterator<Item = crate::tab::LoadProgress> + '_ {
-        self.tabs.iter().map(|tab| tab.load_progress)
     }
 
     pub(crate) fn tabs(&self) -> &[Tab] {
@@ -50,12 +46,16 @@ impl Browser {
 
     /// Notes that tabs joined or left the flat list, which is then the newer truth; the tree
     /// catches up.
-    pub(super) fn bump_tab_membership_revision(&mut self) {
+    pub(super) fn sync_tab_membership(&mut self) {
         if self.folders.is_empty() {
             self.sync_roots_without_folders();
         } else {
             self.relayout();
         }
+        self.bump_tab_membership_revision();
+    }
+
+    pub(super) fn bump_tab_membership_revision(&mut self) {
         self.tab_membership_revision = self.tab_membership_revision.wrapping_add(1);
         self.bump_tabs_revision();
     }
@@ -66,7 +66,7 @@ impl Browser {
     }
 
     pub(crate) fn tab(&self, id: TabId) -> Option<&Tab> {
-        self.tabs.iter().find(|tab| tab.id() == id)
+        self.tabs.get(self.tab_slot(id)?)
     }
 
     /// Gives `id` the name `name`; a blank name gives it back its page's title.
@@ -95,16 +95,16 @@ impl Browser {
 
     /// The tab `offset` places from `id` in the list, wrapping around its ends.
     pub(crate) fn tab_beside(&self, id: TabId, offset: isize) -> Option<TabId> {
-        let shown: Vec<TabId> = self.space_tabs().map(Tab::id).collect();
-        let index = shown.iter().position(|tab| *tab == id)?;
-        let beside = (index as isize + offset).rem_euclid(shown.len() as isize) as usize;
-        Some(shown[beside])
+        let shown = self.shown_tabs();
+        let index = self.tab_slot(id).filter(|&slot| slot < shown.len())?;
+        let step = offset.rem_euclid(shown.len() as isize) as usize;
+        Some(shown[(index + step) % shown.len()].id())
     }
 
     /// Moves an open tab to its zero-based position without touching its page or active state.
     #[cfg(test)]
     pub(crate) fn move_tab(&mut self, id: TabId, target_index: usize) -> Result<(), Error> {
-        let Some(source_index) = self.tabs.iter().position(|tab| tab.id() == id) else {
+        let Some(source_index) = self.tab_slot(id) else {
             return Err(Error::NoSuchTab(id));
         };
         let section = self.tabs[source_index].section();
@@ -160,14 +160,24 @@ impl Browser {
     }
 
     pub(crate) fn internal_tab(&self, page: InternalPage) -> Option<TabId> {
-        self.tabs
+        self.shown_tabs()
             .iter()
             .find(|tab| tab.internal.as_ref().and_then(InternalRoute::page) == Some(page))
             .map(Tab::id)
     }
 
+    /// [`Self::internal_tab`], of the tabs that browse with `profile` outside its containers.
+    pub(crate) fn internal_tab_of(&self, page: InternalPage, profile: ProfileId) -> Option<TabId> {
+        self.shown_tabs()
+            .iter()
+            .filter(|tab| tab.profile() == profile && tab.container().is_none())
+            .find(|tab| tab.internal.as_ref().and_then(InternalRoute::page) == Some(page))
+            .map(Tab::id)
+    }
+
     pub(crate) fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
-        self.tabs.iter_mut().find(|tab| tab.id() == id)
+        let slot = self.tab_slot(id)?;
+        self.tabs.get_mut(slot)
     }
 
     /// The tab, or the peek page, with this id: whichever shows a page.

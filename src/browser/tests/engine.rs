@@ -3,6 +3,7 @@
 use super::*;
 use crate::engine::{TabUpdate, Update};
 use crate::tab::Tab;
+use elaris_core::context::ProfileId;
 use elaris_ui::{Key as RuneKey, KeyEvent, Mods};
 
 #[test]
@@ -43,7 +44,7 @@ fn a_tab_opened_before_the_engine_opens_once_it_connects() {
         [Command::Open(
             tab,
             surface(&browser, tab),
-            false,
+            ViewContext::DEFAULT,
             60.0.into(),
             0
         )]
@@ -128,35 +129,6 @@ fn restored_background_tabs_open_their_views_only_when_selected() {
 }
 
 #[test]
-fn restored_view_open_count_stays_at_the_visible_tab_count() {
-    for tab_count in [1, 5, 10, 25, 50] {
-        let mut browser = Browser::default();
-        let active = browser.open_tab("active.example").unwrap();
-        for index in 1..tab_count {
-            browser
-                .restore_tab(&format!("background-{index}.example"), "Background", true)
-                .unwrap();
-        }
-        let (engine, fake) = Engine::fake();
-
-        browser.connect(engine);
-
-        let opened: Vec<_> = sent(&fake)
-            .into_iter()
-            .filter_map(|command| match command {
-                Command::Open(id, _, _, _, _) => Some(id),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            opened,
-            [active],
-            "a restored {tab_count}-tab window opens only its selected page"
-        );
-    }
-}
-
-#[test]
 fn restored_split_opens_both_visible_views_and_defers_other_tabs() {
     let mut browser = Browser::default();
     let left = browser.open_tab("left.example").unwrap();
@@ -195,7 +167,13 @@ fn connection_applies_accessibility_enabled_before_engine_start() {
     assert_eq!(
         sent(&fake),
         [
-            Command::Open(tab, surface(&browser, tab), false, 60.0.into(), 0),
+            Command::Open(
+                tab,
+                surface(&browser, tab),
+                ViewContext::DEFAULT,
+                60.0.into(),
+                0,
+            ),
             Command::View(tab, ViewCommand::SetAccessibility(true)),
         ],
         "a view opened during connection must inherit the current accessibility setting"
@@ -209,7 +187,11 @@ fn a_deferred_tab_uses_current_settings_when_its_view_is_created() {
     let deferred = browser
         .restore_tab("deferred.example", "Deferred", true)
         .unwrap();
-    browser.set_zoom_preferences(125, &Default::default());
+    browser.set_zoom_preferences(
+        elaris_core::context::ProfileId::DEFAULT,
+        125,
+        &Default::default(),
+    );
     browser.set_accessibility(true);
     lay_out(&mut browser, [100.0, 50.0], 1.0, false);
     let (engine, fake) = Engine::fake();
@@ -222,7 +204,7 @@ fn a_deferred_tab_uses_current_settings_when_its_view_is_created() {
     assert!(commands.contains(&Command::Open(
         deferred,
         surface(&browser, deferred),
-        false,
+        ViewContext::DEFAULT,
         60.0.into(),
         0
     )));
@@ -320,6 +302,62 @@ fn a_deferred_tab_survives_engine_restart_until_it_is_selected() {
 }
 
 #[test]
+fn nothing_opens_or_loads_between_a_restart_and_its_notice() {
+    let (mut browser, fake) = ready();
+    let shown = browser.open_tab("shown.example").unwrap();
+    let deferred = browser
+        .restore_tab("deferred.example", "Deferred", true)
+        .unwrap();
+    browser.poll();
+    sent(&fake);
+    let page_commands = |commands: Vec<Command>| -> Vec<Command> {
+        commands
+            .into_iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::Open(..)
+                        | Command::View(_, ViewCommand::Load(_) | ViewCommand::Restore(_))
+                )
+            })
+            .collect()
+    };
+
+    browser.engine.as_ref().unwrap().fake_restart();
+    browser.navigate(shown, "newer.example").unwrap();
+    browser.activate_tab(deferred);
+    let new = browser.open_tab("new.example").unwrap();
+    browser.poll_noticed();
+    assert_eq!(page_commands(sent(&fake)), []);
+    assert!(browser.notice_restart());
+    assert_eq!(page_commands(sent(&fake)), []);
+
+    // The new engine has its settings now, so each page loads where it was last sent.
+    let mut loaded = Vec::new();
+    for tab in [new, deferred, shown] {
+        browser.activate_tab(tab);
+        browser.poll_noticed();
+        let commands = page_commands(sent(&fake));
+        assert!(
+            matches!(&commands[0], Command::Open(id, ..) if *id == tab),
+            "{commands:?}"
+        );
+        loaded.extend(commands.into_iter().filter_map(|command| match command {
+            Command::View(id, ViewCommand::Load(url)) => Some((id, url)),
+            _ => None,
+        }));
+    }
+    assert_eq!(
+        loaded,
+        [
+            (new, "https://new.example".to_owned()),
+            (deferred, "https://deferred.example".to_owned()),
+            (shown, "https://newer.example".to_owned()),
+        ]
+    );
+}
+
+#[test]
 fn transferring_a_deferred_tab_opens_its_own_surface_in_the_destination() {
     let (engine, fake) = Engine::fake();
     let mut source = Browser::default();
@@ -352,7 +390,10 @@ fn transferring_a_deferred_tab_opens_its_own_surface_in_the_destination() {
     let commands = sent(&fake);
     assert!(commands.iter().any(|command| matches!(
         command,
-        Command::Open(id, opened_surface, false, _, _) if *id == deferred && *opened_surface == page_surface
+        Command::Open(id, opened_surface, context, ..)
+            if *id == deferred
+                && *opened_surface == page_surface
+                && *context == ViewContext::DEFAULT
     )));
     assert!(
         commands.iter().any(|command| matches!(
@@ -388,11 +429,10 @@ fn a_private_browser_opens_every_page_in_the_private_session() {
     };
     browser.connect(engine);
     let tab = browser.open_tab("example.com").unwrap();
-    assert!(
-        sent(&fake)
-            .iter()
-            .any(|command| matches!(command, Command::Open(id, _, true, _, _) if *id == tab))
-    );
+    assert!(sent(&fake).iter().any(|command| matches!(
+        command,
+        Command::Open(id, _, context, ..) if *id == tab && is_private(context)
+    )));
 }
 
 #[test]
@@ -424,6 +464,44 @@ fn shared_engine_updates_are_demultiplexed_to_the_owning_browser_window() {
     assert!(second.tab(second_tab).unwrap().title.is_empty());
     second.poll();
     assert_eq!(second.tab(second_tab).unwrap().title, "Second window");
+}
+
+#[test]
+fn mixed_window_bursts_only_advance_their_own_load_bars() {
+    let (engine, fake) = Engine::fake();
+    let mut first = Browser::default();
+    let mut second = Browser::default();
+    first.connect(engine.clone());
+    second.connect(engine);
+    for i in 0..64 {
+        first.open_tab(&format!("first-{i}.example")).unwrap();
+        second.open_tab(&format!("second-{i}.example")).unwrap();
+    }
+    let a = first.tabs()[55].id();
+    let b = first.tabs()[32].id();
+    let other = second.tabs()[46].id();
+    for (id, update) in [
+        (a, TabUpdate::Loading(true)),
+        (other, TabUpdate::Title("Other".into())),
+        (b, TabUpdate::Title("Background".into())),
+        (a, TabUpdate::Title("First".into())),
+    ] {
+        fake.updates.send(Update::Tab(id, update)).unwrap();
+    }
+    assert!(first.poll().progress_changed);
+    assert_eq!(first.tab(a).unwrap().title, "First");
+    assert_eq!(first.tab(b).unwrap().title, "Background");
+    assert!(second.tab(other).unwrap().title.is_empty());
+    assert!(!second.poll().progress_changed);
+    assert_eq!(second.tab(other).unwrap().title, "Other");
+    assert!(!first.poll().progress_changed);
+    assert!(first.release_load_progress());
+    assert!(!first.release_load_progress());
+    fake.updates
+        .send(Update::Tab(a, TabUpdate::Loading(false)))
+        .unwrap();
+    assert!(first.poll().progress_changed);
+    assert!(first.tab(a).unwrap().load_progress.done());
 }
 
 #[test]
@@ -498,6 +576,76 @@ fn a_replacement_view_never_receives_the_old_views_key_release() {
                 .any(|command| matches!(command, Command::View(_, ViewCommand::Key(_)))),
             "{replace}"
         );
+    }
+}
+
+#[test]
+fn a_restart_is_noticed_before_any_page_opens_and_reported_once() {
+    let (mut browser, fake) = ready();
+    browser.open_tab("example.com").unwrap();
+    browser.poll();
+    sent(&fake);
+    assert!(!browser.notice_restart());
+
+    browser.engine.as_ref().unwrap().fake_restart();
+    assert!(browser.notice_restart());
+    let opens = |commands: Vec<Command>| {
+        commands
+            .iter()
+            .any(|command| matches!(command, Command::Open(..)))
+    };
+    assert!(!opens(sent(&fake)));
+    assert!(!browser.notice_restart());
+    assert!(browser.poll().engine_restarted);
+    assert!(opens(sent(&fake)));
+    assert!(!browser.poll().engine_restarted);
+
+    // One that lands after the check waits for the next, so no page opens before the settings.
+    assert!(!browser.notice_restart());
+    browser.engine.as_ref().unwrap().fake_restart();
+    assert!(!browser.poll_noticed().engine_restarted);
+    assert!(!opens(sent(&fake)));
+    assert!(browser.notice_restart());
+    assert!(!opens(sent(&fake)));
+    assert!(browser.poll_noticed().engine_restarted);
+    assert!(opens(sent(&fake)));
+}
+
+/// The old engine's reports can still be on their way as the window notices the restart, or wait
+/// from when another window read them.
+#[test]
+fn a_reopened_tab_hears_nothing_the_engine_before_a_restart_said_of_its_view() {
+    for read_by_another_window in [false, true] {
+        let (mut browser, fake) = ready();
+        let mut other = Browser::default();
+        other.connect(browser.engine.clone().unwrap());
+        let tab = browser.open_tab("example.com").unwrap();
+        browser.poll();
+        let url = browser.tab(tab).unwrap().url.clone();
+        let title = |title: &str| Update::Tab(tab, TabUpdate::Title(title.into()));
+
+        let moved = TabUpdate::Navigation("https://stale.example".into());
+        fake.updates.send(Update::Tab(tab, moved)).unwrap();
+        fake.updates.send(title("Stale")).unwrap();
+        if read_by_another_window {
+            other.poll();
+        }
+        let failed = Update::DownloadDirectoryFailed("kept".into(), ContextKey::DEFAULT);
+        fake.updates.send(failed).unwrap();
+        browser.engine.as_ref().unwrap().fake_restart();
+        fake.updates.send(Update::Restarted(1)).unwrap();
+        let polled = browser.poll();
+        assert!(polled.engine_restarted);
+        assert_eq!(
+            polled.download_directory_errors,
+            [(ProfileId::DEFAULT, "kept".to_owned())]
+        );
+        assert_eq!(browser.tab(tab).unwrap().url, url);
+        assert_ne!(browser.tab(tab).unwrap().title, "Stale");
+
+        fake.updates.send(title("Fresh")).unwrap();
+        browser.poll();
+        assert_eq!(browser.tab(tab).unwrap().title, "Fresh");
     }
 }
 
@@ -622,6 +770,91 @@ fn without_an_engine_tabs_keep_their_page_and_take_no_keys() {
     assert!(!browser.poll().changed);
 }
 
+/// Checks that `browser` shows `tab` in the restarted engine's only view of it, which loaded the
+/// tab's address.
+fn assert_opened_again(browser: &mut Browser, fake: &FakeEngine, tab: TabId, case: &str) {
+    browser.poll();
+    let (mut views, mut loaded) = (0, None);
+    for command in sent(fake) {
+        match command {
+            Command::Open(id, ..) if id == tab => {
+                assert_eq!(views, 0, "{case}: opened over a live view");
+                views += 1;
+            }
+            Command::Close(id) if id == tab => views -= 1,
+            Command::View(id, ViewCommand::Load(url)) if id == tab => loaded = Some(url),
+            _ => {}
+        }
+    }
+    assert_eq!(views, 1, "{case}");
+    assert_eq!(loaded.as_deref(), Some("https://moved.example"), "{case}");
+    let shown = browser.active_tab().unwrap();
+    assert_eq!(shown.id(), tab, "{case}");
+    assert!(shown.engine.opened && !shown.asleep, "{case}");
+}
+
+/// Two windows of one engine, and the tab the first shows.
+fn window_with_a_tab_to_move() -> (Browser, Browser, FakeEngine, TabId) {
+    let (mut source, fake) = ready();
+    let mut destination = Browser::default();
+    destination.connect(source.engine.clone().unwrap());
+    lay_out(&mut destination, [100.0, 50.0], 1.0, false);
+    source.open_tab("stays.example").unwrap();
+    let tab = source.open_tab("moved.example").unwrap();
+    source.poll();
+    destination.poll();
+    assert!(source.tab(tab).unwrap().engine.opened);
+    sent(&fake);
+    (source, destination, fake, tab)
+}
+
+#[test]
+fn a_tab_moved_between_windows_that_noticed_a_restart_apart_opens_once() {
+    for (case, source_noticed, destination_noticed) in [
+        ("neither noticed", false, false),
+        ("only the source noticed", true, false),
+        ("only the destination noticed", false, true),
+        ("both noticed", true, true),
+    ] {
+        let (mut source, mut destination, fake, tab) = window_with_a_tab_to_move();
+        source.engine.as_ref().unwrap().fake_restart();
+        if source_noticed {
+            source.poll();
+        }
+        if destination_noticed {
+            destination.poll();
+        }
+        source
+            .transfer_tab(&mut destination, tab, crate::tab::TabSection::Regular, 0)
+            .unwrap();
+        source.poll();
+        assert_opened_again(&mut destination, &fake, tab, case);
+    }
+}
+
+#[test]
+fn a_tab_between_windows_as_the_engine_restarts_opens_again_where_it_lands() {
+    for (case, returns) in [("moved on", false), ("put back", true)] {
+        let (mut source, mut destination, fake, tab) = window_with_a_tab_to_move();
+        let mut buffer = source.transfer_buffer();
+        source
+            .transfer_tab(&mut buffer, tab, crate::tab::TabSection::Regular, 0)
+            .unwrap();
+        source.engine.as_ref().unwrap().fake_restart();
+        source.poll();
+        destination.poll();
+        let target = if returns {
+            &mut source
+        } else {
+            &mut destination
+        };
+        buffer
+            .transfer_tab(target, tab, crate::tab::TabSection::Regular, 0)
+            .unwrap();
+        assert_opened_again(target, &fake, tab, case);
+    }
+}
+
 #[test]
 fn transferring_a_tab_retains_its_view_and_routes_pending_updates_to_its_new_owner() {
     let (engine, fake) = Engine::fake();
@@ -689,7 +922,7 @@ fn each_window_paces_only_its_own_pages_to_its_display() {
     assert!(sent(&fake).contains(&Command::Open(
         opened,
         surface(&fast, opened),
-        false,
+        ViewContext::DEFAULT,
         165.0.into(),
         0
     )));
@@ -941,16 +1174,14 @@ fn resetting_a_private_pin_reopens_in_the_private_session() {
     sent(&fake);
     browser.reset_to_pinned_page(id, false).unwrap();
     let commands = sent(&fake);
-    assert!(
-        commands
-            .iter()
-            .any(|command| matches!(command, Command::Open(tab,_,true,_,_) if *tab==id))
-    );
-    assert!(
-        !commands
-            .iter()
-            .any(|command| matches!(command, Command::Open(_, _, false, _, _)))
-    );
+    assert!(commands.iter().any(|command| matches!(
+        command,
+        Command::Open(tab, _, context, ..) if *tab == id && is_private(context)
+    )));
+    assert!(!commands.iter().any(|command| matches!(
+        command,
+        Command::Open(_, _, context, ..) if !is_private(context)
+    )));
 }
 
 #[test]

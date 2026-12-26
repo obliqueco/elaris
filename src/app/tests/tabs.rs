@@ -179,7 +179,10 @@ fn split_selection_excludes_tabs_moved_to_another_space() {
     let mut state = AppState::new(Some("one.example"));
     let first = state.browser.active_tab().unwrap().id();
     let second = state.browser.open_tab("two.example").unwrap();
-    let work = state.browser.create_space("Work", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
     state.tab_selection = vec![first, second];
     assert_eq!(state.splittable_selection(), Some(vec![first, second]));
 
@@ -490,6 +493,55 @@ fn a_dragged_group_lands_in_order_where_it_was_dropped() {
 }
 
 #[test]
+fn a_group_moves_to_favourites_whole_or_not_at_all() {
+    use elaris_core::context::ProfileId;
+
+    let mut state = AppState::new(Some("home.example"));
+    let work = crate::profiles::other_profile_id();
+    state.browser.add_profile(work, None);
+    let home_tab = state.browser.active_tab().unwrap().id();
+    let work_tab = state.browser.open_tab_as("work.example", work).unwrap();
+    let pair = [home_tab, work_tab];
+    state.activate(home_tab);
+    state.place_split_tab(work_tab, 1);
+    let folder = state.browser.create_folder(&pair, "Both").unwrap();
+    let layout = |state: &AppState| {
+        let tabs: Vec<_> = state
+            .browser
+            .tabs()
+            .iter()
+            .map(|tab| (tab.id(), tab.section(), tab.folder()))
+            .collect();
+        (tabs, state.browser.visible_tabs())
+    };
+    let before = layout(&state);
+    assert_eq!(before.0[0], (home_tab, TabSection::Regular, Some(folder)));
+
+    // No space shows Work's favourites, so neither tab may leave.
+    for tabs in [pair, [work_tab, home_tab]] {
+        state
+            .commit_tab_move_group(&tabs, TabSection::Favourite, 0, None, None)
+            .unwrap_err();
+        assert_eq!(layout(&state), before);
+    }
+
+    state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    state
+        .commit_tab_move_group(&pair, TabSection::Favourite, 0, None, None)
+        .unwrap();
+    for (tab, profile) in [(home_tab, ProfileId::DEFAULT), (work_tab, work)] {
+        let tab = state.browser.tab(tab).unwrap();
+        assert_eq!(
+            (tab.section(), tab.profile()),
+            (TabSection::Favourite, profile)
+        );
+    }
+}
+
+#[test]
 fn an_engine_restart_while_a_page_decides_on_leaving_keeps_the_tab() {
     use crate::engine::{Command, Engine};
 
@@ -513,8 +565,219 @@ fn an_engine_restart_while_a_page_decides_on_leaving_keeps_the_tab() {
     assert!(state.closing_tabs.is_empty());
 }
 
+/// Clicks `tab` in the tab bar, down the side or along the top, with `mods` held.
+fn click_tab(runtime: &mut elaris_ui::Runtime<AppState>, tab: TabId, mods: Mods) {
+    use elaris_ui::PhysicalInput;
+
+    let keys = [
+        format!("tab-{}", tab.raw()),
+        crate::ui::horizontal_tabs::key(tab),
+    ];
+    let [x, y, w, h] = runtime
+        .elements()
+        .into_iter()
+        .find(|node| !node.exiting && node.key.as_ref().is_some_and(|key| keys.contains(key)))
+        .unwrap()
+        .rect;
+    let [x, y] = [x + w / 2.0, y + h / 2.0];
+    runtime.physical_input(PhysicalInput::Modifiers(mods));
+    runtime.frame(0.016);
+    runtime.pointer_move(x, y);
+    runtime.pointer_down(x, y);
+    runtime.pointer_up(x, y);
+    runtime.frame(0.016);
+    runtime.physical_input(PhysicalInput::Modifiers(Mods::default()));
+    runtime.frame(0.016);
+}
+
+fn shift() -> Mods {
+    Mods {
+        shift: true,
+        ..Mods::default()
+    }
+}
+
+fn command() -> Mods {
+    Mods {
+        cmd: true,
+        ctrl: !cfg!(target_os = "macos"),
+        logo: cfg!(target_os = "macos"),
+        ..Mods::default()
+    }
+}
+
+/// The selected tabs of the space on screen, in tab order.
+fn selected(state: &AppState) -> Vec<TabId> {
+    state
+        .browser
+        .space_tabs()
+        .map(Tab::id)
+        .filter(|tab| state.tab_selected(*tab))
+        .collect()
+}
+
+/// A window with six tabs in its sidebar, the first one active.
+fn six_tabs() -> (AppState, [TabId; 6]) {
+    let mut state = AppState::new(Some("one.example"));
+    let one = state.browser.active_tab().unwrap().id();
+    let [two, three, four, five, six] = [
+        "two.example",
+        "three.example",
+        "four.example",
+        "five.example",
+        "six.example",
+    ]
+    .map(|url| state.browser.open_tab(url).unwrap());
+    (state, [one, two, three, four, five, six])
+}
+
+fn sidebar_window(state: AppState) -> elaris_ui::Runtime<AppState> {
+    let mut runtime = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1040.0, 760.0),
+        elaris_ui::Env::new(true, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime
+}
+
+#[test]
+fn shift_click_selects_the_range_from_the_last_picked_tab() {
+    let (state, tabs) = six_tabs();
+    let mut runtime = sidebar_window(state);
+    click_tab(&mut runtime, tabs[0], Mods::default());
+    click_tab(&mut runtime, tabs[4], shift());
+    assert_eq!(selected(&runtime.state), tabs[..5]);
+    assert_eq!(
+        runtime.state.browser.active_tab().map(Tab::id),
+        Some(tabs[0]),
+        "selecting shows no other tab"
+    );
+
+    click_tab(&mut runtime, tabs[2], shift());
+    assert_eq!(
+        selected(&runtime.state),
+        tabs[..3],
+        "the range keeps its start"
+    );
+
+    click_tab(&mut runtime, tabs[5], command());
+    click_tab(&mut runtime, tabs[4], shift());
+    assert_eq!(
+        selected(&runtime.state),
+        tabs[4..],
+        "a range runs backwards from the tab Ctrl picked"
+    );
+
+    click_tab(&mut runtime, tabs[1], command());
+    click_tab(
+        &mut runtime,
+        tabs[2],
+        Mods {
+            shift: true,
+            ..command()
+        },
+    );
+    assert_eq!(
+        selected(&runtime.state),
+        [tabs[1], tabs[2], tabs[4], tabs[5]],
+        "Ctrl and Shift together add the range"
+    );
+
+    click_tab(&mut runtime, tabs[3], Mods::default());
+    assert!(runtime.state.tab_selection.is_empty());
+    assert_eq!(
+        runtime.state.browser.active_tab().map(Tab::id),
+        Some(tabs[3])
+    );
+}
+
+#[test]
+fn a_shift_range_crosses_sections_and_skips_tabs_in_closed_folders() {
+    let (mut state, tabs) = six_tabs();
+    state
+        .browser
+        .move_tab_to(tabs[0], TabSection::Pinned, 0)
+        .unwrap();
+    let folder = state.browser.create_folder(&tabs[2..4], "Later").unwrap();
+    state.browser.set_folder_collapsed(folder, true);
+    let mut runtime = sidebar_window(state);
+    click_tab(&mut runtime, tabs[5], shift());
+    let selected = selected(&runtime.state);
+    assert_eq!(selected.len(), 4);
+    for tab in [tabs[0], tabs[1], tabs[4], tabs[5]] {
+        assert!(selected.contains(&tab));
+    }
+}
+
+#[test]
+fn a_shift_range_follows_the_rows_on_screen_around_a_split() {
+    for horizontal in [false, true] {
+        let (mut state, tabs) = six_tabs();
+        if horizontal {
+            state.set_tab_layout(elaris_core::settings::TabLayout::Horizontal);
+        }
+        // The split's row holds tabs 0 and 2, above tab 1.
+        state.activate(tabs[0]);
+        state.place_split_tab(tabs[2], 1);
+        let mut runtime = sidebar_window(state);
+        click_tab(&mut runtime, tabs[1], Mods::default());
+        click_tab(&mut runtime, tabs[3], shift());
+        assert_eq!(selected(&runtime.state), [tabs[1], tabs[3]]);
+
+        click_tab(&mut runtime, tabs[4], shift());
+        assert_eq!(
+            selected(&runtime.state),
+            [tabs[1], tabs[3], tabs[4]],
+            "the range keeps its start"
+        );
+        click_tab(&mut runtime, tabs[2], shift());
+        assert_eq!(selected(&runtime.state), [tabs[1], tabs[2]]);
+
+        click_tab(&mut runtime, tabs[5], command());
+        click_tab(
+            &mut runtime,
+            tabs[4],
+            Mods {
+                shift: true,
+                ..command()
+            },
+        );
+        assert_eq!(
+            selected(&runtime.state),
+            [tabs[1], tabs[2], tabs[4], tabs[5]]
+        );
+    }
+}
+
+#[test]
+fn a_shift_range_takes_a_split_that_peeks_out_of_a_closed_folder() {
+    let (mut state, tabs) = six_tabs();
+    state.activate(tabs[1]);
+    state.place_split_tab(tabs[3], 1);
+    let folder = state
+        .browser
+        .create_folder(&[tabs[1], tabs[2], tabs[3]], "Later")
+        .unwrap();
+    state.browser.set_folder_collapsed(folder, true);
+    state.activate(tabs[1]);
+    let mut runtime = sidebar_window(state);
+    click_tab(&mut runtime, tabs[0], Mods::default());
+    let key = |tab: TabId| format!("tab-{}", tab.raw());
+    let peeking = runtime
+        .elements()
+        .iter()
+        .any(|node| !node.exiting && node.key.as_deref() == Some(key(tabs[3]).as_str()));
+    click_tab(&mut runtime, tabs[4], shift());
+    let selected = selected(&runtime.state);
+    assert!(!selected.contains(&tabs[2]), "a hidden tab stays out");
+    assert_eq!(selected.contains(&tabs[1]), peeking);
+    assert_eq!(selected.contains(&tabs[3]), peeking);
+}
+
 /// Picks `label` from the context menu of tab `tab`'s sidebar row.
-fn pick_tab_submenu_item(
+pub(super) fn pick_tab_submenu_item(
     runtime: &mut elaris_ui::Runtime<AppState>,
     tab: TabId,
     submenu: &str,
@@ -542,12 +805,74 @@ fn pick_tab_submenu_item(
     for frame in 1..30 {
         runtime.frame(frame as f64 * 0.016);
     }
-    let [x, y] = center(runtime, &|node| node.label.as_deref() == Some(label));
+    let [x, y] = center(runtime, &|node| {
+        node.role.starts_with("menuitem") && node.label.as_deref() == Some(label)
+    });
     runtime.pointer_move(x, y);
     runtime.frame(0.5);
     runtime.pointer_down(x, y);
     runtime.pointer_up(x, y);
     runtime.frame(0.52);
+}
+
+fn space_of(state: &AppState, tab: TabId) -> elaris_session::spaces::SpaceId {
+    state.browser.tab(tab).unwrap().space()
+}
+
+#[test]
+fn move_to_space_takes_every_selected_tab_in_order() {
+    let (mut state, tabs) = six_tabs();
+    let home = state.browser.active_space();
+    let office = state
+        .browser
+        .create_space(
+            "Office",
+            None,
+            None,
+            elaris_core::context::ProfileId::DEFAULT,
+        )
+        .unwrap();
+    let mut runtime = sidebar_window(state);
+    click_tab(&mut runtime, tabs[0], Mods::default());
+    click_tab(&mut runtime, tabs[4], shift());
+    pick_tab_submenu_item(&mut runtime, tabs[2], "Move to Space", "Office");
+
+    let state = &mut runtime.state;
+    assert_eq!(
+        tabs.map(|tab| space_of(state, tab) == office),
+        [true, true, true, true, true, false]
+    );
+    assert_eq!(state.browser.active_space(), home);
+    assert_eq!(state.browser.active_tab().map(Tab::id), Some(tabs[5]));
+    assert!(state.tab_selection.is_empty());
+    state.browser.focus_space(office);
+    let moved: Vec<_> = state.browser.space_tabs().map(Tab::id).collect();
+    assert_eq!(moved, tabs[..5]);
+}
+
+#[test]
+fn move_to_space_on_an_unselected_tab_leaves_the_selection() {
+    let (mut state, tabs) = six_tabs();
+    let office = state
+        .browser
+        .create_space(
+            "Office",
+            None,
+            None,
+            elaris_core::context::ProfileId::DEFAULT,
+        )
+        .unwrap();
+    let mut runtime = sidebar_window(state);
+    click_tab(&mut runtime, tabs[0], Mods::default());
+    click_tab(&mut runtime, tabs[2], shift());
+    pick_tab_submenu_item(&mut runtime, tabs[4], "Move to Space", "Office");
+    let state = &runtime.state;
+    assert_eq!(
+        tabs.map(|tab| space_of(state, tab) == office),
+        [false, false, false, false, true, false]
+    );
+    assert_eq!(selected(state), tabs[..3]);
+    assert_eq!(state.browser.active_tab().map(Tab::id), Some(tabs[0]));
 }
 
 #[test]
@@ -806,7 +1131,10 @@ fn a_change_of_page_closes_what_the_last_one_left_open() {
     for (case, change) in changes {
         let mut state = AppState::new(Some("elaris://history"));
         let first = state.browser.active_space();
-        state.browser.create_space("Work", None, None).unwrap();
+        state
+            .browser
+            .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+            .unwrap();
         state.browser.open_tab("elaris://history").unwrap();
         state.browser.focus_space(first);
         state.browser.open_tab("elaris://bookmarks").unwrap();

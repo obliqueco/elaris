@@ -5,6 +5,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -52,16 +53,18 @@ def toolchain_fingerprint() -> str:
     return hashlib.sha256(toolchain_identity().encode()).hexdigest()
 
 
-def dependencies_fingerprint() -> str:
-    """Identifies what Ladybird's dependencies are built from: the pinned revision, Elaris's patches and the vcpkg manifests."""
+def dependencies_fingerprint(*, legacy: bool = False) -> str:
+    """Hash vcpkg inputs, not source patches applied later by CMake."""
     pinned = subprocess.run(
         ["git", "ls-tree", "HEAD", "vendor/ladybird"], cwd=ROOT, check=True, capture_output=True, text=True,
     ).stdout
     digest = hashlib.sha256(pinned.encode())
     manifests = [ENGINE / "vcpkg.json", ENGINE / "vcpkg-configuration.json"]
     manifests += sorted(path for path in (ENGINE / "Meta" / "CMake" / "vcpkg").rglob("*") if path.is_file())
-    for path in [*manifests, *sorted(patches.PATCH_DIR.glob("*.patch"))]:
+    for path in [*manifests, *sorted(patches.PATCH_DIR.glob("*.patch")), *patches.PORT_PATCHES]:
         if path.is_file():
+            if not legacy and path.parent == patches.PATCH_DIR and path.name != "native-dependencies.patch":
+                continue
             digest.update(str(path.relative_to(ROOT)).encode())
             digest.update(path.read_bytes())
     return digest.hexdigest()
@@ -72,7 +75,7 @@ def write_dependencies_stamp() -> None:
     DEPENDENCIES_STAMP.write_text(f"{dependencies_fingerprint()}\n{toolchain_fingerprint()}\n")
 
 
-def dependencies_are_current() -> bool:
+def dependencies_are_current(*, upgrade: bool = True) -> bool:
     """True when the dependencies were built from the current sources and toolchain and their vcpkg packages are installed.
 
     The first stamp line covers the sources; the second the C++ toolchain. A stamp from before the toolchain was
@@ -82,12 +85,18 @@ def dependencies_are_current() -> bool:
     if not (triplet and (VCPKG_INSTALLED / triplet).is_dir() and DEPENDENCIES_STAMP.is_file()):
         return False
     recorded = DEPENDENCIES_STAMP.read_text().split()
-    if not recorded or recorded[0] != dependencies_fingerprint():
+    if not recorded:
         return False
-    if len(recorded) == 1:
+    legacy = recorded[0] != dependencies_fingerprint()
+    if legacy and recorded[0] != dependencies_fingerprint(legacy=True):
+        return False
+    if len(recorded) == 1 and not upgrade:
+        return False
+    if len(recorded) > 1 and recorded[1:] != [toolchain_fingerprint()]:
+        return False
+    if upgrade and (legacy or len(recorded) == 1):
         write_dependencies_stamp()
-        return True
-    return recorded[1] == toolchain_fingerprint()
+    return True
 
 
 def local_runtime_is_current() -> bool:
@@ -107,7 +116,7 @@ def local_runtime_is_current() -> bool:
         triplet = vcpkg_triplet()
         if not triplet or not (VCPKG_INSTALLED / triplet / "lib").is_dir():
             return False
-        if DEPENDENCIES_STAMP.read_text().split() != [dependencies_fingerprint(), toolchain_fingerprint()]:
+        if not dependencies_are_current(upgrade=False):
             return False
         if not cpp.configure_is_current(cpp.configure_command()) or not cpp.configured_version_is_current():
             return False
@@ -152,9 +161,6 @@ def build_for_elaris(jobs: Optional[str] = None, *, include_tests: bool = False)
     else:
         build_dependencies(jobs)
     cpp.cpp_configure(argparse.Namespace(force=False))
-    # A build stopped mid-write leaves a torn deps log. Ninja then drops every record after the tear on each
-    # load, marks those objects stale, and rebuilds most of LibWeb on every run. Recompacting rewrites it cleanly.
-    subprocess.run(["ninja", "-C", str(CPP_BUILD_DIR), "-t", "recompact"], check=False, capture_output=True)
     targets = (*RUNTIME_TARGETS, *TEST_TARGETS) if include_tests else RUNTIME_TARGETS
     run_step(
         "Elaris bridge and helpers",
@@ -178,15 +184,58 @@ def build_dependencies(jobs: str) -> None:
         "Ladybird vcpkg packages", sys.executable, ladybird_script, "vcpkg", "--preset", "Release", "--jobs", jobs,
         cwd=ENGINE,
     )
-    run_step(
-        "Ladybird dependencies", sys.executable, ladybird_script, "deps", "--preset", "Release", "--jobs", jobs,
-        cwd=ENGINE,
-    )
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=BUILD_DIR) as staging:
+        script = patches.stage_dependencies(Path(staging), Path(os.environ["VCPKG_ROOT"]))
+        run_step(
+            "Ladybird dependencies", sys.executable, str(script), "deps", "--preset", "Release", "--jobs", jobs,
+            cwd=ENGINE,
+        )
     write_dependencies_stamp()
 
 
+def _linux_limits(cpus: int, memory: int, root: Path, membership: Path) -> tuple[int, int]:
+    """A service or container inherits its parents' limits even when its own says 'max'."""
+    if not (root / "cgroup.controllers").is_file():
+        limit = root / "memory/memory.limit_in_bytes"
+        if limit.is_file():
+            memory = min(memory, int(limit.read_text()))
+        return min(cpus, 4), memory
+    rows = membership.read_text().splitlines()
+    relative = Path(next((row[3:].lstrip("/") for row in rows if row.startswith("0::")), ""))
+    group = root if ".." in relative.parts else root / relative
+    while True:
+        limit = group / "memory.max"
+        if limit.is_file() and (value := limit.read_text().strip()).isdecimal():
+            memory = min(memory, int(value))
+        quota = group / "cpu.max"
+        if quota.is_file():
+            budget, period = quota.read_text().split()
+            if budget.isdecimal() and int(period) > 0:
+                cpus = min(cpus, int(budget) // int(period))
+        if group == root:
+            return cpus, memory
+        group = group.parent
+
+
+def _default_jobs() -> int:
+    """Leave room for the engine's nested Cargo builds on memory-constrained hosts."""
+    cpus = os.cpu_count() or 4
+    try:
+        if hasattr(os, "sched_getaffinity"):
+            cpus = min(cpus, len(os.sched_getaffinity(0)))
+        memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        if sys.platform.startswith("linux"):
+            cpus, memory = _linux_limits(cpus, memory, Path("/sys/fs/cgroup"), Path("/proc/self/cgroup"))
+    except (AttributeError, ValueError, OSError):
+        return max(1, min(cpus, 4))
+    return max(1, min(cpus, memory // (3 * 1024**3), 12))
+
+
 def _jobs(requested: Optional[str]) -> str:
-    value = requested or os.environ.get("ELARIS_JOBS", "4")
+    value = requested or os.environ.get("ELARIS_JOBS")
+    if value is None:
+        return str(_default_jobs())
     try:
         count = int(value)
     except ValueError as error:
@@ -237,5 +286,5 @@ def register_commands(commands) -> None:
         subcommand = subcommands.add_parser(name, help=help_text)
         subcommand.set_defaults(handler=handler)
         if handler is engine_build:
-            subcommand.add_argument("--jobs", help="Parallel build jobs (default: ELARIS_JOBS or 4)")
+            subcommand.add_argument("--jobs", help="Parallel build jobs (default: ELARIS_JOBS or available CPU and memory)")
             subcommand.add_argument("--tests", action="store_true", help="Also build Elaris bridge test executables")

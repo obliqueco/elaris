@@ -99,6 +99,7 @@ impl Lines {
         let mut deepest = 0;
         let mut held = None;
         let mut keys = DefaultHasher::new();
+        state.tab_drag.box_shows().hash(&mut keys);
         let mut folders: Rc<[(FolderId, usize)]> = Rc::from([]);
         for line in preview.into_iter().filter(|line| !line.hidden) {
             let split = if let RowKind::Item(PreviewItem::Tab(tab)) = line.kind
@@ -131,7 +132,7 @@ impl Lines {
                     held = Some(rows.len());
                     None
                 }
-                RowKind::Item(PreviewItem::DropSlot(_, false)) => None,
+                RowKind::Item(PreviewItem::DropSlot(_, false) | PreviewItem::PeerSlot(_)) => None,
             };
             if header.is_some()
                 || folders

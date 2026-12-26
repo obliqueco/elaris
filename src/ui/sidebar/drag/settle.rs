@@ -14,6 +14,12 @@ impl TabDragState {
         self.settling.is_some()
     }
 
+    pub(crate) fn is_selection_settle(&self) -> bool {
+        self.settling
+            .as_ref()
+            .is_some_and(|settling| settling.selection)
+    }
+
     pub(crate) fn is_incoming_settle(&self, tab: TabId) -> bool {
         self.settling
             .as_ref()
@@ -62,6 +68,7 @@ impl TabDragState {
             to_size: [from[2], from[3]],
             start_pending: true,
             incoming: false,
+            selection: false,
         });
     }
 

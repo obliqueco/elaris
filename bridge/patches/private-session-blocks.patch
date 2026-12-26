@@ -1,0 +1,97 @@
+--- a/Libraries/LibWebView/PermissionManager.cpp
++++ b/Libraries/LibWebView/PermissionManager.cpp
+@@ -126,9 +126,29 @@
+ 
+ bool PermissionManager::ordinary_session_blocks(PermissionName name, URL::Origin const& origin) const
+ {
++    if (m_inherited_blocks.has_value()) {
++        for (auto const& block : *m_inherited_blocks) {
++            if (block.name == name && block.origin.is_same_origin(origin))
++                return true;
++        }
++        return false;
++    }
+     return m_ordinary_session && m_ordinary_session->decision(name, origin) == PermissionDecision::Block;
+ }
+ 
++void PermissionManager::set_inherited_blocks(Vector<InheritedBlock> blocks)
++{
++    VERIFY(!m_persistence_path.has_value());
++    if (m_inherited_blocks.has_value()) {
++        for (auto const& block : *m_inherited_blocks)
++            bump_generation(block.name, block.origin);
++    }
++    for (auto const& block : blocks)
++        bump_generation(block.name, block.origin);
++    m_inherited_blocks = move(blocks);
++    did_change();
++}
++
+ PermissionManager::Entry const* PermissionManager::find_entry(PermissionName name, URL::Origin const& origin) const
+ {
+     for (auto const& entry : m_entries) {
+@@ -189,7 +209,7 @@
+ u64 PermissionManager::decision_generation(PermissionName name, URL::Origin const& origin) const
+ {
+     auto generation = m_generations.get(generation_key(name, origin)).value_or(0);
+-    if (m_ordinary_session)
++    if (m_ordinary_session && !m_inherited_blocks.has_value())
+         generation += m_ordinary_session->decision_generation(name, origin);
+     return generation;
+ }
+@@ -402,7 +422,10 @@
+ 
+     for (auto const& entry : m_entries)
+         add_entry(entry.name, entry.origin);
+-    if (m_ordinary_session) {
++    if (m_inherited_blocks.has_value()) {
++        for (auto const& block : *m_inherited_blocks)
++            add_entry(block.name, block.origin);
++    } else if (m_ordinary_session) {
+         for (auto const& entry : m_ordinary_session->m_entries) {
+             if (entry.decision == PermissionDecision::Block)
+                 add_entry(entry.name, entry.origin);
+--- a/Libraries/LibWebView/PermissionManager.h
++++ b/Libraries/LibWebView/PermissionManager.h
+@@ -47,6 +47,11 @@
+     PermissionDecision decision;
+ };
+ 
++struct InheritedBlock {
++    Web::Permissions::PermissionName name;
++    URL::Origin origin;
++};
++
+ class WEBVIEW_API PermissionManagerObserver {
+ public:
+     virtual ~PermissionManagerObserver() = default;
+@@ -83,6 +88,12 @@
+     void reset_origin(URL::Origin const& top_level_origin);
+     void record_prompt_outcome(Web::Permissions::PermissionName, URL::Origin const& top_level_origin, Web::Permissions::PromptOutcome);
+ 
++    // Makes a private session honor these blocks in place of the ones the ordinary session holds. Its defaults still
++    // come from the ordinary session.
++    void set_inherited_blocks(Vector<InheritedBlock>);
++    // Whether a block this private session inherited binds the site, whatever it decided itself.
++    bool ordinary_session_blocks(Web::Permissions::PermissionName, URL::Origin const&) const;
++
+     // Each view reports the origin of the top-level document it shows, and if it's visible; one-time grants end by these.
+     void set_view_presence(u64 view_id, URL::Origin const& top_level_origin, bool visible);
+     void remove_view(u64 view_id);
+@@ -141,7 +152,6 @@
+     UnixDateTime now() const;
+     bool embargo_is_live(Entry const&) const;
+     bool os_denies_geolocation() const;
+-    bool ordinary_session_blocks(Web::Permissions::PermissionName, URL::Origin const&) const;
+ 
+     Entry const* find_entry(Web::Permissions::PermissionName, URL::Origin const&) const;
+     Entry& ensure_entry(Web::Permissions::PermissionName, URL::Origin const&);
+@@ -159,6 +169,8 @@
+     // The ordinary session's manager, which a private session's reads its inherited blocks and defaults from. Weak,
+     // since the two sessions are torn down in no set order.
+     WeakPtr<PermissionManager> m_ordinary_session;
++    // What this private session inherits instead of the ordinary session's blocks, once it was given any list.
++    Optional<Vector<InheritedBlock>> m_inherited_blocks;
+ 
+     Vector<Entry> m_entries;
+     HashMap<u64, ViewPresence> m_views;

@@ -19,6 +19,54 @@ fn bundled_privacy_filters_target_third_party_requests() {
             true,
         ),
         ("cdn.jsdelivr.net", "npm/vue", "script", true, false),
+        (
+            "unpkg.com",
+            "@thumbmarkjs/thumbmarkjs@1",
+            "script",
+            true,
+            true,
+        ),
+        (
+            "esm.sh",
+            "@fingerprintjs/fingerprintjs-pro@3",
+            "script",
+            true,
+            true,
+        ),
+        (
+            "cdn.jsdelivr.net",
+            "npm/clientjs/dist/client.min.js",
+            "script",
+            true,
+            true,
+        ),
+        ("unpkg.com", "fingerprintjs2@2", "script", true, true),
+        ("unpkg.com", "clientjs@1", "xmlhttprequest", true, false),
+        ("unpkg.com", "clientjs@1", "script", false, false),
+        (
+            "unpkg.com",
+            "@fingerprintjs/fingerprintjs-extra",
+            "script",
+            true,
+            false,
+        ),
+        ("esm.sh.example", "clientjs", "script", true, false),
+        (
+            "cdn.jsdelivr.net",
+            "npm/get-browser-fingerprint-tools/+esm",
+            "script",
+            true,
+            false,
+        ),
+        (
+            "unpkg.com",
+            "@thumbmarkjs/thumbmarkjs/package.json",
+            "xmlhttprequest",
+            true,
+            false,
+        ),
+        ("api.thumbmarkjs.com", "login", "xhr", true, false),
+        ("fptls.com.example", "", "xhr", true, false),
         ("www.facebook.com", "tr/?id=1", "image", true, true),
         ("www.google-analytics.com", "g/collect", "ping", true, true),
         ("static.hotjar.com", "record.js", "script", false, false),
@@ -38,6 +86,50 @@ fn bundled_privacy_filters_target_third_party_requests() {
             blocked,
             "{host}/{path}"
         );
+    }
+}
+
+#[test]
+fn fingerprint_rules_respect_first_party_requests_and_site_scoped_exceptions() {
+    let api = "api.thumbmarkjs.com/thumbmark";
+    let rules = format!("{PRIVACY_RULES}@@||{api}^$xhr,domain=shop.example");
+    let engine = Engine::new_with_list_text(prepare_list(&rules).unwrap().rules);
+    for (target, kind, method) in [
+        ("fptls.com/", "xmlhttprequest", "GET"),
+        (
+            "cdn.jsdelivr.net/npm/@thumbmarkjs/thumbmarkjs/dist/thumbmark.umd.js",
+            "script",
+            "GET",
+        ),
+        (
+            "unpkg.com/@thumbmarkjs/thumbmarkjs@1.14.0/dist/thumbmark.esm.js",
+            "script",
+            "GET",
+        ),
+        (
+            "cdn.jsdelivr.net/npm/get-browser-fingerprint@latest/+esm",
+            "script",
+            "GET",
+        ),
+        (
+            "unpkg.com/get-browser-fingerprint/src/index.js",
+            "script",
+            "GET",
+        ),
+        (api, "xmlhttprequest", "POST"),
+        ("api.thumbmarkjs.com/log", "ping", "POST"),
+        ("experimental.thumbmarkjs.com/", "xmlhttprequest", "GET"),
+        ("collect.thumbmarkjs.com/beacon", "ping", "POST"),
+    ] {
+        let (host, _) = target.split_once('/').unwrap();
+        let url = format!("https://{target}");
+        let blocked = |source, third_party| {
+            let request = Request::preparsed(&url, host, source, kind, third_party, method);
+            engine.check_network_request(&request).should_block()
+        };
+        assert!(blocked("news.example", true), "{target}");
+        assert!(!blocked(host, false), "{target}");
+        assert_eq!(blocked("shop.example", true), target != api, "{target}");
     }
 }
 

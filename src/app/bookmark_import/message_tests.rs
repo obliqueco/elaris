@@ -197,3 +197,28 @@ fn an_ordinary_tab_leaves_a_pin_for_the_pin_it_came_from() {
     let both = vec![tab(TabKind::Regular), tab(TabKind::Pinned)];
     assert_eq!(state.restore_imported_tabs(both), (0, 2));
 }
+
+#[test]
+fn a_page_open_in_another_profile_still_comes_over_into_the_one_importing() {
+    let mut state = AppState::new_in(&crate::profiles::ProfileShared::detached(), None);
+    let work = crate::profiles::other_profile_id();
+    state.browser.add_profile(work, None);
+    let space = state.browser.active_space();
+    for (kind, section, url) in [
+        (TabKind::Regular, TabSection::Regular, "https://site.test/"),
+        (TabKind::Pinned, TabSection::Pinned, "https://pin.test/"),
+    ] {
+        state
+            .browser
+            .restore_tab_into(url, "Work's", true, section, space, work)
+            .unwrap();
+        let tabs = vec![OpenTab::new(url, "Page", kind, "").unwrap()];
+        assert_eq!(state.restore_imported_tabs(tabs.clone()), (1, 0));
+        assert_eq!(state.restore_imported_tabs(tabs), (0, 1));
+        for owner in [ProfileId::DEFAULT, work] {
+            let copies = state.browser.space_tabs();
+            let copies = copies.filter(|tab| tab.url == url && tab.profile() == owner);
+            assert_eq!(copies.count(), 1);
+        }
+    }
+}

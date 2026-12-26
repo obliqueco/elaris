@@ -140,26 +140,25 @@ extern "C" int32_t elaris_ladybird_file_drag_event(ElarisLadybirdView* handle, E
     auto position = Web::DevicePixelPoint{x, y};
     auto keys = to_modifiers(modifiers);
     auto send = [&](Web::DragEvent::Type kind, Vector<Web::HTML::SelectedFile> files = {}) {
-        // As Ladybird's Qt view sends a drag from outside the app: the files travel with the start alone.
         handle->view->enqueue_input_event(
             Web::DragEvent{kind, position, position + handle->screen_origin, Web::UIEvents::MouseButton::None,
                            Web::UIEvents::MouseButton::None, keys, AK::move(files), nullptr});
     };
-    auto start = [&] {
-        Vector<Web::HTML::SelectedFile> files;
-        auto list = AK::StringView{reinterpret_cast<char const*>(paths), length};
-        for (auto path : list.split_view('\0')) {
-            auto filename = AK::LexicalPath::basename(path);
-            if (path.is_empty() || !Utf8View(filename).validate())
-                continue;
-            auto file = WebView::create_selected_file(AK::ByteString{path});
-            if (!file.is_error())
-                files.append(file.release_value());
-        }
-        if (handle->file_drag_started)
+    auto end = [&] {
+        if (handle->file_drag_started) {
+            handle->file_drag_started = false;
             send(Web::DragEvent::Type::DragEnd);
+        }
+    };
+    auto start = [&] {
+        end();
+        auto files = Elaris::files_for_drag(type, {reinterpret_cast<char const*>(paths), length});
+        if (files.is_empty()) {
+            return false;
+        }
         handle->file_drag_started = true;
         send(Web::DragEvent::Type::DragStart, AK::move(files));
+        return true;
     };
 
     switch (type) {
@@ -167,19 +166,17 @@ extern "C" int32_t elaris_ladybird_file_drag_event(ElarisLadybirdView* handle, E
         start();
         break;
     case ELARIS_LADYBIRD_FILE_DRAG_MOVE:
-        if (!handle->file_drag_started)
-            start();
-        send(Web::DragEvent::Type::DragMove);
-        break;
-    case ELARIS_LADYBIRD_FILE_DRAG_END:
-        if (handle->file_drag_started) {
-            handle->file_drag_started = false;
-            send(Web::DragEvent::Type::DragEnd);
+        if (handle->file_drag_started || start()) {
+            send(Web::DragEvent::Type::DragMove);
         }
         break;
+    case ELARIS_LADYBIRD_FILE_DRAG_END:
+        end();
+        break;
     case ELARIS_LADYBIRD_FILE_DRAG_DROP:
-        if (!handle->file_drag_started)
-            start();
+        if (!start()) {
+            break;
+        }
         send(Web::DragEvent::Type::DragMove);
         handle->file_drag_started = false;
         send(Web::DragEvent::Type::Drop);

@@ -7,8 +7,8 @@ The open button in a private popup reopens its address in a new private window.
 A private window left open does not count as another window: closing the last ordinary window
 still saves it for restore, and closing a private window leaves the saved session unchanged.
 
-Private downloads are listed only in private windows. Closing the last private window discards
-those records and cancels unfinished private downloads. Files already saved to disk remain.
+Private downloads are listed only in private windows. Closing a profile's last private window
+discards its records and cancels its unfinished private downloads. Files already saved to disk remain.
 **Save Image As…** and **Retry** are only available in ordinary windows. Private pages do not
 automatically fill in details on your saved bookmarks. Bookmarks you choose to save still persist.
 

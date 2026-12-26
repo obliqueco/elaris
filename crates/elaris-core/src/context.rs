@@ -35,7 +35,7 @@ impl ContainerId {
         self.0
     }
 
-    /// Numbers are nonzero. Nothing allocates them yet, so callers name them explicitly.
+    /// Decode a saved number. Opening it also requires its owning profile's registry lease.
     pub fn from_raw(raw: u64) -> Option<Self> {
         (raw != 0).then_some(Self(raw))
     }

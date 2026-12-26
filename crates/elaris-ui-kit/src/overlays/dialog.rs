@@ -12,6 +12,7 @@ pub struct Dialog {
     title: String,
     truncate_title: bool,
     description: Option<String>,
+    action: Option<El>,
     body: Vec<El>,
     open: bool,
     outside: bool,
@@ -32,6 +33,7 @@ impl Dialog {
             title: title.into(),
             truncate_title: false,
             description: None,
+            action: None,
             body: Vec::new(),
             open: false,
             outside: true,
@@ -55,6 +57,11 @@ impl Dialog {
     }
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+    /// A control at the end of the title's row, before the close button.
+    pub fn action(mut self, action: El) -> Self {
+        self.action = Some(action);
         self
     }
     pub fn child(mut self, body: El) -> Self {
@@ -168,7 +175,8 @@ impl Dialog {
         if let Some(description) = self.description.clone() {
             title = title.child(text(description).font(k.ty.ui.lh(20.0)).color(k.c.text_muted).wrap().w_full());
         }
-        let mut header = row().key("header").w_full().padding(dm.padding).items_start().child(title);
+        let mut header =
+            row().key("header").w_full().padding(dm.padding).items_start().child(title).children(self.action);
         if let Some(button) = self.button.filter(|_| self.close_button) {
             let close_label = self
                 .close_label
@@ -198,6 +206,7 @@ impl Dialog {
                 .shrink()
                 .min_h(0.0)
                 .radius(dm.radius)
+                .continuous_corners()
                 .fill(k.c.layer_01)
                 .child(header)
                 .child(body)

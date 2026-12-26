@@ -6,9 +6,11 @@
 use std::time::{Duration, Instant};
 
 use super::Browser;
-use crate::engine::{Command, Surface, TabUpdate, ViewCommand};
+use crate::engine::{Command, Engine, Surface, TabUpdate, ViewCommand};
 use crate::tab::TabId;
 use elaris_core::bookmarks::Favicon;
+use elaris_core::context::ProfileId;
+use std::collections::HashMap;
 
 /// How many pages load at once, so fetching never crowds out the user's tabs.
 const MAX_FETCHES: usize = 2;
@@ -21,6 +23,8 @@ const FETCH_VIEWPORT: (i32, i32) = (800, 600);
 
 pub(super) struct Fetch {
     id: TabId,
+    /// The profile whose bookmarks asked, whose handle owns the view.
+    profile: ProfileId,
     url: String,
     started: Instant,
     title: Option<String>,
@@ -33,15 +37,20 @@ pub(super) struct Fetch {
 /// What a fetched page reported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fetched {
+    pub(crate) profile: ProfileId,
     pub(crate) url: String,
     pub(crate) title: Option<String>,
     pub(crate) favicon: Option<Favicon>,
 }
 
 impl Fetch {
+    pub(super) fn profile(&self) -> ProfileId {
+        self.profile
+    }
+
     /// Closes the hidden view; nothing more is reported for it.
-    pub(super) fn close(&self, engine: Option<&crate::engine::Engine>) {
-        if let Some(engine) = engine {
+    pub(super) fn close(&self, engines: &HashMap<ProfileId, Engine>) {
+        if let Some(engine) = engines.get(&self.profile) {
             engine.discard_tab_updates(self.id);
             engine.send(Command::Close(self.id));
         }
@@ -55,10 +64,21 @@ impl Browser {
         !self.private && self.engine.is_some() && self.fetches.len() < MAX_FETCHES
     }
 
-    /// Starts loading `url` in a hidden view, unless it is loading already, too many are, or there
-    /// is no engine. Private windows fetch nothing, as their pages leave no trace.
+    /// Starts loading a credential-free HTTP(S) URL in a hidden view, unless it is loading
+    /// already, too many are, or there is no engine. Private windows fetch nothing.
     pub(crate) fn fetch_page(&mut self, url: &str) -> bool {
         if !self.can_fetch_page() || self.fetches.iter().any(|fetch| fetch.url == url) {
+            return false;
+        }
+        let Ok(address) = reqwest::Url::parse(url) else {
+            return false;
+        };
+        if !matches!(address.scheme(), "http" | "https")
+            || !address.has_host()
+            || !address.username().is_empty()
+            || address.password().is_some()
+            || url.chars().any(char::is_control)
+        {
             return false;
         }
         let Some(engine) = &self.engine else {
@@ -74,9 +94,10 @@ impl Browser {
             height: FETCH_VIEWPORT.1,
             scale: 1.0,
         });
-        send(ViewCommand::Load(url.to_owned()));
+        send(ViewCommand::Load(address.into()));
         self.fetches.push(Fetch {
             id,
+            profile: self.active_profile(),
             url: url.to_owned(),
             started: Instant::now(),
             title: None,
@@ -85,6 +106,13 @@ impl Browser {
             loaded: None,
         });
         true
+    }
+
+    /// Stops every fetch, for a window whose bookmarks change to another profile's.
+    pub(crate) fn cancel_fetches(&mut self) {
+        for fetch in std::mem::take(&mut self.fetches) {
+            fetch.close(&self.engines);
+        }
     }
 
     /// The pages still loading in hidden views.
@@ -139,8 +167,9 @@ impl Browser {
         self.fetches = pending;
         done.into_iter()
             .map(|fetch| {
-                fetch.close(self.engine.as_ref());
+                fetch.close(&self.engines);
                 Fetched {
+                    profile: fetch.profile,
                     url: fetch.url,
                     title: fetch.title.filter(|title| !title.trim().is_empty()),
                     favicon: fetch.favicon,

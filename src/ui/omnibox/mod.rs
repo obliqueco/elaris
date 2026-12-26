@@ -8,6 +8,6 @@ mod editor;
 mod panel;
 mod results;
 
-pub(in crate::ui) use address_bar::address_bar;
 pub(crate) use address_bar::editing;
+pub(in crate::ui) use address_bar::{address_bar, container_chip};
 pub(crate) use panel::view;

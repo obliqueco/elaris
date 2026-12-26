@@ -136,21 +136,20 @@
      auto session = adopt_ref(*new BrowsingSession(is_private));
 --- a/Libraries/LibWebView/RequestServerManager.h
 +++ b/Libraries/LibWebView/RequestServerManager.h
-@@ -144,7 +144,8 @@
+@@ -144,7 +144,9 @@
      void web_request_interception_changed();
  
      NonnullRefPtr<Core::Promise<Requests::CacheSizes>> estimate_cache_size_accessed_since(UnixDateTime since);
 -    NonnullRefPtr<Core::Promise<Empty>> clear_cache(UnixDateTime since);
-+    // Clears the cache of one session's RequestServers; the engine's own session when none is named.
++    // Clears one session's disk cache, whether or not a RequestServer still uses it; the engine's own session when none
++    // is named. The promise is rejected when part of the cache could not be cleared.
 +    NonnullRefPtr<Core::Promise<Empty>> clear_cache(UnixDateTime since, BrowsingSession* session = nullptr);
      // Clears what the disk cache keeps of the documents whose top-level site is the one given.
      void clear_cache_of_site(Utf16String const& site);
  
 --- a/Libraries/LibWebView/RequestServerManager.cpp
 +++ b/Libraries/LibWebView/RequestServerManager.cpp
-@@ -151,6 +151,15 @@
- ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::launch(NonnullRefPtr<BrowsingSession> session, Optional<Utf16String> site)
- {
+@@ -153,2 +153,11 @@
      auto cache_path = site.has_value() ? cache_path_for_site(*site) : Application::request_server_options().cache_path;
 +    if (session->retired())
 +        return Error::from_string_literal("Session retired");
@@ -162,8 +161,6 @@
 +            : session->cache_root();
 +    }
      auto instance = adopt_ref(*new RequestServerInstance(session, move(site), move(cache_path)));
-     TRY(launch_process(*instance));
-     m_instances.append(instance);
 @@ -211,6 +220,8 @@
  
  ErrorOr<RequestServerClientConnection> RequestServerManager::connect_new_client(RequestServerInstance& instance, BrowsingSession& session, RequestServer::SiteBinding site_binding, Optional<Utf16String> const& top_level_site)
@@ -182,7 +179,21 @@
          m_dormant_site_caches->set(instance.cache_path(), { .last_use = UnixDateTime::now(), .size = instance.m_disk_cache_size });
  }
  
-@@ -581,20 +592,24 @@
+@@ -530,7 +541,12 @@
+ {
+     UnixDateTime last_use;
+     for_each_file_under(path, [&](struct stat const& stat) {
+-        last_use = max(last_use, UnixDateTime::from_seconds_since_epoch(stat.st_mtime));
++#ifdef AK_OS_MACOS
++        auto const& modified = stat.st_mtimespec;
++#else
++        auto const& modified = stat.st_mtim;
++#endif
++        last_use = max(last_use, UnixDateTime::from_unix_timespec(modified));
+     });
+     return last_use;
+ }
+@@ -581,31 +597,62 @@
      return estimation->promise;
  }
  
@@ -190,8 +201,13 @@
 +NonnullRefPtr<Core::Promise<Empty>> RequestServerManager::clear_cache(UnixDateTime since, BrowsingSession* session)
  {
 +    auto& target = session ? *session : Application::default_session();
++    // Nothing under a root that the host no longer owns may be removed, here or by a RequestServer still using it.
++    if (target.storage_guard && !target.storage_guard())
++        return Core::Promise<Empty>::rejected(Error::from_string_literal("Session storage is no longer owned"));
++
      struct Clearing : public RefCounted<Clearing> {
          size_t pending { 0 };
++        bool failed { false };
          NonnullRefPtr<Core::Promise<Empty>> promise { Core::Promise<Empty>::construct() };
      };
      auto clearing = adopt_ref(*new Clearing);
@@ -200,30 +216,56 @@
 -    for (auto const& path : dormant_site_cache_paths()) {
 -        if (last_use_of_site_cache(path) >= since)
 -            (void)FileSystem::remove(path, FileSystem::RecursionMode::Allowed);
-+    // Dormant caches belong to the engine's own session; another session's caches are never listed there.
-+    if (&target == &Application::default_session()) {
-+        // Dormant sites lose their whole cache if any file was used since the cutoff.
-+        for (auto const& path : dormant_site_cache_paths()) {
-+            if (last_use_of_site_cache(path) >= since)
-+                (void)FileSystem::remove(path, FileSystem::RecursionMode::Allowed);
++    // Dormant sites lose their whole cache if any file was used since the cutoff. A session with a cache root of its own
++    // keeps its sites there.
++    if (target.is_private() == IsPrivate::No) {
++        auto sites = target.cache_root().is_empty() ? sites_directory() : LexicalPath::join(target.cache_root(), "Sites"sv).string();
++        Core::DirIterator iterator(sites, Core::DirIterator::SkipParentAndBaseDir);
++        clearing->failed = iterator.has_error() && FileSystem::exists(sites);
++        while (iterator.has_next()) {
++            auto path = iterator.next_full_path();
++            if (is_live_cache_path(path) || last_use_of_site_cache(path) < since)
++                continue;
++            if (FileSystem::remove(path, FileSystem::RecursionMode::Allowed).is_error() && FileSystem::exists(path))
++                clearing->failed = true;
 +        }
-+        m_dormant_site_caches.clear();
      }
 -    m_dormant_site_caches.clear();
++    if (&target == &Application::default_session())
++        m_dormant_site_caches.clear();
  
-     auto settle = [clearing] {
-         if (--clearing->pending == 0)
-@@ -603,6 +618,10 @@
+-    auto settle = [clearing] {
+-        if (--clearing->pending == 0)
++    auto settle = [clearing](bool cleared) {
++        clearing->failed |= !cleared;
++        if (--clearing->pending > 0)
++            return;
++        if (clearing->failed)
++            clearing->promise->reject(Error::from_string_literal("Unable to clear the whole cache"));
++        else
+             clearing->promise->resolve({});
+     };
  
      clearing->pending = m_instances.size() + 1;
      for (auto& instance : m_instances) {
+-        instance->control_client().clear_cache(since)->when_resolved([settle](Empty) { settle(); }).when_rejected([settle](Error&) { settle(); });
 +        if (&instance->session() != &target) {
-+            settle();
++            settle(true);
 +            continue;
 +        }
-         instance->control_client().clear_cache(since)->when_resolved([settle](Empty) { settle(); }).when_rejected([settle](Error&) { settle(); });
++        // NB: An instance that retires before it answers would never settle this, so it is kept until it has. Its
++        //     control client must outlive the message handler that this runs in.
++        auto finish = [settle, instance](bool cleared) {
++            settle(cleared);
++            Core::deferred_invoke([instance] {});
++        };
++        instance->control_client().clear_cache(since)->when_resolved([finish](Empty) { finish(true); }).when_rejected([finish](Error&) { finish(false); });
      }
-     settle();
+-    settle();
++    settle(true);
+ 
+     return clearing->promise;
+ }
 --- a/Libraries/LibWebView/Application.h
 +++ b/Libraries/LibWebView/Application.h
 @@ -249,6 +249,7 @@
@@ -256,11 +298,13 @@
                  previous_session_cookies = CookieJar::PreviousSessionCookies::Ignore;
              else if (m_settings->restore_previous_session())
                  previous_session_cookies = CookieJar::PreviousSessionCookies::Restore;
-@@ -4233,20 +4235,24 @@
+@@ -4233,20 +4235,26 @@
  {
      RefPtr<Core::Promise<Empty>> promise;
      bool did_change_history = false;
 +    auto& target = options.session ? *options.session : *m_default_session;
++    if (target.storage_guard && !target.storage_guard())
++        return Core::Promise<Empty>::rejected(Error::from_string_literal("Session storage is no longer owned"));
  
      if (options.delete_cached_files == ClearBrowsingDataOptions::Delete::Yes) {
 -        promise = m_request_server_manager->clear_cache(options.since);
@@ -284,7 +328,7 @@
          if (auto result = CrashReportStore::the().remove_websites_saved_since(options.since); result.is_error())
              dbgln("Unable to remove the websites of crash reports: {}", result.error());
          CrashReportOutbox::the().reports_changed();
-@@ -4254,29 +4260,10 @@
+@@ -4254,29 +4262,10 @@
      }
  
      if (options.delete_download_history == ClearBrowsingDataOptions::Delete::Yes)

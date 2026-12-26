@@ -41,7 +41,7 @@ pub(super) const ACTIONS: &[PageAction] = &[
     },
     PageAction {
         label: "Clear Browsing Data…",
-        enabled: |state| !state.browser.private,
+        enabled: |state| !state.browser.private && state.history_page_is_own(),
         run: |state, _| state.open_clear_data(),
     },
 ];
@@ -59,12 +59,18 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
                 &icons::HISTORY,
                 "Private windows don’t save history",
                 state
-                    .clear_data_status
-                    .as_deref()
+                    .clear_data_failure()
                     .unwrap_or("To see your saved history, open a regular window."),
                 cx,
             )
             .key("history-empty"),
+        );
+    }
+    if !state.history_page_belongs_to(cx.tab) {
+        return PageLayout::new(
+            HISTORY_SCROLL,
+            &icons::HISTORY,
+            widgets::loading("Loading history…", theme),
         );
     }
     let history = &state.history_page;
@@ -133,7 +139,9 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
                 .role("alert"),
         );
     }
-    if let Some(status) = &state.clear_data_status {
+    if let Some(status) = state.clear_data_failure()
+        && state.history_page_is_own()
+    {
         results = results.child(
             text(status)
                 .font(type_::BODY)
@@ -230,26 +238,27 @@ fn actions(state: &AppState, theme: &Theme, kit: &Kit, has_entries: bool) -> Vec
         return Vec::new();
     }
     if history.selected.is_empty() {
-        return vec![
-            Button::new("Clear History")
-                .variant(ButtonVariant::GhostMuted)
-                .disabled(
-                    history.writing
-                        || (!has_entries
-                            && history.input.text.trim().is_empty()
-                            && history.previous.is_empty()),
-                )
-                .on_press(|state: &mut AppState| {
-                    state.history_page.confirming = Some(HistoryConfirm::Clear)
-                })
-                .build(kit)
-                .key("history-clear"),
+        let clear_data = state.history_page_is_own().then(|| {
             Button::new("Clear Browsing Data…")
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(AppState::open_clear_data)
                 .build(kit)
-                .key("history-clear-data"),
-        ];
+                .key("history-clear-data")
+        });
+        let clear = Button::new("Clear History")
+            .variant(ButtonVariant::GhostMuted)
+            .disabled(
+                history.writing
+                    || (!has_entries
+                        && history.input.text.trim().is_empty()
+                        && history.previous.is_empty()),
+            )
+            .on_press(|state: &mut AppState| {
+                state.history_page.confirming = Some(HistoryConfirm::Clear)
+            })
+            .build(kit)
+            .key("history-clear");
+        return std::iter::once(clear).chain(clear_data).collect();
     }
     vec![
         text(format!("{} selected", history.selected.len()))
@@ -642,7 +651,7 @@ fn pagination(state: &AppState, kit: &Kit) -> Option<El> {
 }
 
 fn confirmation(confirm: HistoryConfirm, archive: bool, theme: &Theme, overlays: &mut Vec<El>) {
-    let kit = theme.kit(theme.overlay_panel);
+    let kit = theme.dialog_kit();
     let (title, detail, label, key) = match confirm {
         HistoryConfirm::Clear => (
             "Clear browsing history?",

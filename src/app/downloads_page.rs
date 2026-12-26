@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+use elaris_core::context::ProfileId;
 use elaris_core::downloads::DownloadRef;
 use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_ui::{TextEdit, Tx};
@@ -23,6 +24,7 @@ pub(crate) enum Row {
 
 pub(crate) struct Rows {
     filter: String,
+    owner: ProfileId,
     revision: u64,
     private: bool,
     pub(crate) transfers: Vec<DownloadRef>,
@@ -33,10 +35,12 @@ pub(crate) struct Rows {
 impl Rows {
     fn new(browser: &Browser, filter: &str, revision: u64) -> Self {
         let (transfers, active) = browser.download_index(filter);
+        let owner = browser.downloads_owner();
         let mut keys = DefaultHasher::new();
-        (active, &transfers).hash(&mut keys);
+        (owner, active, &transfers).hash(&mut keys);
         Self {
             filter: filter.to_owned(),
+            owner,
             revision,
             private: browser.private,
             transfers,
@@ -94,6 +98,7 @@ impl DownloadsPage {
         let mut cache = self.cache(filter).borrow_mut();
         if let Some(rows) = cache.as_ref()
             && rows.filter == filter
+            && rows.owner == browser.downloads_owner()
             && rows.revision == revision
             && rows.private == browser.private
         {
@@ -147,5 +152,34 @@ impl AppState {
         self.downloads_page.input.replace_text(String::new());
         self.downloads_filter_changed(tx);
         tx.focus(crate::ui::DOWNLOADS_SEARCH, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use elaris_core::downloads::{Download, DownloadId, Request};
+
+    #[test]
+    fn rows_of_one_profile_never_stand_in_for_anothers_at_the_same_revision() {
+        let list = |url: &str| {
+            let mut list = elaris_core::downloads::DownloadList::default();
+            let id = DownloadId::next().unwrap();
+            list.push(Download::pending(id, &Request::new(url), url.to_owned()));
+            std::sync::Arc::new(std::sync::Mutex::new(list))
+        };
+        let mut browser = Browser::default();
+        let page = DownloadsPage::default();
+        browser.share_downloads(ProfileId::DEFAULT, list("https://home.example/a.zip"));
+        let home = page.rows(&browser, "");
+        let revision = browser.download_index_revision();
+
+        let other = crate::profiles::other_profile_id();
+        browser.share_downloads(other, list("https://work.example/b.zip"));
+        assert_eq!(browser.download_index_revision(), revision);
+        let work = page.rows(&browser, "");
+        assert!(!Rc::ptr_eq(&home, &work));
+        assert_ne!(home.version, work.version);
+        assert!(Rc::ptr_eq(&work, &page.rows(&browser, "")));
     }
 }

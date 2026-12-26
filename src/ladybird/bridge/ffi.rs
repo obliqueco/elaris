@@ -153,10 +153,11 @@ unsafe extern "C" {
         modifiers: *const u64,
         count: usize,
     );
-    pub(super) fn elaris_ladybird_create_with_session(
+    pub(super) fn elaris_ladybird_create_with_options(
         resource_dir: *const c_char,
         profile_dir: *const c_char,
         restore_session_cookies: i32,
+        global_privacy_control: i32,
         callback: Option<EventCallback>,
         context: *mut c_void,
         out_bridge: *mut *mut RawBridge,
@@ -195,6 +196,13 @@ unsafe extern "C" {
         display_id: u32,
         refresh_rate: f64,
     ) -> i32;
+    #[cfg(target_os = "linux")]
+    pub(super) fn elaris_ladybird_did_refresh_display(
+        view: *mut RawView,
+        display_id: u32,
+        time_ns: i64,
+        interval_ns: u32,
+    );
     pub(super) fn elaris_ladybird_load(view: *mut RawView, url: *const c_char) -> i32;
     pub(super) fn elaris_ladybird_display_address(url: *const c_char, compact: i32) -> *mut c_char;
     pub(super) fn elaris_ladybird_fetch_search_suggestions(
@@ -419,6 +427,7 @@ unsafe extern "C" {
         view: *mut RawView,
         request_id: u64,
         choice: i32,
+        accepted: *mut i32,
     ) -> i32;
     pub(super) fn elaris_ladybird_set_permission_default(
         bridge: *mut RawBridge,
@@ -466,6 +475,12 @@ unsafe extern "C" {
     pub(super) fn elaris_ladybird_preflight_close(view: *mut RawView) -> i32;
     pub(super) fn elaris_ladybird_find_end(view: *mut RawView) -> i32;
     pub(super) fn elaris_ladybird_selected_text(view: *mut RawView, request_id: u64) -> i32;
+    pub(super) fn elaris_ladybird_preview_element(
+        view: *mut RawView,
+        depth: i32,
+        x: i32,
+        y: i32,
+    ) -> i32;
     pub(super) fn elaris_ladybird_pick_element(
         view: *mut RawView,
         request_id: u64,

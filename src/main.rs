@@ -149,9 +149,15 @@ fn main() {
 }
 
 fn finish_shutdown() {
-    startup_perf::write_report();
-    #[cfg(all(target_os = "linux", feature = "linux-updates"))]
-    app::linux_updates::finish();
+    if let Some(profiles) = &profiles::opened() {
+        app::clear_browsing_data_on_quit(profiles);
+    }
+    // An approved update replaces this process with the new version, so the engine finishes first.
+    engine::finish(|| {
+        startup_perf::write_report();
+        #[cfg(all(target_os = "linux", feature = "linux-updates"))]
+        app::linux_updates::finish();
+    });
 }
 
 fn app_spec(init: fn() -> app::AppState, mini: bool) -> AppSpec<app::AppState> {
@@ -227,20 +233,26 @@ fn configure_app(app: App<app::AppState>, onboarding: bool) -> App<app::AppState
             });
         })
     };
-    // Forward per-frame display changes so each window's pages follow its current monitor cadence.
+    // Linux follows the window's output even when only the page subsurface is drawing.
     #[cfg(all(
         any(elaris_ui = "linux", elaris_ui = "macos"),
+        not(target_os = "linux"),
         feature = "ladybird-bridge"
     ))]
     let app = {
         let app_handle = app.handle();
-        let mut last_hz = None;
+        let mut last_display = None;
         app.on_frame_encoded(move |frame| {
-            if let Some(hz) = frame.refresh_hz()
-                && last_hz != Some(hz)
-            {
-                last_hz = Some(hz);
-                app_handle.update(move |state, _| state.browser.set_display(hz.into()));
+            let Some(refresh_rate) = frame.refresh_hz() else {
+                return;
+            };
+            let display = elaris::engine_api::DisplayMetadata {
+                id: frame.display_id(),
+                refresh_rate,
+            };
+            if last_display != Some(display) {
+                last_display = Some(display);
+                app_handle.update(move |state, _| state.browser.set_display(display));
             }
         })
     };

@@ -187,6 +187,32 @@ fn surface_to_empty_surface_catchup_requests_whole_present() {
     assert_eq!(step(&mut rt, [0, 0, 16, 16]), Ok(KeptDraw::Partial));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_drawable_surface_releases_the_retained_window_but_an_empty_one_does_not() {
+    use crate::native_surface::{ByteFrame, ColorInfo, Format, NativeSurface, SurfaceFit};
+
+    let Some(gpu) = Gpu::test_headless() else { return };
+    let size = (16, 8);
+    let surface = NativeSurface::new();
+    let mut rt = Runtime::new(surface.clone(), |s, _| el().w_full().h_full().native_surface(s, SurfaceFit::Fill),
+        (16.0, 8.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+    renderer.prepare_surfaces(&gpu.device, &gpu.queue, &rt.surfaces, size);
+    renderer.arm_damage(&gpu.device, &gpu.queue, &[[0, 0, 4, 4]], rt.clear_color(), size, OFFSCREEN_FORMAT, true);
+    assert!(!renderer.release_damage_for_surfaces());
+    assert!(renderer.has_retained_damage());
+
+    surface.push_bytes(ByteFrame {
+        width: 16, height: 8, format: Format::Bgra, color: ColorInfo::default(), planes: [vec![255; 16 * 8 * 4], vec![]],
+    }, 1).unwrap();
+    renderer.prepare_surfaces(&gpu.device, &gpu.queue, &rt.surfaces, size);
+    assert!(renderer.release_damage_for_surfaces());
+    assert!(!renderer.has_retained_damage());
+    assert!(!renderer.armed());
+}
+
 fn render_target_with_usage<S: 'static>(
     gpu: &Gpu,
     renderer: &mut Renderer,

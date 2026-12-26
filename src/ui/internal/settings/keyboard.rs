@@ -23,34 +23,25 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     let conflicts = shortcuts::conflicts(&cx.state.settings.keybindings);
     let mut sections = vec![overview(cx, &conflicts)];
     let query = cx.state.shortcut_filter.text.trim().to_lowercase();
-    let list: Vec<_> = shortcuts::settings_list()
-        .iter()
-        .map(|(group, action, title)| (*group, *action, title.as_str()))
-        .filter(|(group, _, title)| {
-            query.is_empty()
-                || title.to_lowercase().contains(&query)
-                || group.to_lowercase().contains(&query)
-        })
-        .collect();
-    let mut groups: Vec<&str> = Vec::new();
-    for (group, _, _) in &list {
-        if !groups.contains(group) {
-            groups.push(group);
+    for group in shortcuts::settings_list().chunk_by(|a, b| a.0 == b.0) {
+        let heading = group[0].0;
+        let show_all = query.is_empty() || heading.to_lowercase().contains(&query);
+        let mut matches = group
+            .iter()
+            .filter(|(_, _, title)| show_all || title.to_lowercase().contains(&query))
+            .peekable();
+        if matches.peek().is_none() {
+            continue;
         }
+        let rows = matches.map(|(_, shortcut, title)| {
+            let conflict = conflicts
+                .iter()
+                .find(|conflict| conflict.shortcut == Some(*shortcut));
+            action(cx, *shortcut, title, conflict)
+        });
+        sections.push(section(heading, cx.theme, rows));
     }
-    for group in groups {
-        let rows =
-            list.iter()
-                .filter(|(listed, _, _)| *listed == group)
-                .map(|(_, shortcut, title)| {
-                    let conflict = conflicts
-                        .iter()
-                        .find(|conflict| conflict.shortcut == Some(*shortcut));
-                    action(cx, *shortcut, title, conflict)
-                });
-        sections.push(section(group, cx.theme, rows.collect::<Vec<_>>()));
-    }
-    if list.is_empty() {
+    if sections.len() == 1 {
         sections.push(super::section(
             "Results",
             cx.theme,
@@ -127,8 +118,23 @@ fn problem(message: &str, cx: &PageContext) -> El {
 /// its own keys, and its keys.
 fn action(cx: &PageContext, shortcut: Shortcut, title: &str, conflict: Option<&Conflict>) -> El {
     let name = shortcut.name().unwrap_or_default();
-    let reset = cx.state.shortcut_customized(shortcut).then(|| {
-        controls::icon_button(
+    let mut copy = row_title(title, cx.theme).wrap();
+    if let Some(conflict) = conflict {
+        let reason = conflict
+            .message
+            .split_once(": ")
+            .map_or(conflict.message.as_str(), |(_, reason)| reason);
+        copy = col()
+            .gap(theme::PAGE_ROW_COPY_GAP)
+            .child(copy)
+            .child(problem(
+                &format!("{reason}. Choose other keys or reset it."),
+                cx,
+            ));
+    }
+    let mut keys = recorder(cx, shortcut, title, name, conflict.is_some());
+    if cx.state.shortcut_customized(shortcut) {
+        let reset = controls::icon_button(
             &format!("shortcut-reset-{name}"),
             &format!("Reset {title} to its default keys"),
             &icons::RELOAD,
@@ -136,29 +142,13 @@ fn action(cx: &PageContext, shortcut: Shortcut, title: &str, conflict: Option<&C
             cx.theme,
         )
         .focusable(true)
-        .on_press(move |state: &mut AppState| state.reset_shortcut(shortcut))
-    });
-    let copy = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(theme::PAGE_ROW_COPY_GAP)
-        .child(row_title(title, cx.theme).wrap())
-        .children(conflict.map(|conflict| {
-            let reason = conflict
-                .message
-                .split_once(": ")
-                .map_or(conflict.message.as_str(), |(_, reason)| reason);
-            problem(&format!("{reason}. Choose other keys or reset it."), cx)
-        }));
-    let keys = row()
-        .gap(space::S2)
-        .center_y()
-        .children(reset)
-        .child(recorder(cx, shortcut, title, name, conflict.is_some()));
+        .on_press(move |state: &mut AppState| state.reset_shortcut(shortcut));
+        keys = row().gap(space::S2).center_y().child(reset).child(keys);
+    }
     marked(
         cx,
         format!("shortcut-{name}"),
-        inline_setting(cx, copy, keys),
+        inline_setting(cx, copy.grow(1.0).min_w(0.0), keys),
     )
 }
 

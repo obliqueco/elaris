@@ -106,7 +106,7 @@ pub(crate) const COMPACT_CLOSE_BUTTON: f32 = 18.0;
 pub(crate) const COMPACT_CLOSE_ICON: f32 = 12.0;
 pub(crate) const BOOKMARKS_MENU_WIDTH: f32 = 240.0;
 pub(crate) const BOOKMARKS_BAR_MENU_WIDTH: f32 = 336.0;
-pub(crate) const BOOKMARKS_BAR_HEIGHT: f32 = 24.0;
+pub(crate) const BOOKMARKS_BAR_HEIGHT: f32 = 24.0 + space::S1;
 pub(crate) const BOOKMARKS_BAR_ITEM_MAX: f32 = 168.0;
 /// The bookmark editor's fields and the space around its body.
 pub(crate) const BOOKMARK_EDITOR_WIDTH: f32 = 290.0;
@@ -281,6 +281,9 @@ pub(crate) const HEADER_GROUP_GAP: f32 = space::S3;
 pub(crate) const PRESS_SCALE: f32 = 0.97;
 /// How long the copy-link button shows its tick, in seconds.
 pub(crate) const COPY_LINK_CONFIRM: f64 = 1.5;
+pub(crate) const COPY_LINK_RETURN_DELAY: f32 = 0.08;
+pub(crate) const CONFIRM_TICK_DRAW: SpringPair =
+    SpringPair::new(Spring::new(0.38, 0.0), Spring::new(0.18, 0.0));
 pub(crate) const TICK_STROKE: f32 = 1.5;
 
 /// The round back/forward indicator a history swipe slides in from the page's edge.
@@ -389,6 +392,7 @@ pub(crate) const CRASH_PAGE_WIDTH: f32 = 420.0;
 /// Space between sections, and the larger space between categories (twice as wide, so each
 /// category reads as one group).
 pub(crate) const PAGE_SECTION_GAP: f32 = space::S6 + space::S1;
+pub(crate) const DIALOG_RADIUS: f32 = 36.0;
 pub(crate) const DIALOG_INSET: f32 = space::S3 + space::S2;
 pub(crate) const DIALOG_TITLE: elaris_ui::TextStyle =
     elaris_ui::TextStyle::new(17.0, 600.0).lh(20.0);
@@ -564,7 +568,7 @@ pub(crate) const PASSKEY_QR_LIGHT: Color = Color::WHITE;
 pub(crate) const PASSKEY_TOUCH_ICON: f32 = 32.0;
 /// The passkey sheet centred over the page: its width, corners, inset and the site it names.
 pub(crate) const PASSKEY_SHEET_WIDTH: f32 = 340.0;
-pub(crate) const PASSKEY_SHEET_RADIUS: f32 = 18.0;
+
 pub(crate) const PASSKEY_SHEET_PADDING: f32 = space::S6;
 /// The gap between the sheet's parts: the site, what the step shows, its words and its controls.
 pub(crate) const PASSKEY_SHEET_GAP: f32 = 16.0;
@@ -593,8 +597,6 @@ pub(crate) const PASSKEY_RING_TRACK_ALPHA: f32 = 0.16;
 pub(crate) const PASSKEY_RING_CLOSE: SpringPair =
     SpringPair::new(Spring::new(0.55, 0.0), Spring::new(0.18, 0.0));
 pub(crate) const PASSKEY_CHECK_DELAY: f32 = 0.36;
-pub(crate) const PASSKEY_CHECK_DRAW: SpringPair =
-    SpringPair::new(Spring::new(0.38, 0.0), Spring::new(0.18, 0.0));
 pub(crate) const PASSKEY_SUCCESS_SECONDS: f64 = 1.5;
 /// How tall the list of passkeys grows before it scrolls.
 pub(crate) const PASSKEY_LIST_MAX_HEIGHT: f32 = 208.0;
@@ -786,12 +788,11 @@ pub(crate) const SPACE_CELL_MAX: f32 = 24.0;
 /// The room above and below the sidebar's bottom row of buttons, which the dock shares.
 pub(crate) const SIDEBAR_FOOT_PADDING: f32 = space::S1;
 pub(crate) const SPACE_DOT_SQUEEZED: f32 = 6.0;
-pub(crate) const SPACE_ACTIVE_WIDTH: f32 = 18.0;
-pub(crate) const SPACE_ACTIVE_HEIGHT: f32 = 6.0;
-pub(crate) const SPACE_INDICATOR_GAP: f32 = 6.0;
+pub(crate) const SPACE_DOT_PITCH: f32 = 14.0;
+pub(crate) const SPACE_PILL_HEIGHT: f32 = 24.0;
 /// How faint the mark of a space that is not on screen is drawn.
 pub(crate) const SPACE_DIM_OPACITY: f32 = 0.45;
-pub(crate) const SPACE_CARD_TINT: f32 = 0.22;
+
 /// The feedback past the last space (Arc's `NewSpaceSwipe`): a strip at the sidebar's edge that
 /// clips a disc, which rides a spring that swings a little past and settles.
 /// The glow at the sidebar's edge while pulling to make a space: how far it reaches into the
@@ -801,9 +802,6 @@ pub(crate) const SPACE_GLOW_WIDTH: f32 = 90.0;
 pub(crate) const SPACE_GLOW_HEIGHT: f32 = 260.0;
 pub(crate) const SPACE_GLOW_ALPHA: f32 = 0.22;
 pub(crate) const SPACE_GLOW_FLOOR: f32 = 0.5;
-/// The shadow under the space creator cards.
-pub(crate) const SPACE_EDGE_SHADOW_Y: f32 = 2.0;
-pub(crate) const SPACE_EDGE_SHADOW_BLUR: f32 = 8.0;
 pub(crate) const SPACE_EDGE_STRIP: f32 = 82.0;
 pub(crate) const SPACE_EDGE_DISC: f32 = 30.0;
 pub(crate) const SPACE_EDGE_REST_GAP: f32 = 12.0;
@@ -816,24 +814,5 @@ pub(crate) const SPACE_EDGE_GLYPH: f32 = 14.0;
 pub(crate) const SPACE_EDGE_SPRING: Spring = Spring::new(0.4, 0.2);
 /// A swipe that ends settles on a space with this spring: critically damped, as Arc's is.
 pub(crate) const SPACE_SETTLE: Spring = Spring::new(0.2, 0.0);
-/// The ring around the badge the editor shows.
-pub(crate) const SPACE_RING_WIDTH: f32 = 1.5;
-/// The page that makes a space: its padding, the gaps between sections, its title, the cards
-/// fanned across its top and the rows' shape.
-pub(crate) const SPACE_CREATOR_PADDING: f32 = space::S3 + space::S1;
-pub(crate) const SPACE_CREATOR_GAP: f32 = space::S3;
-pub(crate) const SPACE_CREATOR_TITLE: elaris_ui::TextStyle = elaris_ui::TextStyle::new(18.0, 700.0);
-pub(crate) const SPACE_CREATOR_ARRIVAL: f32 = 40.0;
 /// A long flight to the dock should stop at the mark without overshooting the window.
 pub(crate) const SPACE_CREATOR_LAND: Spring = Spring::new(0.4, 0.0);
-pub(crate) const SPACE_CREATOR_CARD_W: f32 = 52.0;
-pub(crate) const SPACE_CREATOR_CARD_H: f32 = 64.0;
-pub(crate) const SPACE_CREATOR_CARD_STEP: f32 = 38.0;
-pub(crate) const SPACE_CREATOR_CARD_RADIUS: f32 = 10.0;
-pub(crate) const SPACE_CREATOR_CARD_GLYPH: f32 = 22.0;
-pub(crate) const SPACE_CREATOR_LIFT: f32 = 8.0;
-/// How far the outer cards turn, in radians.
-pub(crate) const SPACE_CREATOR_FAN: f32 = 0.14;
-pub(crate) const SPACE_CREATOR_ROW_PADDING: f32 = space::S3;
-pub(crate) const SPACE_CREATOR_ROW_RADIUS: f32 = radius::MD;
-pub(crate) const SPACE_CREATOR_CHIP_HEIGHT: f32 = 24.0;

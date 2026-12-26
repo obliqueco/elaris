@@ -1,29 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Shared draft fields for the sidebar creator and the modal editor. The
-//! caller chooses the menu host and the surrounding focus and error policy.
-
 use crate::app::{AppState, space_actions::SpaceEditor};
-use crate::ui::components::{identity, menu::Dropdown, widgets};
+use crate::ui::components::{menu::Dropdown, widgets};
 use crate::ui::theme::Theme;
 use elaris_core::address::SearchEngine;
-use elaris_session::spaces::{Space, SpaceId};
+use elaris_core::context::ProfileId;
+use elaris_core::profiles::ProfileState;
 use elaris_ui::El;
-
-pub(super) fn preview(editor: &SpaceEditor, id: SpaceId) -> Space {
-    let name = editor.name.text.trim();
-    Space {
-        id,
-        name: if name.is_empty() {
-            "New Space".into()
-        } else {
-            name.into()
-        },
-        color: editor.color.clone(),
-        icon: editor.icon.clone(),
-        search_engine: None,
-    }
-}
 
 pub(super) fn name(theme: &Theme, editor: &SpaceEditor) -> El {
     widgets::search_editor(theme, &editor.name, "space-name", "Space name", |state| {
@@ -38,45 +21,11 @@ pub(super) fn name(theme: &Theme, editor: &SpaceEditor) -> El {
     .autofocus()
 }
 
-pub(super) fn appearance(
-    label: &str,
-    look: &identity::Resolved,
-    theme: &Theme,
-    reduced: bool,
-    room: Option<f32>,
-) -> El {
-    identity::pickers(
-        identity::Subject {
-            prefix: "space-look",
-            label,
-            icon: look.icon,
-            room,
-        },
-        theme,
-        reduced,
-        |state, token| {
-            if let Some(editor) = state.spaces_ui.editor.as_mut() {
-                editor.icon = Some(token.into());
-            }
-        },
-    )
-}
-
-/// The dropdown of providers, led by "Default" for following the browser's own choice.
-pub(super) fn engine_picker(
-    state: &AppState,
-    theme: &Theme,
-    width: f32,
-    platform_popup: bool,
-    overlays: &mut Vec<El>,
-) -> El {
-    let settings = &state.settings;
+/// The providers a space can search with, by key, led by "Default" for following the browser's own
+/// choice.
+pub(crate) fn engine_options(state: &AppState) -> Vec<(Option<String>, String)> {
+    let settings = state.space_editor_settings();
     let custom = &settings.custom_search_engines;
-    let current = state
-        .spaces_ui
-        .editor
-        .as_ref()
-        .and_then(|editor| editor.engine.clone());
     let mut options = vec![(
         None,
         format!(
@@ -84,17 +33,78 @@ pub(super) fn engine_picker(
             settings.search_engine_label(settings.search_engine)
         ),
     )];
-    options.extend(SearchEngine::all(custom).map(|engine| {
-        (
-            Some(engine.config_key(custom).to_owned()),
-            settings.search_engine_label(engine).to_owned(),
-        )
+    // A space saves only the key, so of engines with the same one only the first can be chosen.
+    options.extend(SearchEngine::all(custom).filter_map(|engine| {
+        let key = engine.config_key(custom);
+        (SearchEngine::from_config_key(key, custom) == Some(engine)).then(|| {
+            (
+                Some(key.to_owned()),
+                settings.search_engine_label(engine).to_owned(),
+            )
+        })
     }));
+    options
+}
+
+/// The dropdown of [`engine_options`].
+pub(super) fn engine_picker(
+    state: &AppState,
+    theme: &Theme,
+    width: f32,
+    platform_popup: bool,
+    overlays: &mut Vec<El>,
+) -> El {
+    let current = state
+        .spaces_ui
+        .editor
+        .as_ref()
+        .and_then(|editor| editor.engine.clone());
     let picker = Dropdown::new(AppState::SPACE_SEARCH_ENGINE_PICKER, "Search engine")
+        .pill()
+        .width(width)
+        .options(engine_options(state))
+        .current(current)
+        .on_choose(AppState::pick_space_engine);
+    if platform_popup {
+        picker.build_platform_popup(state, theme)
+    } else {
+        picker.build(state, theme, overlays)
+    }
+}
+
+/// The dropdown of profiles the space being made or edited can browse with.
+pub(super) fn profile_picker(
+    state: &AppState,
+    theme: &Theme,
+    width: f32,
+    platform_popup: bool,
+    overlays: &mut Vec<El>,
+) -> El {
+    let current = state
+        .spaces_ui
+        .editor
+        .as_ref()
+        .map_or(state.browser.active_profile(), |editor| editor.profile);
+    let mut options: Vec<_> = state
+        .profile_list()
+        .iter()
+        .filter(|profile| profile.state == ProfileState::Active)
+        .map(|profile| (profile.id, profile.name.clone()))
+        .collect();
+    if !options.iter().any(|(id, _)| *id == current) {
+        let name = if current == ProfileId::DEFAULT {
+            "Default"
+        } else {
+            "Unavailable profile"
+        };
+        options.insert(0, (current, name.to_owned()));
+    }
+    let picker = Dropdown::new(AppState::SPACE_PROFILE_PICKER, "Profile")
+        .pill()
         .width(width)
         .options(options)
         .current(current)
-        .on_choose(AppState::pick_space_engine);
+        .on_choose(AppState::pick_space_profile);
     if platform_popup {
         picker.build_platform_popup(state, theme)
     } else {

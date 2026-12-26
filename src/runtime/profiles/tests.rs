@@ -2,8 +2,8 @@
 
 use super::*;
 use elaris_core::permissions::{PermissionKind, PermissionState};
-use elaris_core::settings::Settings;
-use std::time::{Duration, Instant};
+use elaris_core::settings::{BrowsingDataKind, Settings, SettingsChange};
+use std::time::Duration;
 
 fn host_in(dir: &std::path::Path) -> Profiles {
     Profiles::open(Paths::for_profile_root(dir)).unwrap()
@@ -40,6 +40,31 @@ fn a_ladybird_override_cannot_hide_existing_secondary_storage() {
 }
 
 #[test]
+fn only_the_default_profile_sets_global_privacy_control() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    let default = profiles.services(ProfileId::DEFAULT).unwrap();
+    let id = profiles.registry().create("Other").unwrap();
+    let other = profiles.services(id).unwrap();
+    let save = |profile: &ProfileServices, enabled| {
+        profile
+            .storage()
+            .save_setting(elaris_core::settings::SettingsChange::GlobalPrivacyControl(
+                enabled,
+            ))
+            .unwrap();
+        profile.storage().flush_on_close().unwrap();
+    };
+    save(&other, false);
+    assert!(default.global_privacy_control());
+    assert!(other.global_privacy_control());
+    save(&default, false);
+    save(&other, true);
+    assert!(!default.global_privacy_control());
+    assert!(!other.global_privacy_control());
+}
+
+#[test]
 fn profiles_hold_their_own_settings_permissions_and_downloads() {
     let dir = tempfile::tempdir().unwrap();
     let profiles = host_in(dir.path());
@@ -61,7 +86,7 @@ fn profiles_hold_their_own_settings_permissions_and_downloads() {
     let origin = "https://example.test";
     let (mut blocked, _) = first.shared().permissions(Default::default());
     blocked.set(origin, PermissionKind::Camera, PermissionState::Block);
-    first.shared().publish_permissions(&blocked);
+    first.shared().publish_permissions(&blocked, || true);
     let (allowed_store, _) = second.shared().permissions(Default::default());
     assert_eq!(
         allowed_store.state(origin, PermissionKind::Camera),
@@ -93,14 +118,9 @@ fn services_are_shared_while_held_and_released_afterwards() {
 }
 
 #[test]
-fn a_fenced_or_unknown_profile_never_opens() {
+fn a_deleted_profile_never_opens() {
     let dir = tempfile::tempdir().unwrap();
     let profiles = host_in(dir.path());
-    let held = profiles.registry().create("Held").unwrap();
-    let lease = profiles.registry().acquire(held).unwrap();
-    let _ = profiles.registry().delete(held);
-    assert!(profiles.services(held).is_err());
-    drop(lease);
     let gone = profiles.registry().create("Gone").unwrap();
     profiles.registry().delete(gone).unwrap();
     assert!(profiles.services(gone).is_err());
@@ -270,16 +290,17 @@ fn session_of(url: &str) -> elaris_session::Session {
 
 /// Drops the last services of a profile as the application does, without joining the storage
 /// worker. The worker is paused with `session` still queued until the sender is used or dropped.
-fn close_with_queued_session(
+pub(crate) fn close_with_queued_session(
     services: Arc<ProfileServices>,
     session: elaris_session::Session,
 ) -> (mpsc::Sender<()>, std::thread::JoinHandle<()>) {
     let storage = services.storage();
     let (paused, reached) = mpsc::channel();
     let (resume, resumed) = mpsc::channel::<()>();
-    // The second launch is an upgrade, whose callback runs on the storage worker.
-    storage.record_launch("0.1.0", || {});
-    storage.record_launch("0.2.0", move || {
+    // The second launch is an upgrade, whose callback runs on the storage worker. Both versions are
+    // newer than this build's, which an application window may already have recorded.
+    storage.record_launch("9998.0.0", || {});
+    storage.record_launch("9999.0.0", move || {
         paused.send(()).unwrap();
         let _ = resumed.recv();
     });
@@ -292,7 +313,7 @@ fn close_with_queued_session(
 }
 
 #[test]
-fn a_profile_reopens_only_after_its_previous_worker_finishes_writing() {
+fn a_profile_reopens_on_its_own_storage_while_that_is_still_writing() {
     let dir = tempfile::tempdir().unwrap();
     let profiles = host_in(dir.path());
     let work = profiles.create("Work").unwrap();
@@ -304,23 +325,26 @@ fn a_profile_reopens_only_after_its_previous_worker_finishes_writing() {
         .unwrap();
     services.storage().flush_on_close().unwrap();
     let last = session_of("https://last.example/");
+    let storage = Arc::downgrade(services.storage());
     let (resume, worker) = close_with_queued_session(services, last.clone());
 
-    let started = Instant::now();
-    let refused = profiles.services(work).err().expect("the old worker runs");
+    assert!(profiles.saving(work));
+    let reopened = profiles.services(work).unwrap();
+    assert!(Arc::ptr_eq(reopened.storage(), &storage.upgrade().unwrap()));
+    assert!(Arc::ptr_eq(&reopened, &profiles.services(work).unwrap()));
+    assert!(!profiles.saving(work), "a window holds it again");
+    drop(reopened);
+    // Refused before the registry fences it, or the profile could not open below.
+    let refused = profiles.delete(work).unwrap_err();
     assert_eq!(refused.kind(), io::ErrorKind::WouldBlock);
     assert!(refused.to_string().contains("Try again"));
-    // Refused before the registry fences it, or the profile could not open below.
-    assert_eq!(
-        profiles.delete(work).unwrap_err().kind(),
-        io::ErrorKind::WouldBlock
-    );
     profiles.services(home).unwrap();
-    assert!(started.elapsed() < Duration::from_secs(5), "refusals wait");
     assert!(!worker.is_finished());
 
     resume.send(()).unwrap();
     worker.join().unwrap();
+    assert!(storage.upgrade().is_none());
+    assert!(!profiles.saving(work));
     let reopened = profiles.services(work).unwrap();
     assert_eq!(reopened.storage().take_sessions(), Some(vec![last]));
     let newer = session_of("https://newer.example/");
@@ -350,4 +374,129 @@ fn a_closed_profile_keeps_its_lease_until_its_writes_finish() {
     worker.join().unwrap();
     profiles.delete(work).unwrap();
     assert!(!paths.profile_dir.exists());
+}
+
+/// A decision the file could not take before the profile closed still counts when it reopens.
+#[test]
+fn a_reopened_profile_keeps_the_site_decisions_its_file_could_not_take() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    let work = profiles.create("Work").unwrap();
+    let origin = "https://example.com";
+    let camera = PermissionKind::Camera;
+    let allowed = "[permissions.\"https://example.com\"]\ncamera = \"allow\"\n";
+    let services = profiles.services(work).unwrap();
+    let config = services.paths().config_file.clone();
+    drop(services);
+    std::fs::write(&config, allowed).unwrap();
+
+    let services = profiles.services(work).unwrap();
+    let load = services.storage().take_config_load().unwrap().unwrap();
+    let (store, _) = services.shared().permissions(load.permissions);
+    assert_eq!(store.state(origin, camera), PermissionState::Allow);
+    std::fs::write(&config, "malformed = [").unwrap();
+    services
+        .shared()
+        .decide_permissions(origin, &[camera], |store| {
+            store.set(origin, camera, PermissionState::Ask);
+        });
+    services
+        .storage()
+        .save_permission(origin.into(), camera, PermissionState::Ask)
+        .unwrap();
+    drop(services);
+
+    let services = profiles.services(work).unwrap();
+    assert!(matches!(
+        services.storage().take_config_load(),
+        Some(Err(_))
+    ));
+    let (reopened, _) = services.shared().permissions(store);
+    assert_eq!(reopened.state(origin, camera), PermissionState::Ask);
+    drop(services);
+
+    std::fs::write(&config, allowed).unwrap();
+    let services = profiles.services(work).unwrap();
+    let load = services.storage().take_config_load().unwrap().unwrap();
+    assert_eq!(load.permissions.state(origin, camera), PermissionState::Ask);
+    assert!(!std::fs::read_to_string(&config).unwrap().contains("camera"));
+
+    std::fs::write(&config, "malformed = [").unwrap();
+    services
+        .storage()
+        .save_permission(origin.into(), camera, PermissionState::Block)
+        .unwrap();
+    drop(services);
+    profiles.delete(work).unwrap();
+}
+
+/// What the file says about anything else counts once it can be read, even edited meanwhile.
+#[test]
+fn a_reopened_profile_puts_only_its_outstanding_changes_over_an_edited_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    let work = profiles.create("Work").unwrap();
+    let (first, second) = ("https://a.example", "https://b.example");
+    let camera = PermissionKind::Camera;
+    let services = profiles.services(work).unwrap();
+    let config = services.paths().config_file.clone();
+    drop(services);
+    let file = |second: &str| {
+        format!(
+            "privacy = false\n[permissions]\n\"https://A.example\" = false\n\
+             [permissions.\"https://a.example\"]\ncamera = \"allow\"\n\
+             [permissions.\"https://b.example\"]\ncamera = \"{second}\"\n"
+        )
+    };
+    std::fs::write(&config, file("allow")).unwrap();
+
+    let services = profiles.services(work).unwrap();
+    let load = services.storage().take_config_load().unwrap().unwrap();
+    services.shared().settings(load.settings);
+    services.shared().permissions(load.permissions);
+    let clear = SettingsChange::ClearOnQuit([BrowsingDataKind::History].into());
+    services.storage().save_setting(clear).unwrap();
+    services
+        .storage()
+        .save_permission(first.into(), camera, PermissionState::Ask)
+        .unwrap();
+    drop(services);
+
+    // Closing already saved what the file has a place for. The user blocks the other site.
+    let closed = || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while profiles.saving(work) {
+            assert!(std::time::Instant::now() < deadline, "the profile closes");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    closed();
+    assert_eq!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .matches("allow")
+            .count(),
+        1
+    );
+    std::fs::write(&config, file("block")).unwrap();
+
+    let services = profiles.services(work).unwrap();
+    let load = services.storage().take_config_load().unwrap().unwrap();
+    let (settings, _) = services.shared().settings(load.settings);
+    let (store, _) = services.shared().permissions(load.permissions);
+    assert_eq!(settings.clear_on_quit, [BrowsingDataKind::History].into());
+    assert_eq!(store.state(first, camera), PermissionState::Ask);
+    assert_eq!(store.state(second, camera), PermissionState::Block);
+    drop(services);
+    closed();
+
+    // Once the tables are mended, the file takes both.
+    std::fs::write(&config, "").unwrap();
+    drop(profiles.services(work).unwrap());
+    closed();
+    let load = elaris_core::config::load_or_create(&config).unwrap();
+    assert_eq!(
+        load.settings.clear_on_quit,
+        [BrowsingDataKind::History].into()
+    );
 }

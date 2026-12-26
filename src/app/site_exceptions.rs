@@ -91,8 +91,11 @@ impl super::AppState {
             self.settings.site_zoom.remove(origin);
         }
         if !zoomed.is_empty() {
-            self.browser
-                .set_zoom_preferences(self.settings.page_zoom, &self.settings.site_zoom);
+            self.browser.set_zoom_preferences(
+                self.window_profile(),
+                self.settings.page_zoom,
+                &self.settings.site_zoom,
+            );
             for origin in zoomed {
                 self.save_setting(SettingsChange::SiteZoom(origin, None));
             }

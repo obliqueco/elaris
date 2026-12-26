@@ -3,7 +3,7 @@
 use elaris_ui::{Cx, El, NativeControlSize, NativeSwitch, NativeValue, col, icon, row, text};
 use elaris_ui_kit::Switch;
 
-use super::content::{Apply, note, press, row_icon, title_stack};
+use super::content::{Edit, note, press, row_icon, title_stack};
 use crate::shields::{Action, Site};
 use crate::site_controls::{SiteControlEvent, SiteControlPresentation, SiteControlsPage};
 use crate::ui::components::rule::hairline;
@@ -58,7 +58,7 @@ fn protection_switch<S: 'static>(
     theme: &Theme,
     presentation: &SiteControlPresentation,
     site: &Site,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let temporary = presentation.private || (site.paused && !site.excluded);
     let (key, action) = if temporary {
@@ -70,16 +70,18 @@ fn protection_switch<S: 'static>(
     let on = site.enabled && !site.paused && !site.excluded;
     let label = "Elaris Shields for this site";
     let kit = theme.kit(theme.overlay_panel);
+    let toggle = apply.on(SiteControlEvent::Shields(action));
     let fallback = Switch::new(on)
         .label(label)
         .hide_label()
         .on_toggle_tx(move |state: &mut S, tx| {
             if enabled {
-                apply(state, SiteControlEvent::Shields(action), tx);
+                toggle(state, tx);
             }
         })
         .build(&kit)
         .disabled(!enabled);
+    let toggle = apply.on(SiteControlEvent::Shields(action));
     cx.native_view(
         key,
         NativeSwitch::new(on)
@@ -87,12 +89,11 @@ fn protection_switch<S: 'static>(
             .accessibility_label(label)
             .control_size(NativeControlSize::Small)
             .accent(theme.accent)
-            .off_track(kit.c.layer_04)
             .fallback(fallback),
     )
     .on_native_value_change_tx(move |state: &mut S, value, tx| {
         if enabled && matches!(value, NativeValue::Boolean(next) if next != on) {
-            apply(state, SiteControlEvent::Shields(action), tx);
+            toggle(state, tx);
         }
     })
 }
@@ -102,7 +103,7 @@ pub(super) fn summary<S: 'static>(
     theme: &Theme,
     presentation: &SiteControlPresentation,
     site: &Site,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let (status, _) = status(site);
     let detail = match site.blocked {
@@ -114,13 +115,13 @@ pub(super) fn summary<S: 'static>(
     };
     let button = card(theme, site, "Elaris Shields", &detail)
         .key("site-shields")
-        .pr(design::INSET / 2.0)
+        .px(design::INSET)
         .hover(theme.hover)
         .press(theme.press)
         .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
         .role("button")
         .focusable(true)
-        .child(icon(&icons::CHEVRON_RIGHT, design::ROW_GLYPH).color(theme.icon));
+        .child(icon(&icons::CHEVRON_RIGHT, design::SUBTITLE.size).color(theme.text_muted));
     let details = press(
         button,
         apply,
@@ -129,18 +130,25 @@ pub(super) fn summary<S: 'static>(
     row()
         .w_full()
         .center_y()
-        .gap(GAP)
+        .gap(design::ICON_GAP)
         .pr(design::INSET)
-        .radius(design::INNER_RADIUS)
-        .fill(theme.overlay_control)
-        .child(details.pl(design::INSET))
+        .child(details)
         .child(protection_switch(cx, theme, presentation, site, apply))
 }
 
-fn actions(private: bool) -> impl Iterator<Item = Action> {
-    [Action::TogglePause, Action::Pick, Action::ToggleLog]
-        .into_iter()
-        .filter(move |a| !private || *a != Action::ToggleLog)
+fn actions(private: bool, hidden: bool) -> impl Iterator<Item = Action> {
+    [
+        Action::Pick,
+        Action::Restore,
+        Action::TogglePause,
+        Action::ToggleLog,
+    ]
+    .into_iter()
+    .filter(move |a| match a {
+        Action::Restore => !private && hidden,
+        Action::ToggleLog | Action::Pick => !private,
+        _ => true,
+    })
 }
 
 fn action_row<S: 'static>(
@@ -148,7 +156,7 @@ fn action_row<S: 'static>(
     presentation: &SiteControlPresentation,
     site: &Site,
     action: Action,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let (key, glyph, label) = match action {
         Action::ToggleSite => unreachable!("handled by the protection switch"),
@@ -166,6 +174,11 @@ fn action_row<S: 'static>(
             },
         ),
         Action::Pick => ("site-shields-pick", &icons::SEARCH, "Block an element…"),
+        Action::Restore => (
+            "site-shields-restore",
+            &icons::HISTORY,
+            "Restore hidden elements…",
+        ),
         Action::ToggleLog => ("site-shields-log", &icons::ACTIVITY, "Log blocked hosts"),
         Action::Settings => (
             "site-shields-settings",
@@ -232,7 +245,7 @@ pub(super) fn body<S: 'static>(
     cx: &mut Cx<S>,
     theme: &Theme,
     presentation: &SiteControlPresentation,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let Some(site) = &presentation.shields else {
         return note("Shields are unavailable on this page.", theme);
@@ -270,7 +283,7 @@ pub(super) fn body<S: 'static>(
                 .w_full()
                 .mt(GAP)
                 .gap(design::ROW_GAP)
-                .children(actions(presentation.private).map(action)),
+                .children(actions(presentation.private, site.hidden).map(action)),
         );
     if !presentation.private && site.logging {
         body = body.child(
@@ -313,7 +326,10 @@ pub(super) fn height(presentation: &SiteControlPresentation) -> f32 {
     };
     design::FOOTER_HEIGHT
         + GAP * 3.0
-        + rows(actions(presentation.private).count(), design::ROW_HEIGHT)
+        + rows(
+            actions(presentation.private, site.hidden).count(),
+            design::ROW_HEIGHT,
+        )
         + log
         + crate::ui::components::rule::HAIRLINE
         + GAP * 2.0

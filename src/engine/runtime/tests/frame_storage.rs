@@ -36,7 +36,7 @@ fn bitmap_frames_reuse_storage_across_paints_but_not_hiding_or_closing() {
     };
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("bridge/tests/smoke.html");
     for command in [
-        Command::Open(tab, surface.clone(), false, 60.0.into(), 0),
+        Command::Open(tab, surface.clone(), ViewContext::DEFAULT, 60.0.into(), 0),
         Command::View(tab, ViewCommand::Load(format!("file://{}", path.display()))),
     ] {
         assert!(runtime.apply(command).is_none());
@@ -126,7 +126,7 @@ fn hidden_gpu_page(profile: &Path) -> (Runtime, TabId) {
         scale: 1.0,
     };
     for command in [
-        Command::Open(tab, surface, false, 60.0.into(), 0),
+        Command::Open(tab, surface, ViewContext::DEFAULT, 60.0.into(), 0),
         Command::View(tab, resize),
         Command::View(tab, ViewCommand::Load(format!("file://{}", path.display()))),
     ] {
@@ -200,7 +200,7 @@ fn hidden_gpu_pages_keep_two_copies_and_restore_without_a_new_paint() {
             ..Surface::default()
         };
         for command in [
-            Command::Open(*id, surface, false, 60.0.into(), 0),
+            Command::Open(*id, surface, ViewContext::DEFAULT, 60.0.into(), 0),
             Command::View(
                 *id,
                 ViewCommand::Resize {

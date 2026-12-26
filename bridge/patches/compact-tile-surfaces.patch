@@ -1,0 +1,84 @@
+--- a/Meta/CMake/rust_crate.cmake
++++ b/Meta/CMake/rust_crate.cmake
+@@ -410,2 +410,5 @@
+     set(manifest_path "${CMAKE_CURRENT_SOURCE_DIR}/${ARG_MANIFEST_PATH}")
++    if(ARG_CRATE_NAME STREQUAL "compositor_core")
++        set(manifest_path "${ELARIS_RUST_DIR}/compiled/Services/Compositor/Rust/Cargo.toml")
++    endif()
+
+--- a/Services/Compositor/Rust/src/presenting/tiles.rs
++++ b/Services/Compositor/Rust/src/presenting/tiles.rs
+@@ -24,5 +24,3 @@
+ use libcompositing_rust::display_list::tile_keys::{ContentHash, SurfaceOfMedia, TileCoverage};
+-use libcompositing_rust::display_list::tiles::{
+-    CellRange, SIZE_OF_TILE_SURFACE, TileCoord, entries_within, with_tile_border,
+-};
++use libcompositing_rust::display_list::tiles::{CellRange, TileCoord, entries_within, with_tile_border};
+ use libgfx_rust::{Color, IntRect, IntSize};
+@@ -44,4 +42,9 @@
+     let rect_surface_holds = rect_surface_of_tile_holds(part_of_cell);
+     rect_in_layer_space.translated(-rect_surface_holds.x, -rect_surface_holds.y)
++}
++
++fn size_of_tile_surface(part_of_cell: IntRect) -> IntSize {
++    let needed = rect_in_surface_of_tile(part_of_cell, with_tile_border(part_of_cell));
++    size_of_own_surface_holding(IntRect::new(0, 0, needed.right(), needed.bottom()))
+ }
+
+@@ -669,6 +672,6 @@
+             .flat_map(|held| held.by_cell.values().copied())
+             .collect();
+-        let surface_pixel_count_of = |tile: &PooledTile| match tile.pixels {
+-            TilePixels::Surface { .. } => pixel_count_of(SIZE_OF_TILE_SURFACE),
++        let surface_pixel_count_of = |tile: &PooledTile| match &tile.pixels {
++            TilePixels::Surface { surface, .. } => pixel_count_of(surface.size()),
+             TilePixels::OneColor(_) => 0,
+         };
+@@ -789,6 +792,9 @@
+         for (shown_tile_index, tile) in shown.iter().enumerate() {
+             let pixel_range = tile.pixel_range();
++            let size = size_of_tile_surface(tile.part_of_cell_needed);
+             let surface_can_be_drawn_and_shown = |surface: &Rc<PresentableSurface>| {
+-                surface.pixel_range() == pixel_range
++                surface.size().width >= size.width
++                    && surface.size().height >= size.height
++                    && surface.pixel_range() == pixel_range
+                     && surface.painting_surface().shares_backend_with(like)
+                     && (!shown_by_window_server || surface.can_be_shown_by_window_server())
+@@ -877,5 +883,5 @@
+                         });
+                     let surface = surface_held_by_this_layer_alone
+-                        .or_else(|| spare_surfaces.take(SIZE_OF_TILE_SURFACE, surface_can_be_drawn_and_shown))
++                        .or_else(|| spare_surfaces.take(size, surface_can_be_drawn_and_shown))
+                         .or_else(|| {
+                             if !window_server_shows_tiles {
+@@ -893,5 +899,5 @@
+                             let surface = create_tile_surface_on_backend_of(
+                                 raster,
+-                                SIZE_OF_TILE_SURFACE,
++                                size,
+                                 like,
+                                 window_server_shows_tiles,
+@@ -1243,5 +1249,5 @@
+     use crate::surfaces::painting_surface::testing::surface_for_testing;
+     use libcompositing_rust::display_list::layers::{CompositingIdentity, LayerIndex, LayerPresentation};
+-    use libcompositing_rust::display_list::tiles::TILE_BORDER_IN_DEVICE_PIXELS;
++    use libcompositing_rust::display_list::tiles::{SIZE_OF_TILE_SURFACE, TILE_BORDER_IN_DEVICE_PIXELS};
+     use libgfx_rust::AffineTransform;
+
+@@ -1439,5 +1445,15 @@
+     }
+
++    #[test]
++    fn partial_tile_allocation_includes_the_cell_offset_and_sampling_border() {
++        let cell = TileCoord::new(-1, 1).cell_rect();
++        assert_eq!(size_of_tile_surface(cell), SIZE_OF_TILE_SURFACE);
++        let corner = IntRect::new(cell.x, cell.y, 254, 126);
++        assert_eq!(size_of_tile_surface(corner), IntSize { width: 256, height: 128 });
++        let inset = corner.translated(1, 1);
++        assert_eq!(size_of_tile_surface(inset), IntSize { width: 512, height: 256 });
++    }
++
+     #[test]
+     fn a_tile_is_drawn_from_where_its_part_of_the_cell_lies_in_a_surface_of_the_whole_cell() {
+         let coord = TileCoord::new(-1, 1);

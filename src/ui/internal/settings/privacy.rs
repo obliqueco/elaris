@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Privacy & security: content blocking, browsing data, what is cleared on quit, and the privacy notice.
+//! Privacy & security: browsing data, website privacy, content blocking and the privacy notice.
 
 use elaris_core::settings::{BrowsingDataKind, ContentBlockList};
-use elaris_ui::El;
+use elaris_ui::tok::type_;
+use elaris_ui::{El, text};
 use elaris_ui_kit::{Button, ButtonVariant};
 
 use crate::app::{self, AppState};
@@ -13,9 +14,15 @@ use crate::ui::internal::clear_data;
 
 use super::blocking;
 use super::entry::Entry;
-use super::row::{described, setting};
+use super::row::{described, preference, setting};
 use super::section;
 
+const GPC: Entry = Entry::new(
+    "global-privacy-control",
+    "Ask websites not to sell or share my personal information",
+    "Send the Global Privacy Control signal in all profiles and private windows. Restart Elaris to apply changes.",
+)
+.keywords(&["gpc", "sec-gpc", "do not sell", "website privacy"]);
 const NOTICE: Entry = Entry::new(
     "privacy-notice",
     "How Elaris handles your data",
@@ -54,6 +61,7 @@ const CLEAR_ON_QUIT: Entry = Entry::new(
 pub(super) const ENTRIES: &[&Entry] = &[
     &CLEAR_DATA,
     &CLEAR_ON_QUIT,
+    &GPC,
     &blocking::BLOCKING,
     &blocking::MODE,
     &blocking::filter(ContentBlockList::EasyList),
@@ -70,11 +78,39 @@ pub(super) const ENTRIES: &[&Entry] = &[
 ];
 
 pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
-    let mut sections = vec![browsing_data(cx), blocking::content_blocking(cx)];
+    let mut sections = vec![
+        browsing_data(cx),
+        website_privacy(cx),
+        blocking::content_blocking(cx),
+    ];
     sections.extend(blocking::filter_lists(cx));
     sections.extend(blocking::custom_filters(cx));
     sections.push(notice(cx));
     sections
+}
+
+fn website_privacy(cx: &mut PageContext) -> El {
+    let row = if cx.state.engine_owner().default_session() {
+        preference(
+            cx,
+            &GPC,
+            AppState::gpc_switch_value,
+            AppState::set_global_privacy_control,
+        )
+    } else {
+        let value = if cx.state.global_privacy_control() {
+            "On"
+        } else {
+            "Off"
+        };
+        described(
+            cx,
+            &GPC,
+            "Manage Global Privacy Control in a regular window of the default profile. Changes apply after you restart Elaris.",
+            text(value).font(type_::BODY).color(cx.theme.text_muted),
+        )
+    };
+    section("Website privacy", cx.theme, [row])
 }
 
 fn notice(cx: &mut PageContext) -> El {
@@ -96,10 +132,10 @@ fn browsing_data(cx: &mut PageContext) -> El {
         .build(&cx.kit)
         .key("settings-clear-data");
     let description = match (
-        &cx.state.clear_data_status,
+        cx.state.clear_data_failure(),
         cx.state.browsing_data_size_bytes,
     ) {
-        (Some(status), _) => status.clone(),
+        (Some(failure), _) => failure.to_owned(),
         (None, Some(bytes)) => {
             format!(
                 "{} Using {}.",

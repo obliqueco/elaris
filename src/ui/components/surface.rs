@@ -2,7 +2,7 @@
 
 //! Reusable surface treatments. Callers keep their layout, native material and input handling.
 
-use elaris_ui::{Color, El};
+use elaris_ui::{Anim, Color, Curve, Easing, El};
 
 use crate::ui::theme::{self, Theme};
 
@@ -31,4 +31,16 @@ pub(in crate::ui) fn popover(frame: El, radius: f32, fill: Color, theme: &Theme)
             theme::MENU_SHADOW_BLUR,
             theme.overlay_shadow,
         )
+}
+
+pub(in crate::ui) fn quick_reveal(panel: El, reduced: bool) -> El {
+    let enter = if reduced {
+        Anim::INSTANT
+    } else {
+        Anim::new(Curve::tween(0.12, Easing::EASE_OUT))
+    };
+    panel
+        .instant_changes()
+        .transition(theme::overlay_reveal(reduced))
+        .transition_motion(enter, Anim::INSTANT)
 }

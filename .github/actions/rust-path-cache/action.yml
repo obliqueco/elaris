@@ -1,0 +1,24 @@
+name: Reuse checked-in Rust dependencies
+description: Supplement rust-cache's registry dependencies with exact builds of the UI framework and path patches.
+runs:
+  using: composite
+  steps:
+    - id: inputs
+      if: github.event_name != 'workflow_dispatch' && github.run_attempt == '1'
+      shell: bash
+      run: python3 tools/ci_rust_cache.py prepare >> "$GITHUB_OUTPUT"
+    - id: main
+      if: steps.inputs.outputs.key && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: actions/cache@v4
+      with:
+        key: ${{ steps.inputs.outputs.key }}
+        path: ${{ steps.inputs.outputs.paths }}
+    - id: pr
+      if: steps.inputs.outputs.key && github.event_name == 'pull_request'
+      uses: actions/cache/restore@v4
+      with:
+        key: ${{ steps.inputs.outputs.key }}
+        path: ${{ steps.inputs.outputs.paths }}
+    - if: steps.main.outputs.cache-hit == 'true' || steps.pr.outputs.cache-hit == 'true'
+      shell: bash
+      run: python3 tools/ci_rust_cache.py restore

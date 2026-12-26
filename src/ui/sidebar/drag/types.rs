@@ -21,6 +21,8 @@ pub(crate) enum PreviewItem {
     Tab(TabId),
     SourceSlot(TabId),
     DropSlot(TabId, bool),
+    /// Room for another row of the dragged selection, named by its first tab.
+    PeerSlot(TabId),
 }
 
 /// A row of a pinned or regular list as a drag shows it: a folder header or a tab or slot,

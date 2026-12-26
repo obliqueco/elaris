@@ -95,7 +95,6 @@ AK::OwnPtr<WebView::PictureInPictureWindow> ElarisApplication::create_picture_in
     ElarisLadybirdView* handle = nullptr;
     if (create_view(host, 0, owner.session(), &handle, &traversable) != 0 || !handle)
         return {};
-    handle->picture_in_picture = true;
     handle->view->set_owner(owner);
     return AK::make<ElarisPictureInPictureWindow>(*handle, video_size);
 }

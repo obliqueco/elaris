@@ -91,6 +91,15 @@ impl WebView {
         })
     }
 
+    /// A page frame reached this output at `time_ns` on CLOCK_MONOTONIC.
+    #[cfg(target_os = "linux")]
+    pub fn did_refresh_display(&self, output: u32, time_ns: i64, interval_ns: u32) {
+        // SAFETY: The view is live and owned by this thread.
+        unsafe {
+            elaris_ladybird_did_refresh_display(self.raw.as_ptr(), output, time_ns, interval_ns);
+        }
+    }
+
     /// Searches the page case-insensitively and highlights all matches.
     pub fn find(&mut self, query: &str, request_id: u64) -> Result<(), String> {
         let query = CString::new(query)
@@ -201,32 +210,33 @@ impl WebView {
         })
     }
 
-    /// Replies to the active permission prompt if its document still owns it.
+    /// Replies to the active permission prompt. True when the choice answered it, and false when it
+    /// was dismissed or its document no longer asks, so there is no decision to save.
     pub fn reply_to_permission(
         &mut self,
         request_id: u64,
         choice: Option<bool>,
-    ) -> Result<(), String> {
-        // SAFETY: The view is live on its owner thread.
-        status_result(unsafe {
-            elaris_ladybird_reply_to_permission(
-                self.raw.as_ptr(),
-                request_id,
-                permission_choice(choice),
-            )
-        })
+    ) -> Result<bool, String> {
+        self.answer_permission(request_id, permission_choice(choice))
     }
 
     /// Allows the active permission prompt only while its site is in use. Nothing is saved.
-    pub fn allow_permission_while_visiting(&mut self, request_id: u64) -> Result<(), String> {
-        // SAFETY: The view is live on its owner thread.
+    pub fn allow_permission_while_visiting(&mut self, request_id: u64) -> Result<bool, String> {
+        self.answer_permission(request_id, PERMISSION_ALLOW_WHILE_VISITING)
+    }
+
+    fn answer_permission(&mut self, request_id: u64, choice: i32) -> Result<bool, String> {
+        let mut accepted = 0;
+        // SAFETY: The view is live on its owner thread and `accepted` outlives the call.
         status_result(unsafe {
             elaris_ladybird_reply_to_permission(
                 self.raw.as_ptr(),
                 request_id,
-                PERMISSION_ALLOW_WHILE_VISITING,
+                choice,
+                &mut accepted,
             )
-        })
+        })?;
+        Ok(accepted != 0)
     }
 
     /// Reads or changes one decision for the committed origin of a private view.
@@ -332,6 +342,16 @@ impl WebView {
     pub fn selected_text(&mut self, request_id: u64) -> Result<(), String> {
         // SAFETY: The view is live on its owner's thread.
         status_result(unsafe { elaris_ladybird_selected_text(self.raw.as_ptr(), request_id) })
+    }
+
+    pub fn preview_element(
+        &mut self,
+        point: Option<[i32; 2]>,
+        depth: Option<u8>,
+    ) -> Result<(), String> {
+        let mode = depth.map_or(if point.is_some() { -1 } else { -2 }, i32::from);
+        let [x, y] = point.unwrap_or_default();
+        status_result(unsafe { elaris_ladybird_preview_element(self.raw.as_ptr(), mode, x, y) })
     }
 
     pub fn pick_element(&mut self, request_id: u64, [x, y]: [i32; 2]) -> Result<(), String> {
@@ -785,8 +805,8 @@ impl WebView {
         status_result(unsafe { elaris_ladybird_release_pointer_lock(self.raw.as_ptr()) })
     }
 
-    /// Sends one stage of a file drag from another app at a device-pixel point. `paths` are the
-    /// dragged files; the bridge needs them on the drag's start.
+    /// Sends one stage of a file drag from another app at a device-pixel point. `paths` are
+    /// counted on entry and opened only from the list supplied at the drop.
     pub fn file_drag_event(
         &mut self,
         stage: FileDragStage,

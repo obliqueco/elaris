@@ -19,11 +19,12 @@ fn an_address_that_redirects_can_complete_after_one_use() {
         .unwrap();
     let id = state.browser.active_tab().unwrap().id();
     let tab = state.browser.tab_mut(id).unwrap();
+    let owner = tab.profile();
     tab.engine.pending_load = None;
     let landed = "https://www.example.org/docs".to_owned();
     tab.update(TabUpdate::NavigationCommitted(landed.clone()));
     let mut polled = Polled::default();
-    polled.committed.push((id, landed, String::new()));
+    polled.committed.push((id, owner, landed, String::new()));
     state.poll_omnibox_navigation(&polled, &mut Tx::default());
     state.storage.as_ref().unwrap().flush_on_close().unwrap();
     state.open_omnibox(omnibox::Mode::New);
@@ -49,11 +50,14 @@ fn a_resolved_device_is_offered_after_the_search_and_only_opens_on_request() {
     )));
 
     let tab = state.browser.tab_mut(id).unwrap();
+    let owner = tab.profile();
     tab.engine.pending_load = None;
     let search = tab.url.clone();
     tab.update(TabUpdate::NavigationCommitted(search.clone()));
     let mut polled = Polled::default();
-    polled.committed.push((id, search.clone(), String::new()));
+    polled
+        .committed
+        .push((id, owner, search.clone(), String::new()));
     state.poll_omnibox_navigation(&polled, &mut tx);
     let request = fake
         .commands
@@ -117,7 +121,8 @@ fn private_and_non_word_searches_do_not_start_a_lookup() {
     }
     let mut state = AppState::new(None);
     state.browser.private = true;
-    state.submit_search(SearchEngine::Google, "nas").unwrap();
+    let url = state.settings.search_url_with(SearchEngine::Google, "nas");
+    state.navigate_destination(&url, Some("nas")).unwrap();
     assert!(
         state
             .browser

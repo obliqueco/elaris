@@ -55,7 +55,11 @@ fn window(page: &str, rows: u64) -> Runtime<AppState> {
         );
         history.record_visit(&url, &title).unwrap();
         let file = format!("/tmp/file-{index}.bin");
-        state.browser.add_saved_file(tab, Ok(file.into()));
+        state.browser.add_saved_file(
+            tab,
+            elaris_core::context::ProfileId::DEFAULT,
+            Ok(file.into()),
+        );
     }
     state.history_page.page = Some(history.page("", None).unwrap());
     state

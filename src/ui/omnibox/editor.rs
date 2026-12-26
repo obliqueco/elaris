@@ -12,13 +12,13 @@ use elaris_ui::{El, SelectionStyle, Transition, icon, row, text, text_input};
 pub(super) fn leading(state: &AppState, theme: &Theme, reduced: bool) -> Option<El> {
     let (name, glyph) = match state.omnibox.scope {
         Scope::All => return None,
-        Scope::Bookmarks => ("Bookmarks", &crate::ui::icons::STAR),
-        Scope::Commands => ("Commands", &crate::ui::icons::KEYBOARD),
+        Scope::Bookmarks => ("Bookmarks".to_owned(), &crate::ui::icons::STAR),
+        Scope::Commands => ("Commands".to_owned(), &crate::ui::icons::KEYBOARD),
         Scope::Engine => (state.omnibox_engine_name(), &crate::ui::icons::SEARCH),
     };
     // An engine's name keeps its capitals; "bookmarks" and "commands" are ordinary words.
     let spoken = match state.omnibox.scope {
-        Scope::Engine => name.to_owned(),
+        Scope::Engine => name.clone(),
         _ => name.to_lowercase(),
     };
     let toolbar = state.inline_omnibox();
@@ -100,7 +100,7 @@ pub(super) fn editor(state: &AppState, suggestions: &[Suggestion], theme: &Theme
         .caret(theme.text, theme.selection)
         .selection_style(SelectionStyle::new(theme.selection).ink(theme.text))
         .placeholder(
-            if state.horizontal_tabs() && state.omnibox.scope == Scope::All {
+            if state.horizontal_bar() && state.omnibox.scope == Scope::All {
                 ""
             } else {
                 placeholder.as_str()

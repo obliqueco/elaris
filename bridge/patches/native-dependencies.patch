@@ -1,0 +1,85 @@
+--- a/Meta/ladybird.py
++++ b/Meta/ladybird.py
+@@ -27,5 +27,5 @@
+ from Utils.vcpkg_deps import build_dependencies
+
+-LADYBIRD_SOURCE_DIR = Path(__file__).resolve().parent.parent
++LADYBIRD_SOURCE_DIR = Path.cwd()
+
+
+--- a/vcpkg.json
++++ b/vcpkg.json
+@@ -335,5 +335,5 @@
+     {
+       "name": "dbus",
+-      "version": "1.16.4#0"
++      "version": "1.16.6#0"
+     },
+     {
+@@ -360,6 +360,5 @@
+     {
+       "name": "freetype",
+-      "version": "2.13.3#0",
+-      "$comment": "freetype is not updated yet to avoid major font rendering differences. See: https://github.com/LadybirdBrowser/ladybird/pull/10165#issuecomment-4747336594"
++      "version": "2.15.0#0"
+     },
+     {
+@@ -370,6 +369,5 @@
+     {
+       "name": "harfbuzz",
+-      "version": "10.2.0#0",
+-      "$comment": "harfbuzz is not updated to avoid conflicts with Qt. See: https://github.com/LadybirdBrowser/ladybird/pull/5273"
++      "version": "15.1.0#1"
+     },
+     {
+@@ -383,5 +381,5 @@
+     {
+       "name": "libdwarf",
+-      "version": "2.3.3#0"
++      "version": "2.3.4#1"
+     },
+     {
+@@ -468,5 +466,5 @@
+     {
+       "name": "sparkle",
+-      "version": "2.10.1#0"
++      "version": "2.11.1#0"
+     },
+     {
+--- a/Meta/CMake/vcpkg/overlay-ports/libvpx/vcpkg.json
++++ b/Meta/CMake/vcpkg/overlay-ports/libvpx/vcpkg.json
+@@ -1,6 +1,5 @@
+ {
+   "name": "libvpx",
+-  "version": "1.16.0",
+-  "port-version": 3,
++  "version": "1.17.0",
+   "description": "The reference software implementation for the video coding formats VP8 and VP9.",
+   "homepage": "https://github.com/webmproject/libvpx",
+--- a/Meta/CMake/vcpkg/overlay-ports/libvpx/portfile.cmake
++++ b/Meta/CMake/vcpkg/overlay-ports/libvpx/portfile.cmake
+@@ -3,5 +3,5 @@
+     REPO webmproject/libvpx
+     REF "v${VERSION}"
+-    SHA512 07f5e352411d6c0be331706d1835ac89bafbeddcbbac5542b473323766e9e974f4f68b33590f2aa50a7d8d69468a642b508cbb0a7c49a82c9933b07820f9c9d9
++    SHA512 be98d1b913575e538fefefe657c9944df85118fe2d0558361495a72c75ac6a2251048cb645fca49e60d6941c823a923f31d4ebc4de9b778008c267c42805b339
+     HEAD_REF master
+     PATCHES
+--- a/Meta/CMake/vcpkg/overlay-ports/sparkle/vcpkg.json
++++ b/Meta/CMake/vcpkg/overlay-ports/sparkle/vcpkg.json
+@@ -1,5 +1,5 @@
+ {
+   "name": "sparkle",
+-  "version": "2.10.1",
++  "version": "2.11.1",
+   "description": "A software update framework for macOS",
+   "homepage": "https://sparkle-project.org",
+--- a/Meta/CMake/vcpkg/overlay-ports/sparkle/portfile.cmake
++++ b/Meta/CMake/vcpkg/overlay-ports/sparkle/portfile.cmake
+@@ -10,5 +10,5 @@
+     REPO sparkle-project/Sparkle
+     REF "${VERSION}"
+-    SHA512 2eb619b6a4791895041200c0b8f0973b68879df99d43a95528fc9c8f0e6ef483939b04483c321d342a12a7287b2398ad86f2c5df0a72f7599033fda837f7729e
++    SHA512 002929c0a2bcada90c9acc16a9768b767d1d553f62e3aee85185f154ef74245be42fdfdbc140680e4cb116de9d8829de123ccb57f1c5f31affe87b4b705a60df
+     HEAD_REF 2.x
+     PATCHES

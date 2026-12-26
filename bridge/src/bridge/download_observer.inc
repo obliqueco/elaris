@@ -90,6 +90,17 @@ ErrorOr<AK::LexicalPath> ElarisApplication::default_path_for_downloaded_file(AK:
     return unique_download_path(*s_download_directory_override, Web::sanitize_suggested_download_filename(file));
 }
 
+// Where a session other than the engine's own saves what nobody chose a path for. An empty directory is the platform
+// Downloads directory, never the engine's override, which belongs to another profile.
+static void save_downloads_in(WebView::BrowsingSession& session, AK::ByteString directory) {
+    session.choose_download_path = [directory =
+                                        AK::move(directory)](AK::ByteString const& file) -> ErrorOr<AK::LexicalPath> {
+        if (directory.is_empty())
+            return WebView::Application::the().WebView::Application::default_path_for_downloaded_file(file);
+        return unique_download_path(directory, Web::sanitize_suggested_download_filename(file));
+    };
+}
+
 Core::EventLoop& ElarisApplication::create_platform_event_loop() {
     if (s_event_loop)
         return *s_event_loop;

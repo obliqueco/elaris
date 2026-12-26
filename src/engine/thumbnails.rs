@@ -12,15 +12,44 @@ use crate::tab::TabId;
 
 const MAX_WIDTH: usize = 320;
 const CAPACITY: usize = 12;
+const TOP_ROWS: usize = 3;
+
+struct Entry {
+    tab: TabId,
+    pixels: Arc<Pixels>,
+    top_color: u32,
+}
+
+impl Entry {
+    fn refresh(&mut self, sample: Sample) {
+        let (same_top, same_pixels) = self
+            .pixels
+            .with_rgba(|w, h, rgba| {
+                if (w, h) != (sample.width, sample.height) {
+                    return (false, false);
+                }
+                let end = w as usize * 4 * TOP_ROWS;
+                let same_top = rgba[..end] == sample.rgba[..end];
+                (same_top, same_top && rgba[end..] == sample.rgba[end..])
+            })
+            .unwrap_or_default();
+        if !same_top {
+            self.top_color = sample.top_color();
+        }
+        if !same_pixels {
+            self.pixels.set(sample.width, sample.height, sample.rgba);
+        }
+    }
+}
 
 /// Only the engine holds cache entries strongly. Pending UI events hold weak
 /// references, so a blocked UI cannot accumulate a queue of image buffers.
 #[derive(Default)]
-pub(super) struct Cache(VecDeque<(TabId, Arc<Pixels>)>);
+pub(super) struct Cache(VecDeque<Entry>);
 
 impl Cache {
     pub(super) fn remove(&mut self, tab: TabId) {
-        self.0.retain(|(id, _)| *id != tab);
+        self.0.retain(|entry| entry.tab != tab);
     }
 
     /// Existing image handles wake Rune for previews, but a changed toolbar colour
@@ -31,27 +60,33 @@ impl Cache {
         sample: Sample,
         surface: &Surface,
     ) -> Option<Weak<Pixels>> {
-        let color = sample.top_color();
-        let changed = surface
-            .top_edge
-            .swap(color, std::sync::atomic::Ordering::Relaxed)
-            != color;
         let existing = self
             .0
             .iter()
-            .position(|(id, _)| *id == tab)
+            .position(|entry| entry.tab == tab)
             .and_then(|index| self.0.remove(index));
-        let (entry, new) = match existing {
-            Some(entry) => (entry, false),
+        let new = existing.is_none();
+        let entry = match existing {
+            Some(mut entry) => {
+                entry.refresh(sample);
+                entry
+            }
             None => {
                 if self.0.len() == CAPACITY {
                     self.0.pop_front();
                 }
-                ((tab, Arc::new(Pixels::new())), true)
+                Entry {
+                    tab,
+                    top_color: sample.top_color(),
+                    pixels: Arc::new(Pixels::from_rgba(sample.width, sample.height, sample.rgba)),
+                }
             }
         };
-        entry.1.set(sample.width, sample.height, sample.rgba);
-        let announced = (new || changed).then(|| Arc::downgrade(&entry.1));
+        let changed = surface
+            .top_edge
+            .swap(entry.top_color, std::sync::atomic::Ordering::Relaxed)
+            != entry.top_color;
+        let announced = (new || changed).then(|| Arc::downgrade(&entry.pixels));
         self.0.push_back(entry);
         announced
     }
@@ -67,10 +102,13 @@ impl Sample {
     /// Both capture paths crop from the top. Sample a shallow band so a hairline
     /// border, logo or scrollbar cannot dictate the colour of the whole toolbar.
     fn top_color(&self) -> u32 {
-        const ROWS: usize = 3;
         let mut counts = HashMap::new();
         let mut best = (0, 0);
-        for row in self.rgba.chunks_exact(self.width as usize * 4).take(ROWS) {
+        for row in self
+            .rgba
+            .chunks_exact(self.width as usize * 4)
+            .take(TOP_ROWS)
+        {
             for &[r, g, b, alpha] in row.as_chunks::<4>().0 {
                 if alpha == 0 {
                     continue;
@@ -267,6 +305,35 @@ mod tests {
         assert_eq!(
             surface.toolbar_background(elaris_ui::Color::BLACK),
             elaris_ui::Color::BLACK
+        );
+    }
+
+    #[test]
+    fn repeated_snapshots_do_not_publish_the_same_pixels_again() {
+        let mut cache = Cache::default();
+        let surface = Surface::default();
+        let tab = TabId::from_raw(1);
+        let frame = |last| {
+            let mut rgba = [10, 20, 30, 255].repeat(320 * 180);
+            *rgba.last_mut().unwrap() = last;
+            snapshot(320, 180, rgba).unwrap()
+        };
+        let pixels = cache
+            .store(tab, frame(255), &surface)
+            .unwrap()
+            .upgrade()
+            .unwrap();
+        let initial = pixels.signature();
+        assert!(cache.store(tab, frame(255), &surface).is_none());
+        assert_eq!(pixels.signature(), initial);
+        surface.request_preview_invalidation();
+        assert!(cache.store(tab, frame(255), &surface).is_some());
+        assert_eq!(pixels.signature(), initial);
+        assert!(cache.store(tab, frame(0), &surface).is_none());
+        assert_ne!(pixels.signature(), initial);
+        assert_eq!(
+            pixels.with_rgba(|_, _, rgba| rgba.last().copied()),
+            Some(Some(0))
         );
     }
 

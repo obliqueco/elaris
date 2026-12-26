@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// Takes a container's ownership marker, so its storage can no longer be verified or opened.
+pub(super) fn damage_container(
+    lease: &elaris_core::profiles::ProfileLease,
+    id: elaris_core::context::ContainerId,
+) {
+    let roots = lease.in_container(id).unwrap().native_roots(id).unwrap();
+    let marker = roots
+        .unwrap()
+        .data
+        .ancestors()
+        .map(|folder| folder.join(".elaris-profile-owner"))
+        .find(|marker| marker.exists())
+        .unwrap();
+    std::fs::remove_file(marker).unwrap();
+    assert!(lease.in_container(id).is_err());
+}
+
 pub(super) fn active_url(state: &AppState) -> &str {
     &state.browser.active_tab().unwrap().url
 }
@@ -37,6 +54,7 @@ mod accessibility;
 mod bookmarks;
 mod chrome;
 mod compact_layout;
+mod containers;
 mod customize;
 mod extensions;
 mod file_drop;
@@ -53,6 +71,7 @@ mod horizontal_split_drag;
 mod horizontal_tabs;
 mod layers;
 mod memory_saver;
+mod new_tab_profiles;
 mod omnibox;
 mod omnibox_cache;
 mod omnibox_keywords;
@@ -71,8 +90,10 @@ mod profiles;
 mod resting_pointer;
 mod screen_costs;
 mod scroll_copies;
+mod selection_drag;
 mod session;
 mod settings;
+mod settings_isolation;
 mod settings_shots;
 mod shot_diff;
 mod sidebar;

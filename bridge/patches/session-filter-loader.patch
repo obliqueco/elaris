@@ -42,7 +42,7 @@
          return {};
 --- a/Libraries/LibWebView/FetchController.h
 +++ b/Libraries/LibWebView/FetchController.h
-@@ -101,5 +101,12 @@
+@@ -101,6 +101,13 @@
 
      // The content blocker does not filter a request whose top-level creation URL's site is one of these hosts.
      void set_sites_without_content_blocking(HashTable<String> sites) { m_sites_without_content_blocking = move(sites); }
@@ -55,13 +55,14 @@
 +    }
 
      // The settings its fetches read: the UI process's, with the site compatibility data a test gave, if any.
-@@ -119,4 +119,5 @@
+     NonnullRefPtr<Web::LoaderConfigSnapshot const> loader_config() const;
+@@ -119,4 +126,5 @@
      NetworkLoader(ClientProvider, ContentBlocking, MayReadLocalFile);
 
 +    virtual Web::ContentBlocker const& content_blocker() const override;
      virtual bool content_blocking_enabled_for_url(Optional<URL::URL> const&) const override;
      virtual bool allows_content_blocker_redirects() const override { return m_content_blocking == ContentBlocking::Enabled; }
-@@ -138,4 +139,5 @@
+@@ -138,4 +146,5 @@
      bool m_uses_proxy_autoconfig { false };
      RefPtr<Web::SharedSiteCompatibilityData const> m_site_compatibility_data_for_testing;
 +    RefPtr<BrowsingSession::FilterSnapshot> m_filter_snapshot;
@@ -94,7 +95,7 @@
              return nullptr;
 --- a/Libraries/LibWebView/ExtensionIdentity.cpp
 +++ b/Libraries/LibWebView/ExtensionIdentity.cpp
-@@ -143,5 +143,6 @@
+@@ -143,6 +143,7 @@
 
      auto& session = Application::default_session();
 -    auto blocking = Application::the().content_blocking_enabled() ? NetworkLoader::ContentBlocking::Enabled : NetworkLoader::ContentBlocking::Disabled;
@@ -102,9 +103,10 @@
      auto loader = NetworkLoader::create(NetworkLoader::client_provider_for(session, {}), blocking, MayReadLocalFile::No);
 +    loader->set_content_blocking_session(session);
      if (Application::web_content_options().proxy_autoconfig_url.has_value())
+         loader->set_uses_proxy_autoconfig();
 --- a/Libraries/LibWebView/ServiceWorkerNavigationPreload.cpp
 +++ b/Libraries/LibWebView/ServiceWorkerNavigationPreload.cpp
-@@ -91,5 +91,6 @@
+@@ -91,6 +91,7 @@
      //         1. Set preloadFetchController to the result of fetching preloadRequest.
      // NB: The owner of the preload cancels it when the navigation's fetch is stopped.
 -    auto content_blocking = Application::the().content_blocking_enabled() ? NetworkLoader::ContentBlocking::Enabled : NetworkLoader::ContentBlocking::Disabled;
@@ -112,6 +114,7 @@
      auto network_loader = NetworkLoader::create(NetworkLoader::client_provider_for(session, {}, frame), content_blocking, MayReadLocalFile::No);
 +    network_loader->set_content_blocking_session(session);
 
+     auto preload = adopt_ref(*new ServiceWorkerNavigationPreload(move(on_response), move(on_finished)));
 --- a/Libraries/LibWebView/ServiceWorkerScriptFetch.cpp
 +++ b/Libraries/LibWebView/ServiceWorkerScriptFetch.cpp
 @@ -152,6 +152,7 @@

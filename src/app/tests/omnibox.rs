@@ -8,6 +8,7 @@ use elaris_core::address::SearchEngine;
 use elaris_core::bookmarks::BookmarkId;
 use elaris_session::internal::InternalPage;
 use elaris_ui::Mods;
+use std::sync::Arc;
 
 #[test]
 fn two_suggestions_fit_a_compact_panel() {
@@ -153,7 +154,10 @@ fn a_start_argument_searches_with_the_engine_the_address_bar_uses() {
 
     // The space on screen at the last exit has its own engine.
     let mut saved = AppState::new(Some("home.example"));
-    let space = saved.browser.create_space("Reading", None, None).unwrap();
+    let space = saved
+        .browser
+        .create_space("Reading", None, None, saved.browser.active_profile())
+        .unwrap();
     saved
         .browser
         .set_space_search_engine(space, Some("brave".into()));
@@ -162,6 +166,29 @@ fn a_start_argument_searches_with_the_engine_the_address_bar_uses() {
     state.open_start_page(Some("cats and dogs"), Some(&saved.session_snapshot()));
     assert_eq!(state.settings.search_engine, SearchEngine::Google);
     assert_eq!(active_url(&state), brave);
+}
+#[test]
+fn a_start_argument_searches_with_the_profile_that_will_open_the_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, work) = super::bookmarks::with_a_work_tab(&dir);
+    let mut settings = elaris_core::settings::Settings::default();
+    settings.set_search_engine(SearchEngine::Brave);
+    work.shared().publish_settings(&settings);
+
+    state.open_start_page(Some("home search"), None);
+    assert_eq!(
+        active_url(&state),
+        "https://www.google.com/search?q=home%20search"
+    );
+
+    let space = state.browser.active_space();
+    state.browser.set_space_profile(space, work.id());
+    state.open_start_page(Some("work search"), None);
+    assert_eq!(state.browser.active_tab().unwrap().profile(), work.id());
+    assert_eq!(
+        active_url(&state),
+        "https://search.brave.com/search?q=work%20search"
+    );
 }
 #[test]
 fn a_start_argument_opens_a_device_name_as_the_address_bar_does() {
@@ -670,4 +697,234 @@ fn backspace_on_an_empty_palette_and_tab_leave_it() {
         assert!(crate::app::omnibox_input_key(&mut state, &event, &mut tx));
         assert_eq!(state.omnibox.scope, omnibox::Scope::All);
     }
+}
+
+#[test]
+fn tabs_of_another_profile_are_never_suggested() {
+    let mut state = AppState::new(None);
+    let other = crate::profiles::other_profile_id();
+    state.browser.add_profile(other, None);
+    let work = state
+        .browser
+        .create_space("Work", None, None, other)
+        .unwrap();
+    state.browser.focus_space(work);
+    let secret = state
+        .browser
+        .open_tab("https://dashboard.example/")
+        .unwrap();
+    state
+        .bookmarks()
+        .add_link(BookmarkId::BAR, "Board", "https://dashboard.example/", 0)
+        .unwrap();
+    let home = state.browser.spaces().first();
+    state.browser.focus_space(home);
+    // A page of the other profile that sits in this space stays out too.
+    let beside = state
+        .browser
+        .restore_tab_into(
+            "https://board.example/",
+            "",
+            false,
+            crate::tab::TabSection::Regular,
+            home,
+            other,
+        )
+        .unwrap();
+    let own = state.browser.open_tab("https://own.example/").unwrap();
+    state
+        .bookmarks()
+        .add_link(BookmarkId::BAR, "Own board", "https://own.example/", 1)
+        .unwrap();
+    state.open_omnibox(omnibox::Mode::New);
+    state.omnibox.input.replace_text("board");
+    for scope in [omnibox::Scope::All, omnibox::Scope::Bookmarks] {
+        state.omnibox.set_scope(scope);
+        assert!(
+            state.suggestions().iter().all(|suggestion| !matches!(
+                suggestion.action,
+                Action::SwitchTab(tab) if tab == secret || tab == beside
+            )),
+            "{:?}",
+            state.suggestions()
+        );
+    }
+    assert!(
+        state
+            .suggestions()
+            .iter()
+            .any(|suggestion| suggestion.action == Action::SwitchTab(own))
+    );
+}
+
+/// Whether the omnibox offers `url`, once its history search has finished.
+fn offers(state: &mut AppState, storage: &Storage, typed: &str, url: &str) -> bool {
+    state.omnibox.input.replace_text(typed);
+    state.request_history_search();
+    storage.flush_on_close().unwrap();
+    state.suggestions().iter().any(
+        |suggestion| matches!(&suggestion.action, Action::VisitRecent(offered) if offered == url),
+    )
+}
+
+#[test]
+fn editing_a_page_of_another_profile_uses_that_profiles_history_and_bookmarks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, work) = super::bookmarks::with_a_work_tab(&dir);
+    let home = Arc::clone(state._profile.as_ref().unwrap().storage());
+    state.storage = Some(Arc::clone(&home));
+    for (storage, url) in [
+        (&home, "https://home-report.example/"),
+        (work.storage(), "https://work-report.example/"),
+    ] {
+        storage.history().record_visit(url, "Report").unwrap();
+        storage.flush_on_close().unwrap();
+    }
+    state
+        .bookmarks()
+        .add_link(BookmarkId::BAR, "Plan", "https://home-plan.example/", 0)
+        .unwrap();
+    work.shared()
+        .bookmarks(true)
+        .lock()
+        .add_link(BookmarkId::BAR, "Plan", "https://work-plan.example/", 0)
+        .unwrap();
+
+    // The same text in either mode, so only the profile tells the cached suggestions apart.
+    for (mode, storage, own, other) in [
+        (omnibox::Mode::Current, work.storage(), "work", "home"),
+        (omnibox::Mode::New, &home, "home", "work"),
+        (omnibox::Mode::Current, work.storage(), "work", "home"),
+    ] {
+        state.open_omnibox(mode);
+        for page in ["report", "plan"] {
+            let url = |profile| format!("https://{profile}-{page}.example/");
+            assert!(offers(&mut state, storage, page, &url(own)), "{own} {page}");
+            assert!(
+                !offers(&mut state, storage, page, &url(other)),
+                "{other} {page}"
+            );
+        }
+    }
+}
+
+#[test]
+fn editing_a_page_of_another_profile_searches_with_that_profiles_engines() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, tab, work) = super::bookmarks::with_a_work_tab(&dir);
+    // Both profiles' own engine is the first in its list, so an index alone would mix them up.
+    let mut settings = elaris_core::settings::Settings::default();
+    settings
+        .add_custom_search_engine("Work Wiki", "https://wiki.work.example/?q=%s", "ww")
+        .unwrap();
+    settings.search_engine = SearchEngine::Custom(0);
+    work.shared().publish_settings(&settings);
+    state
+        .settings
+        .add_custom_search_engine("Home Wiki", "https://wiki.home.example/?q=%s", "hw")
+        .unwrap();
+    state.settings.search_engine = SearchEngine::Custom(0);
+    let space = state.browser.active_space();
+
+    state.open_omnibox(omnibox::Mode::New);
+    assert_eq!(state.omnibox_engine_name(), "Home Wiki");
+
+    // The window's keyword is only text here, and the owner's enters its engine.
+    state.open_omnibox(omnibox::Mode::Current);
+    assert_eq!(state.omnibox_engine_name(), "Work Wiki");
+    for (typed, scope) in [
+        ("hw ", omnibox::Scope::All),
+        ("ww ", omnibox::Scope::Engine),
+    ] {
+        state.open_omnibox(omnibox::Mode::Current);
+        state.omnibox.input.insert("");
+        state.omnibox_edited();
+        state.omnibox.input.insert(typed);
+        state.omnibox_edited();
+        assert_eq!(state.omnibox.scope, scope, "{typed}");
+    }
+
+    state.open_omnibox(omnibox::Mode::Current);
+    state.omnibox.input.replace_text("two words");
+    state.submit_omnibox();
+    assert_eq!(state.address_error, None);
+    assert!(active_url(&state).starts_with("https://wiki.work.example/"));
+    let active = state.browser.active_tab().unwrap();
+    assert_eq!((active.id(), active.profile()), (tab, work.id()));
+
+    // A new tab is the space's, whichever page is on screen.
+    state.open_omnibox(omnibox::Mode::New);
+    state.omnibox.input.replace_text("two words");
+    state.submit_omnibox();
+    assert!(active_url(&state).starts_with("https://wiki.home.example/"));
+    let active = state.browser.active_tab().unwrap();
+    assert_eq!(active.profile(), state.browser.space_profile(space));
+}
+
+#[test]
+fn a_page_beside_another_profiles_pinned_tab_stays_in_that_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, tab, work) = super::bookmarks::with_a_work_tab(&dir);
+    state
+        .browser
+        .move_tab_to(tab, crate::tab::TabSection::Pinned, 0)
+        .unwrap();
+    state.settings.pinned_other_sites_in_new_tab = true;
+    state.open_omnibox(omnibox::Mode::Current);
+    state
+        .omnibox
+        .input
+        .replace_text("https://elsewhere.example/");
+    state.submit_omnibox();
+    assert_eq!(active_url(&state), "https://elsewhere.example/");
+    let active = state.browser.active_tab().unwrap();
+    assert_ne!(active.id(), tab);
+    assert_eq!(active.profile(), work.id());
+}
+
+#[test]
+fn an_unopened_profiles_page_is_offered_nothing_of_the_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, work) = super::bookmarks::with_a_work_tab(&dir);
+    let home = Arc::clone(state._profile.as_ref().unwrap().storage());
+    state.storage = Some(Arc::clone(&home));
+    state
+        .bookmarks()
+        .add_link(BookmarkId::BAR, "Plan", "https://home-plan.example/", 0)
+        .unwrap();
+    home.history()
+        .record_visit("https://home-report.example/", "Report")
+        .unwrap();
+    home.flush_on_close().unwrap();
+    state.represented.remove(&work.id());
+    state.open_omnibox(omnibox::Mode::Current);
+    for page in ["report", "plan"] {
+        let url = format!("https://home-{page}.example/");
+        assert!(!offers(&mut state, &home, page, &url), "{page}");
+    }
+}
+
+#[test]
+fn an_omnibox_that_changes_profile_drops_what_it_completed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, tab, _work) = super::bookmarks::with_a_work_tab(&dir);
+    state.open_omnibox(omnibox::Mode::Current);
+    state.omnibox.input.insert("");
+    state.omnibox_edited();
+    state.omnibox.input.insert("wor");
+    state.omnibox_edited();
+    assert_eq!(state.omnibox.input.text, "work.example/");
+    let home = state
+        .browser
+        .tabs()
+        .iter()
+        .map(crate::tab::Tab::id)
+        .find(|id| *id != tab)
+        .unwrap();
+    state.browser.activate_tab(home);
+    // As on a frame that finds the page on screen changed under the open omnibox.
+    state.omnibox_tab = Some(home);
+    state.sync_omnibox_tab();
+    assert_eq!(state.omnibox.input.text, "wor");
+    assert!(state.omnibox.site().is_none());
 }

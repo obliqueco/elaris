@@ -32,9 +32,14 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
         return;
     };
     let window_height = crate::ui::window::size(state)[1];
-    let mut menu = menu_at("sidebar-context-menu", el(), Some(point), window_height)
-        .native()
+    let menu = menu_at("sidebar-context-menu", el(), Some(point), window_height)
         .on_close(|state: &mut AppState| state.dismiss_context_menu());
+    // Drawn by Elaris rather than the system, so each profile shows its colour and icon.
+    if state.new_tab_menu_open() {
+        new_tab_profiles(state, theme, menu).build(state, theme, layer);
+        return;
+    }
+    let mut menu = menu.native();
     if let Some(folder) = state.context_folder() {
         let menu = menu.focus_return(super::folder_key(folder));
         folder_menu(state, theme, menu, folder).build(state, theme, layer);
@@ -109,9 +114,8 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             .filter(|candidate| !candidate.is_internal() && !candidate.asleep)
         {
             let bookmarked = state
-                .bookmarks()
-                .find_url(&sleepable.url)
-                .map(|bookmark| bookmark.id);
+                .is_bookmarked(sleepable)
+                .then(|| sleepable.url.clone());
             menu = menu
                 .item(
                     MenuItem::new(if bookmarked.is_some() {
@@ -121,8 +125,8 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                     })
                     .on_select_tx(move |state: &mut AppState, tx| {
                         state.dismiss_context_menu();
-                        match bookmarked {
-                            Some(id) => state.remove_bookmark_with_toast(id, tx),
+                        match &bookmarked {
+                            Some(url) => state.remove_tab_bookmark(tab, url, tx),
                             None => state.bookmark_tab_with_toast(tab, false, tx),
                         }
                     }),
@@ -137,14 +141,29 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 )
                 .separator();
         }
+        if let Some(page) = state.browser.tab(tab)
+            && (page.url.starts_with("http://")
+                || page.url.starts_with("https://")
+                || page.url == elaris_session::internal::InternalPage::NewTab.address())
+        {
+            menu = crate::ui::profiles::container_menu(state, menu, Some(page), &page.url);
+        }
         // Private windows keep no favourites or pinned tabs.
         if !state.browser.private {
-            menu = menu.item(MenuItem::new(section_action.0).on_select_tx(
-                move |state: &mut AppState, tx: &mut Tx| {
-                    state.dismiss_context_menu();
-                    state.move_tab_to_section_animated(tab, section_action.1, tx);
-                },
-            ));
+            let missing_space = section_action.1 == TabSection::Favourite
+                && state
+                    .browser
+                    .tab(tab)
+                    .and_then(|tab| state.browser.last_space_of(tab.profile()))
+                    .is_none();
+            menu = menu.item(
+                MenuItem::new(section_action.0)
+                    .disabled(missing_space)
+                    .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+                        state.dismiss_context_menu();
+                        state.move_tab_to_section_animated(tab, section_action.1, tx);
+                    }),
+            );
             menu = menu.item(MenuItem::new(pin_action.0).on_select_tx(
                 move |state: &mut AppState, tx: &mut Tx| {
                     state.dismiss_context_menu();
@@ -203,8 +222,24 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 app::new_tab(state, tx);
             },
         ));
+        menu = crate::ui::profiles::container_menu(
+            state,
+            menu,
+            None,
+            elaris_session::internal::InternalPage::NewTab.address(),
+        );
         menu = profile_submenu(state, menu);
         menu = new_folder_items(state, menu);
+        if state.has_spaces() {
+            menu = menu.item(
+                MenuItem::new("New Space…")
+                    .disabled(!state.can_add_space())
+                    .on_select_tx(|state: &mut AppState, tx| {
+                        state.dismiss_context_menu();
+                        state.open_space_editor(None, tx);
+                    }),
+            );
+        }
         menu = sidebar_side_item(state, menu.separator())
             .item(
                 MenuItem::new("Open File…").on_select_tx(|state: &mut AppState, tx: &mut Tx| {
@@ -515,9 +550,48 @@ fn folder_items(
     menu
 }
 
+/// "New Tab in" each profile that can open, the space's own first.
+fn new_tab_profiles(state: &AppState, theme: &Theme, mut menu: Menu) -> Menu {
+    let own = state.browser.active_profile();
+    let mut profiles: Vec<_> = state
+        .profile_list()
+        .iter()
+        .filter(|profile| profile.state == elaris_core::profiles::ProfileState::Active)
+        .collect();
+    profiles.sort_by_key(|profile| profile.id != own);
+    for profile in profiles {
+        let id = profile.id;
+        menu = menu.item(
+            MenuItem::new(format!("New Tab in {}", profile.name))
+                .lead(crate::ui::profiles::disc(
+                    profile,
+                    false,
+                    theme,
+                    state.reduced_motion(),
+                    theme::ICON,
+                ))
+                .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+                    state.dismiss_context_menu();
+                    state.new_tab_in_profile(id, tx);
+                }),
+        );
+    }
+    crate::ui::profiles::container_menu(
+        state,
+        menu,
+        None,
+        elaris_session::internal::InternalPage::NewTab.address(),
+    )
+}
+
+/// "Set Profile" for the space on screen, or "Switch Profile" where that opens a window.
 fn profile_submenu(state: &AppState, mut menu: Menu) -> Menu {
     if let Some(current) = state.window_profile_info() {
-        let mut profiles = Submenu::new("Switch Profile");
+        let mut profiles = Submenu::new(if state.sets_space_profile() {
+            "Set Profile"
+        } else {
+            "Switch Profile"
+        });
         for profile in state.profile_list() {
             let id = profile.id;
             profiles = profiles.item(
@@ -750,7 +824,7 @@ mod tests {
         assert!(tab_labels.iter().any(|label| label == "Close Tab"));
         assert!(tab_labels.iter().any(|label| label == "Split View"));
         for chrome_item in [
-            "Switch Profile",
+            "Set Profile",
             "Browser Layout",
             "Customize…",
             "Customize Toolbar…",
@@ -767,6 +841,7 @@ mod tests {
         state.open_context_menu(None, PointerPress { x: 120.0, y: 160.0 });
         let sidebar_labels = rendered_labels(state);
         for chrome_item in [
+            "New Space…",
             "Browser Layout",
             "Customize…",
             "Customize Toolbar…",
@@ -837,16 +912,9 @@ mod tests {
         let mut runtime =
             Runtime::new(state, crate::ui::view, (1280.0, 800.0), Env::new(true, 1.0));
         runtime.frame(0.0);
-        let trigger = runtime
-            .elements()
-            .into_iter()
-            .find(|element| element.label.as_deref() == Some(title))
-            .and_then(|element| element.key)
-            .unwrap();
-        let index = trigger.rsplit("item").next().unwrap().parse().unwrap();
-        runtime.state.open_menu_submenu = Some(("sidebar-context-menu".to_owned(), index));
+        let panel =
+            crate::ui::components::menu::open_submenu(&mut runtime, "sidebar-context-menu", title);
         runtime.frame(0.1);
-        let panel = format!("sidebar-context-menu-submenu{index}-item");
         let elements = runtime.elements();
         elements
             .iter()
@@ -1009,6 +1077,24 @@ mod tests {
             );
         }
         (focused, format!("sidebar-context-menu-submenu{index}-item"))
+    }
+
+    #[test]
+    fn container_menu_opens_from_the_keyboard_and_skips_the_current_session() {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path()))
+            .unwrap();
+        let lease = host
+            .services(elaris_core::context::ProfileId::DEFAULT)
+            .unwrap()
+            .lease();
+        lease.create_container("Work", "blue").unwrap();
+        let mut state = AppState::new(Some("https://example.org/"));
+        state.sync_profile_directory();
+        let tab = state.browser.active_tab().unwrap().id();
+        state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
+        let (focused, prefix) = keyboard_focus(state, "Open in Container", &[Key::Right]);
+        assert_eq!(focused, [Some(format!("{prefix}1"))]);
     }
 
     #[test]

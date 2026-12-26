@@ -70,6 +70,14 @@ class ConfigureFingerprintTests(unittest.TestCase):
     def test_unchanged_inputs_give_the_same_fingerprint(self) -> None:
         self.assertEqual(self.fingerprint(), self.fingerprint())
 
+    def test_registry_overlay_changes_require_reconfiguration(self) -> None:
+        overlay = self.root / "bridge" / "vcpkg" / "expat.patch"
+        overlay.parent.mkdir()
+        overlay.write_text("one")
+        before = self.fingerprint()
+        overlay.write_text("two")
+        self.assertNotEqual(self.fingerprint(), before)
+
     def test_each_input_changes_it(self) -> None:
         base = self.fingerprint()
         changes = {

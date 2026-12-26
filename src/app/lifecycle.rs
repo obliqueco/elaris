@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use elaris_core::context::ProfileId;
 use elaris_ui::{Key, KeyEvent, Tx};
 
 use super::AppState;
@@ -10,6 +11,8 @@ use crate::omnibox;
 use crate::ui::viewport::focus_key;
 use elaris_session::internal::InternalPage;
 pub(crate) use poll::poll;
+#[cfg(test)]
+pub(super) use poll::update_configuration;
 
 /// Connect worker notifications once Rune can schedule a poll.
 pub(crate) fn start_workers(state: &mut AppState, waker: elaris_ui::Waker) {
@@ -17,6 +20,7 @@ pub(crate) fn start_workers(state: &mut AppState, waker: elaris_ui::Waker) {
     #[cfg(target_os = "linux")]
     if !elaris_ui::is_headless() {
         crate::platform::linux::appearance::start();
+        state.blur.start(waker.clone());
     }
     #[cfg(all(feature = "update-preview", debug_assertions))]
     crate::ui::updates::start_preview();
@@ -45,11 +49,6 @@ pub(crate) fn start_workers(state: &mut AppState, waker: elaris_ui::Waker) {
             state.settings.automatic_update_downloads,
         );
     }
-    start_profile_workers(state, waker);
-}
-
-pub(super) fn start_profile_workers(state: &mut AppState, waker: elaris_ui::Waker) {
-    state.window_waker = Some(waker.clone());
     state.images = elaris_ui::ImageCache::new(waker.clone());
     state.filter_file_import.set_waker(waker.clone());
     state.feedback.set_waker(waker.clone());
@@ -60,9 +59,7 @@ pub(super) fn start_profile_workers(state: &mut AppState, waker: elaris_ui::Wake
     if std::mem::replace(&mut state.workers_started, true) {
         return;
     }
-    if let Some(storage) = &state.storage {
-        storage.set_notify(std::sync::Arc::new(crate::engine::wake_all_windows));
-    }
+    state.wake_on_storage_results();
     #[cfg(feature = "ladybird-bridge")]
     if let Some(profile) = &state._profile {
         state.shared.shields.configure(
@@ -70,6 +67,11 @@ pub(super) fn start_profile_workers(state: &mut AppState, waker: elaris_ui::Wake
             &state.settings.content_blocking,
             state.browser.private,
         );
+        for (id, services) in &state.represented {
+            if *id != profile.id() {
+                super::shields::configure(services);
+            }
+        }
         state.shields.starting = true;
         crate::engine::wake_all_windows();
     } else {
@@ -94,8 +96,10 @@ pub(super) fn start_engine(state: &mut AppState) {
         std::sync::Arc::new(crate::engine::wake_all_windows),
         profile_dir,
         state.engine_download_directory(),
-        state.restored_session_tabs
-            && state.engine_owner().key() == elaris_core::context::ContextKey::DEFAULT,
+        elaris::ladybird::StartupOptions {
+            restore_session_cookies: state.restores_default_cookies(),
+            global_privacy_control: state.global_privacy_control(),
+        },
     ) {
         Ok(engine) => {
             // The window's views belong to its profile and browsing mode, whichever others share
@@ -103,31 +107,14 @@ pub(super) fn start_engine(state: &mut AppState) {
             let owner = state.engine_owner();
             let lease = state._profile.as_ref().map(|profile| profile.lease());
             let engine = engine.owned_by(owner).leased_by(lease);
-            if state.restored_session_tabs
-                && let Some(scope) = engine.session_scope()
-            {
-                engine.send(crate::engine::Command::InSession(
-                    scope,
-                    crate::engine::SessionCommand::RestoreSessionCookies,
-                ));
-            }
-            engine.send(crate::engine::Command::SetPermissions(
-                state.permission_store.clone(),
-            ));
-            for kind in elaris_core::permissions::PermissionKind::ALL {
-                if state.permission_store.default_blocked(kind) {
-                    engine.send(crate::engine::Command::SetPermissionDefault(kind, true));
-                }
-            }
-            engine.send(crate::engine::Command::Shields(
-                owner.key(),
-                state.shields_policy(),
-            ));
-            state.browser.connect(engine);
-            crate::startup_perf::mark_once("browser_connected_to_engine");
-            state.sync_engine_autoplay();
-            state.sync_engine_force_dark();
-            state.sync_engine_spare_renderer();
+            // Each profile's engine session starts from its own saved settings, so hand it the
+            // configured ones before any view opens.
+            state.with_shared_preferences(|state| {
+                state.send_all_preferences(&engine);
+                state.browser.connect(engine);
+                crate::startup_perf::mark_once("browser_connected_to_engine");
+                state.sync_engine_spare_renderer();
+            });
         }
         Err(error) => state.browser.fail(error),
     }
@@ -185,8 +172,57 @@ pub(crate) fn search_bookmarks(state: &mut AppState, tx: &mut Tx) {
     tx.focus("omnibox-input", false);
 }
 
-/// Opens the configured New Tab page.
+/// Opens the configured New Tab page, browsing with the profile of the space on screen.
 pub(crate) fn new_tab(state: &mut AppState, tx: &mut Tx) {
+    new_tab_as(state, None, tx);
+}
+
+/// The New Tab button of the sidebar and the toolbar: asks which profile when the setting says so
+/// and there is a choice, else a New Tab like Cmd+T.
+pub(crate) fn press_new_tab(state: &mut AppState, tx: &mut Tx) {
+    if !asks_new_tab_profile(state, tx) {
+        open_new_tab_omnibox(state, tx);
+    }
+}
+
+/// The horizontal strip's New Tab button: asks as [`press_new_tab`] does, else opens the tab at
+/// once.
+pub(crate) fn press_strip_new_tab(state: &mut AppState, tx: &mut Tx) {
+    if !asks_new_tab_profile(state, tx) {
+        new_tab(state, tx);
+    }
+}
+
+/// Shows the profiles to choose from at the press when the setting asks for one and there is a
+/// choice. Activated from the keyboard a button has no point to show the menu at, so nothing is
+/// asked; Shift+F10 shows the menu.
+fn asks_new_tab_profile(state: &mut AppState, tx: &Tx) -> bool {
+    let Some(point) = tx.press_point() else {
+        return false;
+    };
+    let asks = state.app_setting(|settings| settings.ask_new_tab_profile)
+        && state.offers_new_tab_profiles();
+    if asks {
+        state.open_new_tab_menu(elaris_ui::PointerPress {
+            x: point.window_x,
+            y: point.window_y,
+        });
+    }
+    asks
+}
+
+/// A New Tab button's secondary press: the profiles a New Tab can browse with, or the tab list's
+/// own menu when there is no choice.
+pub(crate) fn open_new_tab_menu(state: &mut AppState, point: elaris_ui::PointerPress, _: &mut Tx) {
+    if state.offers_new_tab_profiles() {
+        state.open_new_tab_menu(point);
+    } else {
+        state.open_context_menu(None, point);
+    }
+}
+
+/// A new tab browsing with `profile`, or with its space's when None.
+pub(crate) fn new_tab_as(state: &mut AppState, profile: Option<ProfileId>, tx: &mut Tx) {
     if state.mini {
         return;
     }
@@ -194,7 +230,12 @@ pub(crate) fn new_tab(state: &mut AppState, tx: &mut Tx) {
         tx.animated();
         tx.motion(crate::ui::TAB_REORDER_MOTION);
     }
-    if let Err(error) = state.open_tab_in_front(InternalPage::NewTab.address()) {
+    let address = InternalPage::NewTab.address();
+    let opened = match profile {
+        Some(profile) => state.open_tab_in_front_as(address, profile),
+        None => state.open_tab_in_front(address),
+    };
+    if let Err(error) = opened {
         state.address_error = Some(error.to_string());
         return;
     }
@@ -221,16 +262,29 @@ pub(crate) fn open_settings(state: &mut AppState, tx: &mut Tx) {
 pub(crate) fn open_history(state: &mut AppState, tx: &mut Tx) {
     state.dismiss_find();
     state.omnibox.close();
+    // A history tab moved here from another profile keeps showing that profile's history.
+    let profile = state.browser.active_profile();
     let tab = state
         .active_history_tab()
-        .or_else(|| state.browser.internal_tab(InternalPage::History))
+        .filter(|tab| {
+            state
+                .browser
+                .tab(*tab)
+                .is_some_and(|tab| tab.profile() == profile)
+        })
+        .or_else(|| {
+            state
+                .browser
+                .internal_tab_of(InternalPage::History, profile)
+        })
         .unwrap_or_else(|| {
             state
                 .browser
-                .open_tab(InternalPage::History.address())
+                .open_tab_as(InternalPage::History.address(), profile)
                 .expect("valid built-in History route")
         });
     state.activate_internal_tab(tab, tx);
+    state.bind_history_page();
     tx.focus(crate::ui::HISTORY_SEARCH, false);
 }
 
@@ -329,9 +383,14 @@ pub(crate) fn omnibox_input_key(state: &mut AppState, event: &KeyEvent, tx: &mut
 }
 
 pub(crate) fn on_window_focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
+    #[cfg(target_os = "linux")]
+    if focused {
+        state.blur.refresh();
+    }
     #[cfg(target_os = "macos")]
     crate::platform::macos::menu::set_active_window(state.window_id, focused);
     state.browser.set_window_focus(focused);
+    state.follow_keybindings();
     state.poll_idle(tx);
     if !focused {
         #[cfg(elaris_ui = "macos")]
@@ -381,21 +440,52 @@ pub(crate) fn shut_down(state: &mut AppState, _: &mut Tx) {
     super::linux_updates::unregister_window(state.window_id);
     super::unregister_window(state.window_id);
     crate::engine::unregister_window_waker(state.window_id);
+    for storage in state
+        .represented
+        .values()
+        .map(|services| services.storage())
+    {
+        storage.history().forget_window(state.window_id);
+    }
     if let Some(storage) = &state.storage {
         storage.history().forget_window(state.window_id);
     }
     #[cfg(target_os = "macos")]
     crate::platform::macos::menu::unregister_window(state.window_id);
     state.persist_session();
-    state.clear_browsing_data_on_quit();
-    state.browser.shut_down();
-    if let Some(storage) = &state.storage
-        && let Err(error) = storage.flush_on_close()
-    {
+    for storage in closing_stores(state) {
+        let Err(error) = storage.flush_on_close() else {
+            continue;
+        };
         elaris_core::log::error!("lifecycle", "cannot flush storage on close: {error}");
         #[cfg(all(target_os = "linux", feature = "linux-updates"))]
         super::linux_updates::cancel_install();
     }
+}
+
+/// Each store this window can have queued writes in, once: the active profile's, the one its session
+/// is saved in and those of its other open profiles.
+pub(super) fn closing_stores(state: &AppState) -> Vec<std::sync::Arc<crate::storage::Storage>> {
+    let others = state
+        .represented
+        .values()
+        .map(|services| std::sync::Arc::clone(services.storage()));
+    let mut stores: Vec<std::sync::Arc<crate::storage::Storage>> = Vec::new();
+    for store in state
+        .storage
+        .clone()
+        .into_iter()
+        .chain(state.session_storage())
+        .chain(others)
+    {
+        if !stores
+            .iter()
+            .any(|kept| std::sync::Arc::ptr_eq(kept, &store))
+        {
+            stores.push(store);
+        }
+    }
+    stores
 }
 
 /// Reopen an existing queued window, or create a fresh one after the final window was closed.
@@ -429,12 +519,17 @@ pub(crate) fn window_closed(state: &mut AppState, _: &mut Tx) {
     super::linux_updates::unregister_window(state.window_id);
     super::unregister_window(state.window_id);
     crate::engine::unregister_window_waker(state.window_id);
-    if state.browser.private && !super::registry::has_private_window(state.window_profile()) {
+    if state.browser.private && super::private_windows_of(state.engine_owner().profile) == 0 {
+        // Another profile's private windows keep theirs.
         state.shared.shields.clear_private();
-    }
-    if state.browser.private && super::private_window_count() == 0 {
-        // The engine resets the private session with its last view, discarding its downloads.
         state.browser.forget_private_downloads();
+    }
+    for storage in state
+        .represented
+        .values()
+        .map(|services| services.storage())
+    {
+        storage.history().forget_window(state.window_id);
     }
     if let Some(storage) = &state.storage {
         storage.history().forget_window(state.window_id);
@@ -448,18 +543,26 @@ pub(crate) fn window_closed(state: &mut AppState, _: &mut Tx) {
         && !state.merged_away
         && !state.mini
         && !state.browser.private
-        && let Some(storage) = &state.storage
+        && let Some(storage) = state.session_storage()
     {
-        if state.profile_has_windows(state.window_profile()) {
-            super::remove_window_session(&state.shared, state.window_id, storage);
-        } else {
-            super::save_closed_final_session(&state.shared, state.window_id, storage);
+        let shared = state.session_shared();
+        // A profile switch that closed this window keeps its tabs for the next launch.
+        let kept = state.replaced_by_window
+            && state
+                .last_saved_session
+                .as_ref()
+                .is_some_and(elaris_session::Session::has_restorable_tabs);
+        if super::open_ordinary_windows() == 0 {
+            super::save_closed_final_session(&shared, state.window_id, &storage);
+        } else if !kept {
+            super::remove_window_session(&shared, state.window_id, &storage);
         }
     }
     state.window_was_closed = true;
-    if let Some(storage) = &state.storage
-        && let Err(error) = storage.queue_close_flush()
-    {
+    for storage in closing_stores(state) {
+        let Err(error) = storage.queue_close_flush() else {
+            continue;
+        };
         elaris_core::log::error!("lifecycle", "cannot queue the close flush: {error}");
     }
 }

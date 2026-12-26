@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use elaris_session::Session;
+use elaris_session::WindowSessions;
 
 use super::queue::QueueMetrics;
 use super::session::write_sessions_atomic;
@@ -21,19 +21,8 @@ const RETRY_INTERVAL: Duration = Duration::from_millis(20);
 
 #[derive(Clone)]
 pub(super) struct Snapshot {
-    pub(super) sessions: Vec<Session>,
-    pub(super) restore_on_launch: bool,
+    pub(super) sessions: WindowSessions,
     pub(super) queued_at: Instant,
-}
-
-impl Snapshot {
-    /// Whether nothing but tab titles and icons sets the two apart.
-    fn differs_only_in_labels(&self, other: &Self) -> bool {
-        self.restore_on_launch == other.restore_on_launch
-            && self.sessions.len() == other.sessions.len()
-            && std::iter::zip(&self.sessions, &other.sessions)
-                .all(|(session, other)| session.differs_only_in_labels(other))
-    }
 }
 
 struct Unsaved {
@@ -76,7 +65,7 @@ impl SessionSaves {
         let Some((_, saved_at)) = self
             .saved
             .as_ref()
-            .filter(|(saved, _)| snapshot.differs_only_in_labels(saved))
+            .filter(|(saved, _)| snapshot.sessions.differs_only_in_labels(&saved.sessions))
         else {
             return self.write(snapshot);
         };
@@ -110,9 +99,8 @@ impl SessionSaves {
         if !self.writable.load(Ordering::Acquire) {
             return Err("cannot save session: the existing session file is being kept".to_owned());
         }
-        let result =
-            write_sessions_atomic(&self.path, &snapshot.sessions, snapshot.restore_on_launch)
-                .map_err(|error| format!("cannot save session: {error}"));
+        let result = write_sessions_atomic(&self.path, &snapshot.sessions)
+            .map_err(|error| format!("cannot save session: {error}"));
         self.metrics.session_write_finished(snapshot.queued_at);
         if result.is_ok() {
             self.saved = Some((snapshot.clone(), Instant::now()));

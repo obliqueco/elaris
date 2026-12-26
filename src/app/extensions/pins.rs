@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{AppState, TabId, open_extensions};
+use elaris_core::pinned_extensions::PinnedExtensions;
 use elaris_core::settings::{SettingsChange, ToolbarArea, ToolbarItem};
 use elaris_ui::{Pixels, Tx};
 
@@ -23,8 +24,30 @@ impl PinIcon {
 }
 
 impl AppState {
+    /// The pinned extensions. Extensions are the default profile's alone, and so are their pins,
+    /// whichever profile's space is on screen.
+    pub(crate) fn pinned_extensions(&self) -> PinnedExtensions {
+        self.app_setting(|settings| settings.pinned_extensions.clone())
+    }
+
     pub(crate) fn is_extension_pinned(&self, id: &str) -> bool {
-        self.settings.pinned_extensions.is_pinned(id)
+        self.app_setting(|settings| settings.pinned_extensions.is_pinned(id))
+    }
+
+    pub(crate) fn extension_popup_pin(&self) -> Option<&str> {
+        let (source, id) = self.extensions_page.pin_launch.as_ref()?;
+        let popup = self.browser.extension_popup()?;
+        let tab = self.browser.active_tab()?;
+        (tab.id() == *source
+            && self.is_extension_pinned(id)
+            && (self.toolbar().contains(ToolbarItem::Extensions)
+                || (!self.horizontal_tabs() && self.settings.pinned_extensions.in_address_bar(id)))
+            && tab
+                .extensions
+                .iter()
+                .flatten()
+                .any(|button| button.id == *id && button.name == popup.name))
+        .then_some(id)
     }
 
     /// Pins an installed extension to the toolbar, or takes it off. The first pin also puts the
@@ -45,10 +68,11 @@ impl AppState {
 
     pub(crate) fn set_toolbar_pin(&mut self, id: &str, name: &str, pinned: bool) {
         self.sync_shared_settings();
-        if !self.settings.pinned_extensions.set_pinned(id, name, pinned) {
+        let mut pins = self.pinned_extensions();
+        if !pins.set_pinned(id, name, pinned) {
             return;
         }
-        self.save_pinned_extensions();
+        self.save_pinned_extensions(pins);
         if pinned && !self.toolbar().contains(ToolbarItem::Extensions) {
             self.edit_toolbar(|toolbar| {
                 toolbar.place(ToolbarItem::Extensions, None, (ToolbarArea::End, 0));
@@ -62,20 +86,16 @@ impl AppState {
             return;
         }
         self.sync_shared_settings();
-        if self
-            .settings
-            .pinned_extensions
-            .set_address_pin(id, name, pinned)
-        {
-            self.save_pinned_extensions();
+        let mut pins = self.pinned_extensions();
+        if pins.set_address_pin(id, name, pinned) {
+            self.save_pinned_extensions(pins);
         }
     }
 
-    fn save_pinned_extensions(&mut self) {
+    fn save_pinned_extensions(&mut self, pins: PinnedExtensions) {
+        let change = SettingsChange::PinnedExtensions(pins.clone());
+        self.save_app_setting(change, |settings| settings.pinned_extensions = pins);
         self.remember_pinned_icons();
-        self.save_setting(SettingsChange::PinnedExtensions(
-            self.settings.pinned_extensions.clone(),
-        ));
     }
 
     /// Forgets the pins of extensions the engine no longer lists, and takes in renames.
@@ -87,15 +107,14 @@ impl AppState {
             .iter()
             .filter(|extension| !extension.removal_pending)
             .map(|extension| (extension.id.as_str(), extension.name.as_str()));
-        let mut pinned = self.settings.pinned_extensions.clone();
-        if pinned.sync(installed) {
-            self.settings.pinned_extensions = pinned;
-            self.save_pinned_extensions();
+        let mut pins = self.pinned_extensions();
+        if pins.sync(installed) {
+            self.save_pinned_extensions(pins);
         }
     }
 
     pub(super) fn remember_pinned_icons(&mut self) {
-        let pins = &self.settings.pinned_extensions;
+        let pins = self.pinned_extensions();
         let icons = &mut self.extensions_page.pins;
         icons.retain(|id, _| pins.is_pinned(id));
         if pins.is_empty() {
@@ -149,19 +168,18 @@ impl AppState {
             })
     }
 
-    /// The live button of the `index`th pinned extension and the tab to press it on, matched by
-    /// the extension's ID. Only the active website tab has buttons to press.
+    /// The live button of the extension `id` and the tab to press it on. Only the active website
+    /// tab has buttons to press.
     pub(crate) fn pinned_extension_target(
         &self,
-        index: usize,
+        id: &str,
     ) -> Option<(TabId, std::sync::Arc<crate::tab::TabExtensionButton>)> {
-        let pin = self.settings.pinned_extensions.get(index)?;
         let tab = self.browser.active_tab().filter(|tab| !tab.is_internal())?;
         let button = tab
             .extensions
             .iter()
             .flatten()
-            .find(|button| button.id == pin.id)?;
+            .find(|button| button.id == id)?;
         Some((tab.id(), button.clone()))
     }
 
@@ -189,10 +207,12 @@ impl AppState {
         );
     }
 
-    /// Presses the toolbar button of the `index`th pinned extension: the extension's own button
-    /// on the page being shown, or the Extensions page when that page has none to press.
-    pub(crate) fn press_pinned_extension(&mut self, index: usize, tx: &mut Tx) {
-        if !self.extension_actions_allowed() {
+    /// Presses the toolbar button of the pinned extension `id`: the extension's own button on the
+    /// page being shown, or the Extensions page when that page has none to press. A button drawn
+    /// before another window took the pin away does nothing.
+    pub(crate) fn press_pinned_extension(&mut self, id: &str, tx: &mut Tx) {
+        self.sync_shared_settings();
+        if !self.extension_actions_allowed() || !self.is_extension_pinned(id) {
             return;
         }
         if self
@@ -202,7 +222,7 @@ impl AppState {
         {
             return;
         }
-        let live = self.pinned_extension_target(index);
+        let live = self.pinned_extension_target(id);
         match live {
             Some((_, button)) => self.run_toolbar_extension(&button.id, button.serial, true),
             None if self.extension_controls_allowed() => open_extensions(self, tx),

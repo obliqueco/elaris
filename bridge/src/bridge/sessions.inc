@@ -66,6 +66,8 @@ static int32_t create_private_view(ElarisLadybird* bridge, uint64_t view_id, Ela
         return fail("private session belongs to another profile");
     session->private_extensions_enabled = default_profile;
     bridge->private_generation = session->make_weak_ptr();
+    if (!default_profile && !session->choose_download_path)
+        save_downloads_in(*session, {});
     return create_view(bridge, view_id, *session, out_view);
 }
 
@@ -142,6 +144,7 @@ static int32_t open_persistent_session(ElarisLadybird* bridge, AK::ByteString co
         auto roots = bridge->roots.find(key);
         return roots != bridge->roots.end() && roots->second->valid();
     };
+    save_downloads_in(*session, {});
     bridge->roots.emplace(*id, std::move(roots));
     bridge->sessions.emplace(*id, AK::move(session));
     // Never the engine's own force-dark setting, which belongs to another profile.
@@ -207,12 +210,34 @@ static bool http_url(char const* input, URL::URL& out) {
     return true;
 }
 
+static int32_t set_download_directory_of(WebView::BrowsingSession& session, char const* path) {
+    if (path && path[0] != '/')
+        return fail("download directory must be an absolute path");
+    save_downloads_in(session, path ? AK::LexicalPath{AK::ByteString{path}}.string() : AK::ByteString{});
+    return succeed();
+}
+
+extern "C" int32_t elaris_ladybird_set_session_download_directory(ElarisLadybird* bridge, uint64_t session_id,
+                                                                  char const* path) {
+    if (!bridge || !on_owner_thread(bridge) || !bridge->sessions.contains(session_id))
+        return fail("unknown download session");
+    return set_download_directory_of(*bridge->sessions.at(session_id), path);
+}
+
+extern "C" int32_t elaris_ladybird_set_private_download_directory(ElarisLadybird* bridge, char const* path) {
+    if (!bridge || !on_owner_thread(bridge))
+        return fail("download directory must be set on the initialization thread");
+    auto session = bridge->private_generation.strong_ref();
+    if (!session || session->private_extensions_enabled)
+        return fail("no private session has a download directory of its own");
+    return set_download_directory_of(*session, path);
+}
+
 // A transfer in this session's own network state and downloader, so its cookies and its record stay with the
-// session. The host names the directory; an empty one is the platform Downloads directory, never another profile's
-// override.
+// session.
 extern "C" int32_t elaris_ladybird_session_start_download(ElarisLadybird* bridge, uint64_t session_id,
                                                           char const* input_url, char const* suggested_filename,
-                                                          char const* directory, uint64_t* out_download_id) {
+                                                          uint64_t* out_download_id) {
     if (out_download_id)
         *out_download_id = 0;
     auto* session = active_download_session(bridge, session_id);
@@ -222,10 +247,7 @@ extern "C" int32_t elaris_ladybird_session_start_download(ElarisLadybird* bridge
     auto filename = suggested_filename && suggested_filename[0] ? AK::ByteString{suggested_filename} : url.basename();
     if (filename.is_empty())
         filename = AK::ByteString{"download"};
-    auto destination =
-        directory && directory[0]
-            ? unique_download_path(AK::ByteString{directory}, Web::sanitize_suggested_download_filename(filename))
-            : WebView::Application::the().WebView::Application::default_path_for_downloaded_file(filename);
+    auto destination = session->default_path_for_downloaded_file(filename);
     if (destination.is_error())
         return fail("could not select a destination for the download");
     *out_download_id = session->file_downloader().download_file(
@@ -402,10 +424,35 @@ extern "C" int32_t elaris_ladybird_set_session_site_permission(ElarisLadybird* b
     if (!bridge || !on_owner_thread(bridge) || !site || !key || choice < 0 || choice > 2 ||
         !bridge->sessions.contains(id))
         return fail("invalid site permission");
-    auto name = permission_name(AK::StringView{key, strlen(key)});
-    auto url = URL::Parser::basic_parse(AK::StringView{site, strlen(site)});
-    if (name.has_value() && url.has_value() && (url->scheme() == "http"sv || url->scheme() == "https"sv))
-        bridge->sessions.at(id)->permission_manager->set_decision(*name, url->origin(), permission_choice(choice));
+    if (auto target = permission_site({site, strlen(site)}, {key, strlen(key)}); target.has_value())
+        bridge->sessions.at(id)->permission_manager->set_decision(target->first, target->second,
+                                                                  permission_choice(choice));
+    return succeed();
+}
+
+// Makes a JSON list of site, key and choice rows everything the session has decided. A session reopens with what it
+// last wrote to its own file, which can still hold a decision its profile has reset since. The live private session,
+// when `id` is 0, only honors the blocks in the list, in place of the default profile's.
+extern "C" int32_t elaris_ladybird_set_session_site_permissions(ElarisLadybird* bridge, uint64_t id, char const* json) {
+    if (!bridge || !on_owner_thread(bridge) || !json || (id && !bridge->sessions.contains(id)))
+        return fail("invalid site permissions");
+    if (!id) {
+        auto session = bridge->private_generation.strong_ref();
+        if (!session)
+            return fail("no private session is open");
+        auto choices = parse_site_choices(json);
+        if (!choices.has_value())
+            return fail("invalid site permission list");
+        Vector<WebView::InheritedBlock> blocks;
+        for (auto const& row : *choices) {
+            if (row.decision == WebView::PermissionDecision::Block)
+                blocks.append({row.name, row.origin});
+        }
+        session->permission_manager->set_inherited_blocks(AK::move(blocks));
+        return succeed();
+    }
+    if (!replace_site_decisions(*bridge->sessions.at(id)->permission_manager, json))
+        return fail("invalid site permission list");
     return succeed();
 }
 

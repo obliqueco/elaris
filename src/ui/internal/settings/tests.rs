@@ -2,11 +2,13 @@
 
 use elaris_core::permissions::{PermissionKind, PermissionState};
 use elaris_core::settings::{AddressBarPosition, LayoutPresetId, NewTabPosition, SidebarSide};
+use elaris_core::shared_settings::SettingsGroup;
 use elaris_ui::{Env, Runtime};
 
 use super::search::search;
 use super::{CATEGORIES, KEYBOARD_CATEGORY, SCROLL};
 use crate::app::AppState;
+use crate::ui::components::menu::open_submenu;
 
 fn runtime(state: AppState) -> Runtime<AppState> {
     runtime_sized(state, (1280.0, 860.0))
@@ -131,6 +133,16 @@ fn click(runtime: &mut Runtime<AppState>, key: &str) {
     for _ in 0..10 {
         runtime.frame(0.016);
     }
+}
+
+/// The key of the row labelled `label` among the menu rows whose keys start with `rows`.
+fn menu_row(runtime: &Runtime<AppState>, rows: &str, label: &str) -> String {
+    runtime
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting && element.label.as_deref() == Some(label))
+        .find_map(|element| element.key.filter(|key| key.starts_with(rows)))
+        .unwrap_or_else(|| panic!("no {label} in {rows}"))
 }
 
 /// The page and the registry that search reads must agree: every entry the page should show is
@@ -262,6 +274,24 @@ fn search_groups_reveal_all_matches_and_reset_for_a_new_query() {
     ui.ime(elaris_ui::Ime::Commit("s".into()));
     ui.frame(0.016);
     assert!(ui.state.expanded_search_groups.is_empty());
+}
+
+#[test]
+fn global_privacy_control_is_searchable_independent_of_shields_and_read_only_in_private() {
+    let mut state = settings_state("settings-privacy");
+    state.settings.content_blocking.enabled = false;
+    let ui = runtime(state);
+    let key = "page-switch-0-global-privacy-control";
+    let hit = search("gpc", &ui.state, CATEGORIES).remove(0);
+    assert_eq!(hit.target, "setting-global-privacy-control");
+    assert!(ui.state.global_privacy_control());
+    assert!(rect(&ui, key).is_some());
+    let private = runtime(AppState::new_private_window_with_url(
+        "elaris://settings/privacy",
+    ));
+    assert!(rect(&private, &hit.target).is_some());
+    assert!(rect(&private, key).is_none());
+    assert!(private.state.global_privacy_control());
 }
 
 #[test]
@@ -460,6 +490,28 @@ fn results_and_the_page_they_cover_each_start_at_their_top() {
 }
 
 #[test]
+fn shortcut_filter_keeps_whole_matching_groups_and_only_matching_titles() {
+    let mut state = settings_state(KEYBOARD_CATEGORY);
+    state.shortcut_filter.text = "  nAVigation  ".into();
+    let mut ui = runtime(state);
+    assert!(rect(&ui, "settings-section-Navigation").is_some());
+    assert!(rect(&ui, "shortcut-keys-reload").is_some());
+    assert!(rect(&ui, "shortcut-keys-reload_bypassing_cache").is_some());
+    assert!(rect(&ui, "settings-section-Page").is_none());
+
+    ui.update(|state, _| state.shortcut_filter.text = "without cache".into());
+    ui.frame(0.016);
+    assert!(rect(&ui, "settings-section-Navigation").is_some());
+    assert!(rect(&ui, "shortcut-keys-reload").is_none());
+    assert!(rect(&ui, "shortcut-keys-reload_bypassing_cache").is_some());
+
+    ui.update(|state, _| state.shortcut_filter.text = "zzzz-no-match".into());
+    ui.frame(0.016);
+    assert!(rect(&ui, "settings-section-Navigation").is_none());
+    assert!(rect(&ui, "settings-section-Results").is_some());
+}
+
+#[test]
 fn clearing_a_category_filter_leaves_the_other_filters_alone() {
     let mut state = settings_state(KEYBOARD_CATEGORY);
     state.site_filter.text = "example.com".into();
@@ -637,13 +689,13 @@ fn split_limit_switch_and_address_choices_stay_separate() {
 #[test]
 fn resetting_a_site_clears_its_permissions_zoom_and_dark_mode_only() {
     let mut state = AppState::new(None);
-    state.permission_store.set(
-        "https://example.com",
+    state.save_permission_choice(
+        "https://example.com".into(),
         PermissionKind::Camera,
         PermissionState::Allow,
     );
-    state.permission_store.set(
-        "https://other.test",
+    state.save_permission_choice(
+        "https://other.test".into(),
         PermissionKind::Camera,
         PermissionState::Block,
     );
@@ -815,20 +867,20 @@ fn opening_the_editor_reveals_only_the_selected_profiles_choices() {
 
 #[test]
 fn profile_switching_is_in_the_sidebar_context_menu() {
+    use elaris_core::settings::ProfileSwitchMode::{NewWindow, SameWindow};
     let (_dir, listed) = two_profiles();
-    let mut state = settings_state("settings-general");
-    state.profile_directory = listed;
-    state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
-    state.open_menu_submenu = Some(("sidebar-context-menu".into(), 1));
-    let ui = runtime(state);
-    assert!(!keys(&ui).contains(&"profile-switcher".to_owned()));
-    for title in ["Switch Profile", "Default", "Work", "New Profile…"] {
-        assert!(
-            ui.elements()
-                .iter()
-                .any(|e| e.label.as_deref() == Some(title)),
-            "{title}"
-        );
+    for (mode, label) in [(SameWindow, "Set Profile"), (NewWindow, "Switch Profile")] {
+        let mut state = settings_state("settings-general");
+        state.profile_directory.clone_from(&listed);
+        state.settings.profile_switch_mode = mode;
+        state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
+        let mut ui = runtime(state);
+        assert!(!keys(&ui).contains(&"profile-switcher".to_owned()));
+        let rows = open_submenu(&mut ui, "sidebar-context-menu", label);
+        ui.frame(0.016);
+        for title in ["Default", "Work", "New Profile…"] {
+            menu_row(&ui, &rows, title);
+        }
     }
 }
 
@@ -848,15 +900,24 @@ fn profile_editor_round_trip() {
         if dark {
             ui.update(|state, _| {
                 state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
-                state.open_menu_submenu = Some(("sidebar-context-menu".into(), 1));
             });
+            ui.frame(0.016);
+            let rows = open_submenu(&mut ui, "sidebar-context-menu", "Set Profile");
             for _ in 0..30 {
                 ui.frame(0.016);
             }
-            click(&mut ui, "sidebar-context-menu-submenu1-item2");
+            let new_profile = menu_row(&ui, &rows, "New Profile…");
+            click(&mut ui, &new_profile);
         } else {
             click(&mut ui, "profile-create");
         }
+        assert!(
+            ui.elements()
+                .iter()
+                .any(|e| !e.exiting && e.label.as_deref() == Some("Create a new profile")),
+            "dark={dark}"
+        );
+        assert!(ui.state.container_editor.is_none(), "dark={dark}");
         click(&mut ui, "profile-save");
         assert!(
             ui.state.profile_error.is_some(),
@@ -895,9 +956,230 @@ fn profile_editor_round_trip() {
         assert_eq!(edited.name, "Studio");
         assert_eq!(edited.icon.as_deref(), Some("camera"));
         click(&mut ui, &actions);
-        click(&mut ui, &format!("{actions}-menu-item2"));
+        click(&mut ui, &format!("{actions}-menu-item3"));
         assert_eq!(host.list().unwrap().len(), 2);
         click(&mut ui, "profile-delete");
         assert_eq!(host.list().unwrap().len(), 1);
+    }
+}
+
+/// Set Profile in the sidebar's own menu, for a profile made in Settings after the space was.
+#[test]
+fn a_profile_made_in_settings_is_set_on_the_space_on_screen() {
+    use elaris_core::context::ProfileId;
+    use elaris_session::internal::InternalPage;
+
+    fn settle(ui: &mut Runtime<AppState>) {
+        for _ in 0..60 {
+            ui.frame(0.016);
+        }
+    }
+
+    for settings_only in [true, false] {
+        let case = format!("settings_only={settings_only}");
+        let dir = tempfile::tempdir().unwrap();
+        let paths = elaris_core::paths::Paths::for_profile_root(dir.path());
+        let host = crate::profiles::host(paths.clone()).unwrap();
+        let mut ui = Runtime::new(
+            AppState::new(None),
+            crate::ui::view,
+            (1280.0, 860.0),
+            Env::new(false, 1.0),
+        );
+        ui.poll = Some(crate::app::poll);
+        settle(&mut ui);
+        let home = ui.state.browser.active_space();
+
+        ui.update(|state, tx| state.open_space_editor(None, tx));
+        settle(&mut ui);
+        click(&mut ui, "space-name");
+        ui.paste("Reading");
+        ui.frame(0.016);
+        click(&mut ui, "space-save");
+        settle(&mut ui);
+        let made = ui.state.browser.active_space();
+        assert_ne!(made, home, "{case}");
+        assert_eq!(ui.state.browser.space_profile(made), ProfileId::DEFAULT);
+
+        // The other space holds Settings when this one is to stay empty.
+        if !settings_only {
+            ui.update(|state, tx| state.switch_space(home, tx));
+            settle(&mut ui);
+        }
+        ui.update(|state, tx| {
+            crate::app::open_settings(state, tx);
+            state.show_settings_category("settings-general");
+        });
+        settle(&mut ui);
+        click(&mut ui, "profile-create");
+        click(&mut ui, "profile-name");
+        ui.paste("Work");
+        ui.frame(0.016);
+        click(&mut ui, "profile-save");
+        assert_eq!(ui.state.profile_error, None, "{case}");
+        let work = host.list().unwrap().pop().unwrap();
+        assert_eq!(work.name, "Work", "{case}");
+        let work = work.id;
+
+        for space in [home, made] {
+            ui.update(|state, tx| state.switch_space(space, tx));
+            settle(&mut ui);
+        }
+        let tabs = usize::from(settings_only);
+        assert_eq!(ui.state.browser.space_tab_count(made), tabs, "{case}");
+
+        let [x, y, width, height] = rect(&ui, "tabs-scroll").unwrap();
+        let (x, y) = (x + width / 2.0, y + height - 12.0);
+        ui.pointer_move(x, y);
+        ui.secondary_down(x, y);
+        ui.secondary_up(x, y);
+        settle(&mut ui);
+        let rows = open_submenu(&mut ui, "sidebar-context-menu", "Set Profile");
+        settle(&mut ui);
+        let row = menu_row(&ui, &rows, "Work");
+        click(&mut ui, &row);
+        settle(&mut ui);
+
+        assert!(ui.state.spaces_ui.editor.is_none(), "{case}");
+        assert!(rect(&ui, "space-creator").is_none(), "{case}");
+        assert_eq!(ui.state.profile_error, None, "{case}");
+
+        let check = |state: &AppState, when: &str| {
+            let browser = &state.browser;
+            assert_eq!(browser.spaces().len(), 2, "{case}, {when}");
+            assert_eq!(browser.active_space(), made, "{case}, {when}");
+            assert_eq!(browser.space_profile(made), work, "{case}, {when}");
+            assert_eq!(
+                browser.space_profile(home),
+                ProfileId::DEFAULT,
+                "{case}, {when}"
+            );
+            assert_eq!(browser.space_tab_count(made), tabs, "{case}, {when}");
+            assert_eq!(
+                browser
+                    .internal_tab_of(InternalPage::Settings, work)
+                    .is_some(),
+                settings_only,
+                "{case}, {when}"
+            );
+        };
+        check(&ui.state, "after Set Profile");
+
+        ui.state.persist_session_if_changed();
+        host.services(ProfileId::DEFAULT)
+            .unwrap()
+            .storage()
+            .flush_on_close()
+            .unwrap();
+        let window = ui.state.window_id;
+        drop((ui, host));
+        crate::app::unregister_window(window);
+
+        let _host = crate::profiles::host(paths).unwrap();
+        let restored = AppState::new(None);
+        check(&restored, "after a relaunch");
+        crate::app::unregister_window(restored.window_id);
+    }
+}
+
+fn sharing_page(size: (f32, f32)) -> Runtime<AppState> {
+    crate::profiles::ProfileShared::reset_test_windows();
+    let mut ui = runtime_sized(settings_state("settings-general"), size);
+    ui.update(|_, tx| tx.scroll_into_view("setting-share-settings"));
+    for _ in 0..30 {
+        ui.frame(0.016);
+    }
+    ui
+}
+
+fn press_key(ui: &mut Runtime<AppState>, key: elaris_ui::Key) {
+    ui.key(elaris_ui::KeyEvent {
+        key,
+        mods: Default::default(),
+    });
+    for _ in 0..30 {
+        ui.frame(0.016);
+    }
+}
+
+/// The groups drawn as picked, by the state their rows report.
+fn picked(ui: &Runtime<AppState>) -> Vec<SettingsGroup> {
+    let groups = ui.state.sharing_editor.clone().unwrap();
+    for group in SettingsGroup::ALL {
+        assert!(rect(ui, &format!("shared-group-{}", group.key())).is_some());
+    }
+    groups.into_iter().collect()
+}
+
+#[test]
+fn the_shared_settings_dialog_changes_nothing_until_it_is_saved() {
+    for size in [(1280.0, 860.0), (480.0, 420.0)] {
+        let mut ui = sharing_page(size);
+        let switch = ui
+            .elements()
+            .into_iter()
+            .find(|element| element.label.as_deref() == Some("Share settings across profiles"))
+            .expect("the switch");
+        let [x, y, width, height] = switch.rect;
+        let turn_on = |ui: &mut Runtime<AppState>| {
+            let (x, y) = (x + width / 2.0, y + height / 2.0);
+            ui.pointer_move(x, y);
+            ui.pointer_down(x, y);
+            ui.pointer_up(x, y);
+            for _ in 0..30 {
+                ui.frame(0.016);
+            }
+        };
+        turn_on(&mut ui);
+        assert_eq!(picked(&ui), SettingsGroup::ALL, "{size:?}");
+        let panel = rect(&ui, "shared-settings-dialog").unwrap();
+        let (cancel, save) = (
+            rect(&ui, "shared-settings-cancel").unwrap(),
+            rect(&ui, "shared-settings-save").unwrap(),
+        );
+        assert!(panel[0] >= 0.0 && panel[0] + panel[2] <= size.0, "{size:?}");
+        assert!(panel[1] >= 0.0 && panel[1] + panel[3] <= size.1, "{size:?}");
+        assert!((cancel[2] - save[2]).abs() < 1.0, "{size:?}");
+        assert!(save[1] + save[3] <= panel[1] + panel[3], "{size:?}");
+
+        press_key(&mut ui, elaris_ui::Key::Escape);
+        assert!(ui.state.sharing_editor.is_none());
+        assert!(ui.state.shared_groups().is_empty());
+
+        turn_on(&mut ui);
+        click(&mut ui, "shared-settings-cancel");
+        assert!(ui.state.sharing_editor.is_none() && ui.state.shared_groups().is_empty());
+        for _ in 0..30 {
+            ui.frame(0.016);
+        }
+
+        turn_on(&mut ui);
+        for group in SettingsGroup::ALL {
+            ui.update(|_, tx| tx.scroll_into_view(format!("shared-group-{}", group.key())));
+            for _ in 0..30 {
+                ui.frame(0.016);
+            }
+            click(&mut ui, &format!("shared-group-{}", group.key()));
+        }
+        assert_eq!(picked(&ui), []);
+        click(&mut ui, "shared-settings-save");
+        assert!(ui.state.sharing_editor.is_some(), "Save is disabled");
+        click(&mut ui, "shared-settings-all");
+        assert_eq!(picked(&ui), SettingsGroup::ALL);
+        click(&mut ui, "shared-group-keyboard");
+        click(&mut ui, "shared-settings-save");
+        assert_eq!(ui.state.shared_groups().len(), 4);
+
+        for _ in 0..30 {
+            ui.frame(0.016);
+        }
+        ui.update(|_, tx| tx.scroll_into_view("share-settings-edit"));
+        for _ in 0..30 {
+            ui.frame(0.016);
+        }
+        click(&mut ui, "share-settings-edit");
+        assert_eq!(picked(&ui).len(), 4, "{size:?}");
+        press_key(&mut ui, elaris_ui::Key::Escape);
+        assert_eq!(ui.state.shared_groups().len(), 4);
     }
 }

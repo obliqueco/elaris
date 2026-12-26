@@ -42,7 +42,6 @@ typedef enum {
     ELARIS_LADYBIRD_FORM_PICKER = 22,      /* JSON in text, empty when dismissed. */
     ELARIS_LADYBIRD_NAVIGATION_ITEMS = 23, /* JSON session history targets in text; request_id echoes the request. */
     ELARIS_LADYBIRD_PERMISSION_PROMPT = 24,
-    ELARIS_LADYBIRD_PERMISSION_SAVED = 25,
     ELARIS_LADYBIRD_PERMISSION_USE = 26, /* Permission key in text, visible flag in value. */
     /* Element fullscreen in value, sent before the page lays out for it. FULLSCREEN_LAID_OUT follows on Linux. */
     ELARIS_LADYBIRD_WEB_FULLSCREEN = 27,
@@ -172,9 +171,11 @@ int32_t elaris_ladybird_manage_extensions(ElarisLadybird*, int32_t action, char 
 
 /* Permission event text is the origin and selection is the permission key.
  * Prompt value 1 is a question, 2 is an OS denial notice, and 0 clears the prompt.
- * Saved value 1 is Allow and 2 is Block. Reply choice 0 dismisses, 1 allows, 2 blocks and 3 allows while the
- * site is in use, which saves nothing. */
-int32_t elaris_ladybird_reply_to_permission(ElarisLadybirdView*, uint64_t request_id, int32_t choice);
+ * Reply choice 0 dismisses, 1 allows, 2 blocks and 3 allows while the site is in use, which saves nothing.
+ * out_accepted is 1 when choice 1, 2 or 3 answered the question, and 0 when the prompt was dismissed or its
+ * document no longer asks. Only an accepted choice 1 or 2 is a decision to save. */
+int32_t elaris_ladybird_reply_to_permission(ElarisLadybirdView*, uint64_t request_id, int32_t choice,
+                                            int32_t* out_accepted);
 /* Replace the ordinary session's site decisions with rows of [origin, key, choice]. */
 int32_t elaris_ladybird_set_permissions(ElarisLadybird*, char const* json);
 int32_t elaris_ladybird_set_permission_default(ElarisLadybird*, char const* key, int32_t blocked);
@@ -454,7 +455,12 @@ int32_t elaris_ladybird_create(const char* resource_dir, const char* profile_dir
 int32_t elaris_ladybird_create_with_session(const char* resource_dir, const char* profile_dir,
                                             int32_t restore_session_cookies, ElarisLadybirdEventCallback callback,
                                             void* context, ElarisLadybird** out_bridge);
-/* An optional per-application destination override. NULL restores the operating system Downloads directory. */
+int32_t elaris_ladybird_create_with_options(const char* resource_dir, const char* profile_dir,
+                                            int32_t restore_session_cookies, int32_t global_privacy_control,
+                                            ElarisLadybirdEventCallback callback, void* context,
+                                            ElarisLadybird** out_bridge);
+/* An optional destination override for the default profile's sessions. NULL restores the operating system Downloads
+ * directory. */
 int32_t elaris_ladybird_set_download_directory(ElarisLadybird* bridge, const char* path);
 /* Starts an HTTP(S) URL through Ladybird's request server and returns its Ladybird-side ID. */
 int32_t elaris_ladybird_start_download(ElarisLadybird* bridge, const char* url, const char* suggested_filename,
@@ -487,10 +493,14 @@ int32_t elaris_ladybird_session_view(ElarisLadybird*, uint64_t id, uint64_t view
  * pumping. */
 int32_t elaris_ladybird_close_session(ElarisLadybird*, uint64_t id);
 /* What a session does with prompts, by JSON: the permissions it blocks, a site's decision, force dark, autoplay and
- * content blocking. A session blocks every prompt until its profile's policy arrives. */
+ * content blocking. A session blocks every prompt until its profile's policy arrives. The permissions of session 0 are
+ * those of the live private session, which follows the application's until they are set. The list of site permissions
+ * holds [site, key, choice] rows and replaces every decision the session kept, except one-time grants. For session 0
+ * its blocks replace those of the default profile that the live private session honors, and its grants are ignored. */
 int32_t elaris_ladybird_set_session_permission_defaults(ElarisLadybird*, uint64_t id, char const* json);
 int32_t elaris_ladybird_set_session_site_permission(ElarisLadybird*, uint64_t id, char const* site, char const* key,
                                                     int32_t choice);
+int32_t elaris_ladybird_set_session_site_permissions(ElarisLadybird*, uint64_t id, char const* json);
 int32_t elaris_ladybird_set_session_force_dark(ElarisLadybird*, uint64_t id, int32_t enabled, char const* json);
 int32_t elaris_ladybird_set_session_autoplay(ElarisLadybird*, uint64_t id, int32_t default_policy, char const* json);
 int32_t elaris_ladybird_set_session_content_blocking(ElarisLadybird*, uint64_t id, int32_t enabled, char const* json);
@@ -500,10 +510,14 @@ int32_t elaris_ladybird_set_view_shields(ElarisLadybirdView*, int32_t enabled, c
 /* Clears a session's data while its views stay open; other sessions are untouched. */
 int32_t elaris_ladybird_clear_session_data(ElarisLadybird*, uint64_t id, int64_t since_ms, int32_t flags,
                                            uint64_t request_id);
+/* Where a session saves downloads and screenshots nobody chose a path for. NULL is the operating system Downloads
+ * directory, which a session starts with. The application's override never applies to these. The private setter reaches
+ * the live private session of a profile other than the default, whose private session follows the application's. */
+int32_t elaris_ladybird_set_session_download_directory(ElarisLadybird*, uint64_t session_id, char const* path);
+int32_t elaris_ladybird_set_private_download_directory(ElarisLadybird*, char const* path);
 /* Transfers in a session's own network context. They never reach another session's history or directory. */
 int32_t elaris_ladybird_session_start_download(ElarisLadybird*, uint64_t session_id, char const* url,
-                                               char const* suggested_filename, char const* directory,
-                                               uint64_t* download_id);
+                                               char const* suggested_filename, uint64_t* download_id);
 int32_t elaris_ladybird_session_start_download_to(ElarisLadybird*, uint64_t session_id, char const* url,
                                                   char const* destination, uint64_t* download_id);
 int32_t elaris_ladybird_pause_session_download(ElarisLadybird*, uint64_t session_id, uint64_t download_id,
@@ -560,6 +574,9 @@ int32_t elaris_ladybird_reset_private_session(ElarisLadybird*);
 int32_t elaris_ladybird_set_display_refresh_rate(ElarisLadybirdView* view, double refresh_rate);
 /* A display ID of zero uses timer-based pacing. */
 int32_t elaris_ladybird_set_display_metadata(ElarisLadybirdView* view, uint32_t display_id, double refresh_rate);
+/* A vsynced page presentation on CLOCK_MONOTONIC. Ignored if the view has changed displays. */
+void elaris_ladybird_did_refresh_display(ElarisLadybirdView* view, uint32_t display_id, int64_t time_ns,
+                                         uint32_t interval_ns);
 int32_t elaris_ladybird_load(ElarisLadybirdView* view, const char* url);
 /* Formats an HTTP(S) URL with Ladybird's spoof checks. Free the result with elaris_ladybird_free_string(). */
 char* elaris_ladybird_display_address(const char* url, int32_t compact);
@@ -616,8 +633,8 @@ typedef enum {
 } ElarisLadybirdFileDragType;
 
 /* A file drag from another app, at device pixels from the view's top-left. paths holds the dragged local paths, each
- * ended by a NUL byte, as the file picker's reply does. Ladybird's drag protocol needs the files on START, so a DROP
- * or a MOVE that arrives without one starts the drag first. */
+ * ended by a NUL byte, as the file picker's reply does. START previews only the file count. DROP must supply the
+ * files the user dropped, whether or not a preview is still active. */
 int32_t elaris_ladybird_file_drag_event(ElarisLadybirdView* view, ElarisLadybirdFileDragType type, int32_t x, int32_t y,
                                         int32_t modifiers, const uint8_t* paths, size_t length);
 
@@ -697,6 +714,7 @@ int32_t elaris_ladybird_find_end(ElarisLadybirdView*);
 /* Reads the current webpage selection and returns it asynchronously with the request ID. */
 int32_t elaris_ladybird_selected_text(ElarisLadybirdView*, uint64_t request_id);
 int32_t elaris_ladybird_pick_element(ElarisLadybirdView*, uint64_t request_id, int32_t x, int32_t y);
+int32_t elaris_ladybird_preview_element(ElarisLadybirdView*, int32_t depth, int32_t x, int32_t y);
 /* Saves a PNG of the visible page, or of the whole page when full is nonzero, to the download directory. */
 int32_t elaris_ladybird_take_screenshot(ElarisLadybirdView*, int32_t full);
 /* Asks to put a hidden tab to sleep. Ladybird has its pages save their state, then answers with

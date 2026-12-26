@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use crate::shields::Job;
+use elaris_core::context::ProfileId;
 use elaris_core::settings::SettingsChange;
 use elaris_ui::{FileDialogOptions, TextEdit, Tx};
 
@@ -109,15 +110,35 @@ impl AppState {
                 Some("Custom filters cannot contain a NUL character.".to_owned());
             return;
         }
-        self.custom_filter_validation.request(filters, |filters| {
-            let result = elaris_core::settings::validate_content_blocker_rules(&filters);
-            (filters, result)
-        });
+        let selection = self
+            .element_review()
+            .map(|review| (review.choices[review.index].clone(), review.restoring));
+        self.custom_filter_validation
+            .request(filters, move |filters| {
+                let result = if let Some((rule, restoring)) = selection {
+                    elaris_core::shields::prepare_rules(&filters).and_then(|prepared| {
+                        if restoring || prepared.rules.lines().any(|line| line == rule) {
+                            Ok(())
+                        } else {
+                            Err("The selected element filter could not be applied.".into())
+                        }
+                    })
+                } else {
+                    elaris_core::settings::validate_content_blocker_rules(&filters)
+                };
+                (filters, result)
+            });
     }
 
     pub(crate) fn remove_custom_content_blocker_list(&mut self, identifier: String, tx: &mut Tx) {
         if self.browser.private || !self.shared.shields.submit(Job::Remove(identifier)) {
             self.toasts.show(tx, "Could not remove the filter list");
+        }
+    }
+
+    pub(crate) fn update_custom_content_blocker_list(&mut self, identifier: String, tx: &mut Tx) {
+        if self.browser.private || !self.shared.shields.submit(Job::Update(identifier)) {
+            self.toasts.show(tx, "Could not update the filter list");
         }
     }
 
@@ -150,20 +171,80 @@ impl AppState {
     }
 
     fn commit_custom_content_blocker_rules(&mut self, filters: String, tx: &mut Tx) {
-        if self.browser.private || self.settings.content_blocking.custom_filters == filters {
-            self.content_blocking_dialog = None;
-            self.content_blocking_error = None;
+        let review = self.element_review().map(|review| review.restoring);
+        let next = filters.clone();
+        // The filters that were there, when saving `filters` changes them.
+        let save = |state: &mut Self| {
+            if state.browser.private || state.settings.content_blocking.custom_filters == next {
+                return None;
+            }
+            let previous = std::mem::replace(
+                &mut state.settings.content_blocking.custom_filters,
+                next.clone(),
+            );
+            state.save_setting(SettingsChange::ContentBlockingCustomFilters(next));
+            Some(previous)
+        };
+        let owner = self
+            .browser
+            .active_tab()
+            .map_or(self.window_profile(), crate::tab::Tab::profile);
+        let previous = if review.is_some() {
+            self.cancel_shields_picker();
+            self.as_profile(owner, save).flatten()
+        } else {
+            save(self)
+        };
+        self.close_content_blocking_dialog();
+        let Some(previous) = previous else {
+            return;
+        };
+        if review.is_some() {
+            self.filters_changed_in(owner);
+        } else {
+            self.sync_engine_content_blocking();
+        }
+        let message = match review {
+            Some(true) => "Element filter removed",
+            Some(false) => "Element blocked. Restore it in Elaris Shields.",
+            None => "Custom filters saved",
+        };
+        if review.is_none() {
+            self.toasts.show(tx, message);
             return;
         }
+        self.toasts.show(
+            tx,
+            crate::toast::Toast::new(message).action("Undo", move |state, _| {
+                let undone = state.as_profile(owner, |state| {
+                    if state.settings.content_blocking.custom_filters != filters {
+                        return false;
+                    }
+                    state
+                        .settings
+                        .content_blocking
+                        .custom_filters
+                        .clone_from(&previous);
+                    state.save_setting(SettingsChange::ContentBlockingCustomFilters(
+                        previous.clone(),
+                    ));
+                    true
+                });
+                if undone == Some(true) {
+                    state.filters_changed_in(owner);
+                }
+            }),
+        );
+    }
 
-        self.settings.content_blocking.custom_filters = filters.clone();
-        self.save_setting(SettingsChange::ContentBlockingCustomFilters(
-            filters.clone(),
-        ));
-        self.sync_engine_content_blocking();
-        self.content_blocking_dialog = None;
-        self.content_blocking_error = None;
-        self.toasts.show(tx, "Custom filters saved");
+    /// Applies the saved filters of `profile` to its pages here.
+    fn filters_changed_in(&mut self, profile: ProfileId) {
+        if let Ok(Some(owner)) = self.other_services(profile) {
+            super::shields::configure(&owner);
+            self.send_shields_policy_of(profile);
+        } else {
+            self.sync_engine_content_blocking();
+        }
     }
 }
 

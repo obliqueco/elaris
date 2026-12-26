@@ -3,7 +3,8 @@
 use super::{
     Browser, Command, Engine, Error, InternalPage, InternalRoute, Surface, Tab, TabId, ViewCommand,
 };
-use crate::engine::FakeEngine;
+use crate::engine::{FakeEngine, ViewContext};
+use elaris_core::context::ContextKey;
 
 mod clipboard;
 mod downloads;
@@ -42,6 +43,10 @@ fn ready() -> (Browser, FakeEngine) {
     browser.poll();
     sent(&fake);
     (browser, fake)
+}
+
+fn is_private(context: &ViewContext) -> bool {
+    matches!(context.key, ContextKey::Private(_))
 }
 
 fn view(id: TabId, command: ViewCommand) -> Command {

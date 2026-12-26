@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use elaris_ui::{PointerPress, Tx};
 
 use super::{RECENTLY_CLOSED_LIMIT, RecentlyClosedTab};
-use crate::browser::{Browser, split::Split};
+use crate::browser::{Browser, folders::LineKind, split::Split};
 use crate::omnibox;
 use crate::shortcuts::Shortcut;
 use crate::tab::{FolderId, Tab, TabId, TabSection};
@@ -18,8 +18,9 @@ use elaris_core::settings::PinnedClose;
 const CLOSE_DECISION_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) enum CloseAction {
-    SwitchProfile(elaris_core::context::ProfileId),
     Archive,
+    /// Reopen the Space's tabs with fresh identities after all their pages agree.
+    SpaceProfile(Box<elaris_session::spaces::Space>),
     Tabs {
         keep: Option<TabId>,
     },
@@ -58,11 +59,19 @@ pub(super) struct ClosingTabs {
     checking: usize,
     cancelled: bool,
     started: Instant,
-    /// When the page being checked was asked whether it may unload.
+    /// When the page being checked was last left to decide whether it may unload: asked, or
+    /// given the user's answer to its prompt.
     pub(super) asked: Instant,
 }
 
 impl ClosingTabs {
+    pub(super) fn space_edit(&self) -> Option<&elaris_session::spaces::Space> {
+        match &self.action {
+            CloseAction::SpaceProfile(edit) => Some(edit),
+            _ => None,
+        }
+    }
+
     /// Whether a new request on `tab` must wait for this one: this one is checking or closing
     /// the tab, or keeps it and the new request would close it.
     fn blocks(&self, tab: TabId, closes: bool) -> bool {
@@ -125,9 +134,14 @@ impl super::AppState {
     }
 
     /// A click on a tab: Ctrl (Cmd on macOS) adds it to or drops it from the selection, which
-    /// starts with the active tab; a plain click shows it.
+    /// starts with the active tab; Shift selects up to it; a plain click shows it.
     pub(crate) fn press_tab(&mut self, tab: TabId, tx: &mut Tx) {
-        if tx.mods().cmd {
+        let mods = tx.mods();
+        if mods.shift {
+            self.select_tabs_to(tab, mods.cmd);
+            return;
+        }
+        if mods.cmd {
             if self.tab_selection.is_empty() {
                 self.tab_selection
                     .extend(self.browser.active_tab().map(Tab::id));
@@ -146,8 +160,104 @@ impl super::AppState {
         }
     }
 
+    /// Selects the tabs in view from the last one picked, or else the active tab, to `tab`, in
+    /// place of the selection or, with `extend`, on top of it.
+    fn select_tabs_to(&mut self, tab: TabId, extend: bool) {
+        let tabs = self.tabs_in_view();
+        let place = |id: TabId| tabs.iter().position(|other| *other == id);
+        let active = self.browser.active_tab().map(Tab::id);
+        let end = place(tab);
+        let start = self
+            .tab_selection
+            .iter()
+            .rev()
+            .copied()
+            .chain(active)
+            .find_map(place)
+            .or(end);
+        let (Some(start), Some(end)) = (start, end) else {
+            return;
+        };
+        let range = &tabs[start.min(end)..=start.max(end)];
+        if extend {
+            self.tab_selection.retain(|id| !range.contains(id));
+        } else {
+            self.tab_selection.clear();
+        }
+        // The start stays last, so the next Shift-click measures from it again.
+        self.tab_selection
+            .extend(range.iter().copied().filter(|id| *id != tabs[start]));
+        self.tab_selection.push(tabs[start]);
+    }
+
+    /// The tabs in the order the tab bar draws them: a split's tabs together where its first row
+    /// is, and none that a closed folder hides.
+    fn tabs_in_view(&self) -> Vec<TabId> {
+        let mut view = Vec::new();
+        for section in [
+            TabSection::Favourite,
+            TabSection::Pinned,
+            TabSection::Regular,
+        ] {
+            let hidden: HashSet<_> = self
+                .folder_outline(section)
+                .into_iter()
+                .filter(|line| line.hidden)
+                .filter_map(|line| match line.kind {
+                    LineKind::Tab(id) => Some(id),
+                    LineKind::Header(_) => None,
+                })
+                .collect();
+            let shown: Vec<_> = self.browser.section_tabs(section).map(Tab::id).collect();
+            for &tab in shown.iter().filter(|tab| !hidden.contains(tab)) {
+                let panes = crate::ui::split_tabs::members(self, section, tab)
+                    .filter(|panes| panes.iter().all(|pane| shown.contains(pane)));
+                match panes {
+                    Some(panes) if view.contains(&panes[0]) => {}
+                    Some(panes) => view.extend(panes),
+                    None => view.push(tab),
+                }
+            }
+        }
+        view
+    }
+
     pub(crate) fn tab_selected(&self, tab: TabId) -> bool {
         self.tab_selection.contains(&tab)
+    }
+
+    /// The selected rows that drag along with the row holding `held`, each with its tabs, in
+    /// displayed order. Rows hidden in closed folders stay there. None unless that row is one of several
+    /// selected.
+    pub(crate) fn dragged_selection(&self, held: &[TabId]) -> Vec<Vec<TabId>> {
+        let mut rows: Vec<Vec<TabId>> = Vec::new();
+        if self.tab_selection.len() < 2 {
+            return Vec::new();
+        }
+        let hidden: HashSet<TabId> = [TabSection::Pinned, TabSection::Regular]
+            .into_iter()
+            .flat_map(|section| self.browser.outline(section))
+            .filter_map(|line| match line.kind {
+                LineKind::Tab(id) if line.hidden => Some(id),
+                _ => None,
+            })
+            .collect();
+        for tab in self.browser.shown_tabs() {
+            let id = tab.id();
+            if rows.iter().flatten().any(|moving| *moving == id) {
+                continue;
+            }
+            let row =
+                crate::ui::split_tabs::members(self, tab.section(), id).unwrap_or_else(|| vec![id]);
+            let shows = row.iter().any(|id| !hidden.contains(id));
+            if shows && row.iter().any(|id| self.tab_selected(*id)) {
+                rows.push(row);
+            }
+        }
+        if rows.len() < 2 || !rows.iter().any(|row| row == held) {
+            return Vec::new();
+        }
+        rows
     }
 
     /// The selected tabs in tab order, when there are at least two and the split view fits them.
@@ -158,10 +268,7 @@ impl super::AppState {
             .map(Tab::id)
             .filter(|id| self.tab_selected(*id))
             .collect();
-        let limit = self
-            .browser
-            .split_view_limit
-            .min(crate::browser::split::MAX_PANES);
+        let limit = self.browser.split_limit(tabs.iter().copied());
         (2..=limit).contains(&tabs.len()).then_some(tabs)
     }
 
@@ -377,7 +484,7 @@ impl super::AppState {
 
     /// Closes the site controls and every menu of the page on screen.
     fn close_page_ui(&mut self) {
-        self.shields_picker = None;
+        self.cancel_shields_picker();
         self.site_permissions_open = false;
         self.dismiss_page_menu();
         self.dismiss_navigation_menu();
@@ -539,6 +646,7 @@ impl super::AppState {
     /// Rune's close request (the close button, the system's Close): closes now when no page
     /// objects, otherwise once every page has agreed to unload.
     pub(crate) fn close_requested(&mut self, _: &mut Tx) -> bool {
+        self.replaced_by_window = false;
         #[cfg(target_os = "linux")]
         if self.holds_close_for_quit_dialog(crate::app::open_window_count()) {
             return false;
@@ -576,6 +684,7 @@ impl super::AppState {
     }
 
     pub(super) fn request_window_unload(&mut self, quit: bool, tx: &mut Tx) {
+        self.replaced_by_window = false;
         let targets = self.browser.tabs().iter().map(Tab::id).collect();
         if !self.closing_tabs.is_empty() {
             self.show_unload_prompt();
@@ -639,6 +748,8 @@ impl super::AppState {
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     fn close_window_cancelled(&mut self, quit: bool) {
+        // A hidden favourite may have come on screen to ask whether it could close.
+        self.browser.reconcile_visible_selection();
         self.cancel_extension_close();
         #[cfg(all(target_os = "linux", feature = "linux-updates"))]
         if quit {
@@ -656,7 +767,7 @@ impl super::AppState {
         let (closes, keep) = match action {
             CloseAction::Tabs { keep } => (true, keep),
             CloseAction::Archive
-            | CloseAction::SwitchProfile(_)
+            | CloseAction::SpaceProfile(_)
             | CloseAction::Window { .. }
             | CloseAction::Folder { .. } => (true, None),
             CloseAction::Reset { .. } | CloseAction::Sleep { .. } | CloseAction::Unload { .. } => {
@@ -711,16 +822,16 @@ impl super::AppState {
         }
 
         let keep = match close.action {
+            CloseAction::SpaceProfile(edit) => {
+                self.finish_space_profile(*edit, &close.targets);
+                return false;
+            }
             CloseAction::Archive => {
                 self.save_archived_tabs(&close.targets, true);
                 return false;
             }
             CloseAction::Tabs { keep } => keep,
             CloseAction::Window { .. } => return true,
-            CloseAction::SwitchProfile(id) => {
-                self.profile_switch = Some(super::profile_actions::ProfileSwitch::Approved(id));
-                return false;
-            }
             CloseAction::Reset { sleep, switch } => {
                 for tab in close.targets {
                     if switch {
@@ -810,10 +921,33 @@ impl super::AppState {
         if std::mem::take(&mut self.last_tab_closed) {
             self.close_window_approved(false, tx);
         }
+        let editing = self
+            .closing_tabs
+            .iter()
+            .any(|close| close.space_edit().is_some());
         for close in std::mem::take(&mut self.closing_tabs) {
             self.poll_close(close, polled, tx);
         }
+        if editing
+            && !self
+                .closing_tabs
+                .iter()
+                .any(|close| close.space_edit().is_some())
+        {
+            self.retire_unused_profiles();
+        }
         self.show_folder_closed_toasts(tx);
+    }
+
+    /// Gives the page in `tab` its full time again to act on the user's answer to its prompt.
+    /// With `stay` the close is off, whatever the page does next.
+    pub(crate) fn page_prompt_answered(&mut self, tab: TabId, stay: bool) {
+        for close in &mut self.closing_tabs {
+            if close.checking() == tab {
+                close.asked = Instant::now();
+                close.cancelled |= stay;
+            }
+        }
     }
 
     fn poll_close(&mut self, mut close: ClosingTabs, polled: &crate::browser::Polled, tx: &mut Tx) {
@@ -826,11 +960,8 @@ impl super::AppState {
             || polled
                 .committed
                 .iter()
-                .any(|(tab, _, _)| close.targets.contains(tab));
-        if matches!(
-            close.action,
-            CloseAction::Window { .. } | CloseAction::SwitchProfile(_)
-        ) {
+                .any(|(tab, ..)| close.targets.contains(tab));
+        if matches!(close.action, CloseAction::Window { .. }) {
             close.cancelled |= self.browser.tabs().len() != close.targets.len();
         }
         match close.action {
@@ -851,7 +982,7 @@ impl super::AppState {
                 close_decision_timed_out(&mut self.browser, checking, close.asked, tx).then_some(
                     !matches!(
                         close.action,
-                        CloseAction::Archive | CloseAction::SwitchProfile(_)
+                        CloseAction::Archive | CloseAction::SpaceProfile(_)
                     ),
                 )
             });
@@ -1072,10 +1203,26 @@ impl super::AppState {
                 }
             }
         }
+        self.commit_exact_tab_move(&moving, section, target_index, folder, slot)
+    }
+
+    /// [`Self::commit_tab_move_group`] for just `moving`, in that order: a dragged selection
+    /// already lists every tab that moves, and leaves the split partners it doesn't list.
+    pub(crate) fn commit_exact_tab_move(
+        &mut self,
+        moving: &[TabId],
+        section: TabSection,
+        target_index: usize,
+        folder: Option<FolderId>,
+        slot: Option<usize>,
+    ) -> Result<(), crate::browser::Error> {
         if let Some(slot) = slot {
-            self.browser.place_tabs_at(&moving, section, folder, slot)?;
+            self.browser.place_tabs_at(moving, section, folder, slot)?;
             self.persist_session_if_changed();
             return Ok(());
+        }
+        for &tab in moving {
+            self.browser.check_section(tab, section)?;
         }
         // `target_index` counts the section without the moving tabs, so the first goes in before
         // the tab that the index names, or at the end, and each next one after the one before it.
@@ -1086,7 +1233,7 @@ impl super::AppState {
             .filter(|id| !moving.contains(id))
             .nth(target_index);
         let mut previous = None;
-        for tab in moving {
+        for &tab in moving {
             let others: Vec<TabId> = self
                 .browser
                 .section_tabs(section)
@@ -1109,6 +1256,45 @@ impl super::AppState {
         Ok(())
     }
 
+    /// After `tabs` moved to a section: when one is now a favourite that only other spaces show,
+    /// ends the move's animation, which has nowhere to land, and offers to go there.
+    pub(crate) fn announce_hidden_favourite(&mut self, tabs: &[TabId], tx: &mut Tx) {
+        let hidden = tabs
+            .iter()
+            .filter_map(|id| self.browser.tab(*id))
+            .find(|tab| tab.section() == TabSection::Favourite && !self.browser.shows(tab));
+        let Some((tab, home)) = hidden.and_then(|tab| {
+            let home = self.browser.home_space(tab)?;
+            Some((tab.id(), self.browser.spaces().get(home)?))
+        }) else {
+            return;
+        };
+        let toast = crate::toast::Toast::new(format!("Added to Favourites in {}", home.name))
+            .icon(&crate::ui::icons::STAR)
+            .action("Show", move |state: &mut Self, tx| {
+                let home = state
+                    .browser
+                    .tab(tab)
+                    .and_then(|tab| state.browser.home_space(tab));
+                let Some(home) = home else {
+                    state.toasts.show(tx, "That tab is no longer available");
+                    return;
+                };
+                state.switch_space(home, tx);
+                state.activate(tab);
+                tx.focus(focus_key(&state.browser), false);
+            });
+        self.tab_drag.cancel();
+        self.toasts.show(tx, toast);
+    }
+
+    /// Ends the animation of a tab move that failed and says why.
+    pub(crate) fn tab_move_failed(&mut self, error: &crate::browser::Error, tx: &mut Tx) {
+        elaris_core::log::warn!("browser", "cannot move the tab: {error}");
+        self.tab_drag.cancel();
+        self.toasts.show(tx, error.to_string());
+    }
+
     pub(crate) fn move_tab_to_section_animated(
         &mut self,
         tab: TabId,
@@ -1118,6 +1304,14 @@ impl super::AppState {
         let Some(source_section) = self.browser.tab(tab).map(Tab::section) else {
             return;
         };
+        let partners = self.split_partners(tab, section);
+        if let Err(error) = std::iter::once(&tab)
+            .chain(&partners)
+            .try_for_each(|id| self.browser.check_section(*id, section))
+        {
+            self.tab_move_failed(&error, tx);
+            return;
+        }
         let target_index = self
             .browser
             .section_tabs(section)
@@ -1135,7 +1329,7 @@ impl super::AppState {
                     if state
                         .browser
                         .tab(tab)
-                        .is_some_and(|item| item.section() == section)
+                        .is_some_and(|item| item.section() == section && state.browser.shows(item))
                         && let Some(from) = drawn.map(|(rect, _)| rect).or(from)
                     {
                         state
@@ -1147,13 +1341,11 @@ impl super::AppState {
                 self.tab_drag.transition(tab, source_section, section, from);
             }
         }
-        let partners = self.split_partners(tab, section);
         if let Err(error) = self.browser.move_tab_to(tab, section, target_index) {
-            self.tab_drag.cancel();
-            elaris_core::log::warn!("browser", "cannot move the tab: {error}");
+            self.tab_move_failed(&error, tx);
             return;
         }
-        for (offset, partner) in partners.into_iter().enumerate() {
+        for (offset, partner) in partners.iter().copied().enumerate() {
             if let Some(from) = self.tab_drag.tab_rect(partner) {
                 self.tab_drag
                     .transition(partner, source_section, section, from);
@@ -1167,6 +1359,8 @@ impl super::AppState {
                 elaris_core::log::warn!("browser", "cannot move a split partner tab: {error}");
             }
         }
+        let moved: Vec<_> = std::iter::once(tab).chain(partners).collect();
+        self.announce_hidden_favourite(&moved, tx);
         self.persist_session_if_changed();
         tx.animated();
         tx.motion(crate::ui::TAB_REORDER_MOTION);
@@ -1186,6 +1380,7 @@ impl super::AppState {
         self.folder_move_search = elaris_ui::TextEdit::default();
         self.context_menu = Some((tab, point));
         self.context_folder = None;
+        self.context_new_tab = false;
     }
 
     pub(crate) fn context_menu(&self) -> Option<(Option<TabId>, PointerPress)> {
@@ -1196,6 +1391,7 @@ impl super::AppState {
         self.open_menu_submenu = None;
         self.context_menu = None;
         self.context_folder = None;
+        self.context_new_tab = false;
     }
 
     pub(crate) fn close_active(&mut self) {

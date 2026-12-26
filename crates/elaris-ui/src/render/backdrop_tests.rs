@@ -113,6 +113,40 @@ fn blur(rect: [f32; 4], sigma: f32) -> Instance {
     Instance { rect, fill: [0.0, 0.0, 0.0, 1.0], clip: NO_CLIP, params: [sigma, KIND_BACKDROP_BLUR, 0.0, 1.0], ..bytemuck::Zeroable::zeroed() }
 }
 
+#[test]
+fn distant_blurs_reuse_one_small_copy_and_match_their_individual_pixels() {
+    let Some(gpu) = Gpu::test_headless() else { return };
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    let mut renderer = Renderer::new(device, OFFSCREEN_FORMAT);
+    let mut text = crate::text::TextSystem::new(&[], ("Inter", "Inter"));
+    let size = (1536, 1024);
+    let target = Offscreen::new(device, size.0, size.1);
+    let left = blur([64.5, 80.5, 64.0, 32.0], 8.0);
+    let right = blur([1408.5, 896.5, 64.0, 32.0], 8.0);
+    let mut draw = |blurs: &[Instance]| {
+        let mut scene = vec![
+            rect([0.0, 0.0, 1536.0, 1024.0], [0.0, 0.0, 1.0, 1.0]),
+            rect([96.0, 0.0, 1344.0, 1024.0], [1.0, 0.0, 0.0, 1.0]),
+        ];
+        scene.extend_from_slice(blurs);
+        renderer.prepare(device, queue, &mut text.atlas, &scene, size);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        renderer.draw(&mut encoder, &target.view, [0.0; 4]);
+        target.copy(&mut encoder);
+        queue.submit([encoder.finish()]);
+        let copy = &renderer.backdrops[0].texture;
+        (target.read(device), [copy.width(), copy.height()])
+    };
+    let (mut expected, first) = draw(&[left]);
+    let (other, second) = draw(&[right]);
+    let mid = expected.len() / 2;
+    expected[mid..].copy_from_slice(&other[mid..]);
+    let (actual, both) = draw(&[left, right]);
+    assert_eq!(first, second);
+    assert_eq!(both, first);
+    assert!(actual == expected, "borrowing the same texture changed the picture");
+}
+
 /// A frosted pill in a large window: the pooled copy holds the pill's region, not the window,
 /// follows the pill without a new texture, and the pill still blurs what is under it.
 #[test]

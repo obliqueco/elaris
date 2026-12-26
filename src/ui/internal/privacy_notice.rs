@@ -22,6 +22,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
         "Data sent to websites and providers",
         &[
             "When you visit a website, Elaris and Ladybird make network requests to that site and its embedded resources. The site receives the request data needed to provide its content, such as your IP address and browser request details.",
+            "By default, Elaris sends Global Privacy Control to ask websites not to sell or share your personal information. You can turn it off under Settings → Privacy & security → Website privacy in the default profile. Restart Elaris to apply the change to all profiles and private windows.",
             "When you show bookmarks in an ordinary window, Elaris may load bookmarked pages in the background to fill in missing titles or icons. Private windows do not do this.",
             "Search terms entered in the address bar are sent to your selected search provider when you choose a search suggestion or submit the search. If you turn on search suggestions, what you type is also sent to that provider as you type, except in private windows. This is off by default.",
             "Elaris Shields refreshes enabled filter lists daily. Requests are checked locally. The optional blocked-host log stays in memory for the current page and is unavailable in private windows.",

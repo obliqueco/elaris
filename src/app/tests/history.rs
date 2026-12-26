@@ -2,7 +2,12 @@
 
 use super::*;
 use crate::storage::HistoryMutation;
+use elaris_core::history::ArchivedTab;
 use elaris_ui::Mods;
+use std::sync::Arc;
+
+const DOWNLOADS_NOT_CLEARED: &str =
+    "Could not clear the download history. Only All time clears a damaged one.";
 
 #[test]
 fn archive_persists_searches_reopens_in_space_and_clears_with_history() {
@@ -13,7 +18,10 @@ fn archive_persists_searches_reopens_in_space_and_clears_with_history() {
     state.storage = Some(store.clone());
     let mut tx = Tx::default();
     let home = state.browser.active_space();
-    let work = state.browser.create_space("Work", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
     state.switch_space(work, &mut tx);
     let id = state.browser.open_tab("docs.example").unwrap();
     state.browser.tab_mut(id).unwrap().title = "Überblick".into();
@@ -130,13 +138,11 @@ fn download_history_reset_waits_for_storage_and_reports_failure_with_or_without_
             state.confirm_clear_data(tx);
             assert!(state.toasts.shown.is_empty());
             store.flush_on_close().unwrap();
-            assert!(state.poll_history_page(tx, false));
+            state.poll_history_page(tx, false);
+            assert!(state.poll_clear_data(tx));
         };
         clear(&mut state, &mut tx);
-        assert_eq!(
-            state.clear_data_status.as_deref(),
-            Some("Could not clear download history.")
-        );
+        assert_eq!(state.clear_data_failure(), Some(DOWNLOADS_NOT_CLEARED));
         assert!(state.toasts.shown.is_empty());
         assert_eq!(
             db.list_page("", None, false).unwrap().entries.is_empty(),
@@ -146,7 +152,7 @@ fn download_history_reset_waits_for_storage_and_reports_failure_with_or_without_
         std::fs::remove_dir(&paths.download_history_file).unwrap();
         clear(&mut state, &mut tx);
         assert_eq!(std::fs::read(&paths.download_history_file).unwrap(), b"[]");
-        assert!(state.clear_data_status.is_none());
+        assert!(state.clear_data_failure().is_none());
         assert_eq!(state.toasts.shown.len(), 1);
         assert_eq!(state.toasts.shown[0].toast.message, "Browsing data cleared");
     }
@@ -157,13 +163,17 @@ fn clear_downloads(state: &mut AppState, range: ClearRange, history: bool) {
     state.update_clear_data(|dialog| {
         dialog.range = range;
         dialog.history = history;
-        dialog.engine.download_history = true;
+        dialog.engine = elaris::engine_api::BrowsingData {
+            download_history: true,
+            ..Default::default()
+        };
     });
     let mut tx = Tx::default();
     state.confirm_clear_data(&mut tx);
     assert!(state.toasts.shown.is_empty());
     state.storage.as_ref().unwrap().flush_on_close().unwrap();
-    assert!(state.poll_history_page(&mut tx, false));
+    state.poll_history_page(&mut tx, false);
+    assert!(state.poll_clear_data(&mut tx));
 }
 
 #[test]
@@ -204,7 +214,7 @@ fn bounded_download_history_clear_preserves_older_records_before_and_after_start
         state.browser.seed_download(retained);
         state.browser.seed_download(saved("new.bin"));
         clear_downloads(&mut state, ClearRange::LastHour, false);
-        assert!(state.clear_data_status.is_none());
+        assert!(state.clear_data_failure().is_none());
         assert_eq!(state.toasts.shown.len(), 1);
         let kept = elaris_core::download_history::load(&paths.download_history_file).unwrap();
         assert_eq!(
@@ -274,10 +284,7 @@ fn a_failed_download_history_clear_leaves_every_record_for_the_next_save() {
         }
         state.browser.seed_download(saved("new.bin"));
         clear_downloads(&mut state, range, false);
-        assert_eq!(
-            state.clear_data_status.as_deref(),
-            Some("Could not clear download history.")
-        );
+        assert_eq!(state.clear_data_failure(), Some(DOWNLOADS_NOT_CLEARED));
         if !applied {
             apply(&state);
             state.poll_history_page(&mut Tx::default(), false);
@@ -286,13 +293,13 @@ fn a_failed_download_history_clear_leaves_every_record_for_the_next_save() {
 
         std::fs::remove_dir(path).unwrap();
         store
-            .save_download_history(state.browser.all_downloads())
+            .save_download_history(state.browser.downloads())
             .unwrap();
         store.flush_on_close().unwrap();
         assert_eq!(elaris_core::download_history::load(path).unwrap().len(), 2);
 
         clear_downloads(&mut state, range, false);
-        assert!(state.clear_data_status.is_none());
+        assert!(state.clear_data_failure().is_none());
         assert!(state.browser.downloads().is_empty());
         assert_eq!(std::fs::read(path).unwrap(), b"[]");
     }
@@ -317,10 +324,7 @@ fn bounded_download_history_clear_reports_protection_and_write_errors() {
         state.storage = Some(store.clone());
         clear_downloads(&mut state, ClearRange::LastHour, true);
         assert!(state.toasts.shown.is_empty());
-        assert_eq!(
-            state.clear_data_status.as_deref(),
-            Some("Could not clear download history.")
-        );
+        assert_eq!(state.clear_data_failure(), Some(DOWNLOADS_NOT_CLEARED));
         if protected {
             store.save_download_history(Vec::new()).unwrap();
             store.flush_on_close().unwrap();
@@ -349,10 +353,7 @@ fn bounded_download_history_clear_reports_encoding_errors() {
     invalid.started_at = std::time::UNIX_EPOCH;
     state.browser.seed_download(invalid);
     clear_downloads(&mut state, ClearRange::LastHour, false);
-    assert_eq!(
-        state.clear_data_status.as_deref(),
-        Some("Could not clear download history.")
-    );
+    assert_eq!(state.clear_data_failure(), Some(DOWNLOADS_NOT_CLEARED));
     assert!(state.toasts.shown.is_empty());
     assert_eq!(std::fs::read(paths.download_history_file).unwrap(), b"[ ]");
 }
@@ -408,9 +409,11 @@ fn clearing_browsing_data_in_a_private_window_keeps_saved_data() {
     let clear = |private: bool| {
         let mut state = AppState::new_in(&crate::profiles::ProfileShared::detached(), None);
         state.storage = Some(store.clone());
-        state
-            .browser
-            .add_saved_file(TabId::next(), Ok("saved.bin".into()));
+        state.browser.add_saved_file(
+            TabId::next(),
+            elaris_core::context::ProfileId::DEFAULT,
+            Ok("saved.bin".into()),
+        );
         if private {
             state.discard_startup_tab();
             state.make_private();
@@ -419,22 +422,173 @@ fn clearing_browsing_data_in_a_private_window_keeps_saved_data() {
         state.update_clear_data(|dialog| {
             dialog.range = ClearRange::AllTime;
             dialog.history = true;
-            dialog.engine.download_history = true;
+            dialog.engine = elaris::engine_api::BrowsingData {
+                download_history: true,
+                ..Default::default()
+            };
         });
         state.confirm_clear_data(&mut Tx::default());
         assert!(state.clear_data.is_none());
         store.flush_on_close().unwrap();
         state.poll_history_page(&mut Tx::default(), false);
         let visits = db.list_page("", None, false).unwrap().entries.len();
-        let downloads = state.browser.encoded_download_history().unwrap();
+        let downloads = state
+            .browser
+            .ordinary_downloads_of(elaris_core::context::ProfileId::DEFAULT);
         (
             visits,
-            downloads.contains("saved.bin"),
-            state.clear_data_status.is_some(),
+            downloads.iter().any(|item| item.filename == "saved.bin"),
+            state.clear_data_failure().is_some(),
         )
     };
     assert_eq!(clear(true), (1, true, true));
     assert_eq!(clear(false), (0, false, false));
+}
+
+/// The engine's part of a clear is reported as it went: only its own answer makes it a success, and
+/// a request a restart discards is a failure.
+#[test]
+fn clearing_browsing_data_waits_for_the_engines_answer() {
+    use crate::engine::Command;
+
+    let (engine, fake) = crate::engine::Engine::fake();
+    let mut state = AppState::new(None);
+    state.browser.connect(engine);
+    let mut tx = Tx::default();
+    let mut clear = |state: &mut AppState| {
+        state.open_clear_data();
+        state.update_clear_data(|dialog| dialog.history = false);
+        state.confirm_clear_data(&mut tx);
+        assert!(!state.poll_clear_data(&mut tx), "nothing was cleared yet");
+        assert!(state.toasts.shown.is_empty());
+        fake.commands
+            .try_iter()
+            .find_map(|command| match command {
+                Command::ClearBrowsingData(_, _, reply) => Some(reply),
+                _ => None,
+            })
+            .unwrap()
+    };
+    drop(clear(&mut state));
+    assert!(state.poll_clear_data(&mut Tx::default()));
+    assert!(state.clear_data_failure().is_some());
+    assert!(state.toasts.shown.is_empty());
+
+    let reply = clear(&mut state);
+    reply.answer(Ok(()));
+    assert!(state.poll_clear_data(&mut Tx::default()));
+    assert!(state.clear_data_failure().is_none());
+    assert_eq!(state.toasts.shown[0].toast.message, "Browsing data cleared");
+}
+
+/// A profile's clear settles before it takes another, so opening the dialog again, or how one part
+/// went, never hides that another part failed.
+#[test]
+fn a_clear_with_a_failed_part_never_reports_success() {
+    use crate::engine::Command;
+
+    let root = tempfile::tempdir().unwrap();
+    let _host = crate::profiles::host(storage::Paths::for_profile_root(root.path())).unwrap();
+    let (engine, fake) = crate::engine::Engine::fake();
+    let mut state = AppState::new(None);
+    let store = state.storage.clone().unwrap();
+    state.browser.connect(engine);
+    let mut tx = Tx::default();
+    let replies = || {
+        fake.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::ClearBrowsingData(_, _, reply) => Some(reply),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    state.open_clear_data();
+    state.confirm_clear_data(&mut tx);
+    let mut asked = replies();
+    let first = asked.pop().unwrap();
+
+    // Another request waits in its dialog until this one has settled.
+    state.open_clear_data();
+    state.confirm_clear_data(&mut tx);
+    assert!(state.clear_data.is_some());
+    assert!(replies().is_empty());
+
+    // The engine fails while the history store may still be at it, and the user cancels.
+    first.answer(Err("the site data is locked".into()));
+    state.poll_clear_data(&mut tx);
+    state.open_clear_data();
+    state.clear_data = None;
+    store.flush_on_close().unwrap();
+    state.poll_clear_data(&mut tx);
+    assert!(!state.clearing_data());
+    assert!(state.toasts.shown.is_empty());
+
+    state.open_clear_data();
+    state.confirm_clear_data(&mut tx);
+    replies().pop().unwrap().answer(Ok(()));
+    store.flush_on_close().unwrap();
+    state.poll_clear_data(&mut tx);
+    assert!(state.clear_data_failure().is_none());
+    assert_eq!(state.toasts.shown[0].toast.message, "Browsing data cleared");
+}
+
+/// Later downloads leave a history file that could not be read as it was, until the user clears all
+/// of it.
+#[test]
+fn an_unreadable_download_history_survives_later_downloads_until_cleared() {
+    let default = elaris_core::context::ProfileId::DEFAULT;
+    let root = tempfile::tempdir().unwrap();
+    let paths = storage::Paths::for_profile_root(root.path());
+    paths.create_directories().unwrap();
+    let unreadable = "not a download history";
+    std::fs::write(&paths.download_history_file, unreadable).unwrap();
+    let _host = crate::profiles::host(paths.clone()).unwrap();
+    let mut state = AppState::new(None);
+    let store = state.storage.clone().unwrap();
+    let download = |state: &AppState, name: &str| {
+        state
+            .browser
+            .add_saved_file(TabId::next(), default, Ok(name.into()));
+        state.persist_download_history(default);
+    };
+    let clear = |state: &mut AppState, range: ClearRange| {
+        state.open_clear_data();
+        state.update_clear_data(|dialog| {
+            dialog.range = range;
+            dialog.engine = elaris::engine_api::BrowsingData {
+                download_history: true,
+                ..Default::default()
+            };
+        });
+        state.confirm_clear_data(&mut Tx::default());
+        state.persist_download_history(default);
+        store.flush_on_close().unwrap();
+        state.poll_clear_data(&mut Tx::default());
+        (
+            state.clear_data_failure().is_some(),
+            state.toasts.shown.len(),
+        )
+    };
+    let file = || {
+        store.flush_on_close().unwrap();
+        std::fs::read_to_string(&paths.download_history_file).unwrap()
+    };
+
+    // One finishes before the launch data is applied, one after.
+    download(&state, "early.bin");
+    assert_eq!(file(), unreadable);
+    assert!(state.apply_startup_data());
+    assert_eq!(file(), unreadable);
+    download(&state, "late.bin");
+    assert_eq!(file(), unreadable);
+
+    assert_eq!(clear(&mut state, ClearRange::LastHour), (true, 0));
+    assert_eq!(file(), unreadable);
+    assert_eq!(clear(&mut state, ClearRange::AllTime), (false, 1));
+    assert_eq!(file(), "[]");
+    download(&state, "kept.bin");
+    assert!(file().contains("kept.bin"));
 }
 
 #[test]
@@ -657,7 +811,7 @@ fn history_mutation_preserves_tabs_and_query_on_success_or_failure() {
             .restore_tab_in_section(url, "", true, section)
             .unwrap();
     }
-    let session = state.session_snapshot();
+    assert!(!state.session_snapshot().tabs.is_empty());
 
     let record = |state: &AppState, url: &str| {
         state
@@ -709,6 +863,505 @@ fn history_mutation_preserves_tabs_and_query_on_success_or_failure() {
     assert!(state.history_page.page.as_ref().unwrap().entries.is_empty());
     assert!(state.history_page.selected.is_empty());
     assert_eq!(state.history_page.input.text, "example");
-    assert_eq!(state.session_snapshot(), session);
+    let saved = state.session_snapshot();
+    let kept: Vec<_> = saved.tabs.iter().map(|tab| tab.url.as_str()).collect();
+    assert_eq!(kept, ["https://favourite.example/"]);
     std::fs::remove_dir_all(data).unwrap();
+}
+
+/// A default profile window showing a history tab of Work, each profile with a visit of its own.
+fn with_a_work_history_tab(
+    dir: &tempfile::TempDir,
+) -> (AppState, TabId, Arc<crate::profiles::ProfileServices>) {
+    let (mut state, _, work) = super::bookmarks::with_a_work_tab(dir);
+    let home = Arc::clone(state._profile.as_ref().unwrap().storage());
+    for (storage, url) in [
+        (&home, "https://home-visit.example/"),
+        (work.storage(), "https://work-visit.example/"),
+    ] {
+        storage.history().record_visit(url, "Visited").unwrap();
+        storage.flush_on_close().unwrap();
+    }
+    state.storage = Some(home);
+    let space = state.browser.active_space();
+    let tab = state
+        .browser
+        .restore_tab_into(
+            "elaris://history",
+            "",
+            true,
+            TabSection::Regular,
+            space,
+            work.id(),
+        )
+        .unwrap();
+    state.activate(tab);
+    (state, tab, work)
+}
+
+/// Runs what the history page asked for, including the reload that follows a change.
+fn settle(state: &mut AppState) {
+    for _ in 0..3 {
+        state.poll_history_page(&mut Tx::default(), false);
+        for (_, storage) in state.history_storages() {
+            storage.flush_on_close().unwrap();
+        }
+    }
+    state.poll_history_page(&mut Tx::default(), false);
+}
+
+fn listed(state: &AppState) -> Vec<&str> {
+    state
+        .history_page
+        .page
+        .iter()
+        .flat_map(|page| &page.entries)
+        .map(|row| row.entry.url.as_str())
+        .collect()
+}
+
+#[test]
+fn a_history_tab_of_another_profile_shows_and_changes_only_that_profiles_visits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, tab, work) = with_a_work_history_tab(&dir);
+    settle(&mut state);
+    assert_eq!(listed(&state), ["https://work-visit.example/"]);
+    assert!(!state.history_page_is_own());
+
+    // Opening history from here shows the space's own, not the tab that moved in.
+    open_history(&mut state, &mut Tx::default());
+    assert_ne!(state.active_history_tab(), Some(tab));
+    assert!(state.active_history_tab().is_some());
+    assert!(listed(&state).is_empty(), "nothing of Work's stays");
+    settle(&mut state);
+    assert_eq!(listed(&state), ["https://home-visit.example/"]);
+
+    state.activate(tab);
+    settle(&mut state);
+    state.mutate_history(HistoryMutation::Remove(vec![
+        "https://work-visit.example/".into(),
+        "https://home-visit.example/".into(),
+    ]));
+    settle(&mut state);
+    assert!(listed(&state).is_empty());
+    let left = |paths: &storage::Paths| {
+        elaris_core::history::History::open(&paths.history_file)
+            .unwrap()
+            .list_page("", None, false)
+            .unwrap()
+            .entries
+            .len()
+    };
+    assert_eq!(left(work.paths()), 0);
+    assert_eq!(left(state._profile.as_ref().unwrap().paths()), 1);
+}
+
+#[test]
+fn a_late_result_never_shows_in_another_profiles_history_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, work) = with_a_work_history_tab(&dir);
+    // Work's page is loaded but not yet received when the space's own tab comes on screen.
+    state.poll_history_page(&mut Tx::default(), false);
+    work.storage().flush_on_close().unwrap();
+    open_history(&mut state, &mut Tx::default());
+    state.poll_history_page(&mut Tx::default(), false);
+    assert!(!listed(&state).contains(&"https://work-visit.example/"));
+    settle(&mut state);
+    assert_eq!(listed(&state), ["https://home-visit.example/"]);
+}
+
+#[test]
+fn history_cleared_in_another_window_leaves_the_page_of_its_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, work) = with_a_work_history_tab(&dir);
+    crate::app::poll(&mut state, 0.0, &mut Tx::default());
+    settle(&mut state);
+    assert_eq!(listed(&state), ["https://work-visit.example/"]);
+
+    let elsewhere = state.window_id + 1;
+    let storage = work.storage();
+    storage
+        .history()
+        .mutate(elsewhere, HistoryMutation::Clear)
+        .unwrap();
+    storage.flush_on_close().unwrap();
+    crate::app::poll(&mut state, 0.0, &mut Tx::default());
+    settle(&mut state);
+    assert!(listed(&state).is_empty());
+}
+
+#[test]
+fn a_history_tab_of_an_unopened_profile_shows_an_error_and_no_visits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, work) = with_a_work_history_tab(&dir);
+    state.represented.remove(&work.id());
+    settle(&mut state);
+    assert!(state.history_page.load_error.is_some());
+    assert!(listed(&state).is_empty());
+    state.mutate_history(HistoryMutation::Remove(vec![
+        "https://home-visit.example/".into(),
+    ]));
+    assert!(state.history_page.action_error.is_some());
+}
+
+#[test]
+fn pages_open_in_the_profile_whose_history_lists_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, tab, work) = with_a_work_history_tab(&dir);
+    let mut tx = Tx::default();
+    let home = state.browser.active_space();
+    // The window's profile has a space with the name Work archived its tab from.
+    let same_name = state
+        .browser
+        .create_space(
+            "Reading",
+            None,
+            None,
+            elaris_core::context::ProfileId::DEFAULT,
+        )
+        .unwrap();
+    work.storage()
+        .history()
+        .archive(
+            vec![ArchivedTab {
+                url: "https://archived.example/".into(),
+                title: String::new(),
+                space: "Reading".into(),
+            }],
+            None,
+        )
+        .unwrap();
+    settle(&mut state);
+
+    state.open_history_entry("https://work-visit.example/", true, &mut tx);
+    let opened = state
+        .browser
+        .tabs()
+        .iter()
+        .find(|tab| tab.url == "https://work-visit.example/")
+        .unwrap();
+    assert_eq!(opened.profile(), work.id());
+    assert_eq!(state.active_history_tab(), Some(tab));
+
+    state.toggle_archive(&mut tx);
+    settle(&mut state);
+    assert_eq!(listed(&state), ["https://archived.example/"]);
+    state.open_history_entry("https://archived.example/", false, &mut tx);
+    assert_eq!(active_url(&state), "https://archived.example/");
+    assert_eq!(state.browser.active_tab().unwrap().profile(), work.id());
+    assert_eq!(state.browser.active_space(), home);
+    assert_ne!(home, same_name);
+}
+
+/// A window with an idle tab of its own profile and one of Work's, behind an active third. Neither
+/// profile archives yet.
+fn with_idle_tabs_of_two_profiles(
+    dir: &tempfile::TempDir,
+) -> (
+    AppState,
+    TabId,
+    TabId,
+    Arc<crate::profiles::ProfileServices>,
+) {
+    let (mut state, work_tab, work) = super::bookmarks::with_a_work_tab(dir);
+    state.storage = Some(Arc::clone(state._profile.as_ref().unwrap().storage()));
+    let home_tab = state
+        .browser
+        .tabs()
+        .iter()
+        .find(|tab| tab.url == "https://home.example/")
+        .unwrap()
+        .id();
+    let active = state.browser.open_tab("https://active.example/").unwrap();
+    state.activate(active);
+    for id in [home_tab, work_tab] {
+        let tab = state.browser.tab_mut(id).unwrap();
+        tab.loading = false;
+        tab.last_seen = std::time::Instant::now() - std::time::Duration::from_secs(90000);
+    }
+    (state, home_tab, work_tab, work)
+}
+
+fn archive_after(profile: &crate::profiles::ProfileServices, hours: u16) {
+    profile
+        .shared()
+        .publish_settings(&elaris_core::settings::Settings {
+            archive_hours: hours,
+            ..Default::default()
+        });
+}
+
+/// Every address in the archive of `profile`, once its pending writes are done.
+fn archived(profile: &crate::profiles::ProfileServices) -> Vec<String> {
+    profile.storage().flush_on_close().unwrap();
+    elaris_core::history::History::open(&profile.paths().history_file)
+        .unwrap()
+        .list_page("", None, true)
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|row| row.entry.url)
+        .collect()
+}
+
+/// Queues the idle tabs, waits for every profile's storage to answer, then acts on the answers.
+fn archive_idle(state: &mut AppState) {
+    state.poll_archive(&mut Tx::default());
+    for (_, storage) in state.history_storages() {
+        storage.flush_on_close().unwrap();
+    }
+    state.poll_archive(&mut Tx::default());
+}
+
+#[test]
+fn tabs_closed_together_are_archived_by_their_own_profiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, home_tab, work_tab, work) = with_idle_tabs_of_two_profiles(&dir);
+    let home = state._profile.clone().unwrap();
+    state.begin_close(
+        vec![home_tab, work_tab],
+        crate::app::tabs::CloseAction::Tabs { keep: None },
+    );
+    assert!(state.browser.tab(home_tab).is_none());
+    assert!(state.browser.tab(work_tab).is_none());
+    assert_eq!(archived(&home), ["https://home.example/"]);
+    assert_eq!(archived(&work), ["https://work.example/"]);
+}
+
+#[test]
+fn a_container_tab_never_reaches_the_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, home_tab, ..) = with_idle_tabs_of_two_profiles(&dir);
+    let home = state._profile.clone().unwrap();
+    let container = home.lease().create_container("Mail", "blue").unwrap();
+    let active = state.browser.active_tab().unwrap().id();
+    state.open_in_container(
+        home.id(),
+        container,
+        "https://mail.example/",
+        &mut Tx::default(),
+    );
+    let mail = state.browser.active_tab().unwrap().id();
+    assert_ne!(mail, active);
+    state.activate(active);
+    let tab = state.browser.tab_mut(mail).unwrap();
+    tab.loading = false;
+    tab.last_seen = std::time::Instant::now() - std::time::Duration::from_secs(90000);
+    state.settings.archive_hours = 24;
+
+    archive_idle(&mut state);
+    assert!(state.browser.tab(home_tab).is_none());
+    assert!(state.browser.tab(mail).is_some());
+
+    state.begin_close(
+        vec![mail],
+        crate::app::tabs::CloseAction::Tabs { keep: None },
+    );
+    assert!(state.browser.tab(mail).is_none());
+    assert_eq!(archived(&home), ["https://home.example/"]);
+}
+
+#[test]
+fn idle_tabs_are_archived_by_the_hours_and_storage_of_their_own_profile() {
+    for (home_hours, work_hours) in [(0, 24), (24, 0), (24, 720), (24, 24)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut state, home_tab, work_tab, work) = with_idle_tabs_of_two_profiles(&dir);
+        let home = state._profile.clone().unwrap();
+        state.settings.archive_hours = home_hours;
+        archive_after(&work, work_hours);
+
+        state.poll_archive(&mut Tx::default());
+        assert!(state.browser.tab(home_tab).is_some(), "not saved yet");
+        assert!(state.browser.tab(work_tab).is_some(), "not saved yet");
+        archive_idle(&mut state);
+
+        let (home_goes, work_goes) = (home_hours == 24, work_hours == 24);
+        assert_eq!(state.browser.tab(home_tab).is_none(), home_goes);
+        assert_eq!(state.browser.tab(work_tab).is_none(), work_goes);
+        let saved = |goes: bool, url: &str| goes.then(|| url.to_owned()).into_iter().collect();
+        let (home_saved, work_saved): (Vec<_>, Vec<_>) = (
+            saved(home_goes, "https://home.example/"),
+            saved(work_goes, "https://work.example/"),
+        );
+        assert_eq!(archived(&home), home_saved);
+        assert_eq!(archived(&work), work_saved);
+    }
+}
+
+#[test]
+fn a_failed_archive_keeps_only_that_profiles_tabs_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, home_tab, work_tab, work) = with_idle_tabs_of_two_profiles(&dir);
+    // A directory where the database belongs keeps it from opening.
+    let broken = tempfile::tempdir().unwrap();
+    let paths = storage::Paths::for_profile_root(broken.path());
+    std::fs::create_dir_all(&paths.history_file).unwrap();
+    state.storage = Some(Arc::new(Storage::open(paths).unwrap()));
+    state.settings.archive_hours = 24;
+    archive_after(&work, 24);
+
+    archive_idle(&mut state);
+    assert!(state.browser.tab(home_tab).is_some());
+    assert!(state.browser.tab(work_tab).is_none());
+    assert_eq!(archived(&work), ["https://work.example/"]);
+}
+
+#[test]
+fn an_idle_tab_whose_profile_has_no_storage_here_stays_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, home_tab, work_tab, work) = with_idle_tabs_of_two_profiles(&dir);
+    let home = state._profile.clone().unwrap();
+    state.settings.archive_hours = 24;
+    archive_after(&work, 24);
+    state.represented.remove(&work.id());
+
+    archive_idle(&mut state);
+    assert!(state.browser.tab(home_tab).is_none());
+    assert!(state.browser.tab(work_tab).is_some());
+    assert_eq!(archived(&home), ["https://home.example/"]);
+    assert!(archived(&work).is_empty());
+}
+
+#[test]
+fn a_private_window_archives_nothing_in_any_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let (other, _, _, work) = with_idle_tabs_of_two_profiles(&dir);
+    let home = other._profile.clone().unwrap();
+    archive_after(&work, 24);
+    let mut state = AppState::new_private_window_with_url("https://secret.example/");
+    state.storage = Some(Arc::clone(home.storage()));
+    state.represented.insert(work.id(), Arc::clone(&work));
+    state.settings.archive_hours = 24;
+    let secret = state.browser.active_tab().unwrap().id();
+    let front = state.browser.open_tab("https://front.example/").unwrap();
+    state.activate(front);
+    let tab = state.browser.tab_mut(secret).unwrap();
+    tab.loading = false;
+    tab.last_seen = std::time::Instant::now() - std::time::Duration::from_secs(90000);
+
+    archive_idle(&mut state);
+    assert!(state.browser.tab(secret).is_some());
+    state.close_now(secret);
+    assert!(state.browser.tab(secret).is_none());
+    assert!(archived(&home).is_empty());
+    assert!(archived(&work).is_empty());
+}
+
+#[test]
+fn view_archive_shows_the_archive_the_tab_went_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, _, work) = with_idle_tabs_of_two_profiles(&dir);
+    archive_after(&work, 24);
+    archive_idle(&mut state);
+    state.view_archive(&[work.id()], &mut Tx::default());
+    settle(&mut state);
+    assert_eq!(state.browser.active_tab().unwrap().profile(), work.id());
+    assert_eq!(listed(&state), ["https://work.example/"]);
+}
+
+/// A window whose one space was switched to Work while a container page of the default profile was
+/// on screen, which stays there.
+fn with_a_container_page_left_behind(
+    dir: &tempfile::TempDir,
+) -> (AppState, TabId, Arc<crate::profiles::Profiles>) {
+    use elaris_core::context::ProfileId;
+    let paths = storage::Paths::for_profile_root(dir.path());
+    let host = crate::profiles::host(paths).unwrap();
+    let work = host.create("Work").unwrap();
+    let mail = host
+        .services(ProfileId::DEFAULT)
+        .unwrap()
+        .lease()
+        .create_container("Mail", "blue")
+        .unwrap();
+    let mut state = AppState::new(Some("https://home.example/"));
+    state.represent_profile(work.raw()).unwrap();
+    let mut tx = Tx::default();
+    state.open_in_container(ProfileId::DEFAULT, mail, "https://mail.example/", &mut tx);
+    let tab = state.browser.active_tab().unwrap().id();
+    state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
+    let space = state.browser.active_space();
+    state.open_space_editor(Some(space), &mut tx);
+    state.pick_space_profile(work);
+    state.save_space_editor(&mut tx);
+    state.follow_space_profile();
+    assert_eq!(state.browser.active_profile(), work);
+    assert_eq!(state.browser.active_tab().unwrap().id(), tab);
+    assert!(state.browser.tab(tab).unwrap().container().is_some());
+    (state, tab, host)
+}
+
+#[test]
+fn history_opened_from_a_container_page_left_behind_is_the_spaces_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, mail, _host) = with_a_container_page_left_behind(&dir);
+    let work = state.browser.active_profile();
+    for _ in 0..2 {
+        state.activate(mail);
+        open_history(&mut state, &mut Tx::default());
+        let page = state.browser.active_tab().unwrap();
+        assert!(state.active_history_tab().is_some());
+        assert_eq!(page.profile(), work);
+        assert!(page.container().is_none());
+        assert_eq!(state.history_page.owner, work);
+    }
+    let pages = state.browser.tabs().iter().filter(|tab| tab.is_internal());
+    assert_eq!(pages.count(), 1);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn an_archived_page_opens_as_its_owner_beside_a_container_page_left_behind() {
+    use elaris_core::context::ProfileId;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, mail, host) = with_a_container_page_left_behind(&dir);
+    let work = state.browser.active_profile();
+    let left = state.browser.active_space();
+    let reading = state
+        .browser
+        .create_space("Reading", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    // The space the page was archived from is one of Work's, last left on the container page.
+    let name = state.browser.spaces().get(left).unwrap().name.clone();
+    let mut tx = Tx::default();
+    state.switch_space(reading, &mut tx);
+    state.follow_space_profile();
+    let services = host.services(work).unwrap();
+    services
+        .storage()
+        .history()
+        .archive(
+            vec![ArchivedTab {
+                url: "https://archived.example/".into(),
+                title: String::new(),
+                space: name,
+            }],
+            None,
+        )
+        .unwrap();
+    let history = state
+        .browser
+        .restore_tab_into(
+            "elaris://history",
+            "",
+            true,
+            TabSection::Regular,
+            reading,
+            work,
+        )
+        .unwrap();
+    state.activate(history);
+    settle(&mut state);
+    state.toggle_archive(&mut tx);
+    settle(&mut state);
+    assert_eq!(listed(&state), ["https://archived.example/"]);
+
+    state.open_history_entry("https://archived.example/", false, &mut tx);
+    assert_eq!(state.browser.active_space(), left);
+    assert!(state.browser.tab(mail).is_some());
+    let page = state.browser.active_tab().unwrap();
+    assert_eq!(page.url, "https://archived.example/");
+    assert_eq!(page.profile(), work);
+    assert!(page.container().is_none());
+    crate::app::unregister_window(state.window_id);
 }

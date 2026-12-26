@@ -326,22 +326,66 @@ fn themes_follow_the_systems_contrast_preference() {
     assert_ne!(normal.control_border, increased.control_border);
 }
 
-#[cfg(elaris_ui = "linux")]
+#[cfg(target_os = "linux")]
 #[test]
-fn wayland_tint_softens_the_backdrop_without_an_opaque_maximum() {
-    let mut settings = Settings {
-        glass_enabled: true,
-        tint_opacity: 0,
-        ..Settings::default()
-    };
+fn wayland_tabs_stay_readable_even_when_the_compositor_skips_blur() {
+    fn check_rows(t: &Theme, window: Color, blend: fn(Color, Color) -> Color) {
+        for state in [Color::TRANSPARENT, t.hover, t.press] {
+            let inactive = blend(state, window);
+            let active = blend(state, blend(t.tab_active, window));
+            for (ink, background, minimum) in [
+                (t.text_muted, inactive, 4.5),
+                (t.text_muted.alpha(ASLEEP_OPACITY), inactive, 4.5),
+                (t.text, active, 4.5),
+                (t.icon, inactive, 3.0),
+                (t.focus, inactive, 3.0),
+            ] {
+                let ratio = contrast(blend(ink, background), background);
+                assert!(
+                    ratio >= minimum,
+                    "{ink:?} on {background:?}: {ratio:.2} < {minimum}"
+                );
+            }
+        }
+    }
+
     follow_compositor_blur(true);
-    assert_eq!(window_alpha(&settings), 0.0);
-    settings.tint_opacity = Settings::default().tint_opacity;
-    assert!(window_alpha(&settings) > 0.25);
-    settings.tint_opacity = 100;
-    assert!((window_alpha(&settings) - WAYLAND_MAX_TINT).abs() < f32::EPSILON);
+    for dark in [true, false] {
+        let mut last_alpha = 0.0;
+        for tint_opacity in 0..=100 {
+            let settings = Settings {
+                glass_enabled: true,
+                tint_opacity,
+                ..Settings::default()
+            };
+            let t = for_settings(&settings, dark);
+            let desktop = if dark { Color::WHITE } else { Color::BLACK };
+            for window in [paint(t.window, desktop), srgb_over(t.window, desktop)] {
+                check_rows(&t, window, paint);
+                check_rows(&t, window, srgb_over);
+            }
+            assert!(t.window.a > last_alpha);
+            last_alpha = t.window.a;
+        }
+    }
     follow_compositor_blur(false);
-    assert_eq!(window_alpha(&settings), 1.0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wayland_starts_solid_and_restores_frosted_when_blur_returns() {
+    let mut settings = Settings::default();
+    follow_compositor_blur(true);
+    let solid = for_settings(&settings, true);
+    assert_eq!(solid.window.a, 1.0);
+    settings.glass_enabled = true;
+    let frosted = for_settings(&settings, true);
+    assert!(frosted.window.a < 1.0);
+    follow_compositor_blur(false);
+    assert_eq!(for_settings(&settings, true).digest(), solid.digest());
+    follow_compositor_blur(true);
+    assert_eq!(for_settings(&settings, true).digest(), frosted.digest());
+    follow_compositor_blur(false);
 }
 
 #[cfg(elaris_ui = "macos")]

@@ -20,6 +20,9 @@ use serde::{Deserialize, Serialize};
 use crate::context::ProfileId;
 use crate::paths::Paths;
 
+mod containers;
+pub use containers::ContainerInfo;
+
 const VERSION: u32 = 1;
 const OWNER_FILE: &str = ".elaris-profile-owner";
 const MAX_NAME_CHARS: usize = 64;
@@ -83,6 +86,7 @@ pub struct ProfileRegistry {
 
 /// Keeps a profile's storage from being deleted, in this process and in others, until dropped.
 pub struct ProfileLease {
+    container: Option<(ContainerInfo, Box<ProfileLease>)>,
     id: ProfileId,
     paths: Paths,
     /// Beside the registry for the default profile, whose own directory is the legacy layout.
@@ -110,6 +114,9 @@ impl ProfileLease {
         &self,
         container: crate::context::ContainerId,
     ) -> io::Result<Option<NativeRoots>> {
+        if self.container_id() != container {
+            return Err(invalid("wrong container lease"));
+        }
         if self.id == ProfileId::DEFAULT && container == crate::context::ContainerId::DEFAULT {
             return Ok(None);
         }
@@ -122,7 +129,21 @@ impl ProfileLease {
             ));
         }
         let name = format!("Identity-{}", container.raw());
-        let [data, cache] = ["data", "cache"].map(|kind| self.native_base.join(kind));
+        let base = match &self.container {
+            Some((_, lease)) => {
+                let _guard = lease.registry.lock()?;
+                let document = lease.registry.load()?;
+                let record = lease.registry.record(&document, lease.id)?;
+                if record.state != ProfileState::Active
+                    || !lease.registry.owns_root(&lease.native_base, record.owner)?
+                {
+                    return Err(invalid("container storage ownership could not be verified"));
+                }
+                &lease.native_base
+            }
+            None => &self.native_base,
+        };
+        let [data, cache] = ["data", "cache"].map(|kind| base.join(kind));
         crate::paths::create_private_dir(&data)?;
         crate::paths::create_private_dir(&cache)?;
         Ok(Some(NativeRoots {
@@ -132,10 +153,10 @@ impl ProfileLease {
     }
 }
 
-/// Two leases of one profile protect the same storage, so they compare equal.
+/// Leases compare by the profile and container whose storage they protect.
 impl PartialEq for ProfileLease {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
+        self.id == other.id && self.container_id() == other.container_id()
     }
 }
 
@@ -186,8 +207,12 @@ impl ProfileRegistry {
     /// Opens the registry beside the default profile. Only initialize a missing registry
     /// when there are no profile directories. A damaged registry is never replaced.
     pub fn open(default_paths: Paths) -> io::Result<Self> {
+        Self::open_in(default_paths, "profiles")
+    }
+
+    fn open_in(default_paths: Paths, directory_name: &str) -> io::Result<Self> {
         crate::paths::create_private_dir(&default_paths.application_dir)?;
-        let directory = default_paths.application_dir.join("profiles");
+        let directory = default_paths.application_dir.join(directory_name);
         create_private_directory(&directory)?;
         let registry = Self {
             default_paths,
@@ -249,12 +274,30 @@ impl ProfileRegistry {
         color: Option<&str>,
         icon: Option<&str>,
     ) -> io::Result<ProfileId> {
+        self.create_record(name, color, icon, false)
+    }
+
+    fn create_record(
+        &self,
+        name: &str,
+        color: Option<&str>,
+        icon: Option<&str>,
+        container: bool,
+    ) -> io::Result<ProfileId> {
         valid_name(name)?;
         for token in [color, icon].into_iter().flatten() {
             valid_token(token)?;
         }
         let guard = self.lock()?;
         let mut document = self.load()?;
+        if container
+            && document
+                .profiles
+                .iter()
+                .any(|record| record.name.to_lowercase() == name.trim().to_lowercase())
+        {
+            return Err(invalid("Choose a different container name."));
+        }
         let raw = document.next_id;
         let id = ProfileId::from_raw(raw).ok_or_else(|| invalid("profile numbers exhausted"))?;
         document.next_id = raw
@@ -288,7 +331,10 @@ impl ProfileRegistry {
             marker.write_all(&owner)?;
             marker.sync_all()?;
             File::open(&root)?.sync_all()?;
-            Paths::for_profile_root(&root).create_directories()
+            if !container {
+                Paths::for_profile_root(&root).create_directories()?;
+            }
+            Ok::<_, io::Error>(())
         })();
         let guard = self.lock()?;
         let mut document = self.load()?;
@@ -395,6 +441,7 @@ impl ProfileRegistry {
             Err(TryLockError::Error(error)) => return Err(error),
         }
         Ok(ProfileLease {
+            container: None,
             id,
             paths: self.paths(id),
             native_base: if id == ProfileId::DEFAULT {
@@ -408,7 +455,8 @@ impl ProfileRegistry {
     }
 
     /// Fences the profile, waits for no one, and removes only the directory this registry owns.
-    /// Fails with `WouldBlock`, leaving the fence in place, while any lease is held. Retrying is safe.
+    /// Fails with `WouldBlock`, changing nothing, while any lease is held, so a profile in use
+    /// stays usable. Retrying is safe.
     pub fn delete(&self, id: ProfileId) -> io::Result<()> {
         if id == ProfileId::DEFAULT {
             return Err(io::Error::new(
@@ -419,6 +467,8 @@ impl ProfileRegistry {
         let guard = self.lock()?;
         let mut document = self.load()?;
         self.record(&document, id)?;
+        // Leases are taken under the registry lock, so none can start between this and the fence.
+        let held = self.exclusive_lease_lock(id)?;
         if let Some(record) = document
             .profiles
             .iter_mut()
@@ -428,11 +478,10 @@ impl ProfileRegistry {
         }
         self.save(&document)?;
         drop(guard);
-        self.finish_deletion(id)
+        self.finish_deletion(id, held)
     }
 
-    fn finish_deletion(&self, id: ProfileId) -> io::Result<()> {
-        let held = self.exclusive_lease_lock(id)?;
+    fn finish_deletion(&self, id: ProfileId, held: File) -> io::Result<()> {
         let _guard = self.lock()?;
         let mut document = self.load()?;
         let Some(record) = document

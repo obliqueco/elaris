@@ -16,8 +16,14 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
     if !state.profile_editor {
         return;
     }
-    let kit = theme.kit(theme.overlay_panel);
+    let kit = theme.dialog_kit();
     let creating = state.profile_target.is_none();
+    let container = state.container_editor.is_some();
+    let field_label = if container {
+        "Container name"
+    } else {
+        "Profile name"
+    };
     let name = state.profile_name.text.trim();
     let preview = ProfileInfo {
         id: state.profile_target.unwrap_or(ProfileId::DEFAULT),
@@ -34,14 +40,16 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         theme,
         &state.profile_name,
         "profile-name",
-        "Profile name",
+        field_label,
         |state| &mut state.profile_name,
     )
     .on_input_change(|state: &mut AppState, _| state.profile_error = None)
     .on_submit(|state: &mut AppState, _| state.save_profile())
     .autofocus();
     let field = crate::ui::components::widgets::field_frame(theme, field);
-    let title = if creating {
+    let title = if container {
+        "Create a new container"
+    } else if creating {
         "Create a new profile"
     } else {
         "Edit profile"
@@ -95,8 +103,10 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         .padding(theme::DIALOG_INSET)
         .shrink()
         .min_h(0.0)
-        .scroll(elaris_ui::ScrollSpec::default())
-        .child(hero);
+        .scroll(elaris_ui::ScrollSpec::default());
+    if !container {
+        body = body.child(hero);
+    }
     if state.profile_picker_open {
         body = body.child(
             look_pickers(state, theme, &preview)
@@ -114,14 +124,64 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
             .font(theme::DIALOG_TITLE)
             .color(theme.text),
     );
-    if creating {
+    if container {
+        intro = intro.child(
+            text(
+                "Sign in separately while sharing this profile’s bookmarks, history and settings.",
+            )
+            .font(type_::BODY)
+            .color(theme.text_muted)
+            .wrap()
+            .w_full(),
+        );
+    } else if creating {
         intro = intro.child(text("Keep work and personal browsing separate. Each profile has its own history, bookmarks, cookies and settings.").font(type_::BODY).color(theme.text_muted).wrap().w_full());
     }
     let mut form = col()
         .w_full()
         .gap(space::S2)
-        .child(text("Profile name").font(type_::TITLE).color(theme.text))
+        .child(text(field_label).font(type_::TITLE).color(theme.text))
         .child(field);
+    if container {
+        let mut colors = row()
+            .role("radiogroup")
+            .label("Container colour")
+            .focus_group()
+            .gap(space::S1)
+            .flex_wrap();
+        for color in elaris_core::appearance::AccentColor::ALL {
+            let token = color.config_key();
+            let selected = state.profile_color.as_deref() == Some(token);
+            let mut swatch = el()
+                .key(format!("container-{token}"))
+                .role("radio")
+                .label(color.label())
+                .help(color.label())
+                .focusable(true)
+                .checked(selected)
+                .focus_selected(selected)
+                .size(theme::ICON_BUTTON, theme::ICON_BUTTON)
+                .center()
+                .radius(theme::ICON_BUTTON / 2.0)
+                .focus_ring(theme::FOCUS_WIDTH, space::S1, theme.focus)
+                .hover(theme.hover)
+                .press(theme.press)
+                .on_press(move |state: &mut AppState| state.profile_color = Some(token.into()))
+                .child(
+                    el().size(theme::ICON, theme::ICON)
+                        .radius(theme::ICON / 2.0)
+                        .fill(theme::accent_color(color))
+                        .a11y_hidden(),
+                );
+            if selected {
+                swatch = swatch.border(2.0, theme.text);
+            }
+            colors = colors.child(swatch);
+        }
+        form = form
+            .child(text("Colour").font(type_::TITLE).color(theme.text))
+            .child(colors);
+    }
     if let Some(error) = &state.profile_error {
         form = form.child(
             text(error.clone())
@@ -130,7 +190,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
                 .color(theme.danger)
                 .wrap(),
         );
-    } else if creating {
+    } else if creating && !container {
         form = form.child(
             text("Profiles stay on this device.")
                 .font(type_::LABEL)
@@ -142,10 +202,16 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
             .on_press(AppState::close_profile_editor)
             .build(&kit)
             .key("profile-cancel"),
-        controls::editor_submit(if creating { "Create Profile" } else { "Save" })
-            .on_press(AppState::save_profile)
-            .build(&kit)
-            .key("profile-save"),
+        controls::editor_submit(if container {
+            "Create Container"
+        } else if creating {
+            "Create Profile"
+        } else {
+            "Save"
+        })
+        .on_press(AppState::save_profile)
+        .build(&kit)
+        .key("profile-save"),
     ])
     .w_full()
     .justify_end();
@@ -157,7 +223,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         .max_w(theme::PAGE_DIALOG_WIDTH)
         .shrink()
         .min_h(0.0)
-        .radius(elaris_ui::tok::radius::LG)
+        .radius(theme::DIALOG_RADIUS)
         .continuous_corners()
         .border(1.0, theme.overlay_border)
         .fill(theme.overlay_panel)

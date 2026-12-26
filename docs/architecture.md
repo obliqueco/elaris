@@ -70,7 +70,7 @@ normalizes the key, resolves bindings and conflicts, and returns a shortcut. Key
 menu actions converge in the app dispatcher. The editor, native menu and platform key event types
 stay outside the command crate.
 
-`Browser::poll` consumes typed engine updates. A committed navigation updates the tab before
+`Browser::poll_noticed` consumes typed engine updates. A committed navigation updates the tab before
 the app records a visit, so rejected internal routes and stale identities never become history.
 `ViewSetup` applies the window's privacy, display, zoom, accessibility and mute policy when
 opening or restoring tab views. Peek and hidden fetches keep their specialised setup. The
@@ -160,7 +160,8 @@ Elaris stores:
   indices classified as Favourite or Pinned. A tab the user named saves the name as
   `custom_title`; the key is left out otherwise, and Elaris versions without tab names reject a
   session that has one. Favourites and pinned tabs also save the page they
-  were pinned on; older sessions pin them where they were. Every completed split saves its pane
+  were pinned on; older sessions pin them where they were. `favourite_spaces` lists the
+  space each favourite is kept in, and is left out until one has a space. Every completed split saves its pane
   indices and divider positions within each row. The visible split goes in `split` and the
   others in `parked_splits`. Older sessions use one ratio to position the first divider in
   each row and divide the remaining space evenly. The active tab identifies the focused pane. Tab
@@ -182,10 +183,24 @@ Elaris stores:
   metadata.
 - `config.toml` ([reference](configuration.md)): appearance, split view limit, search provider, custom
   search engines and search keywords, keyboard shortcut overrides, download directory, startup mode and per-origin
-  website permission overrides. The storage worker edits one value at a time, preserves unrelated
-  TOML comments and keys, and replaces the file atomically. Website permission defaults are Ask;
+  website permission overrides. The storage worker changes only the values that were edited,
+  preserves unrelated TOML comments and keys, and replaces the file atomically. Website permission
+  defaults are Ask;
   internal Elaris pages are excluded. A malformed file is reported and never replaced by defaults.
   Reloading from the settings page reads the file again without restarting the browser.
+  A setting or site decision changed after the reload was asked for is kept: the file is read
+  again once that change is saved. A change that could not be saved also stays in use. It is
+  written before the next change, reload or reset, and when the profile closes or opens again, and
+  until then a reload reports the error instead of applying the older file. Such changes are kept
+  per profile for as long as Elaris runs, and all of them are written to the file at once. One the
+  file has no place for, such as Clear on quit while `privacy` is not a table, doesn't hold back the
+  others. A profile that opens before its file is mended puts these changes over what the file says
+  and takes everything else from it. If the file can't be read at all, the profile starts with the
+  settings and site decisions its windows last had.
+- `shared-settings.toml` ([guide](configuration.md#sharing-settings-across-profiles)): the setting
+  groups shared by every profile and their values, beside the default profile's `config.toml`. It is
+  absent until sharing is first turned on and read once at startup. Windows see these values over
+  their profile's own, which are never overwritten by them.
 
 The storage worker owns the database connection. It serves recent and frequent snapshots and
 search results to the UI from memory; searches are sent to SQLite off the UI thread. The local
@@ -223,6 +238,11 @@ Each visible tab receives its pane’s viewport size. Pointer and wheel input us
 coordinates, and keyboard input goes to the focused tab. Hidden tabs retain their page. A restored
 background tab’s initial load stays pending until its first appearance.
 
+After a failure the engine restarts with an empty command queue. Each window then sends its
+profiles’ settings before its tabs open again. Commands for views and downloads from a window that
+has not noticed the restart are dropped, so no page loads before those settings arrive. A window
+that notices also drops what the old engine reported of its tabs.
+
 ## Navigation and history
 
 Ladybird's display-URL callback can report an in-progress address, so it is used only to update the
@@ -251,10 +271,14 @@ reads as an address, a file path or an account name, for a custom engine, or out
 and search engine scopes. A request waits for a 150 ms pause in typing and replaces the window's
 earlier one.
 
+The setting and the engine are those of the profile the address bar opens pages with, which is the
+tab's and not always the window's. Text left in the bar when it moves to another profile, or that an
+input method began composing in another space, is not sent until the next edit.
+
 `Command::SearchSuggestions` carries the address and a reply that only the asking window holds, so no
-other window or profile receives the answer. Ladybird makes the request in the profile's own session
-without cookies, redirects or caching. The engine handle refuses the command from a private window as
-well.
+other window or profile receives the answer. Ladybird makes the request in that profile's own session,
+also for a tab in a site container, without cookies, redirects or caching. The engine handle refuses
+the command from a private window as well.
 
 The omnibox reads the last answer from memory and lists it after every local row, so a late answer
 moves nothing. An answer that arrives while one of the earlier suggestions is chosen is dropped.
@@ -285,10 +309,26 @@ Persisting favicons would require extending the history store.
 Removing a result deletes its URL row and the visit count for that address. Clear History requires
 confirmation and deletes all rows in a single SQLite transaction. The worker refreshes the
 omnibox snapshots before acknowledging a successful mutation. The History page keeps the search
-term and refreshes the results. Open tabs, Favourites, pinned tabs, session metadata and
-Ladybird's profile data are outside these operations.
+term and refreshes the results. Clearing also takes the profile's regular tabs out of the saved
+session until they navigate again, and saves its Favourites and pinned tabs on their pinned pages.
+If that save fails, nothing is cleared. Open tabs and Ladybird's profile data are outside these
+operations.
 
 ## From Elaris UI to Ladybird
+
+A tab’s `Site` carries its profile and, for a named container, a lease on that
+profile’s container registry entry. The host still uses the profile’s services.
+The engine handle used for each view claims its `(ProfileId, ContainerId)` before
+the first load. A prepared navigation or popup retains that pair, including when
+its destination window has no opener tab. The native session retains both leases
+while a view, download or pending clear still uses it. The browser lists downloads
+by profile and keeps the container ID for retries.
+
+Container 1 is the ordinary session. Named IDs are allocated inside the profile’s
+`containers` registry with the same lock, ownership marker, recovery and deletion
+fence used for profiles. A name or colour never selects a directory. The
+address field shows the active tab’s container; tabs carry it only in their
+accessible name.
 
 1. Elaris UI calls `app::poll`. The browser sends changed viewport, focus, visibility and first-load
    state to the engine without waiting for a reply.
@@ -312,7 +352,9 @@ reset or hibernate first asks the page to unload, as closing a tab does, so only
 changes prompts. Hibernating from the tab menu, the Task Manager or the shortcut works the same way,
 as Firefox and Zen unload a tab: a tab on screen moves away first, and a tab Ladybird would keep
 awake, say while it plays audio, hibernates anyway. It keeps its history but loses its
-sessionStorage. Memory Saver alone leaves such tabs awake. Private windows keep no favourites or pinned tabs. A tab
+sessionStorage. Memory Saver alone leaves such tabs awake. Private windows keep no favourites or pinned tabs. Every
+space of a profile shares its favourites. With `separate_favourites`, each shows only in the space it is kept
+in. The app-wide setting changes only what is shown: each favourite remembers its space while they are shared. A tab
 in a split moves away with the whole split, which stays together. The close shortcut asks
 first only when the press would lose something: the setting closes the tab for good, or it resets a
 tab away from its pinned page. The first press shows a toast, and a second press while the toast is
@@ -430,12 +472,15 @@ own search field. Other internal pages show the Find unavailable message.
 Elaris UI connects the storage wake callback when the window is ready, including UI-only builds.
 The callback schedules a poll after the worker publishes configuration or history updates.
 
-On close or quit, App queues the current session and waits up to 30 seconds for the storage worker
-to acknowledge the queue. The worker still owns all disk I/O and replaces the session atomically.
+On quit, App queues the current session and waits up to 30 seconds for the storage worker of each
+profile open in the window to acknowledge its queue. Closing a window queues the same flush without
+waiting. The workers still own all disk I/O and replace the session atomically.
 The acknowledgement means earlier commands finished processing. It tries an unsaved session, failed or
 still waiting, once and reports an error if that fails. Failures of other writes are not part of the result.
-Process-exit handlers still request worker shutdown and join the storage and engine threads when the
-host runs those handlers. A forced exit or stalled disk can still leave pending work.
+Every normal quit then waits up to 10 seconds for the engine thread, which saves recent cookies as it
+stops. Process-exit handlers also request worker shutdown and join the storage and engine threads when
+the host runs those handlers, which a normal quit does not. A forced exit or stalled disk can still
+leave pending work.
 
 See [Design and visual verification](ui-design.md) for native UI conventions and checks.
 
@@ -465,11 +510,15 @@ back, rather than menus, since a native popover can't draw outside itself. Escap
 the main page, then closes it. Private permission changes go through the engine's private
 session, not the ordinary configuration store.
 `PermissionStore` keys overrides by normalized HTTP(S) origin; Ask removes an override, while
-Allow and Block are persisted under `[permissions."https://example.com"]` in `config.toml`.
+Allow and Block are persisted under `[permissions."https://example.com"]` in `config.toml`. A
+change also updates tables that spell the same origin another way, such as
+`https://EXAMPLE.com:443`. An entry for the site that is not a table stays as it is: the change
+reaches the site's other tables and remains unsaved until that entry is mended.
 `AppState::permission_decision` is the request-facing boundary and returns Prompt for Ask. Saved
 Allow and Block choices are pushed into Ladybird through the bridge, and Ladybird's permission
 prompts reach the host as `PermissionPrompt` events that the host answers with
-`reply_to_permission`. Enforcement is therefore code-wired for camera, microphone, location and
+`reply_to_permission`. It reports whether the page still asked, and only then is the choice saved.
+Enforcement is therefore code-wired for camera, microphone, location and
 notifications; it has not been exercised by a live run in this document.
 
 ### Sidebar tab hover previews

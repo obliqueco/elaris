@@ -126,6 +126,7 @@ pub(super) fn run(lease: Arc<ProfileLease>, receiver: mpsc::Receiver<Job>, state
                 Job::Subscribe(url) => manager.subscribe(&url),
                 Job::Import(name, rules) => manager.import(&name, &rules),
                 Job::Remove(id) => manager.remove(&id),
+                Job::Update(id) => manager.update(&id),
                 _ => unreachable!(),
             };
             if let Err(error) = result {

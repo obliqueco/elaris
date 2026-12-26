@@ -10,7 +10,7 @@ use elaris_ui::tok::type_;
 use elaris_ui::{Align, Anim, Cursor, Drag, El, Phase, Side, Tx, el, icon, row, text};
 
 use crate::app::AppState;
-use crate::browser::split::{self, PaneDrop, Split};
+use crate::browser::split::{PaneDrop, Split};
 use crate::shortcuts::Shortcut;
 use crate::tab::{Tab, TabId};
 use crate::ui::components::menu::{Menu, MenuItem};
@@ -258,7 +258,7 @@ fn drag_handle(state: &mut AppState, side: usize, id: TabId, drag: &mut Drag, tx
 
 /// The menu a pane's handle opens, acting on the pane showing `id`.
 fn menu(state: &AppState, id: TabId, side: usize, split: &Split, trigger: El) -> Menu {
-    let room = split.pane_count < state.browser.split_view_limit.min(split::MAX_PANES);
+    let room = split.pane_count < state.browser.split_limit(split.tabs());
     let step = |label: &str, icon: &'static elaris_ui::Icon, shortcut, step: isize| {
         MenuItem::new(label)
             .icon(icon)
