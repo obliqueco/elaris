@@ -511,6 +511,7 @@ pub(crate) fn window_closed(state: &mut AppState, _: &mut Tx) {
     }
     state.close_extension_window();
     state.filter_file_import.cancel();
+    state.close_search_suggestions();
     #[cfg(elaris_ui = "macos")]
     if let Some(setup) = &mut state.setup {
         setup.launch = None;

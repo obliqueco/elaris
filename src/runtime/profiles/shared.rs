@@ -96,7 +96,7 @@ impl ProfileShared {
     }
 
     /// Both only grow, so the sum moves whenever either does.
-    fn settings_revision(&self) -> u64 {
+    pub(crate) fn settings_revision(&self) -> u64 {
         self.settings_revision.load(Ordering::Acquire) + self.sharing.revision()
     }
 
@@ -157,6 +157,13 @@ impl ProfileShared {
     pub(crate) fn archive_hours(&self) -> Option<u16> {
         let settings = self.settings.get()?.read().ok()?;
         Some(settings.archive_hours)
+    }
+
+    /// Whether this profile asks its search engine for suggestions, by the shared setting while
+    /// profiles share it. None before anything read this profile's settings.
+    pub(crate) fn search_suggestions(&self) -> Option<bool> {
+        let shared = self.sharing.read().search_suggestions();
+        shared.or_else(|| self.read_settings(|own| own.search_suggestions))
     }
 
     /// The Memory Saver mode of this profile's tabs, the shared one while profiles share it. None

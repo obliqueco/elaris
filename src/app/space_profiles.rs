@@ -412,6 +412,25 @@ impl AppState {
         }
     }
 
+    /// Whether `profile` asks its search engine for suggestions. Read each frame, so it copies no
+    /// settings once they are loaded.
+    pub(super) fn search_suggestions_of(&self, profile: ProfileId) -> bool {
+        match self.other_services(profile) {
+            Ok(None) => self.settings.search_suggestions,
+            Ok(Some(owner)) => owner
+                .shared()
+                .search_suggestions()
+                .unwrap_or_else(|| preferences(&owner).0.search_suggestions),
+            Err(()) => false,
+        }
+    }
+
+    /// The revision of the settings of `profile`, unless they are the window's own.
+    pub(super) fn other_settings_revision(&self, profile: ProfileId) -> Option<u64> {
+        let owner = self.other_services(profile).ok()??;
+        Some(owner.shared().settings_revision())
+    }
+
     /// Opens `url` in a tab behind the active one, in the space on screen, browsing with `owner`.
     /// A private window has one profile, whatever `owner` says.
     pub(super) fn open_tab_as(

@@ -28,6 +28,8 @@ typedef enum {
     ELARIS_LADYBIRD_SEARCH_HOST = 250,
     ELARIS_LADYBIRD_PICKED_ELEMENT = 251,
     ELARIS_LADYBIRD_DEVTOOLS = 252,
+    /* Browser-level, so view_id is 0. Answers fetch_search_suggestions with the body in text, empty when it failed. */
+    ELARIS_LADYBIRD_SEARCH_SUGGESTIONS = 253,
     ELARIS_LADYBIRD_DOWNLOAD = 12,
     ELARIS_LADYBIRD_FIND_RESULT = 13,
     ELARIS_LADYBIRD_SELECTED_TEXT = 14,
@@ -533,6 +535,13 @@ int32_t elaris_ladybird_session_start_download_to(ElarisLadybird*, uint64_t sess
 int32_t elaris_ladybird_pause_session_download(ElarisLadybird*, uint64_t session_id, uint64_t download_id,
                                                int32_t pause);
 int32_t elaris_ladybird_cancel_session_download(ElarisLadybird*, uint64_t session_id, uint64_t download_id);
+/* Fetches a search engine's suggestions from a session's network context, or from the engine's own session when
+ * session_id is 0. Sends and stores no cookies, follows no redirect and caches nothing. Answers with SEARCH_SUGGESTIONS
+ * under request_id, unless it is cancelled first. */
+int32_t elaris_ladybird_fetch_search_suggestions(ElarisLadybird*, uint64_t session_id, char const* url,
+                                                 uint64_t request_id);
+/* Ignores a request that has finished. */
+void elaris_ladybird_cancel_search_suggestions(ElarisLadybird*, uint64_t request_id);
 enum {
     ELARIS_LADYBIRD_CLEAR_CACHE = 1,
     ELARIS_LADYBIRD_CLEAR_SITE_DATA = 2,

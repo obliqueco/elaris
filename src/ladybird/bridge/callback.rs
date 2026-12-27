@@ -45,6 +45,7 @@ const FIND_RESULT: i32 = 13;
 const SELECTED_TEXT: i32 = 14;
 const PICKED_ELEMENT: i32 = 251;
 const DEVTOOLS: i32 = 252;
+const SEARCH_SUGGESTIONS: i32 = 253;
 
 pub(super) type EventCallback = unsafe extern "C" fn(*mut c_void, *const RawEvent);
 
@@ -352,6 +353,10 @@ pub(super) unsafe extern "C" fn dispatch(context: *mut c_void, raw: *const RawEv
             31 => Event::BrowsingDataCleared {
                 request: raw.request_id,
                 cleared: raw.value != 0,
+            },
+            SEARCH_SUGGESTIONS => Event::SearchSuggestions {
+                request: raw.request_id,
+                body: text,
             },
             43 => Event::Passkey(
                 (raw.value != 0)

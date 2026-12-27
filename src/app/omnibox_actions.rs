@@ -13,6 +13,7 @@ use elaris_core::context::ProfileId;
 use elaris_core::permissions::PermissionStore;
 use elaris_core::settings::{NewTabPosition, Settings};
 use elaris_session::internal::InternalRoute;
+use elaris_session::spaces::SpaceId;
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -40,6 +41,7 @@ pub(crate) struct SuggestionCacheKey {
     sidebar_collapsed: bool,
     horizontal: bool,
     search_engine: String,
+    search_suggestions_revision: u64,
 }
 
 impl SuggestionCacheKey {
@@ -55,9 +57,11 @@ impl SuggestionCacheKey {
             profile: state.omnibox_profile(),
             sidebar_collapsed: false,
             search_engine: String::new(),
+            search_suggestions_revision: 0,
         };
         if matches!(key.scope, Scope::All | Scope::Engine) {
             key.search_engine = state.omnibox_engine_name();
+            key.search_suggestions_revision = state.search_suggestions.revision();
         }
         if key.scope == Scope::All {
             key.completion = state.omnibox.site().cloned();
@@ -76,7 +80,19 @@ impl SuggestionCacheKey {
     }
 }
 
+/// The profile and space the omnibox works in, which decide its engine.
+pub(super) type Place = (ProfileId, SpaceId);
+
 impl super::AppState {
+    pub(super) fn omnibox_place(&self) -> Place {
+        (self.omnibox_profile(), self.browser.active_space())
+    }
+
+    /// The name of the engine whose suggestions the omnibox lists.
+    pub(crate) fn suggested_by(&self) -> &'static str {
+        self.search_suggestions.answered_by()
+    }
+
     /// The profile the omnibox searches and opens pages with: that of the tab it navigates, or
     /// the space's when it opens a new one.
     pub(super) fn omnibox_profile(&self) -> ProfileId {
@@ -180,7 +196,7 @@ impl super::AppState {
 
     /// The engine the omnibox searches with, and the settings it is one of: the one whose keyword
     /// was typed, or else the default. `None` when the typed one has been removed since.
-    fn omnibox_engine(&self) -> Option<(Cow<'_, Settings>, SearchEngine)> {
+    pub(super) fn omnibox_engine(&self) -> Option<(Cow<'_, Settings>, SearchEngine)> {
         let profile = self.omnibox_profile();
         let Some(typed) = self.omnibox.engine() else {
             return Some(self.plain_search(profile));
@@ -200,7 +216,10 @@ impl super::AppState {
 
     /// Searches `scope` for what is typed, showing its results from the first.
     pub(crate) fn set_omnibox_scope(&mut self, scope: Scope, tx: &mut Tx) {
+        let typed = (self.omnibox.scope == Scope::Engine)
+            .then(|| self.omnibox.input.text.trim().to_owned());
         self.omnibox.set_scope(scope);
+        self.withhold_from_suggestions(typed);
         self.request_history_search();
         tx.scroll_to_instant(crate::ui::OMNIBOX_RESULTS, 0.0, 0.0);
         tx.animated();
@@ -249,6 +268,7 @@ impl super::AppState {
         };
         self.omnibox
             .open(&query, use_active_url && !query.is_empty());
+        self.search_suggestions.begin();
         self.request_history_search();
         self.address_error = None;
     }
@@ -285,7 +305,9 @@ impl super::AppState {
             Scope::Engine => Scope::All,
             scope => scope,
         };
+        let typed = self.omnibox.input.text.trim().to_owned();
         self.omnibox.set_scope(scope);
+        self.withhold_from_suggestions(Some(typed));
         self.request_history_search();
     }
 
@@ -306,6 +328,7 @@ impl super::AppState {
 
     /// Completes what was just typed to a site, when the edit allows it (`omnibox::State::note_edit`).
     pub(crate) fn omnibox_edited(&mut self) {
+        self.note_omnibox_edit();
         // Typing `>` first, as in an editor's palette, turns the omnibox into the palette.
         if self.omnibox.scope == Scope::All && self.omnibox.input.text == ">" {
             self.omnibox.set_scope(Scope::Commands);
@@ -378,6 +401,14 @@ impl super::AppState {
         let mut suggestions = self.compute_suggestions(&key);
         if key.horizontal {
             suggestions.retain(|entry| !matches!(entry.action, Action::ToggleSidebar));
+        }
+        if matches!(key.scope, Scope::All | Scope::Engine) {
+            let query = key.query.trim();
+            omnibox::add_search_suggestions(
+                &mut suggestions,
+                query,
+                &self.search_suggestions.rows(query),
+            );
         }
         let suggestions: Rc<[Suggestion]> = suggestions.into();
         *self.suggestion_cache.borrow_mut() = Some((key, suggestions.clone()));

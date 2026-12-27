@@ -88,6 +88,7 @@ pub(crate) mod passport;
 mod performance_inspector;
 mod profile_actions;
 mod search_engines;
+mod search_suggestions;
 mod session;
 mod settings_actions;
 mod settings_search;

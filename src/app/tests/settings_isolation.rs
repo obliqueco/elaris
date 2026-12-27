@@ -900,6 +900,118 @@ fn keeps_home_engine(work_key: &str) {
     drop(root);
 }
 
+/// The searches sent for suggestions since the last call, each with the session it went out from.
+fn asked_for(fake: &crate::engine::FakeEngine) -> Vec<(ProfileId, String)> {
+    use crate::engine::{Command, SessionCommand};
+    let commands = fake.commands.try_iter();
+    commands
+        .filter_map(|command| match command {
+            Command::SearchSuggestions(request) => Some((ProfileId::DEFAULT, request.url?)),
+            Command::InSession(scope, SessionCommand::SearchSuggestions(request)) => {
+                Some((scope.key.profile(), request.url?))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Types `text` and lets a second pass, longer than the address bar waits before it asks.
+fn type_and_pause(state: &mut AppState, text: &str) {
+    state.sync_omnibox_tab();
+    state.omnibox.input.replace_text(text);
+    state.omnibox_edited();
+    pause(state);
+}
+
+fn pause(state: &mut AppState) {
+    let now = std::time::Instant::now();
+    for seconds in 0..2 {
+        let later = now + std::time::Duration::from_secs(seconds);
+        state.poll_search_suggestions(later, &mut Tx::default());
+    }
+}
+
+#[test]
+fn search_suggestions_follow_the_profile_of_the_address_bar() {
+    let mut desk = Desk::new();
+    let (engine, fake) = crate::engine::Engine::fake();
+    let owner = desk.state.engine_owner();
+    desk.state.browser.connect(engine.owned_by(owner));
+    let work = desk.work;
+    desk.change_settings(work, |settings| {
+        settings.search_suggestions = true;
+        settings.search_engine = SearchEngine::Brave;
+    });
+    let brave = |query: &str| {
+        let url = elaris_core::address::suggestions_url(SearchEngine::Brave, query).unwrap();
+        (work, url)
+    };
+
+    // Home, which has them off, sends nothing.
+    desk.state.open_omnibox(crate::omnibox::Mode::New);
+    type_and_pause(&mut desk.state, "rust");
+    assert_eq!(asked_for(&fake), []);
+
+    // A tab of Work in a space of Home asks Work's engine, from Work's session.
+    let space = desk.state.browser.active_space();
+    let browser = &mut desk.state.browser;
+    let tab = browser
+        .restore_tab_into(
+            "https://work.example/",
+            "",
+            true,
+            TabSection::Regular,
+            space,
+            work,
+        )
+        .unwrap();
+    desk.state.activate(tab);
+    desk.state.follow_space_profile();
+    assert_eq!(desk.state.window_profile(), ProfileId::DEFAULT);
+    desk.state.open_omnibox(crate::omnibox::Mode::Current);
+    type_and_pause(&mut desk.state, "rust");
+    assert_eq!(asked_for(&fake), [brave("rust")]);
+}
+
+#[test]
+fn text_typed_in_one_profile_is_not_sent_from_the_next() {
+    let mut desk = Desk::new();
+    let (engine, fake) = crate::engine::Engine::fake();
+    let owner = desk.state.engine_owner();
+    desk.state.browser.connect(engine.owned_by(owner));
+    desk.change_settings(desk.work, |settings| settings.search_suggestions = true);
+    desk.state.open_omnibox(crate::omnibox::Mode::New);
+    type_and_pause(&mut desk.state, "secret");
+
+    // Typed right before the switch, and not looked at until after it.
+    desk.state.omnibox.input.insert(" plan");
+    desk.state.omnibox_edited();
+    desk.state.browser.focus_space(desk.office);
+    desk.state.follow_space_profile();
+    desk.state.sync_omnibox_tab();
+    assert_eq!(desk.state.omnibox.owner, desk.work);
+    assert_eq!(desk.state.omnibox.input.text, "secret plan");
+    pause(&mut desk.state);
+    assert_eq!(asked_for(&fake), []);
+
+    type_and_pause(&mut desk.state, "public");
+    assert_eq!(asked_for(&fake).len(), 1);
+}
+
+#[test]
+fn search_suggestions_are_shared_with_the_rest_of_search() {
+    let mut desk = Desk::new();
+    desk.state.set_search_suggestions(true);
+    share(&mut desk.state, [SettingsGroup::Search]);
+    assert!(desk.settings(desk.work).search_suggestions);
+    desk.show(desk.office);
+    desk.state.set_search_suggestions(false);
+    assert!(!desk.settings(ProfileId::DEFAULT).search_suggestions);
+    desk.state.stop_sharing();
+    assert!(desk.settings(ProfileId::DEFAULT).search_suggestions);
+    assert!(!desk.settings(desk.work).search_suggestions);
+}
+
 #[test]
 fn a_window_redraws_when_only_what_is_shared_changes() {
     let mut desk = Desk::new();

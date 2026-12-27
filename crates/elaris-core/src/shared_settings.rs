@@ -144,6 +144,7 @@ groups! {
         ; apart { sidebar_width, }
     }
     Search {
+        SearchSuggestions => search_suggestions,
         ; apart { search_engine, custom_search_engines, built_in_keywords, }
     }
     Performance {
@@ -228,6 +229,12 @@ impl SharedSettings {
     pub fn memory_saver(&self) -> Option<MemorySaver> {
         self.shares(SettingsGroup::Performance)
             .then_some(self.values.memory_saver)
+    }
+
+    /// Whether every profile asks for search suggestions, or None while each has its own setting.
+    pub fn search_suggestions(&self) -> Option<bool> {
+        self.shares(SettingsGroup::Search)
+            .then_some(self.values.search_suggestions)
     }
 
     /// Shares exactly `groups`. One already shared keeps its values, and a new one starts from

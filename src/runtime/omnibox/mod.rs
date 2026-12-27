@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Omnibox state, typed actions, and deterministic suggestions from local browser data.
+//! Omnibox state, typed actions, and deterministic suggestions from local browser data, followed by
+//! what the search engine last suggested when the user turned that on.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -18,6 +19,10 @@ use elaris_core::history::Entry as HistoryEntry;
 
 const MAX_HISTORY_SUGGESTIONS: usize = 3;
 const MAX_BOOKMARK_SUGGESTIONS: usize = 3;
+/// How many rows the omnibox lists, unless search suggestions need [`MIN_SEARCH_SUGGESTIONS`].
+const MAX_SUGGESTIONS: usize = 8;
+const MIN_SEARCH_SUGGESTIONS: usize = 3;
+const MAX_SEARCH_SUGGESTIONS: usize = 5;
 /// How many bookmarks the bookmarks scope lists at once.
 const MAX_BOOKMARK_SCOPE_RESULTS: usize = 50;
 /// How much must be typed before a bookmarked site becomes the top hit, so one letter never
@@ -85,6 +90,8 @@ pub(crate) enum Section {
     Bookmarks,
     Recent,
     QuickActions,
+    /// What the search engine suggests. Always last, so rows that arrive late move no other.
+    SearchSuggestions,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -357,8 +364,33 @@ pub(crate) fn suggestions(
             },
         );
     }
-    suggestions.truncate(8);
+    suggestions.truncate(MAX_SUGGESTIONS);
     suggestions
+}
+
+/// Adds what the search engine suggested after the local rows, leaving out what they already search
+/// for. With no local row there is nothing for Enter to do yet, and a suggestion must not become it.
+pub(crate) fn add_search_suggestions(rows: &mut Vec<Suggestion>, query: &str, found: &[&str]) {
+    if rows.is_empty() {
+        return;
+    }
+    let room = MAX_SUGGESTIONS
+        .saturating_sub(rows.len())
+        .clamp(MIN_SEARCH_SUGGESTIONS, MAX_SEARCH_SUGGESTIONS);
+    let typed = query.to_lowercase();
+    rows.extend(
+        found
+            .iter()
+            .filter(|text| text.to_lowercase() != typed)
+            .take(room)
+            .map(|&text| Suggestion {
+                section: Section::SearchSuggestions,
+                title: text.to_owned(),
+                detail: String::new(),
+                glyph: Glyph::Search,
+                action: Action::Search(text.to_owned()),
+            }),
+    );
 }
 
 /// The engine scope's only row: the search itself, once there is something to search for.
@@ -704,6 +736,34 @@ mod tests {
         let mut tab = Tab::new(TabId::from_raw(id), url.to_owned());
         tab.title = title.to_owned();
         tab
+    }
+
+    #[test]
+    fn search_suggestions_come_last_and_always_have_room() {
+        let found = [
+            "Query", "query a", "query b", "query c", "query d", "query e", "query f",
+        ];
+        let titles = |local: usize| {
+            let mut rows = engine_suggestions("query", "Google");
+            rows.resize(local, rows[0].clone());
+            add_search_suggestions(&mut rows, "query", &found);
+            assert!(
+                rows[..local]
+                    .iter()
+                    .all(|row| row.section == Section::Navigate)
+            );
+            rows.split_off(local)
+        };
+        assert_eq!(titles(1).len(), MAX_SEARCH_SUGGESTIONS);
+        assert_eq!(titles(4).len(), 4);
+        assert_eq!(titles(8).len(), MIN_SEARCH_SUGGESTIONS);
+        assert_eq!(titles(8)[0].title, "query a", "the typed text is left out");
+        let mut none = Vec::new();
+        add_search_suggestions(&mut none, "query", &found);
+        assert!(
+            none.is_empty(),
+            "a suggestion never becomes what Enter does"
+        );
     }
 
     #[test]

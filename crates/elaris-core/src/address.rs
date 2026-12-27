@@ -280,6 +280,27 @@ pub fn search_url(engine: SearchEngine, custom: &[CustomSearchEngine], query: &s
     prefix.to_owned() + &encoded
 }
 
+/// Where a built-in provider answers what people search for that starts with `query`. The user's own
+/// engines, and an index that no longer names one, have no such address, so nothing is sent for them.
+pub fn suggestions_url(engine: SearchEngine, query: &str) -> Option<String> {
+    let (prefix, suffix) = match engine {
+        // Without the encodings, Google answers in the region's legacy one.
+        SearchEngine::Google => (
+            "https://www.google.com/complete/search?client=chrome&ie=UTF-8&oe=UTF-8&q=",
+            "",
+        ),
+        SearchEngine::Bing => ("https://www.bing.com/osjson.aspx?query=", ""),
+        SearchEngine::DuckDuckGo => ("https://duckduckgo.com/ac/?q=", "&type=list"),
+        SearchEngine::Brave => ("https://search.brave.com/api/suggest?q=", ""),
+        SearchEngine::Custom(_) => return None,
+    };
+    let mut url = String::with_capacity(prefix.len() + query.len() * 3 + suffix.len());
+    url.push_str(prefix);
+    encode_url_bytes(&mut url, query.as_bytes(), false);
+    url.push_str(suffix);
+    Some(url)
+}
+
 /// Encodes an absolute local path without treating filename punctuation as URL syntax.
 pub fn file_url(path: &Path) -> String {
     let mut url = String::from("file://");
@@ -365,9 +386,34 @@ fn is_local_host(host: &str) -> bool {
 mod tests {
     use super::{
         CustomSearchEngine, Destination, SearchEngine, SearchEngineRef, destination_for_input,
-        file_url, search_url, url_for_address,
+        file_url, search_url, suggestions_url, url_for_address,
     };
     use std::path::Path;
+
+    #[test]
+    fn only_built_in_engines_have_a_suggestions_address() {
+        for (engine, url) in [
+            (
+                SearchEngine::Google,
+                "https://www.google.com/complete/search?client=chrome&ie=UTF-8&oe=UTF-8&q=caf%C3%A9%20%26%20bar",
+            ),
+            (
+                SearchEngine::Bing,
+                "https://www.bing.com/osjson.aspx?query=caf%C3%A9%20%26%20bar",
+            ),
+            (
+                SearchEngine::DuckDuckGo,
+                "https://duckduckgo.com/ac/?q=caf%C3%A9%20%26%20bar&type=list",
+            ),
+            (
+                SearchEngine::Brave,
+                "https://search.brave.com/api/suggest?q=caf%C3%A9%20%26%20bar",
+            ),
+        ] {
+            assert_eq!(suggestions_url(engine, "café & bar").as_deref(), Some(url));
+        }
+        assert_eq!(suggestions_url(SearchEngine::Custom(0), "rust"), None);
+    }
 
     #[test]
     fn local_path_keeps_filename_punctuation_out_of_url_syntax() {

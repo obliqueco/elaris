@@ -310,6 +310,11 @@ pub enum Event {
         request: u64,
         cleared: bool,
     },
+    /// Browser-level answer to [`Ladybird::fetch_search_suggestions`], empty when it failed.
+    SearchSuggestions {
+        request: u64,
+        body: String,
+    },
     Accessibility(AccessibilityEvent),
     /// The page enters or leaves fullscreen, before it lays out for it.
     WebFullscreen(bool),
