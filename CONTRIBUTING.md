@@ -18,7 +18,7 @@ Most interface work needs no engine. `./elaris run --ui` launches the browser wi
 
 These run on the Rust version `rust-toolchain.toml` pins, the one CI installs, so a local pass on a host matches CI on that host. Linux-only code is only compiled on Linux. For C++ bridge changes, run `./elaris cpp-format` and `./elaris cpp-tidy` after configuring the bridge, then follow the [bridge test guide](bridge/README.md).
 
-Every PR runs formatting, Clippy, browser and unit tests, platform builds and package smoke tests. **Verify UI source** includes the CLI, feedback and [Aris](services/aris/README.md) tests. CI skips the C++ and patch checks, UI lint ratchet and Linux updater tests when their inputs are unchanged. Run **CI** manually for all checks.
+Every PR runs formatting, Clippy, browser and unit tests, platform builds and package smoke tests. **Verify UI source** includes the CLI and feedback relay tests. CI skips the C++ and patch checks, UI lint ratchet and Linux updater tests when their inputs are unchanged. Run **CI** manually for all checks.
 
 Download `Elaris-UI-macOS-ARM64.tar.gz` or `Elaris-UI-Linux-X64.tar.gz` from the PR's **CI** run under **Artifacts** for seven days. Extract with `tar -xzf <archive>` and run `ElarisDev.app/Contents/MacOS/elaris` or `./elaris` on the matching OS. These are UI-only development builds, not signed releases. Only run trusted code; use a disposable test account. For web content or bridge changes, test with Ladybird separately.
 

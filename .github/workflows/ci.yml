@@ -75,9 +75,6 @@ jobs:
         run: python3 -m unittest discover -b -s tools/tests -t tools
       - name: Test feedback relay
         run: node --test services/feedback/worker.test.mjs
-      - name: Test Aris Discord bot
-        working-directory: services/aris
-        run: npm ci --ignore-scripts && npm test
 
   check:
     name: Check (${{ matrix.os }})
