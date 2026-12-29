@@ -17,7 +17,8 @@ const roomy = { memory: 60 * minute, lines: 60, quote: 1500, question: 4000, ans
 const recall = /\b(?:recap|summari[sz]\w*|summary|catch me up|read back|earlier|yesterday|last night|midnight|this morning|chat|channels?|(?<!voice )messages?|who said|what .{0,50}(?:said|say|find|found|reported|discussed|talked|asked))\b|<#\d+>/i;
 const bare = /^aris[?.!]*$/i;
 const newSubject = /\b(?:new (?:topic|question|subject)|different (?:topic|question|subject)|unrelated|changing (?:topics?|the subject)|forget (?:that|it)|never ?mind|ignore (?:that|my last))\b/i;
-const noPicture = /\b(?:(?:no|(?:didn['’]?t|did not|never) (?:send|post|attach|upload)(?: an?| any)?) (?:screenshot|image|picture|photo|attachment)|what (?:screenshot|image|picture|photo|attachment)[?!. ]*$)/i;
+const noPicture = /^(?:(?:hey )?aris[,:! ]+)?(?:what|(?:there(?:['’]s| is) )?no|(?:i )?(?:didn['’]?t|did not|never) (?:send|post|attach|upload)(?: an?| any)?) (?:screenshot|image|picture|photo|attachment)(?: (?:attached|here|to this message|at all))?[?!. ]*$/i;
+const zoomPicture = /^(?:(?:hey )?aris[,:! ]+)?(?:(?:can|could|would|will) you )?(?:please )?zoom (?:in|out)(?: (?:a bit|more|on (?:this|that|it)))?(?:,? please)?[?!. ]*$/i;
 const aboutPicture = /\b(?:screenshot|image|picture|photo|attachment|look at|shown|see (?:this|that|it)|on the (?:left|right)|(?:left|right)(?: hand)? side|(?:top|bottom) (?:left|right)|circle[ds]?|highlighted|what(?:['’]s| is) (?:this|that)|(?:make|change|edit|explain|read|fix|crop|zoom|describe) (?:this|that|it)|what about (?:this|that))\b/i;
 const roomQuestion = /\b(?:welcome|greet|react|who (?:said|asked|joined|posted)|what (?:did|does) \S+ (?:say|mean)|(?:this|the|recent) (?:chat|conversation|messages)|everyone|people here|recap|catch me up|summari[sz]\w*)\b/i;
 const independent = /^(?:hey[ ,]+)?(?:aris[ ,:!]+)?(?:how (?:do|can|would) (?:i|you)|where (?:is|can i)|can you|tell me|what (?:is|are)|give me)\b/i;
@@ -119,13 +120,14 @@ export function chat(scope, ask, offer, now = Date.now, {
     const to = replied && (replied.id === id ? "Aris" : named(members?.get(replied.id), replied, message.guild?.ownerId));
     const aimed = replied ? replied.id !== id : [...users?.keys() ?? []].some(other => other !== id);
     const previous = rooms.get(message.channelId)?.findLast(line => line.user === user && !line.aimed || line.toId === user);
-    const newQuestion = previous?.files.length && !reply && independent.test(text) && !aboutPicture.test(text) &&
+    const visual = !text || bare.test(text) || aboutPicture.test(text) || zoomPicture.test(text);
+    const newQuestion = previous?.files.length && !reply && independent.test(text) && !visual &&
       !/\b(?:it|that|this|those|these|them|same|too|again|also|above)\b/i.test(text);
     const fresh = newSubject.test(text) || noPicture.test(text) || !!newQuestion;
     const branch = message.type === MessageType.Reply && (!reply || message.reference?.messageId !== sessions.get(`${message.channelId}:${user}`)?.lastId);
     const lines = remember(message.channelId, { time, user, author: name, to, text, files, aimed, id: message.id, fresh, branch,
       replyTo: message.reference?.messageId });
-    return { id, reply, direct, called, text, files, user, name, lines, fresh, branch };
+    return { id, reply, direct, called, text, files, user, name, lines, fresh, branch, visual };
   }
 
   // Who an unpinged message is probably for: whoever this member last talked with, going by the last few minutes.
@@ -215,7 +217,7 @@ export function chat(scope, ask, offer, now = Date.now, {
     }
     if (message.id) seen.add(message.id);
     if (joined(message)) return join(message);
-    const { id, reply, direct, called, text, files, user, name, lines, fresh, branch } = read(message);
+    const { id, reply, direct, called, text, files, user, name, lines, fresh, branch, visual } = read(message);
     const inForum = place(scope, message) === "forum";
     const open = !!scope.open?.has(message.channelId);
     const community = inForum || !!scope.community?.has(channelId);
@@ -376,7 +378,6 @@ export function chat(scope, ask, offer, now = Date.now, {
       const last = lines.at(-1);
       const correction = !reply && last?.user === id && (!told || told === last) &&
         /^(?:aris[,:! ]+)?that(?:['’]s| is) (?:wrong|incorrect)[.!? ]*$/i.test(text);
-      const visual = aboutPicture.test(text) || !text || bare.test(text);
       if (!shown.length && !fresh && (reply || correction || visual && (turn.direct || engaged) && message.type !== MessageType.Reply)) {
         const about = reply ? targeted : correction ? last : !text || bare.test(text) ? thread.at(-1) : thread.findLast(line => line.files.length);
         if (about && time - (about.shownAt ?? about.time) < 3 * minute) {

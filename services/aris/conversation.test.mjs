@@ -135,6 +135,27 @@ test("replying to an older answer selects its original photo, not a more recent 
   assert.doesNotMatch(calls[4].recent, /error|toolbar|button/);
 });
 
+test("short zoom requests and quoted errors keep the same member's screenshot until a real denial", async () => {
+  const calls = [];
+  const { say, sent } = room(async ({ images }) => {
+    calls.push(images.length);
+    return "The screenshot shows a warning.";
+  }, { request: async () => new Response("pixels", { headers: { "content-type": "image/webp" } }) });
+  const attachments = new Map([["a", { proxyURL: "https://media.discordapp.net/one", contentType: "image/png", width: 4, height: 4 }]]);
+  await say("Aris, what does this screenshot show?", { attachments });
+  await say("Aris can you zoom in?", { author: { id: "someone-else" } });
+  await say("Aris can you zoom in?");
+  await say('Aris, why does it say "no image found"?');
+  assert.deepEqual(calls, [1, 0, 1, 1]);
+  await say("Aris, there's no image attached.");
+  assert.match(sent.at(-1), /no image attached to this message/);
+  await say("Aris zoom in");
+  assert.equal(calls.at(-1), 0);
+  await say("Aris, what does this screenshot show?", { attachments });
+  await say("Aris how do I zoom in on a page?");
+  assert.deepEqual(calls.slice(-2), [1, 0]);
+});
+
 test("a multi-message report supersedes incomplete replies instead of dropping the OS and build", async () => {
   const pending = Promise.withResolvers();
   const { say, sent, drafts } = room(luna(() => pending.promise));
