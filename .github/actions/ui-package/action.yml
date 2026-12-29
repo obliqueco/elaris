@@ -1,0 +1,44 @@
+name: Package the UI-only development build
+description: Build and run the extracted application without Ladybird or signing credentials.
+runs:
+  using: composite
+  steps:
+    - name: Link UI application
+      shell: bash
+      run: cargo build --locked
+    - name: Archive and smoke-test the extracted application
+      shell: bash
+      run: |
+        archive="Elaris-UI-$RUNNER_OS-$RUNNER_ARCH.tar.gz"
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          for xcode in /Applications/Xcode_26*.app; do
+            if [[ -d "$xcode" ]]; then
+              export DEVELOPER_DIR="$xcode/Contents/Developer"
+              break
+            fi
+          done
+          python3 -c 'from pathlib import Path; from tools.elaris_cli.packaging import macos_app_bundle; macos_app_bundle(Path("target/debug/elaris"))'
+          tar -czf "$archive" -C build ElarisDev.app
+          executable=ElarisDev.app/Contents/MacOS/elaris
+        else
+          tar -czf "$archive" -C target/debug elaris
+          executable=elaris
+        fi
+        smoke=$(mktemp -d)
+        tar -xzf "$archive" -C "$smoke"
+        cd "$smoke"
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          codesign --verify --strict ElarisDev.app
+        fi
+        ELARIS_DATA_DIR="$smoke/profile" "./$executable" --list-windows > windows.txt
+        grep -w main windows.txt
+    - name: Upload test build
+      if: github.event_name == 'pull_request'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: Elaris-UI-${{ runner.os }}-${{ runner.arch }}.tar.gz
+        path: Elaris-UI-${{ runner.os }}-${{ runner.arch }}.tar.gz
+        archive: false
+        overwrite: true
+        if-no-files-found: error
+        retention-days: 7
