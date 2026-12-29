@@ -34,10 +34,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      # A push can supersede an unfinished run for earlier code changes. Always check
+      # the full branch tip; only PRs can safely skip unrelated jobs against their base.
       - id: changes
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ ! "$BASE" =~ ^[0-9a-f]{40}$ || "$BASE" =~ ^0+$ ]]; then
             exit 0

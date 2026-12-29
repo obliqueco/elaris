@@ -33,6 +33,13 @@ class WorkspaceLockfileTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("bash"), "requires bash")
 class ChangedPathsTests(unittest.TestCase):
+    def test_only_pull_requests_can_skip_checks(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        step = workflow.split("      - id: changes\n", 1)[1].split("        run: |\n", 1)[0]
+        self.assertIn("        if: github.event_name == 'pull_request'\n", step)
+        self.assertIn("BASE: ${{ github.event.pull_request.base.sha }}", step)
+        self.assertNotIn("github.event.before", step)
+
     def test_browser_exclusions_use_real_git_paths(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         script = workflow.split("      - id: changes\n", 1)[1].split("        run: |\n", 1)[1]
@@ -56,7 +63,7 @@ class ChangedPathsTests(unittest.TestCase):
                 self.assertEqual("skip-browser=true" in output.read_text(), skip, path)
                 git("rm", "--cached", path)
 
-    def test_shallow_multi_commit_push_and_unavailable_base(self):
+    def test_shallow_comparison_and_unavailable_base(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         script = workflow.split("      - id: changes\n", 1)[1].split("        run: |\n", 1)[1]
         script = textwrap.dedent(script.split("\n      #", 1)[0])
