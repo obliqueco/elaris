@@ -119,23 +119,22 @@ impl Source {
             }
             _ => {}
         }
-        let dia_tab_file = (matches!(layout, Layout::Dia) && categories.tabs)
+        let dia_tabs = (matches!(layout, Layout::Dia) && categories.tabs)
             .then(|| self.tab_file())
             .flatten()
-            .filter(|p| p.ends_with("StorableProfileContainers.json"));
+            .filter(|p| p.ends_with("StorableProfileContainers.json"))
+            .and_then(|path| record(self.read_tabs(&path), &mut data.tab_error));
         if let Some(root) = root {
             data.read_profiles(
                 self,
                 &root,
                 Categories {
-                    tabs: categories.tabs && dia_tab_file.is_none(),
+                    tabs: categories.tabs && dia_tabs.is_none(),
                     ..categories
                 },
             );
         }
-        if let Some(path) = dia_tab_file
-            && let Some(tabs) = record(self.read_tabs(&path), &mut data.tab_error)
-        {
+        if let Some(tabs) = dia_tabs {
             data.add_dia_tabs(tabs);
         }
         data.profiles.retain(|p| {
