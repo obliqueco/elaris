@@ -432,3 +432,11 @@ fn triangles_op_handles_empty_short_truncation_overlap_and_trim() {
     );
     assert!(two.drawn(0.0).is_empty());
 }
+
+#[test]
+fn trimmed_omits_zero_length_strokes_when_end_not_after_start() {
+    let dot = Shape::new().line([5.0, 5.0], [5.0, 5.0], 2.0, LineCap::Round, Color::WHITE);
+    assert!(dot.drawn(0.0).is_empty());
+    assert!(dot.trimmed(0.8, 0.2).is_empty());
+    assert!(!dot.drawn(1.0).is_empty());
+}

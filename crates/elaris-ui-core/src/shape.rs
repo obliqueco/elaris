@@ -372,7 +372,7 @@ impl Shape {
                 Op::Stroke { points, closed, width, cap, color } => {
                     let l = len(points, *closed);
                     let (lo, hi) = (from.max(done), at.min(done + l));
-                    if lo <= done && hi >= done + l {
+                    if t > start && lo <= done && hi >= done + l {
                         ops.push(op.clone());
                     } else if hi > lo {
                         let mut ring = points.clone();

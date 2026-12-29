@@ -167,6 +167,9 @@ impl Color {
 /// `#rgb`, `#rrggbb` or `#rrggbbaa` (sRGB) to linear [`Color`].
 pub fn hex(s: &str) -> Option<Color> {
     let h = s.strip_prefix('#')?;
+    if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let p = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok().map(|v| v as f32 / 255.0);
     let (r, g, b, a) = match h.len() {
         3 => {

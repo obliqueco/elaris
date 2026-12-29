@@ -96,3 +96,28 @@ fn all_hold_checks_batches_and_detects_single_change() {
     let updated = [(Tracked::id(&a), Tracked::version(&a)), (Tracked::id(&b), Tracked::version(&b))];
     assert!(super::all_hold(&updated));
 }
+
+#[test]
+fn partial_eq_records_reads_and_tracked_reads_recovers_from_panic() {
+    let mut a = Tracked::new(1u32);
+    let b = Tracked::new(1u32);
+    let (same, reads) = tracked_reads(|| a == b);
+    assert!(same);
+    assert!(!reads.changed());
+    *a = 2;
+    assert!(reads.changed());
+
+    let (_, outer) = tracked_reads(|| {
+        let _ = *a;
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = tracked_reads(|| {
+                let _ = *b;
+                panic!("boom");
+            });
+        }));
+        assert!(caught.is_err());
+    });
+    assert!(!outer.changed());
+    *a = 3;
+    assert!(outer.changed());
+}
