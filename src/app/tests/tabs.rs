@@ -351,6 +351,17 @@ fn window_closes_when_a_page_never_answers_its_unload_check() {
     assert!(!state.closing_tabs.is_empty());
 }
 
+#[test]
+fn closing_a_mini_window_never_waits_for_the_regular_windows_quit_dialog() {
+    let mut state = AppState::new(Some("example.com"));
+    state.make_mini();
+    state.settings.confirm_quit = true;
+
+    assert!(!state.holds_close_for_quit_dialog(1));
+    assert!(!state.quit_confirmation);
+    assert!(!state.holds_close_for_quit_dialog(0));
+}
+
 /// Elaris's own close button and the system's close share one check, so "Ask before quitting"
 /// holds the last window either way and never holds one of several.
 #[cfg(target_os = "linux")]

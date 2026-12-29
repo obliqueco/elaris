@@ -658,8 +658,11 @@ impl super::AppState {
 
     /// Whether a close of the last window waits for the quit dialog, so "Ask before quitting"
     /// covers Elaris's own close button as well as the system's. Opens the dialog when it should.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", test))]
     pub(super) fn holds_close_for_quit_dialog(&mut self, open_windows: usize) -> bool {
+        if self.is_mini() {
+            return false;
+        }
         if open_windows == 1 && !self.browser.tabs().is_empty() && self.settings.confirm_quit {
             self.quit_confirmation = true;
         }
