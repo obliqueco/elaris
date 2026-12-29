@@ -52,8 +52,13 @@ Only listed channels in that server are eligible. DMs, bots, webhooks and
 non-image files aren't requests. Up to three PNG, JPEG, WebP or GIF images go to OpenAI with a message Aris
 considers answering, or from the message a member pings Aris about. A picture posted on its own isn't sent.
 Aris keeps six exchanges per member **per channel** for an hour after the last answer,
-plus the last 60 messages in each text channel for an hour. GPT-6 Luna sees the recent
-conversation (up to 16,000 characters), display names and reply targets. Aris doesn't log message bodies and uses ephemeral Codex threads.
+plus the last 60 messages in each text channel for an hour. Direct questions use
+the member's own conversation or the answer they replied to. Requests about the room
+and unprompted help can use the wider chat (up to 16,000 characters). An image
+can follow a reply or a clear reference to it for three minutes, not a different
+member's unrelated question. Aris distinguishes earlier images from current
+attachments and drops old context on a change of subject or a disputed screenshot.
+Aris doesn't log message bodies and uses ephemeral Codex threads.
 The provider's own retention policy still applies. Answers come from `guide.md` and the docs of the release
 named at the top of it. When a newer stable release comes out, Aris switches to that release's docs and notes by itself, and tells the
 review channel that `guide.md` needs updating.

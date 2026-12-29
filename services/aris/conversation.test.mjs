@@ -86,6 +86,48 @@ test("a typed bare Aris picks up the unanswered question, without cancelling a d
   assert.deepEqual(sent, ["can i run linux workflows too?", "Elsewhere"]);
 });
 
+test("an overlapping chat, a denial and a change of subject don't inherit a screenshot", async () => {
+  const calls = [];
+  const { say } = room(luna(async request => { calls.push(request); return "Reply"; }), {
+    request: async () => new Response("pixels", { headers: { "content-type": "image/webp" } }),
+  });
+  const attachments = new Map([["a", { proxyURL: "https://media.discordapp.net/picture", contentType: "image/png", width: 4, height: 4 }]]);
+  const other = { author: { id: "pat", displayName: "Pat" } };
+  await say("Aris, what does this disk usage mean?", { attachments });
+  await say("Aris, how do I open a new tab?", other);
+  await say("what screenshot?", other);
+  await say("there’s no image", other);
+  await say("Aris, explain the button on the left");
+  await say("Aris, unrelated question, how do I file a bug?");
+  await say("Aris, what is this?");
+  assert.deepEqual(calls.map(c => c.images.length), [1, 0, 0, 0, 1, 0, 0]);
+  for (const i of [1, 2, 3, 5, 6]) {
+    assert.doesNotMatch(calls[i].notes, /disk usage mean|\[picture\]/);
+    assert.doesNotMatch(JSON.stringify(calls[i].history), /disk usage mean/);
+    assert.match(calls[i].rules, /no image attached to the current message/);
+  }
+  assert.match(calls[4].rules, /this member's earlier conversation/);
+});
+
+test("replying to an older answer selects its original photo, not a more recent one", async () => {
+  const calls = [];
+  const { say } = room(async request => { calls.push(request); return `Answer ${calls.length}`; }, {
+    request: async url => new Response(url.pathname, { headers: { "content-type": "image/webp" } }),
+  });
+  const picture = name => ({ attachments: new Map([["a", {
+    proxyURL: `https://media.discordapp.net/${name}`, contentType: "image/png", width: 1, height: 1,
+  }]]) });
+  await say("Aris, what's this error?", picture("first"));
+  await say("Aris, what about the toolbar?", picture("second"));
+  await say("Explain that", { type: MessageType.Reply, reference: { messageId: "r-1" }, mentions: { repliedUser: bot, users: new Map() },
+    fetchReference: async () => ({ author: bot, content: "Answer 1" }) });
+  assert.notDeepEqual(calls[0].images, calls[1].images);
+  assert.deepEqual(calls[2].images, calls[0].images);
+  assert.deepEqual(calls[2].history, [{ role: "assistant", content: "Answer 1" }]);
+  assert.doesNotMatch(calls[2].recent, /toolbar|Answer 2/);
+  assert.deepEqual(calls[2].own, ["Aris, what's this error?"]);
+});
+
 test("a multi-message report supersedes incomplete replies instead of dropping the OS and build", async () => {
   const pending = Promise.withResolvers();
   const { say, sent, drafts } = room(luna(() => pending.promise));

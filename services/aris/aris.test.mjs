@@ -338,13 +338,19 @@ test("Aris knows who said what to whom, and one member's picture stays out of ot
   await say("Theo", "aris tell me a joke");
   await say("Doug", "aris what about the left side");
   await say("Theo", "that was funny", replyTo("r3"));
-  assert.deepEqual(asked.map(({ images }) => images.length), [1, 1, 0, 1, 0]);
-  assert.match(asked[1].rules, /attached picture is from earlier/);
+  assert.deepEqual(asked.map(({ images }) => images.length), [1, 0, 0, 1, 0]);
+  assert.doesNotMatch(asked[1].notes, /Doug:|\[picture\]/);
+  assert.doesNotMatch(asked[1].rules, /attached picture is from earlier/);
+  assert.match(asked[3].rules, /attached picture is from earlier/);
   assert.doesNotMatch(asked[0].rules, /attached picture is from earlier/);
-  assert.match(asked[4].notes, /Yakk: aris do you like fakemink\nAris → Yakk: Answer 2\nTheo: aris tell me a joke\nAris → Theo: Answer 3/);
+  assert.match(asked[4].notes, /Theo: aris tell me a joke\nAris → Theo: Answer 3/);
+  assert.doesNotMatch(asked[4].notes, /Yakk:|Doug:/);
   assert.match(asked[4].notes, /# Who you're answering\nThe newest message is from Theo\.$/);
   await say("Yakk", "aris you there?");
-  assert.match(asked[5].notes, /Theo \(latest\) → Aris: that was funny/);
+  assert.doesNotMatch(asked[5].notes, /that was funny/);
+  await say("Theo", "aris recap the chat");
+  assert.match(asked[6].notes, /Yakk: aris do you like fakemink\nAris → Yakk: Answer 2\nTheo: aris tell me a joke\nAris → Theo: Answer 3/);
+  assert.match(asked[6].notes, /Theo \(latest\) → Aris: that was funny/);
 });
 
 test("Aris remembers what members ask, privately to them, and only staff can save for everyone", async () => {

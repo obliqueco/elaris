@@ -14,6 +14,10 @@ const brief = { memory: 10 * minute, lines: 20, quote: 300, question: 1500, answ
 const roomy = { memory: 60 * minute, lines: 60, quote: 1500, question: 4000, answer: 1900, turns: 10, attention: 5 * minute };
 const recall = /\b(?:recap|summari[sz]\w*|summary|catch me up|read back|earlier|yesterday|last night|midnight|this morning|chat|channels?|(?<!voice )messages?|who said|what .{0,50}(?:said|say|find|found|reported|discussed|talked|asked))\b|<#\d+>/i;
 const bare = /^aris[?.!]*$/i;
+const newSubject = /\b(?:new (?:topic|question|subject)|different (?:topic|question|subject)|unrelated|changing (?:topics?|the subject)|forget (?:that|it)|never ?mind|ignore (?:that|my last))\b/i;
+const noPicture = /\b(?:(?:no|(?:didn['’]?t|did not|never) (?:send|post|attach|upload)(?: an?| any)?) (?:screenshot|image|picture|photo|attachment)|what (?:screenshot|image|picture|photo|attachment)[?!. ]*$)/i;
+const aboutPicture = /\b(?:screenshot|image|picture|photo|attachment|look at|shown|see (?:this|that|it)|on the (?:left|right)|(?:left|right)(?: hand)? side|(?:top|bottom) (?:left|right)|circle[ds]?|highlighted|what(?:['’]s| is) (?:this|that)|(?:make|change|edit|explain|read|fix|crop|zoom|describe) (?:this|that|it)|what about (?:this|that))\b/i;
+const roomQuestion = /\b(?:welcome|greet|react|who (?:said|asked|joined|posted)|what (?:did|does) \S+ (?:say|mean)|(?:this|the|recent) (?:chat|conversation|messages)|everyone|people here|recap|catch me up|summari[sz]\w*)\b/i;
 const sorry = "I can’t answer right now.";
 const topics = new RegExp(`elaris|ladybird|brows|\\btabs?\\b|\\bspaces?\\b|split|peek|bookmark|favou?rite|import|extension|shield|block|setting|` +
   `shortcut|sidebar|theme|dark mode|private|profile|histor|download|instal|updat|version|releas|crash|freez|slow|\\bbugs?\\b|issue|` +
@@ -98,7 +102,12 @@ export function chat(scope, ask, offer, now = Date.now, {
     const text = message.content.replace(ping, "").replace(/<@!?(\d+)>/g, (_, other) => {
       const found = users?.get?.(other);
       return found ? `@${named(members?.get(other), found)}` : "[@]";
-    }).replace(/<(@&|#)\d+>/g, "[$1]").trim();
+    }).replace(/<#(\d+)>/g, (_, other) => {
+      const channel = message.guild?.channels?.cache?.get(other);
+      const allowed = scope.channels.has(other) || scope.forums?.has(other);
+      return allowed && memberHistory(channel, message) && (other === message.channelId || message.author.id === message.guild.ownerId ||
+        !scope.open?.has(other) && publicHistory(channel, message.guild.roles?.everyone)) ? `#${channel.name}` : "[channel]";
+    }).replace(/<@&\d+>/g, "[@&]").trim();
     const files = pictures(message);
     const user = message.author.id;
     const name = named(message.member, message.author, message.guild?.ownerId);
@@ -106,8 +115,9 @@ export function chat(scope, ask, offer, now = Date.now, {
     const replied = message.mentions.repliedUser;
     const to = replied && (replied.id === id ? "Aris" : named(members?.get(replied.id), replied, message.guild?.ownerId));
     const aimed = replied ? replied.id !== id : [...users?.keys() ?? []].some(other => other !== id);
-    const lines = remember(message.channelId, { time, user, author: name, to, text, files, aimed, id: message.id });
-    return { id, reply, direct, called, text, files, user, name, lines };
+    const fresh = newSubject.test(text) || noPicture.test(text);
+    const lines = remember(message.channelId, { time, user, author: name, to, text, files, aimed, id: message.id, fresh });
+    return { id, reply, direct, called, text, files, user, name, lines, fresh };
   }
 
   // Who an unpinged message is probably for: whoever this member last talked with, going by the last few minutes.
@@ -198,7 +208,7 @@ export function chat(scope, ask, offer, now = Date.now, {
     if (health.down() && !joined(message)) return excuse(message);
     if (message.id) seen.add(message.id);
     if (joined(message)) return join(message);
-    const { id, reply, direct, called, text, files, user, name, lines } = read(message);
+    const { id, reply, direct, called, text, files, user, name, lines, fresh } = read(message);
     const inForum = place(scope, message) === "forum";
     const open = !!scope.open?.has(message.channelId);
     const community = inForum || !!scope.community?.has(channelId);
@@ -216,10 +226,11 @@ export function chat(scope, ask, offer, now = Date.now, {
     const { others, engaged } = overheard ? facing(lines, user, id, time, size.attention, open) : {};
     const key = `${channelId}:${user}`;
     const before = pending.get(key);
-    const extending = (open || community) && overheard && before?.direct && !before.sending &&
+    const extending = !fresh && (open || community) && overheard && before?.direct && !before.sending &&
       lines.at(-1)?.user === user && time - before.time < 15_000;
     const asker = lines.findLast(line => line.toId === user);
-    const answering = extending || overheard && !!asker?.asked && time - asker.time < 5 * minute;
+    const answering = extending || !fresh && overheard && !!asker?.asked && time - asker.time < 5 * minute &&
+      !lines.some(line => line.user === user && line.aimed && line.time >= asker.time);
     const member = community && (direct || called || answering || engaged || inForum);
     const owner = user === message.guild?.ownerId;
     if (overheard && !files.length && !/[\p{L}\p{N}]/u.test(text)) return;
@@ -275,47 +286,55 @@ export function chat(scope, ask, offer, now = Date.now, {
     const typing = turn.direct ? setInterval(type, 8000).unref() : undefined;
     if (turn.direct) type();
     try {
-      let shown = files;
-      const latest = new Map(lines.map(line => [line.user, line]));
-      const repeated = line => latest.get(line.user) === line && lines.some(other => other !== line && other.user === line.user);
-      let recent = lines.map(line => `${line.author}${repeated(line) ? " (latest)" : ""}${line.to ? ` → ${line.to}` : ""}: ${line.text.replace(/\n/g, "\n  ")}${line.files.length && line.user !== id ? " [picture]" : ""}`).join("\n");
+      const referenceId = message.reference?.messageId;
+      const targeted = reply && referenceId && lines.find(line => line.user === id && line.id === referenceId);
+      const branch = message.type === MessageType.Reply && (!reply || referenceId !== sessions.get(key)?.lastId);
+      const personal = lines.filter(line => line.user === user && !line.aimed || line.toId === user);
+      const thread = fresh ? [] : branch ? personal.filter(line => line === targeted || targeted?.replyTo && line.id === targeted.replyTo) :
+        personal.slice(Math.max(0, personal.findLastIndex(line => line.fresh)));
+      const social = !fresh && !branch && (catchingUp || overheard && !answering && !engaged || roomQuestion.test(text) || text.includes("@"));
+      const context = social ? lines : thread;
+      const latest = new Map(context.map(line => [line.user, line]));
+      const repeated = line => latest.get(line.user) === line && context.some(other => other !== line && other.user === line.user);
+      let recent = context.map(line => `${line.author}${repeated(line) ? " (latest)" : ""}${line.to ? ` → ${line.to}` : ""}: ${line.text.replace(/\n/g, "\n  ")}${line.files.length && line.user !== id ? " [picture]" : ""}`).join("\n");
       if (recent.length > 16_000) recent = recent.slice(-16_000).replace(/^[^\n]*\n/, "");
-      if (post) {
-        recent = post.recent;
-        if (!shown.length) shown = post.files;
-      }
+      if (post) recent = post.recent;
+      let shown = files;
+      let shownAt = time;
       let reference;
-      const referenced = () => reference ??= message.fetchReference().catch(() => null);
+      const referenced = () => reference ??= message.fetchReference?.().then(original =>
+        original?.channelId && original.channelId !== channelId ? null : original).catch(() => null);
       if (message.type === MessageType.Reply && !reply) {
         const original = await referenced();
         if (original?.content) recent += `\nThe message being replied to: ${shorten(original.content, 1500)}`;
-        if (original && !shown.length) shown = pictures(original);
+        if (original && !fresh && !shown.length) shown = pictures(original);
       }
-      // A bare ping, or a question about a picture, is about whatever they sent just before it.
-      const mine = lines.filter(line => line.user === user && time - line.time < 3 * minute);
-      const told = lines.findLast(line => line.user === id && (reply ? line.id === message.reference?.messageId : line.toId === user));
-      if (turn.direct && !shown.length) shown = mine.findLast(line => line.files.length)?.files ?? [];
-      // Members can follow up on a picture Aris just told them about. Anyone else can only do it straight after that answer,
-      // and it's not kept for them, so it can't spread into every conversation.
+      const mine = thread.filter(line => line.user === user && time - line.time < 3 * minute);
+      const told = reply ? targeted : thread.findLast(line => line.user === id);
       const last = lines.at(-1);
-      const about = told ?? (!reply && last?.user === id ? last : undefined);
-      let shownAt = time;
-      if (!shown.length && about?.files.length && time - about.shownAt < 3 * minute) ({ files: shown, shownAt } = about);
-      // Members can reply to any picture Aris made to have it changed.
-      if (reply && !shown.length && (!told || told.files.length)) shown = pictures(await referenced() ?? {});
-      const kept = shown === about?.files && about !== told ? [] : shown;
+      const correction = !reply && last?.user === id && /^(?:aris[,:! ]+)?that(?:['’]s| is) (?:wrong|incorrect)[.!? ]*$/i.test(text);
+      const visual = aboutPicture.test(text) || !text || bare.test(text);
+      if (!shown.length && !fresh && (reply || correction || visual && (turn.direct || engaged) && message.type !== MessageType.Reply)) {
+        const about = reply ? targeted : correction ? last : thread.findLast(line => line.files.length);
+        if (about && time - (about.shownAt ?? about.time) < 3 * minute) {
+          shown = about.files;
+          shownAt = about.shownAt ?? about.time;
+        }
+        if (reply && !shown.length) shown = pictures(await referenced() ?? {});
+        if (!shown.length && post && !reply && visual) shown = post.files;
+      }
+      const kept = !files.length && (correction && last.toId !== user || targeted && targeted.toId !== user) ? [] : shown;
       const previous = mine.findLast(line => line.text && !bare.test(line.text) && !line.aimed);
       const prompt = bare.test(text) && previous && lines.indexOf(previous) > lines.indexOf(told) ? previous.text : text;
       const question = shorten(extending && before.question ? `${before.question}\n${text}` : prompt || (!message.reference && previous?.text) ||
         (shown.length ? "(They sent a picture without text. Help with what it shows.)" : recent ?
           "(They pinged you without text. Respond to the latest message in the recent chat.)" : "Hi Aris"), size.question);
       turn.question = question;
-      let history = sessions.get(key)?.turns ?? [];
-      if (reply && message.reference?.messageId && message.reference.messageId !== sessions.get(key)?.lastId) {
+      let history = fresh || branch ? [] : sessions.get(key)?.turns ?? [];
+      if (!fresh && reply && referenceId && branch) {
         const original = await referenced();
-        if (original?.author.id === id && original.content) {
-          history = [{ role: "assistant", content: shorten(original.content, size.answer) }];
-        }
+        const answer = original?.author?.id === id && original.content || targeted?.text;
+        if (answer) history = [{ role: "assistant", content: shorten(answer, size.answer) }];
       }
       const mode = !catchingUp && !post ? voice?.mode(question) : undefined;
       const voiceMode = turn.direct && !open || mode === "requested" ? mode : undefined;
@@ -333,13 +352,13 @@ export function chat(scope, ask, offer, now = Date.now, {
         answer = await ask({
           // What they told Aris before makes a message to someone else look like it carries on from that.
           direct, named: called, name, recent, history: others && !answering ? [] : history, question, images, remembered: notes?.recall(user), voiceMode, post, answering, open, member, others, engaged, past: earlier?.text ?? "",
-          own: lines.filter(line => line.user === user && !line.aimed).slice(-12).map(line => line.text),
+          own: thread.filter(line => line.user === user).slice(-12).map(line => line.text),
           speaks: !!voice, lastVoice: spoke.get(message.channelId),
           learned: silence.memory(channelId),
           account: open || owner ? account() : undefined,
           // Pictures use the account several times faster than words, so they stop first.
           draws: !inForum && !!draw && usage() < 80,
-          earlier: !files.length && !post,
+          earlier: !files.length, attached: files.length, referenced: !!message.reference || !!correction,
         });
       } catch (error) {
         if (turn.replaced || hush()) return;
@@ -432,7 +451,7 @@ export function chat(scope, ask, offer, now = Date.now, {
         if (sent) spoke.set(message.channelId, speaker ?? spoke.get(message.channelId) ?? "Amelia");
         sent ??= await message.reply({ content: link(content), flags: MessageFlags.SuppressEmbeds });
       }
-      remember(message.channelId, { time: now(), user: id, author: "Aris", to: name, toId: user, text: content, files: kept, shownAt, id: sent.id,
+      remember(message.channelId, { time: now(), user: id, author: "Aris", to: name, toId: user, text: content, files: kept, shownAt, id: sent.id, replyTo: message.id,
         // Joining someone else's conversation by mistake mustn't make the next messages look like they're for Aris.
         overheard: !!others, asked: !others && !chatting && content.includes("?"),
       });
