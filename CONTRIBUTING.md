@@ -26,7 +26,8 @@ On fresh runners, a checkout makes even unchanged Rust path dependencies look ne
 
 ## Keep pull requests easy to merge
 
-- Use a short-lived `fix/…`, `feat/…` or `perf/…` branch. Changes to `main` and [release branches](docs/release.md#cut-a-release) go through a PR with green CI (including **PR gate**) and a squash merge. Theo can merge his own PRs without another reviewer; other authors need approval. Keep new features on `main`.
+- Use a short-lived `fix/…`, `feat/…` or `perf/…` branch. Our default is a PR, green CI (including **PR gate**) and a squash merge. This is team policy: GitHub allows direct pushes to `main` and `release/0.5.0` without a review or passing checks. CI still runs on pushes, and force pushes and branch deletion are blocked.
+- Target `main` for 0.5.0 work. Merging a PR does not release it. The release owner [pushes the `v0.5.0` tag](docs/release.md#cut-a-release) when ready, and GitHub Actions creates `release/0.5.0`. Later changes to `main` do not automatically enter that branch.
 - Keep each pull request focused. Put an Elaris UI framework change in its own commit so framework failures are separate from browser changes. The framework lives in `crates/` and builds with the browser; there is no separate checkout or pin. See [docs/ElarisUI.md](docs/ElarisUI.md).
 - Group changes by purpose, not by file or editing session. Make one [Conventional Commit](https://www.conventionalcommits.org/) per logical change. For example, `fix(tabs): restore focus after closing a tab` includes the fix and its regression test. Use `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build` or `ci` as appropriate.
 - After verification, review the full diff against the base branch, push the task branch and open one pull request for the related commits. If the task already has an open PR, update it instead. This is the default for agents unless the user requests local-only work. Opening a PR does not authorize merging it.

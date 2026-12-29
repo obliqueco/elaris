@@ -6,7 +6,8 @@ The [Release workflow](../.github/workflows/release.yml) builds macOS (Apple Sil
 | --- | --- | --- |
 | Manual `test` (default) | No credentials; verifies the signing plan | Unsigned test artifact; no release |
 | Manual `release` on `main` with `allow_public_signed_artifact` | Developer ID, notarization and stapling | Signed test artifact; no release |
-| Version tag at the tip of `release/X.Y.Z` | Developer ID, notarization and stapling | Draft release; publish after review |
+| Push `v0.5.0` from `main` | Developer ID, notarization and stapling | Create `release/0.5.0` if missing, then build a draft |
+| Other version tags at the tip of `release/X.Y.Z` | Developer ID, notarization and stapling | Draft release; publish after review |
 | Trusted canary on `main` | Developer ID, notarization and stapling | Rolling canary pre-release |
 
 Signed-in readers of this public repo can download Actions artifacts until expiration, even if
@@ -17,6 +18,13 @@ there is no published release. Use a private delivery path for invited testers o
 For `v0.5.0`, prepare and test on `main`. Pushing the tag creates `release/0.5.0` at the tagged
 commit if it belongs to `main` and the workspace version is `0.5.0`. An existing branch must already
 point at the tag; the workflow never moves it. Other tags still require a pre-existing `release/X.Y.Z`.
+
+**Merging, tagging and publishing are separate steps.** A merge into `main` does not cut a release.
+Creating a local tag does nothing on GitHub until the release owner pushes it. The branch records
+the tagged commit, not whatever happens to be latest when Actions runs. Later merges into `main`
+do not update it. If a build fails after branch creation, keep the branch and rerun the workflow
+for the same tag once the failure is resolved. If the branch and tag disagree, stop and check both
+commits with the release owner rather than moving either ref.
 
 For a rehearsal, run **Release** in manual `test` mode on the candidate commit's branch. A tag build can read `main`'s
 [warm engine cache](../.github/workflows/warm-release-engine.yml) but cannot save one. Changed native inputs
