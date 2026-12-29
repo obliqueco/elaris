@@ -52,6 +52,35 @@ same install command with the newer file to upgrade. If you've configured the
 `sudo apt update && sudo apt install --only-upgrade elaris` or `sudo dnf upgrade elaris`. Automatic scheduling follows
 your system's update settings. The AppImage updater never replaces these installs.
 
+### Search from rofi
+
+Use this shortcut only when Elaris is closed and you intend to start a search instead of
+restoring your full session. While Elaris is running, use its address bar.
+
+With rofi installed and `elaris` on your desktop's `PATH`, save this as
+`~/.local/bin/elaris-search` and make it executable (`chmod +x ~/.local/bin/elaris-search`).
+Bind that script to a shortcut in your window manager, or run it directly:
+
+```sh
+#!/bin/sh
+query=$(rofi -dmenu -p 'Search in Elaris' -format s </dev/null) || exit 0
+case $query in *[![:space:]]*) ;; *) exit 0 ;; esac
+exec elaris "$query"
+```
+
+For an AppImage without an `elaris` command, replace the last line with the path to your
+executable, for example `exec "$HOME/.local/opt/elaris/Elaris.AppImage" "$query"`.
+The quotes keep a multi-word query together. Escape or an empty/whitespace-only query does
+nothing. Elaris interprets the argument like an address-bar entry: a URL navigates directly,
+while a search uses the configured engine. Launching with an argument restores persistent
+(pinned) tabs rather than the full previous session.
+
+Tested on the v0.4.0 x86-64 AppImage in extracted mode: both a cold launch and a second
+invocation sent the complete query to a configured search engine. However, the second invocation
+opened another browser process and window instead of adding a tab to the existing window. The
+saved session after closing both windows contained only the first search. Avoid concurrent
+launches until Elaris can hand the query to the running instance.
+
 ### MP4 video playback
 
 If WebM plays but an MP4 video won’t start, check the system codecs. Elaris includes VP9 and AV1
