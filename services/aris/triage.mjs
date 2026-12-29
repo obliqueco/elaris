@@ -118,8 +118,8 @@ export async function triage(run, { heading, points }, { github, code }, stopped
   const lines = drafts.map(({ title, description, kind, citations }, i) => {
     const links = [...new Set(citations.map(c => c.link))];
     const setup = setupOf(citations);
-    const fields = [setup.os || "OS needed", setup.version || "version needed"].join(" · ");
-    return `\n**${i + 1}. ${title}** · ${kind} · ${fields}\n${description}\n${links.join(" ")}`;
+    const fields = kind === "bug" ? ` · ${setup.os || "OS needed"} · ${setup.version || "version needed"}` : "";
+    return `\n**${i + 1}. ${title}** · ${kind}${fields}\n${description}\n${links.join(" ")}`;
   });
   const data = report(`${summary}\nUse \`Aris, preview draft 1\` here within 30 minutes, adding missing details such as \`macOS 0.4.0\`. Check the preview before posting.`, lines);
   return { data, drafts: drafts.map(({ kind, title, description, citations }) => ({

@@ -392,8 +392,10 @@ their votes. Voting doesn't change GitHub or commit the project to a release.
 
 ## Public issues
 
-Ask Aris in chat to file a bug or suggestion, or use `/issue`. Include
-the OS and version. `v0.5.0 dev`, `v0.5.0 (dev)` and `0.5.0-dev` all work.
+Ask Aris in chat to file a bug or suggestion, or use `/issue`. Suggestions need
+only the idea. For example, “Aris, draft the feature request Sam proposed above”
+can use up to 30 preceding messages in the same channel if you can read its history.
+For bugs, include the OS and version. `v0.5.0 dev`, `v0.5.0 (dev)` and `0.5.0-dev` all work.
 For an immediate preview, put the request, build details and description on separate lines:
 
 ```text
@@ -402,10 +404,10 @@ macOS v0.5.0 dev
 Scrolling stutters on a 120 Hz display.
 ```
 
-For conversational reports Luna drafts from the member's own messages. The draft is visible
+For bugs Luna uses the reporting member's own setup. The draft is visible
 in the channel, and only that member can post it.
 
-`/issue` takes a kind, title, description, Elaris version and OS. Only the
+`/issue` takes a kind, title and description, plus Elaris version and OS for bugs. Only the
 requester sees the preview. Try **Cancel** to test without posting. **Post publicly**
 within two minutes sends only those fields and consent to the
 [feedback Worker](../feedback/README.md). The Worker uses the existing

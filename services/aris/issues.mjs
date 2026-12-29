@@ -17,9 +17,9 @@ export const command = new SlashCommandBuilder()
   .addStringOption(o => o.setName("title").setDescription("Short summary").setRequired(true).setMaxLength(100))
   .addStringOption(o => o.setName("description").setDescription("Steps, expected result and actual result, or your suggestion. No private data.")
     .setRequired(true).setMinLength(10).setMaxLength(500))
-  .addStringOption(o => o.setName("version").setDescription("Elaris version from Settings → About, e.g. 0.4.0 or v0.5.0 (dev)")
-    .setRequired(true).setMaxLength(48))
-  .addStringOption(o => o.setName("os").setDescription("Operating system").setRequired(true)
+  .addStringOption(o => o.setName("version").setDescription("Bugs only: Elaris version from Settings → About, e.g. 0.4.0 or v0.5.0 (dev)")
+    .setMaxLength(48))
+  .addStringOption(o => o.setName("os").setDescription("Bugs only: operating system")
     .addChoices({ name: "macOS", value: "macos" }, { name: "Linux", value: "linux" }));
 
 async function publish(report, request) {
@@ -112,9 +112,12 @@ export function issues(scope, request = fetch, onFiled = () => {}) {
     const tell = content => interaction.reply({ content, flags: MessageFlags.Ephemeral });
     if (!place(scope, interaction)) return tell("Use /issue in an Aris help channel.");
     const user = interaction.user.id;
-    const fields = Object.fromEntries(command.options.map(({ name }) => [name, interaction.options.getString(name, true)]));
-    const report = validate({ ...fields, version: release(fields.version.trim()), public: true });
-    if (!report) return tell("Check your version (e.g. 0.1.0-beta.1), title and description (at least 10 characters).");
+    const { kind, title, description, os, version } = Object.fromEntries(command.options.map(({ name, required }) =>
+      [name, interaction.options.getString(name, required)]));
+    const setup = kind === "bug" ? { os, version: release(version?.trim() ?? "") } : {};
+    const report = validate({ kind, title, description, ...setup, public: true });
+    if (!report) return tell(kind === "bug" ? "Bugs need your OS and exact Elaris version (e.g. 0.1.0-beta.1). Check the title and description too." :
+      "Check your title and description (at least 10 characters).");
     if (submitted.has(key(user, report))) return tell(limited);
     const draft = preview(report, "in a DM");
     if (!draft) return tell("Too many lines to preview. Please shorten the description.");

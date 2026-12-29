@@ -1,7 +1,7 @@
 import { quickDraft } from "./draft.mjs";
 
 export function capabilities({ down, issues, channels, owner, web, draws, speaks, remembers, history }) {
-  const issue = issues ? "I can draft a public GitHub issue with your OS, Elaris version and what happened. Only you can post it by confirming the preview. You can also use `/issue`." : "Issue previews aren’t available here.";
+  const issue = issues ? "I can draft a public GitHub issue from a feature idea. For bugs, include your OS, Elaris version and what happened. Only you can post it by confirming the preview. You can also use `/issue`." : "Issue previews aren’t available here.";
   const search = web && !down ? "I can search the live web for public information and link sources." : "Live web search isn’t available here right now.";
   const delivery = !channels ? "Channel delivery isn’t available here." : owner ?
     "You can ask me to ping you or post a message in another enabled channel." + (down ? "" : " I can also triage public feedback into issue drafts.") :

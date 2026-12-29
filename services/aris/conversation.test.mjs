@@ -156,6 +156,40 @@ test("short zoom requests and quoted errors keep the same member's screenshot un
   assert.deepEqual(calls.slice(-2), [1, 0]);
 });
 
+test("a different member can request a feature from the discussion above a reply to Aris", async () => {
+  const proposal = "Let me bind extension commands like opening a vault to keyboard shortcuts.";
+  const request = "whatever Alex told above bro\nits a feature request why do you need version just make the request";
+  const suggestion = { kind: "suggestion", title: "Extension shortcuts", description: proposal };
+  const previous = { id: "prompt", author: bot, content: "Which feature? What version and OS?", channelId: "general" };
+  let allowed = true;
+  let reads = 0;
+  const channel = {
+    id: "general", sendTyping: async () => {}, permissionsFor: () => ({ has: () => allowed }),
+    messages: { fetch: async ({ limit, before }) => {
+      reads++;
+      assert.equal(limit, 30);
+      assert.equal(before, "1");
+      return [{ author: { id: "alex", displayName: "Alex" }, content: `${proposal} Linux 0.4.0`, createdTimestamp: Date.now() }];
+    } },
+  };
+  const { say, drafts, sent } = room(luna(async ({ notes }) => {
+    if (!allowed) {
+      assert.ok(!notes.includes(proposal));
+      return "Which idea?";
+    }
+    assert.ok(notes.includes(`Alex: ${proposal}`));
+    return `BAD ISSUE ${JSON.stringify({ ...suggestion, os: "linux", version: "0.4.0" })}`;
+  }));
+  const reply = { channel, type: MessageType.Reply, mentions: { users: new Map(), repliedUser: bot },
+    reference: { messageId: "prompt" }, fetchReference: async () => previous };
+  await say(request, reply);
+  assert.deepEqual(drafts, [suggestion]);
+  allowed = false;
+  await say(request, { ...reply, author: { id: "someone-else" } });
+  assert.equal(reads, 1);
+  assert.deepEqual(sent, ["Which idea?"]);
+});
+
 test("a multi-message report supersedes incomplete replies instead of dropping the OS and build", async () => {
   const pending = Promise.withResolvers();
   const { say, sent, drafts } = room(luna(() => pending.promise));

@@ -4,6 +4,7 @@ All build channels share one relay. Users open **Send feedback** in the sidebar
 or **Settings → About**. The form asks before posting a **public GitHub issue**,
 even for private alpha testers. It sends the category, title, description,
 Elaris version and OS, but no URLs, logs, cookies, profile IDs or attachments.
+Aris can submit suggestions without a version or OS. Bugs still require both.
 Drafts stay in memory. Private and mini windows have no form. The Worker switch
 controls posting for all clients, including development builds.
 

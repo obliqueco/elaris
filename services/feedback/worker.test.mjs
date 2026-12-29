@@ -44,6 +44,21 @@ test("publishes only approved report fields and returns the issue link", async (
   assert.equal(response.headers.get("Cache-Control"), "no-store");
 });
 
+test("only suggestions can omit setup, without publishing placeholders or extra fields", async () => {
+  const suggestion = { kind: "suggestion", title: "Extension shortcuts", description: "Bind a key to an extension action.", public: true };
+  const response = await handle(request(suggestion), environment(), async (_, value) => {
+    assert.deepEqual(issueContent(value), {
+      title: "[Feedback] Extension shortcuts", body: `Submitted from Elaris.\n\n    ${suggestion.description}`,
+    });
+    return expected;
+  });
+  assert.equal(response.status, 201);
+  assert.ok(validate({ ...report, kind: "suggestion" }));
+  for (const extra of [{ kind: "bug" }, { public: false }, { os: "linux" }, { version: "0.1.0" }, { author: "someone" }]) {
+    assert.equal(validate({ ...suggestion, ...extra }), null);
+  }
+});
+
 test("accepts prerelease and stable versions with the same public-issue flow", async () => {
   for (const version of ["0.1.0-alpha.7", "0.1.0-beta.1", "0.1.0", "0.1.0-dev.1"]) {
     const response = await handle(request({ ...report, version }), environment(), async (_env, value) => {

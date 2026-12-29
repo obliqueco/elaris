@@ -24,6 +24,35 @@ test("a complete multiline Discord report goes straight to a confirmable preview
   assert.match(quickDraft(question.replace(description, "Security bug: private key disclosed")), /privately/);
 });
 
+test("chat and slash suggestions preview and confirm without a machine setup", async () => {
+  const idea = "Let me bind shortcuts to extension commands.";
+  const suggestion = { kind: "suggestion", title: idea, description: idea };
+  assert.deepEqual(quickDraft(`Aris create a feature request\n${idea}`), { report: suggestion });
+  assert.equal(quickDraft("Aris create a feature request\nwhatever Alex said above"), undefined);
+  const published = [];
+  const submit = issues({ guildId: "g", channels: new Set(["c"]) }, async (_, { body }) => {
+    published.push(JSON.parse(body));
+    return Response.json({ url: "https://github.com/obliqueco/elaris/issues/42" }, { status: 201 });
+  });
+  const replies = [];
+  const send = fields => submit({
+    guildId: "g", channelId: "c", commandName: "issue", user: { id: "member" }, isChatInputCommand: () => true,
+    options: { getString(key, required) { if (required) assert.ok(fields[key]); return fields[key] ?? null; } },
+    editReply() {}, reply: async data => {
+      replies.push(data.content);
+      return { resource: { message: { awaitMessageComponent: async () => {
+        assert.equal(published.length, 0);
+        return { customId: "publish", update() {} };
+      } } } };
+    },
+  });
+  await send(suggestion);
+  assert.doesNotMatch(replies[0], /undefined|OS:|Elaris:/);
+  await send({ ...suggestion, kind: "bug" });
+  assert.match(replies[1], /OS and exact Elaris version/);
+  assert.deepEqual(published, [{ ...suggestion, public: true }]);
+});
+
 test("offline report previews remember the actual outcome, not a promise to publish", async () => {
   const scope = { guildId: "g", channels: new Set(["c"]), community: new Set(["c"]) };
   for (const choice of ["cancel", "publish"]) {

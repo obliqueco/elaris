@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { MessageFlags, MessageType, PermissionFlagsBits } from "discord.js";
 import { about, capabilities, followUp, immediate } from "./actions.mjs";
+import { sharedProposal } from "./draft.mjs";
 import { place, readPost } from "./forum.mjs";
 import { memberHistory, publicHistory, readBack } from "./history.mjs";
 import { load, pictures } from "./images.mjs";
@@ -151,10 +152,10 @@ export function chat(scope, ask, offer, now = Date.now, {
     sessions.set(key, { turns, lastId: sent.id, support, expiry });
   }
 
-  async function lookBack(message, text) {
+  async function lookBack(message, text, proposal) {
     const nameOf = other => other.author.id === message.client.user.id ? "Aris" : named(other.member, other.author, message.guild?.ownerId);
     const everyone = message.guild?.roles?.everyone;
-    const others = [...message.guild?.channels?.cache?.values() ?? []].filter(({ id, name }) =>
+    const others = proposal ? [] : [...message.guild?.channels?.cache?.values() ?? []].filter(({ id, name }) =>
       id !== message.channelId && scope.channels.has(id) &&
       (message.content.includes(`<#${id}>`) || /#|check|read|look|summar|recap|in |from /i.test(text) &&
         new RegExp(`(?<![\\w-])${RegExp.escape(name)}(?![\\w-])`, "i").test(text)));
@@ -164,12 +165,12 @@ export function chat(scope, ask, offer, now = Date.now, {
       return memberHistory(live, message) && (current || !scope.open?.has(channel.id) && publicHistory(live, everyone));
     };
     const requested = others.filter(channel => channel.messages?.fetch && readable(channel)).slice(0, 2);
-    if (!others.length && recall.test(text) && readable(message.channel)) requested.push(message.channel);
+    if (!others.length && (proposal || recall.test(text)) && readable(message.channel)) requested.push(message.channel);
     const deep = /since|midnight|last night|yesterday|summar|recap|catch me up/i.test(text);
     const parts = await Promise.all(requested.map(async channel => {
       const found = await readBack(channel, nameOf, {
         bot: message.client.user.id, before: channel === message.channel ? message.id : undefined,
-        most: deep ? 1000 : 300, room: (deep ? 90_000 : 40_000) / requested.length,
+        most: proposal ? 30 : deep ? 1000 : 300, room: proposal ? 16_000 : (deep ? 90_000 : 40_000) / requested.length,
       }).catch(error => {
         console.warn(`Couldn't read back. ${error.message}`);
         return "";
@@ -407,9 +408,10 @@ export function chat(scope, ask, offer, now = Date.now, {
       let canShareHistory = () => true;
       let images = [];
       try {
+        const proposal = addressed && !question.includes("#") && sharedProposal(question);
         const lookup = !post && (open || member) && !others && message.channel?.messages?.fetch &&
-          (recall.test(question) && !/commits?|merged?|github/i.test(question) || /#|check|read|look|\bin |\bfrom /i.test(question));
-        const past = lookup ? lookBack(message, question) : null;
+          (proposal || recall.test(question) && !/commits?|merged?|github/i.test(question) || /#|check|read|look|\bin |\bfrom /i.test(question));
+        const past = lookup ? lookBack(message, question, proposal) : null;
         if (shown.length) images = await load(shown, request);
         const earlier = lookup ? await past : null;
         if (earlier) canShareHistory = earlier.readable;
@@ -509,11 +511,12 @@ export function chat(scope, ask, offer, now = Date.now, {
         answer = answer.text;
         if (!answer) return;
       }
-      const content = answer.report ? `I showed you an issue draft to confirm: ${answer.report.title} (${answer.report.os} ${answer.report.version}).` :
+      const setup = answer.report?.os ? ` (${answer.report.os} ${answer.report.version})` : "";
+      const content = answer.report ? `I showed you an issue draft to confirm: ${answer.report.title}${setup}.` :
         shorten(answer, open || member ? roomy.answer : brief.answer);
       const action = answer.report ? { kind: "issue", detail: "I showed you a draft. It hasn’t been posted to GitHub." } : undefined;
       let sent;
-      if (answer.report) sent = await offer(message, answer.report, { action });
+      if (answer.report) sent = await offer(message, answer.report, { action, allowed: canShareHistory });
       else {
         if (speak) sent = await voice.reply(message, content, voiceMode === "requested", speaker ?? spoke.get(message.channelId), language, () => hush() || !canShareHistory());
         if (hush() || !canShareHistory()) return;
