@@ -231,6 +231,8 @@ def _development_engine(args: argparse.Namespace) -> tuple[Path | None, bool]:
         return None, True
     runtime = dev_engine.resolve()
     if runtime is None:
+        if getattr(args, "fast", False):
+            raise SystemExit("elaris: no compatible Ladybird runtime. Run ./elaris setup --build to compile from source.")
         _approve_source_build(args)
     return runtime, False
 
@@ -303,6 +305,10 @@ def _bundle_features(sparkle: bool) -> str:
     return "ladybird-bridge"
 
 def build(args: argparse.Namespace, *, runtime: Path | None = None, reuse_local: bool = False) -> None:
+    if getattr(args, "fast", False):
+        if args.ui or args.rust or args.ladybird or args.release:
+            raise SystemExit("elaris: build --fast is for the full debug browser; use it without other build modes")
+        runtime, reuse_local = _development_engine(args)
     sync_workspace_lockfile()
     profile = _profile(args)
     channel = _configure_channel(profile)
@@ -853,7 +859,8 @@ def register_commands(commands) -> None:
                 "--canary", action="store_true", help="Name the build as canary, with the yellow icon (macOS)"
             )
         elif handler is build:
-            subcommand.add_argument("--rust", action="store_true", help="Build Elaris with Cargo")
+            subcommand.add_argument("--fast", action="store_true", help="Build the debug browser with local or prebuilt Ladybird, never compile the engine")
+            subcommand.add_argument("--rust", action="store_true", help="Alias for --ui when used alone")
             subcommand.add_argument("--ladybird", action="store_true", help="Build Ladybird and its bridge")
             subcommand.add_argument("--ui", action="store_true", help="Build only the interface, without Ladybird")
             subcommand.add_argument("--release", action="store_true", help="Build Elaris optimised (cargo --release)")

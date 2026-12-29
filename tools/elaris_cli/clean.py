@@ -21,7 +21,7 @@ DEFAULT_STALE_DAYS = 7
 # Commands that build with Cargo and so may trigger an automatic clean first.
 AUTO_CLEAN_COMMANDS = frozenset({"build", "run", "bundle", "hot", "check"})
 # Each is overridable from the environment; a chance of 0 turns automatic cleaning off.
-AUTO_CLEAN_CHANCE_ENV, DEFAULT_AUTO_CLEAN_CHANCE = "ELARIS_AUTO_CLEAN_CHANCE", 0.1
+AUTO_CLEAN_CHANCE_ENV, DEFAULT_AUTO_CLEAN_CHANCE = "ELARIS_AUTO_CLEAN_CHANCE", 0.0
 AUTO_CLEAN_MIN_GIB_ENV, DEFAULT_AUTO_CLEAN_MIN_GIB = "ELARIS_AUTO_CLEAN_MIN_GIB", 50.0
 
 

@@ -34,11 +34,14 @@ class AutoCleanTests(unittest.TestCase):
     def run_auto_clean(self, command: str, roll: float, gib: float, env: Optional[dict] = None) -> mock.Mock:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "target").mkdir()
-            with mock.patch.dict(os.environ, env or {}, clear=True), \
+            with mock.patch.dict(os.environ, env if env is not None else {clean.AUTO_CLEAN_CHANCE_ENV: "0.1"}, clear=True), \
                     mock.patch.object(clean, "directory_kib", return_value=int(gib * 2**20)), \
                     mock.patch.object(clean.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
                 clean.maybe_auto_clean(command, roll=roll, root=Path(tmp))
                 return run
+
+    def test_default_preserves_even_large_builds(self) -> None:
+        self.run_auto_clean("build", roll=0.0, gib=100, env={}).assert_not_called()
 
     def test_a_winning_roll_on_a_big_target_runs_cargo_clean(self) -> None:
         run = self.run_auto_clean("build", roll=0.0, gib=100)

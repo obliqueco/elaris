@@ -22,6 +22,7 @@ EXAMPLES = (
     ("./elaris doctor", "Check this machine for what development needs"),
     ("./elaris setup --ui --run", "Set up and open the interface, no Ladybird needed"),
     ("./elaris setup --run", "Set up, build and launch the full browser"),
+    ("./elaris build --fast", "Compile the browser without rebuilding Ladybird"),
     ("./elaris run example.com", "Build if needed, then open a page"),
     ("./elaris check", "Format, lint and test before you commit"),
 )
