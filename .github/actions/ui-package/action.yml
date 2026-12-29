@@ -11,12 +11,6 @@ runs:
       run: |
         archive="Elaris-UI-$RUNNER_OS-$RUNNER_ARCH.tar.gz"
         if [[ "$RUNNER_OS" == macOS ]]; then
-          for xcode in /Applications/Xcode_26*.app; do
-            if [[ -d "$xcode" ]]; then
-              export DEVELOPER_DIR="$xcode/Contents/Developer"
-              break
-            fi
-          done
           python3 -c 'from pathlib import Path; from tools.elaris_cli.packaging import macos_app_bundle; macos_app_bundle(Path("target/debug/elaris"))'
           tar -czf "$archive" -C build ElarisDev.app
           executable=ElarisDev.app/Contents/MacOS/elaris
@@ -27,11 +21,14 @@ runs:
         smoke=$(mktemp -d)
         tar -xzf "$archive" -C "$smoke"
         cd "$smoke"
+        export ELARIS_DATA_DIR="$smoke/profile" ELARIS_GALLERY=1
         if [[ "$RUNNER_OS" == macOS ]]; then
           codesign --verify --strict ElarisDev.app
+          "./$executable" --snap smoke.png --scale 1
+        else
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run --auto-servernum "./$executable" --snap smoke.png --scale 1
         fi
-        ELARIS_DATA_DIR="$smoke/profile" "./$executable" --list-windows > windows.txt
-        grep -w main windows.txt
+        test -s smoke.png
     - name: Upload test build
       if: github.event_name == 'pull_request'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
