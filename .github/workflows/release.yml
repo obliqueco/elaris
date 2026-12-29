@@ -41,7 +41,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  branch:
+    name: Cut release/0.5.0 from the tagged main commit
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the stabilization branch only if missing
+        if: github.event_name == 'push' && github.ref == 'refs/tags/v0.5.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          ref=heads/release/0.5.0
+          tip=$(gh api "$repo/git/matching-refs/$ref" --jq '.[] | select(.ref == "refs/heads/release/0.5.0") | .object.sha')
+          if [[ -n "$tip" ]]; then
+            test "$tip" = "$GITHUB_SHA" || { echo "Existing release branch differs from tag" >&2; exit 1; }
+            exit 0
+          fi
+          base=$(gh api "$repo/compare/$GITHUB_SHA...main" --jq .merge_base_commit.sha)
+          test "$base" = "$GITHUB_SHA" || { echo "Tag must be on main" >&2; exit 1; }
+          gh api "$repo/contents/Cargo.toml?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' |
+            python3 -c 'import sys, tomllib; sys.exit(tomllib.load(sys.stdin.buffer)["workspace"]["package"]["version"] != "0.5.0")'
+          gh api --method POST "$repo/git/refs" -f ref="refs/$ref" -f sha="$GITHUB_SHA"
+
   verify:
+    needs: branch
     name: Verify release sources
     # Match the Linux CI dev profile and consume its main-branch dependency cache.
     env:

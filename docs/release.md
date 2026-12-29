@@ -14,12 +14,11 @@ there is no published release. Use a private delivery path for invited testers o
 
 ## Cut a release
 
-Cut `release/0.5.0` from a verified green `main` commit. Protect the branch before tagging. Keep the scope
-small: fixes and release-critical work only, prioritizing `release-blocker` issues. New features stay on `main`.
-Squash-merge fixes by PR with green CI and carry them back to `main` if needed. Other authors need approval;
-Theo's own PRs don't require a second reviewer. Use the same pattern for later versions.
+For `v0.5.0`, prepare and test on `main`. Pushing the tag creates `release/0.5.0` at the tagged
+commit if it belongs to `main` and the workspace version is `0.5.0`. An existing branch must already
+point at the tag; the workflow never moves it. Other tags still require a pre-existing `release/X.Y.Z`.
 
-For a rehearsal, run **Release** in manual `test` mode on the release branch. A tag build can read `main`'s
+For a rehearsal, run **Release** in manual `test` mode on the candidate commit's branch. A tag build can read `main`'s
 [warm engine cache](../.github/workflows/warm-release-engine.yml) but cannot save one. Changed native inputs
 or a cold cache mean a fresh Ladybird build on that target.
 
@@ -27,8 +26,8 @@ or a cold cache mean a fresh Ladybird build on that target.
    `./elaris check` and commit the refreshed `Cargo.lock` with the manifest. The application,
    packaging tools, Sparkle build number and both update fixtures read this version.
    Fixtures use adjacent builds on the same channel. Review the [release notes](release-notes/)
-   and merge to the release branch under the same rules. Verify each affected OS and resolve known regressions.
-2. Once approved to release, tag the exact tested release branch tip (`v0.5.0` for workspace version `0.5.0`).
+   and merge the version change before tagging. Verify each affected OS and resolve known regressions.
+2. Once approved to release, tag the exact tested commit (`v0.5.0` for workspace version `0.5.0`).
    Push only that tag. The workflow checks the tag against the manifest and branch tip, then builds the tagged
    commit. Keep the branch for [update publication](update-publication.md), which checks tag ancestry.
 3. Wait for the `Release` workflow. `verify` runs formatting, Clippy and tests, then the platform jobs build,
