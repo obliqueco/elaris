@@ -28,7 +28,8 @@ On fresh runners, a checkout makes even unchanged Rust path dependencies look ne
 
 - Use a short-lived `fix/…`, `feat/…` or `perf/…` branch. Changes to `main` and [release branches](docs/release.md#cut-a-release) go through a PR with green CI (including **PR gate**) and a squash merge. Theo can merge his own PRs without another reviewer; other authors need approval. Keep new features on `main`.
 - Keep each pull request focused. Put an Elaris UI framework change in its own commit so framework failures are separate from browser changes. The framework lives in `crates/` and builds with the browser; there is no separate checkout or pin. See [docs/ElarisUI.md](docs/ElarisUI.md).
-- Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(scope): ...`, `fix: ...`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`.
+- Group changes by purpose, not by file or editing session. Make one [Conventional Commit](https://www.conventionalcommits.org/) per logical change. For example, `fix(tabs): restore focus after closing a tab` includes the fix and its regression test. Use `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build` or `ci` as appropriate.
+- After verification, review the full diff against the base branch, push the task branch and open one pull request for the related commits. If the task already has an open PR, update it instead. This is the default for agents unless the user requests local-only work. Opening a PR does not authorize merging it.
 - Link issues with `Refs #123` in the PR and squash message. Avoid closing keywords and GitHub's **Development** links. Close issues only after confirming the fix shipped.
 - Test on each affected OS, include the build and results, and attach screenshots for visible changes. Verify the interaction in the app, check for regressions and update docs and release notes as needed.
 
