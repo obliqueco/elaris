@@ -17,7 +17,7 @@ thread_local! {
 
 fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     BUILDS.set(BUILDS.get() + 1);
-    crate::ui::view(state, cx)
+    super::site_controls::window_with_site_controls(state, cx)
 }
 
 /// A settled window whose page has the keyboard and the pointer.

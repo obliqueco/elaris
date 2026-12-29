@@ -12,6 +12,15 @@ use elaris_ui::{Cx, El, Env, Runtime};
 
 const ORIGIN: &str = "https://example.com";
 
+pub(super) fn window_with_site_controls(state: &AppState, cx: &mut Cx<AppState>) -> El {
+    let window = crate::ui::view(state, cx);
+    #[cfg(elaris_ui = "macos")]
+    if state.site_permissions_open {
+        return window.child(panel(state, cx).absolute(0.0, 0.0));
+    }
+    window
+}
+
 /// The panel alone, on the page the state is on, applying edits to the state as the Rune popover does.
 fn panel(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let site = SiteControlPresentation::from_state(state);
