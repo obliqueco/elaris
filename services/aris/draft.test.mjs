@@ -24,6 +24,14 @@ test("a complete multiline Discord report goes straight to a confirmable preview
   assert.match(quickDraft(question.replace(description, "Security bug: private key disclosed")), /privately/);
 });
 
+test("a bug in the suggestion list still needs and keeps the reporter's setup", () => {
+  const header = "File a bug where the suggestion list flickers";
+  const details = "The list flickers every time I type a space.";
+  assert.equal(quickDraft(`${header}\n${details}`), undefined);
+  assert.deepEqual(quickDraft(`${header}\nmacOS 0.4.0\n${details}`).report,
+    { kind: "bug", title: details, description: details, os: "macos", version: "0.4.0" });
+});
+
 test("chat and slash suggestions preview and confirm without a machine setup", async () => {
   const idea = "Let me bind shortcuts to extension commands.";
   const suggestion = { kind: "suggestion", title: idea, description: idea };

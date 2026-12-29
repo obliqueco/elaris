@@ -60,10 +60,11 @@ export function quickDraft(question) {
   const metadata = details.filter(line => !line.replace(version, "").replace(platform, "")
     .replace(/\b(?:os|platform|version|elaris|on)\b/gi, "").replace(/[\s,:|/-]/g, ""));
   const description = details.filter(line => !metadata.includes(line)).join("\n");
-  const kind = /\b(?:suggestion|feature request)\b/i.test(lines[0]) ? "suggestion" : "bug";
-  if (kind === "suggestion" && reference.test(question)) return;
-  if (kind === "bug" && (!metadata.some(line => version.test(line)) || !metadata.some(line => platform.test(line))) ||
+  const kind = /\b(?:bugs?|feature requests?|suggestions?)\b/i.exec(lines[0])?.[0];
+  const suggestion = kind && !/^bug/i.test(kind);
+  if (suggestion && reference.test(question)) return;
+  if (!suggestion && (!metadata.some(line => version.test(line)) || !metadata.some(line => platform.test(line))) ||
       description.length < 10 || description.length > 500 || /<@|@everyone|@here|https?:\/\/|\S+@\S+\.\S+/.test(description)) return;
   const title = description.split("\n")[0].slice(0, 100).toWellFormed();
-  return draft({ kind, title, description }, metadata.join("\n"));
+  return draft({ kind: suggestion ? "suggestion" : "bug", title, description }, metadata.join("\n"));
 }
