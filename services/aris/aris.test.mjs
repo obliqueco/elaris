@@ -702,6 +702,22 @@ test("a lost sign-in alerts staff once, tells members once, and missed questions
   assert.equal(alerts.length, 2);
 });
 
+test("failed usage checks don't disable working chat or hide real turn failures", () => {
+  const alerts = [];
+  const status = health(text => alerts.push(text));
+  for (let i = 0; i < 6; i++) {
+    status.answered();
+    assert.equal(status.unchecked(), i % 3 === 2);
+  }
+  assert.equal(status.down(), false);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0], /still works/);
+  for (let i = 0; i < 3; i++) status.failed(new Error("offline"));
+  assert.equal(status.down(), true);
+  assert.equal(alerts.length, 2);
+  assert.ok(status.checked(5));
+});
+
 test("a new release switches Aris to its docs and tells staff the guide is behind", async t => {
   const version = guideVersion();
   const asked = [];
@@ -1434,6 +1450,20 @@ test("Codex is refused without isolation, and recovers after failures, crashes a
     const slow = run(prompt("slow"));
     await stuck;
     assert.ok(await slow);
+  } finally {
+    run.stop();
+  }
+});
+
+test("a stuck usage check is bounded and rotating Codex lets an in-flight answer finish", async () => {
+  const script = appServer.replace("if (!method) return;", 'if (!method || method === "account/rateLimits/read") return;');
+  const run = codex({ command: process.execPath, args: ["-e", script, "isolated"], timeout: 1000 });
+  try {
+    await assert.rejects(run.usage(), /timed out/);
+    const active = run(prompt("slow"));
+    run.restart();
+    assert.ok(await run(prompt("Hello")));
+    assert.ok(await active);
   } finally {
     run.stop();
   }

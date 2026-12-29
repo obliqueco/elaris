@@ -196,6 +196,14 @@ Ask in a listed channel or reply to Aris:
 - **Aris, collect feedback from #bug-reports.** This includes active and archived public forum posts.
 - **Aris, send a message to #general: The new build is ready.** Aris delivers the text after the colon without notifying mentions.
 - **Aris, ping me in #contributors.** Aris mentions the server owner there and replies here with a link. The owner can also say **Aris, ping me here** or add a note after a colon. Only the owner can request a ping, and only their account can be notified.
+- **Could you notify me in #contributors, Aris?** Direct requests also understand
+  polite phrasing and conversational prefixes like “yes it does @Aris, ping me in #contributors”.
+  Quoted instructions and ordinary discussion of Aris aren't commands.
+
+Ask **why?** after a refusal or **did it send?** after a delivery. Aris uses the
+result for that member in that channel, including the actual quiet deadline,
+without sending again. Issue previews remember confirmation, cancellation,
+expiry and the returned GitHub link for follow-ups. These receipts are in memory.
 
 Only the server owner can send anything to another channel. Name one listed
 text channel or select it with Discord's `#` picker. Only a new, direct command
@@ -230,9 +238,15 @@ folder that's deleted afterwards. This needs macOS; on Linux, Aris says it can't
 
 ## When Codex stops working
 
-If Aris loses its ChatGPT sign-in, uses up its Codex limit or fails three times in a row, it mentions the server owner in the review
-channel and says how to fix it, at most once an hour. In each channel, one member an hour hears that it can't answer. Aris checks every
-two minutes without using the limit, picks up a new sign-in by itself, and then answers what it missed in the last hour.
+If Aris loses its ChatGPT sign-in, uses up its Codex limit or fails three chat
+turns in a row, it mentions the server owner in the review channel, at most
+once an hour. In each channel, one member an hour hears that chat is down.
+Quiet time, owner pings and literal posts, receipts, `/issue` and complete
+multiline report previews still work. Feedback analysis needs the model.
+Aris checks every two minutes without using the limit, picks up a new sign-in
+by itself, and then answers what it missed in the last hour. Usage probes
+time out after 12 seconds. Failed probes clear stale usage and pause drawing,
+not working chat. Three misses rotate the connection without cutting off active replies.
 
 ## Limits
 

@@ -5,7 +5,7 @@ import { channelRequests } from "./channels.mjs";
 import { chat } from "./chat.mjs";
 import { quietMode } from "./quiet.mjs";
 
-function server(answer = async () => '{"points":[{"row":1,"text":"Bookmarks disappear after restarting."}]}') {
+function server(answer = async () => '{"points":[{"row":1,"text":"Bookmarks disappear after restarting."}]}', options = {}) {
   const replies = [], sent = [], fetched = [], batches = [], chatCalls = [];
   const everyone = {}, me = {};
   const bot = { id: "123", bot: true };
@@ -40,7 +40,7 @@ function server(answer = async () => '{"points":[{"row":1,"text":"Bookmarks disa
   const scope = { guildId: guild.id, channels, open, forums: new Set([bugs.id]), community: channels.difference(open) };
   const silence = quietMode();
   const route = channelRequests(scope, async input => { batches.push(input); return answer(input); }, silence);
-  const respond = chat(scope, async input => { chatCalls.push(input); return "Ordinary conversation."; }, undefined, Date.now, { silence, route, voice: null });
+  const respond = chat(scope, async input => { chatCalls.push(input); return "Ordinary conversation."; }, undefined, Date.now, { silence, route, voice: null, ...options });
   let n = 10000;
   const prompt = (content, channel = general, user = "owner", extra) => ({
     id: String(++n), channelId: channel.id, guildId: guild.id, guild, channel, client: { user: bot },
@@ -113,6 +113,65 @@ test("the owner's conversational ping goes straight to contributors once, with a
   assert.deepEqual(replies[0].allowedMentions, { parse: [], repliedUser: false });
   assert.deepEqual(fetched, []);
   assert.deepEqual(chatCalls, []);
+});
+
+test("natural phrasing resolves the real channel without accepting reported speech or negation", async () => {
+  const { say, sent, general, chatCalls } = server();
+  const mention = { mentions: { users: new Map([["123", {}]]) } };
+  await say("yes it does <@123> ping me in <#300>", general, "owner", mention);
+  await say("Aris, could you notify me in contributors?");
+  await say("Can you ping me at #contributors, Aris?");
+  await say("Aris, you're much smarter now yes? you can ping me in contributors right?");
+  assert.deepEqual(sent.map(s => s.id), Array(4).fill("300"));
+  await say("Don't <@123> ping me in <#300>", general, "owner", mention);
+  await say("I said <@123> ping me in <#300>", general, "owner", mention);
+  await say("`<@123> ping me in <#300>`", general, "owner", mention);
+  await say("Aris, what is <#300>?", general, "member");
+  assert.equal(sent.length, 4);
+  assert.match(chatCalls[0].question, /#contributors/);
+  assert.doesNotMatch(chatCalls.at(-1).question, /300|contributors/);
+});
+
+test("why recalls a quiet refusal for that member only and never repeats a delivery", async () => {
+  const { say, staff, sent, replies, chatCalls } = server();
+  await say("Aris shush", staff);
+  await say("Aris, ping me in #contributors");
+  const until = replies.at(-1).content.match(/<t:\d+:T>/)[0];
+  await say("why?");
+  assert.ok(replies.at(-1).content.includes(until));
+  assert.match(replies.at(-1).content, /quiet period/);
+  assert.equal(chatCalls.length, 0);
+  await say("Aris, could you elaborate?");
+  assert.equal(chatCalls[0].action.kind, "ping");
+  assert.ok(chatCalls[0].history.at(-1).content.includes(until));
+  await say("Aris why?", undefined, "other");
+  assert.equal(chatCalls[1].action, undefined);
+  assert.ok(!chatCalls[1].recent.includes(until));
+  await say("Aris ping me in off-topic");
+  await say("Did you send it?");
+  assert.match(replies.at(-1).content, /I pinged you/);
+  assert.deepEqual(sent.map(s => s.id), ["200"]);
+});
+
+test("offline chat still routes local actions, permissions and follow-ups, but never runs a digest", async () => {
+  const { say, general, staff, sent, replies, fetched, batches, chatCalls } = server(undefined, {
+    health: { down: () => true }, account: () => "Weekly limit: 20% used",
+  });
+  await say("Aris ping me here");
+  assert.equal(replies.at(-1).content, "<@owner>");
+  await say("Aris send a message to #off-topic: Still here");
+  await say("Aris ping me in #contributors", general, "other");
+  assert.match(replies.at(-1).content, /server owner/);
+  await say("Aris shush", staff);
+  await say("Aris ping me in contributors");
+  await say("why?");
+  assert.match(replies.at(-1).content, /quiet period/);
+  await say("Aris usage report");
+  assert.match(replies.at(-1).content, /Weekly limit/);
+  await say("Aris collect all feedback from this channel");
+  assert.match(replies.at(-1).content, /offline/);
+  assert.deepEqual(sent.map(s => s.id), ["200"]);
+  assert.deepEqual([fetched, batches, chatCalls], [[], [], []]);
 });
 
 test("only the owner can be notified, even in a note containing other mentions", async () => {

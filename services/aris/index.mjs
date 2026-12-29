@@ -69,7 +69,9 @@ async function checkUsage() {
     used = Math.max(0, ...windows.map(({ usedPercent }) => usedPercent));
   } catch (error) {
     console.warn(`Couldn't check the Codex limit. ${error.message}`);
-    status.unchecked();
+    windows = [];
+    used = 100;
+    if (status.unchecked()) run.restart();
     return;
   }
   const since = status.checked(used);

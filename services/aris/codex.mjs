@@ -115,19 +115,24 @@ export function codex({ command = "codex", args = ["app-server"], timeout = 12_0
     }
   }
 
-  async function attempt(request) {
+  function retire(current) {
+    if (server === current) server = undefined;
+    current.retired = true;
+    if (!current.active) current.child.kill();
+  }
+
+  async function attempt(request, execute = ask) {
     const current = server ??= start();
     current.active++;
     let timer;
     const expired = new Promise((_, reject) => {
       timer = setTimeout(() => {
         reject(new Error("Codex timed out"));
-        if (server === current) server = undefined;
-        current.retired = true;
+        retire(current);
       }, request.timeout ?? timeout);
     });
     try {
-      return await Promise.race([ask(request, current), expired]);
+      return await Promise.race([execute(request, current), expired]);
     } finally {
       clearTimeout(timer);
       // One stuck reply mustn't cut off the others still running on the same server.
@@ -140,17 +145,15 @@ export function codex({ command = "codex", args = ["app-server"], timeout = 12_0
     return attempt(request);
   });
   // The ChatGPT account's Codex limits, usually one for five hours and one for the week.
-  run.usage = async () => {
-    const { ready, call } = server ??= start();
+  run.usage = () => attempt({}, async (_, { ready, call }) => {
     await ready;
     const { rateLimits } = await call("account/rateLimits/read");
-    return [rateLimits?.primary, rateLimits?.secondary].filter(Boolean);
-  };
+    const windows = [rateLimits?.primary, rateLimits?.secondary].filter(Boolean);
+    if (!windows.length) throw new Error("Codex returned no usage windows");
+    return windows;
+  });
   // A fresh start picks up a new sign-in, which a running server ignores.
-  run.restart = () => {
-    server?.child.kill();
-    server = undefined;
-  };
+  run.restart = () => { if (server) retire(server); };
   run.stop = () => server?.child.kill();
   return run;
 }

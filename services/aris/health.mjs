@@ -2,9 +2,9 @@ const hour = 60 * 60_000;
 const signIn = `On the computer I run on, sign in with the account meant for me:
 \`CODEX_HOME=${process.env.ARIS_CODEX_HOME || "~/.codex-aris"} codex login\``;
 const reasons = {
-  login: `I’ve lost my ChatGPT sign-in, so I can’t answer anyone. ${signIn}`,
-  limit: "I’ve used up my Codex limit, so I can’t answer anyone until it resets.",
-  errors: `Codex keeps failing, so I can’t answer anyone. If it doesn’t recover, I may be signed out. ${signIn}`,
+  login: `I’ve lost my ChatGPT sign-in. ${signIn}`,
+  limit: "I’ve used up my Codex limit. Chat answers have to wait until it resets.",
+  errors: `Codex keeps failing. If it doesn’t recover, I may be signed out. ${signIn}`,
 };
 
 // Notices when Codex stops working, tells the staff once, and works out when it's back.
@@ -13,6 +13,7 @@ export function health(alert, now = Date.now) {
   let missedChecks = 0;
   let down;
   let alerted = -Infinity;
+  let warned = -Infinity;
 
   function stop(reason) {
     if (down) return;
@@ -20,7 +21,7 @@ export function health(alert, now = Date.now) {
     down = { reason, since: now() - 60_000, told: now() - alerted > hour };
     if (!down.told) return;
     alerted = now();
-    alert(`⚠️ ${reasons[reason]}\nI check every two minutes and start again by myself.`, true);
+    alert(`⚠️ ${reasons[reason]}\nLocal commands still work. I check every two minutes and start again by myself.`, true);
   }
 
   return {
@@ -32,9 +33,12 @@ export function health(alert, now = Date.now) {
       else if (message.includes("usageLimitExceeded")) stop("limit");
       else if (failures >= 3) stop("errors");
     },
-    // Reading the limits needs a working sign-in but doesn't use any of them.
     unchecked() {
-      if (++missedChecks >= 3) stop("errors");
+      if (++missedChecks === 3 && !down && now() - warned > hour) {
+        warned = now();
+        alert("I can’t read the Codex limits. I’ll keep answering while chat still works.");
+      }
+      return missedChecks % 3 === 0;
     },
     // Returns when the trouble started, once it's over.
     checked(percent) {

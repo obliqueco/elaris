@@ -7,12 +7,22 @@ const help = "Name one enabled channel, e.g. `Aris, send a message to #general: 
 const permission = "Only the server owner can ask me to post in another channel.";
 const sourceHelp = "Ask for feedback from this channel, a public help channel or other channels in this server.";
 
-function instruction(message) {
+function addressedRequest(message) {
   const bot = message.client.user.id;
   const text = message.content.trim();
-  const addressed = text.replace(new RegExp(`^(?:hey\\s+)?(?:aris\\b|<@!?${bot}>)[\\s,:!]*`, "i"), "");
-  if (addressed === text && message.mentions.repliedUser?.id !== bot) return;
-  const request = addressed.replace(/^(?:(?:can|could|would) you |please |pls )+/i, "");
+  const name = `(?:aris\\b|<@!?${bot}>)`;
+  const start = new RegExp(`^(?:(?:hey|hi|ok(?:ay)?|well|yes(?: it does)?|yeah|yep|so|then|thanks|actually|please|alright)[ ,!:]+){0,3}${name}[\\s,:!]*`, "i");
+  let addressed = text.replace(start, "");
+  if (addressed === text && message.mentions.repliedUser?.id !== bot) {
+    addressed = text.replace(new RegExp(`[, ]+${name}[?!\\.]*$`, "i"), "");
+    if (addressed === text || !/^(?:(?:can|could|would) you |please |pls )/i.test(addressed)) return;
+  }
+  return addressed.replace(/^(?:(?:can|could|would|will) you |please |pls |just |go ahead and )+/i, "");
+}
+
+function instruction(message) {
+  const request = addressedRequest(message);
+  if (!request) return;
   const digest = request.match(/^(give me|show me|get(?: me)?|list|collect|gather|find|recap|summari[sz]e|compile|send(?: me)?|post|forward|share)\s+(?:all\s+)?(?:the\s+)?(?:(?:user|member|community|elaris)\s+)?feedback\b(.*)$/i);
   if (digest) {
     let rest = digest[2].trim().replace(/[.!?]+$/, "").replace(/,? (?:please|pls)$/i, "");
@@ -29,8 +39,8 @@ function instruction(message) {
   const trailing = request.match(/^(?:send|post|say|announce)\s+(.+?)\s+(?:to|in|into)\s+(\S+?)[.!?]*$/i);
   if (trailing) return { to: trailing[2], content: trailing[1].replace(/^["“](.*)["”]$/, "$1") };
   const ping = request
-    .replace(/^(?:[^?:"“`\n]+\?\s+)?(?:you can |(?:can|could|would) you )(?:please |pls )?/i, "")
-    .match(/^(?:ping|mention) me(?: here| in (?:the )?([^\s,:.!?]+)(?: channel)?)?(?:,? (?:right|please|pls))?[.!?]*(?::\s*(.+))?$/i);
+    .replace(/^(?:(?:(?:are you |you['’]re )?(?:ready|there|working|(?:much )?(?:better|smarter))\b(?: now)?(?:,? (?:yes|right))?)\?\s+)?(?:you can |(?:can|could|would) you )(?:please |pls )?/i, "")
+    .match(/^(?:ping|mention|notify|tag) me(?: here| (?:over )?(?:in|at|on) (?:the )?([^\s,:.!?]+)(?: channel)?)?(?:,? (?:right|please|pls))?[.!?]*(?::\s*(.+))?$/i);
   if (ping) return { to: ping[1], ping: true, content: ping[2] };
 }
 
@@ -46,9 +56,14 @@ const listed = (guild, ids) => [...ids ?? []].map(id => guild.channels.cache.get
 export function channelRequests(scope, run, silence) {
   let collecting = false;
 
-  async function handle(message, { to, from, content, ping }, target, hush) {
+  async function handle(message, { to, from, content, ping }, target, hush, down) {
     const { guild, channel } = message;
-    const reply = text => !hush() && message.reply({ ...safe, content: text });
+    const kind = ping ? "ping" : from ? "feedback" : "message";
+    const reply = async (text, action = {}) => {
+      if (hush()) return;
+      const sent = await message.reply({ ...safe, content: text });
+      return { id: sent.id, kind, detail: text, ...action };
+    };
     if ((to || ping) && message.author.id !== guild.ownerId) {
       return reply(ping ? "I can only ping the server owner when they ask me to." : permission);
     }
@@ -58,14 +73,16 @@ export function channelRequests(scope, run, silence) {
     const writable = () => !elsewhere || message.author.id === guild.ownerId && can(target, guild.members.me, P.SendMessages);
     const until = silence.until(target.id);
     const stopped = () => hush() || silence.active(target.id) || silence.until(target.id) !== until;
-    if (stopped()) return reply(`I’m quiet in that channel until <t:${Math.ceil(until / 1000)}:T>. Ask again then.`);
+    if (stopped()) return reply(`I’m quiet in that channel until <t:${Math.ceil(until / 1000)}:T>. Ask again then.`, { until });
     if (!writable()) return reply("I can’t send messages in that channel.");
     const deliver = async data => {
       if (!data || stopped()) return;
       if (!writable() || data.files && !can(target, guild.members.me, P.AttachFiles)) return reply("I can’t send that report here. Check my posting and attachment permissions.");
-      if (!elsewhere) return message.reply({ ...safe, ...data });
-      const sent = await target.send({ ...safe, ...data });
-      return reply(`${ping ? "Pinged you in" : "Sent to"} <#${target.id}>. [Open message](<${sent.url}>)`);
+      const sent = await (elsewhere ? target.send({ ...safe, ...data }) : message.reply({ ...safe, ...data }));
+      const detail = `${ping ? "I pinged you" : from ? "I sent the feedback report" : "I posted the message"} ${elsewhere ? "in the requested channel" : "here"}.`;
+      if (!elsewhere) return { id: sent.id, kind, detail, delivered: true };
+      const receipt = `${ping ? "Pinged you in" : "Sent to"} <#${target.id}>. [Open message](<${sent.url}>)`;
+      return reply(receipt, { delivered: true, detail }).catch(() => ({ kind, detail, delivered: true }));
     };
     if (ping) return deliver({
       content: `<@${guild.ownerId}>${content ? ` ${content}` : ""}`,
@@ -75,6 +92,7 @@ export function channelRequests(scope, run, silence) {
       if (!content || /^(?:(?:a |the |this )?message|it|this|that)$/i.test(content)) return reply(help);
       return deliver({ content });
     }
+    if (down) return reply("I can’t analyse feedback while my chat service is offline. Nothing was sent.");
     const publicRooms = [...listed(guild, scope.channels), ...listed(guild, scope.forums)].filter(room =>
       !scope.open?.has(room.id) && publicHistory(room, guild.roles.everyone) && memberHistory(room, message));
     const current = /^(?:(?:this|thsi) (?:channel|chat)|here)$/.test(from);
@@ -105,14 +123,17 @@ export function channelRequests(scope, run, silence) {
     }
   }
 
-  return (message, catchingUp, hush) => {
+  return (message, catchingUp, hush, down = false) => {
     const action = instruction(message);
     if (!action) return;
     const target = action.to ? resolve(listed(message.guild, scope.channels), action.to) : message.channel;
     if (!target && action.content && !action.ping && !/^<?#/.test(action.to)) return;
     if (catchingUp) return Promise.resolve();
-    return handle(message, action, target, hush).catch(() => {
-      if (!hush()) return message.reply({ ...safe, content: "I couldn’t confirm delivery. Check the destination before trying again." });
+    return handle(message, action, target, hush, down).catch(async () => {
+      if (hush()) return;
+      const detail = "I couldn’t confirm delivery. Check the destination before trying again.";
+      const sent = await message.reply({ ...safe, content: detail });
+      return { id: sent.id, kind: action.ping ? "ping" : action.from ? "feedback" : "message", detail };
     });
   };
 }

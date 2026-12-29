@@ -24,6 +24,28 @@ test("a complete multiline Discord report goes straight to a confirmable preview
   assert.match(quickDraft(question.replace(description, "Security bug: private key disclosed")), /privately/);
 });
 
+test("offline report previews remember the actual outcome, not a promise to publish", async () => {
+  const scope = { guildId: "g", channels: new Set(["c"]), community: new Set(["c"]) };
+  for (const choice of ["cancel", "publish"]) {
+    const replies = [];
+    const { offer } = issues(scope, async () => Response.json({ url: "https://github.com/obliqueco/elaris/issues/42" }, { status: 201 }));
+    const send = chat(scope, () => assert.fail("no model call"), offer, Date.now, { health: { down: () => true } });
+    const say = content => send({
+      id: String(replies.length + 1), content, type: MessageType.Default, channelId: "c", guildId: "g", author: { id: "sam" },
+      client: { user: { id: "123" } }, mentions: { users: new Map() },
+      reply: async data => {
+        replies.push(data.content);
+        return { id: "preview", edit: () => {}, awaitMessageComponent: async () => ({ customId: choice, update() {} }) };
+      },
+    });
+    await say(question);
+    assert.match(replies[0], /Post this publicly/);
+    await new Promise(setImmediate);
+    await say("Aris did you file the issue?");
+    assert.match(replies[1], choice === "cancel" ? /Cancelled.*Nothing posted/ : /Filed: .*issues\/42/);
+  }
+});
+
 test("normalize build labels for chat and slash reports without accepting malformed versions", () => {
   for (const version of ["0.5.0-dev", "v0.5.0 dev", "v0.5.0 (dev)", "0.5.0 DEV"]) {
     assert.equal(release(version), "0.5.0-dev");

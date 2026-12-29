@@ -62,22 +62,30 @@ export function issues(scope, request = fetch, onFiled = () => {}) {
     };
   }
 
-  async function confirm(prompt, user, report, edit, channel, minutes = 2) {
+  async function confirm(prompt, user, report, edit, channel, minutes = 2, { action, allowed = () => true } = {}) {
+    const finish = (content, update = edit) => {
+      if (action) action.detail = content;
+      return update({ content, components: [] });
+    };
     const click = await prompt.awaitMessageComponent({
       filter: button => button.user.id === user,
       time: minutes * 60000,
     }).catch(() => null);
-    if (!click) return edit({ content: "Preview expired. Nothing posted.", components: [] });
-    if (click.customId !== "publish") return click.update({ content: "Cancelled. Nothing posted.", components: [] });
+    if (!click) return finish("Preview expired. Nothing posted.");
+    const update = data => click.update(data);
+    if (click.customId !== "publish") return finish("Cancelled. Nothing posted.", update);
+    if (!allowed()) return finish("This preview is no longer available. Nothing posted.", update);
     const id = key(user, report);
-    if (submitted.has(id)) return click.update({ content: limited, components: [] });
+    if (submitted.has(id)) return finish(limited, update);
     submitted.add(id);
     setTimeout(() => submitted.delete(id), 600000).unref();
     await click.update({ content: "Posting to GitHub…", components: [] });
+    if (!allowed()) return finish("This preview is no longer available. Nothing posted.");
+    if (action) action.detail = "I’m waiting for GitHub to confirm the submission.";
     const result = await publish(report, request);
     const number = Number(result.match(/^Filed: .*\/(\d+)>$/)?.[1]);
     if (number) onFiled({ number, user, channel });
-    await edit({ content: result });
+    await finish(result);
   }
 
   const onCommand = async interaction => {
@@ -100,15 +108,19 @@ export function issues(scope, request = fetch, onFiled = () => {}) {
     await confirm(shown.resource.message, user, report, data => interaction.editReply(data));
   };
 
-  onCommand.offer = async (message, report) => {
+  onCommand.offer = async (message, report, options = {}) => {
     const user = message.author.id;
-    if (submitted.has(key(user, report))) return message.reply(limited);
+    const unavailable = text => {
+      if (options.action) options.action.detail = text;
+      return message.reply(text);
+    };
+    if (submitted.has(key(user, report))) return unavailable(limited);
     const draft = preview(report, "here");
-    if (!draft) return message.reply("That’s too long to preview. Please give me a shorter description.");
+    if (!draft) return unavailable("That’s too long to preview. Please give me a shorter description.");
     const sent = await message.reply({ ...draft, flags: MessageFlags.SuppressEmbeds });
     // People come back to forum posts hours later, so those drafts stay open for a day.
     const minutes = place(scope, message) === "forum" ? 24 * 60 : 2;
-    confirm(sent, user, report, data => sent.edit(data), message.channelId, minutes).catch(() => console.warn("Issue confirmation failed."));
+    confirm(sent, user, report, data => sent.edit(data), message.channelId, minutes, options).catch(() => console.warn("Issue confirmation failed."));
     return sent;
   };
   return onCommand;
