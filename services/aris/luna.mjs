@@ -289,7 +289,7 @@ The newest message is from ${name}.`;
       const [, target, number] = answer.match(/^FORGET (ME|[EM](\d+))\b/) ?? [];
       if (target) return { forget: { shared: target[0] === "E", number: Number(number ?? 0) } };
     }
-    const json = answer.match(/^(?:(?:BAD|UNSURE)\b[\s:.,]*)?ISSUE\b[\s:]*(?:```(?:json)?\s*)?(\{.*\})(?:\s*```)?$/is)?.[1];
+    const [, flag, json] = answer.match(/^(?:(BAD|UNSURE)\b[\s:.,]*)?ISSUE\b[\s:]*(?:```(?:json)?\s*)?(\{.*\})(?:\s*```)?$/is) ?? [];
     if (!json) {
       let claim = "";
       outsideCode(answer, part => { claim += ` ${part}`; return part; });
@@ -319,7 +319,9 @@ The newest message is from ${name}.`;
     try {
       fields = JSON.parse(json);
     } catch {}
-    return draft(fields, said, question);
+    const result = draft(fields, said, question);
+    if (!flag) return result;
+    return { [flag.toLowerCase()]: true, ...typeof result === "string" ? { text: result } : result };
   };
   return Object.assign(respond, { web: !!web });
 }

@@ -149,8 +149,14 @@ test("short zoom requests and quoted errors keep the same member's screenshot un
   assert.deepEqual(calls, [1, 0, 1, 1]);
   await say("Aris, there's no image attached.");
   assert.match(sent.at(-1), /no image attached to this message/);
+  await say("Aris, what does this screenshot show?", { attachments });
+  await say("Aris, there's no image attached to this message.");
+  assert.match(sent.at(-1), /no image attached to this message/);
   await say("Aris zoom in");
   assert.equal(calls.at(-1), 0);
+  await say("Aris, what does this screenshot show?", { attachments });
+  await say("Aris, no screenshot this time, the error says disk full");
+  assert.deepEqual(calls.slice(-2), [1, 0]);
   await say("Aris, what does this screenshot show?", { attachments });
   await say("Aris how do I zoom in on a page?");
   assert.deepEqual(calls.slice(-2), [1, 0]);
@@ -172,22 +178,29 @@ test("a different member can request a feature from the discussion above a reply
       return [{ author: { id: "alex", displayName: "Alex" }, content: `${proposal} Linux 0.4.0`, createdTimestamp: Date.now() }];
     } },
   };
-  const { say, drafts, sent } = room(luna(async ({ notes }) => {
+  const flags = [];
+  const { say, drafts, sent } = room(luna(async ({ notes, history }) => {
     if (!allowed) {
       assert.ok(!notes.includes(proposal));
+      assert.ok(!notes.includes(suggestion.title));
+      assert.ok(!JSON.stringify(history).includes(suggestion.title));
       return "Which idea?";
     }
     assert.ok(notes.includes(`Alex: ${proposal}`));
     return `BAD ISSUE ${JSON.stringify({ ...suggestion, os: "linux", version: "0.4.0" })}`;
-  }));
+  }), { bad: async () => flags.push("bad") });
   const reply = { channel, type: MessageType.Reply, mentions: { users: new Map(), repliedUser: bot },
     reference: { messageId: "prompt" }, fetchReference: async () => previous };
   await say(request, reply);
   assert.deepEqual(drafts, [suggestion]);
+  assert.deepEqual(flags, ["bad"]);
   allowed = false;
+  await say("Aris draft that suggestion again", { channel });
   await say(request, { ...reply, author: { id: "someone-else" } });
   assert.equal(reads, 1);
-  assert.deepEqual(sent, ["Which idea?"]);
+  assert.match(sent[0], /can’t reuse that history/);
+  assert.equal(sent[1], "Which idea?");
+  assert.deepEqual(drafts, [suggestion]);
 });
 
 test("a multi-message report supersedes incomplete replies instead of dropping the OS and build", async () => {
