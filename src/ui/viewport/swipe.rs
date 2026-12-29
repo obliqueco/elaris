@@ -22,19 +22,19 @@ impl Default for SwipeMotion {
 }
 
 impl SwipeMotion {
-    pub(crate) fn tick(&mut self, swipe: Option<SwipeView>, clock: f64, tx: &mut Tx) {
-        if let Some(swipe) = swipe {
+    pub(crate) fn tick(&mut self, armed: Option<bool>, clock: f64, tx: &mut Tx) {
+        if let Some(armed) = armed {
             if self.release.target() != 0.0 {
                 self.snap.set(0.0);
                 self.release.set(0.0);
                 self.phases = Live::new([0.0, 0.0]);
             }
-            let spring = if swipe.armed {
+            let spring = if armed {
                 theme::SWIPE_SNAP
             } else {
                 theme::SWIPE_REJOIN
             };
-            self.snap.animate_to(f32::from(swipe.armed), spring, clock);
+            self.snap.animate_to(f32::from(armed), spring, clock);
         } else if self.release.target() == 0.0 {
             self.release
                 .animate_to(1.0, exit_curve(self.snap.target() == 1.0), clock);
@@ -53,18 +53,50 @@ impl SwipeMotion {
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .inert()
             .a11y_hidden()
-            .children(swipe.map(|swipe| self.indicator(swipe, theme, reduced)))
+            .children(swipe.map(|swipe| {
+                self.indicator(
+                    Some(swipe.direction),
+                    theme::SWIPE_REACH * swipe.progress + theme::SWIPE_STRETCH * swipe.overpull,
+                    swipe.armed,
+                    theme,
+                    reduced,
+                )
+            }))
     }
 
-    fn indicator(&self, swipe: SwipeView, theme: &Theme, reduced: bool) -> El {
+    pub(crate) fn space_layer(&self, pull: Option<f32>, theme: &Theme, reduced: bool) -> El {
+        use crate::app::space_swipe::{NEW_FILL, NEW_SHOW};
+        el().key("space-edge-layer")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert()
+            .a11y_hidden()
+            .children(pull.map(|pull| {
+                self.indicator(
+                    None,
+                    theme::SWIPE_REACH * (pull / NEW_SHOW).min(1.0),
+                    pull >= NEW_FILL,
+                    theme,
+                    reduced,
+                )
+            }))
+    }
+
+    fn indicator(
+        &self,
+        direction: Option<Direction>,
+        reach: f32,
+        armed: bool,
+        theme: &Theme,
+        reduced: bool,
+    ) -> El {
         thread_local! {
             static LIQUID: ShaderSpec = ShaderSpec::new(include_str!("swipe.wgsl"));
         }
-        let (left, right, inward) = match swipe.direction {
-            Direction::Back => (Some(0.0), None, 1.0),
-            Direction::Forward => (None, Some(0.0), -1.0),
+        let (left, right, inward) = match direction {
+            Some(Direction::Back) => (Some(0.0), None, 1.0),
+            Some(Direction::Forward) | None => (None, Some(0.0), -1.0),
         };
-        let reach = theme::SWIPE_REACH * swipe.progress + theme::SWIPE_STRETCH * swipe.overpull;
+        let space = direction.is_none();
         let radius = theme::SWIPE_RADIUS;
         let extent = 2.5 * radius;
         let glass = theme
@@ -78,35 +110,44 @@ impl SwipeMotion {
         };
         let shader = LIQUID.with(|spec| {
             ElementShader::new(spec)
-                .uniform_vec4([inward, reach, radius, f32::from(swipe.armed)])
+                .uniform_vec4([inward, reach, radius, f32::from(armed)])
                 .uniform_vec4(glass.premul_srgb(1.0))
                 .uniform_color(ink)
         });
         let shader = if reduced {
-            shader.uniform_vec2([f32::from(swipe.armed), 0.0])
+            shader.uniform_vec2([f32::from(armed), 0.0])
         } else {
             shader.live_vec2(&self.phases)
         };
-        let travel = if swipe.armed { 6.0 } else { -reach };
+        let shader = shader.uniform_f32(f32::from(space));
+        let travel = if armed { 6.0 } else { -reach };
         let track = el()
-            .key("swipe-indicator")
+            .key(if space {
+                "space-edge"
+            } else {
+                "swipe-indicator"
+            })
             .pin(left, Some(0.0), right, Some(0.0))
             .w(2.0 * extent)
             .center()
             .offset(inward * (reach - radius - extent), 0.0)
             .offset_motion(Anim::INSTANT)
             .child(
-                el().key("swipe-indicator-disc")
-                    .size(2.0 * extent, 2.0 * extent)
-                    .transition(Transition::none())
-                    .shader(shader),
+                el().key(if space {
+                    "space-edge-disc"
+                } else {
+                    "swipe-indicator-disc"
+                })
+                .size(2.0 * extent, 2.0 * extent)
+                .transition(Transition::none())
+                .shader(shader),
             );
         if reduced {
             track.transition(Transition::none())
         } else {
             track
                 .transition(Transition::offset(inward * travel, 0.0).fade_last(0.02))
-                .transition_motion(Anim::INSTANT, exit_curve(swipe.armed))
+                .transition_motion(Anim::INSTANT, exit_curve(armed))
         }
     }
 }

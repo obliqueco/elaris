@@ -186,119 +186,12 @@ pub(crate) fn creation_match(id: SpaceId) -> String {
     format!("space-creation-{}", id.raw())
 }
 
-/// Pulling past the last space completes the ring. A tinted center signals that releasing
-/// will create a space, keeping the ring and plus anchored as the threshold is crossed.
-pub(crate) fn edge(state: &AppState, theme: &Theme) -> Vec<El> {
-    use crate::app::space_swipe::{NEW_FILL, NEW_SHOW};
-    if !state.has_spaces() {
-        return Vec::new();
-    }
-    let spaces = state.browser.spaces();
-    let at_last = spaces
-        .index_of(state.browser.active_space())
-        .is_some_and(|at| at + 1 == spaces.len());
-    let pulled = state
-        .spaces_ui
-        .pulled_past_last(at_last, state.sidebar.width);
-    let shown = (pulled / NEW_SHOW).clamp(0.0, 1.0);
-    let fill = (pulled / NEW_FILL).clamp(0.0, 1.0);
-    let full = fill >= 1.0;
-    let reduced = state.reduced_motion();
-    let strip = theme::SPACE_EDGE_STRIP;
-    let start = strip + theme::SPACE_EDGE_START_PAST;
-    let rest = strip - theme::SPACE_EDGE_REST_GAP - theme::SPACE_EDGE_DISC;
-    let size = theme::SPACE_EDGE_DISC;
-    let motion = if reduced {
-        Spring::NONE
-    } else {
-        theme::SPACE_EDGE_SPRING
-    };
-    let ink = theme.text;
-    let ring = theme::SPACE_EDGE_RING;
-    let radius = size / 2.0;
-    let layer = || {
-        el().absolute(0.0, 0.0)
-            .size(size, size)
-            .radius(radius)
-            .inert()
-    };
-    // The pull is the ring: a faint track with an arc that sweeps clockwise from the top as the
-    // fingers pull, and is complete the moment the pull is.
-    let sweep = (fill < 1.0 && fill > 0.0).then(|| {
-        layer()
-            .key("space-edge-sweep")
-            .conic_gradient(
-                [0.5, 0.5],
-                0.0,
-                [
-                    (0.0, ink),
-                    (fill, ink),
-                    (fill + 0.002, ink.alpha(0.0)),
-                    (1.0, ink.alpha(0.0)),
-                ],
-            )
-            .cutout_circle([radius, radius], radius - ring, radius - ring)
-    });
-    let ready = layer()
-        .key("space-edge-ready")
-        .fill(ink.alpha(theme::SPACE_EDGE_READY_ALPHA))
-        .opacity(if full { 1.0 } else { 0.0 })
-        .opacity_motion(motion);
-    let disc = el()
-        .key("space-edge-disc")
-        .size(size, size)
-        .radius(radius)
-        .fill(theme.hover)
-        .border(
-            ring,
-            if full {
-                ink
-            } else {
-                ink.alpha(theme::SPACE_EDGE_TRACK_ALPHA)
-            },
-        )
-        .opacity((shown / 0.2).clamp(0.0, 1.0))
-        .opacity_motion(motion)
-        .children(sweep)
-        .child(ready)
-        .child(
-            layer()
-                .center()
-                .child(icon(&crate::ui::icons::PLUS, theme::SPACE_EDGE_GLYPH).color(ink)),
-        );
-    // The edge swells toward the fingers: a soft light that leans out of the sidebar's border,
-    // brightest where the disc is and stronger once the ring is full.
-    let glow = el()
-        .key("space-edge-glow")
-        .absolute(state.sidebar.width - theme::SPACE_GLOW_WIDTH, 0.0)
-        .w(theme::SPACE_GLOW_WIDTH)
-        .h_full()
-        .radial_gradient(
-            [1.0, 0.5],
-            [theme::SPACE_GLOW_WIDTH, theme::SPACE_GLOW_HEIGHT],
-            [
-                (0.0, ink.alpha(theme::SPACE_GLOW_ALPHA)),
-                (1.0, ink.alpha(0.0)),
-            ],
-        )
-        .opacity(shown * (theme::SPACE_GLOW_FLOOR + (1.0 - theme::SPACE_GLOW_FLOOR) * fill))
-        .opacity_motion(motion)
-        .inert()
-        .a11y_hidden();
-    vec![
-        glow,
-        row()
-            .key("space-edge")
-            .absolute(state.sidebar.width - strip, 0.0)
-            .w(strip)
-            .h_full()
-            .center_y()
-            .offset(start + shown * (rest - start), 0.0)
-            .offset_motion(Anim::from(motion))
-            .inert()
-            .a11y_hidden()
-            .child(disc),
-    ]
+pub(crate) fn edge(state: &AppState, theme: &Theme) -> Option<El> {
+    state.has_spaces().then(|| {
+        state
+            .space_swipe_motion
+            .space_layer(state.new_space_pull(), theme, state.reduced_motion())
+    })
 }
 
 #[derive(Clone, Copy)]

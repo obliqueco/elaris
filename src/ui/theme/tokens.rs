@@ -798,25 +798,6 @@ pub(crate) const SPACE_PILL_HEIGHT: f32 = 24.0;
 /// How faint the mark of a space that is not on screen is drawn.
 pub(crate) const SPACE_DIM_OPACITY: f32 = 0.45;
 
-/// The feedback past the last space (Arc's `NewSpaceSwipe`): a strip at the sidebar's edge that
-/// clips a disc, which rides a spring that swings a little past and settles.
-/// The glow at the sidebar's edge while pulling to make a space: how far it reaches into the
-/// sidebar and up and down the edge, its peak light, and the share of that it has before the
-/// ring is full.
-pub(crate) const SPACE_GLOW_WIDTH: f32 = 90.0;
-pub(crate) const SPACE_GLOW_HEIGHT: f32 = 260.0;
-pub(crate) const SPACE_GLOW_ALPHA: f32 = 0.22;
-pub(crate) const SPACE_GLOW_FLOOR: f32 = 0.5;
-pub(crate) const SPACE_EDGE_STRIP: f32 = 82.0;
-pub(crate) const SPACE_EDGE_DISC: f32 = 30.0;
-pub(crate) const SPACE_EDGE_REST_GAP: f32 = 12.0;
-pub(crate) const SPACE_EDGE_START_PAST: f32 = 5.0;
-pub(crate) const SPACE_EDGE_RING: f32 = 1.75;
-/// How faint the ring's track is before the pull fills it.
-pub(crate) const SPACE_EDGE_TRACK_ALPHA: f32 = 0.22;
-pub(crate) const SPACE_EDGE_READY_ALPHA: f32 = 0.16;
-pub(crate) const SPACE_EDGE_GLYPH: f32 = 14.0;
-pub(crate) const SPACE_EDGE_SPRING: Spring = Spring::new(0.4, 0.2);
 /// A swipe that ends settles on a space with this spring: critically damped, as Arc's is.
 pub(crate) const SPACE_SETTLE: Spring = Spring::new(0.2, 0.0);
 /// A long flight to the dock should stop at the mark without overshooting the window.

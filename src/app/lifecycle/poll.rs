@@ -54,7 +54,13 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     state.browser.expire_fullscreen_resize(clock);
     let mut polled = poll_browser(state, tx);
     if !state.reduced_motion() {
-        state.swipe_motion.tick(state.browser.swipe(), clock, tx);
+        state
+            .swipe_motion
+            .tick(state.browser.swipe().map(|s| s.armed), clock, tx);
+        let space = state
+            .new_space_pull()
+            .map(|pull| pull >= crate::app::space_swipe::NEW_FILL);
+        state.space_swipe_motion.tick(space, clock, tx);
     }
     changed |= state.poll_content_blocker_results(&polled, tx);
     changed |= super::super::mini::poll(state, tx);

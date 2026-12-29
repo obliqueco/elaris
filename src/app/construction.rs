@@ -290,6 +290,7 @@ impl AppState {
             pane_grip: None,
             pane_handle: Default::default(),
             swipe_motion: Default::default(),
+            space_swipe_motion: Default::default(),
             pane_menu: None,
             pane_drag: None,
             divider_drag_start: None,
