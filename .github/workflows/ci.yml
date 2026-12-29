@@ -89,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-26.04, ubuntu-26.04-arm]
+        os: [macos-26, ubuntu-26.04, ubuntu-26.04-arm]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -133,6 +133,7 @@ jobs:
         run: cargo check --locked
       - name: Build and smoke-test macOS UI package
         if: runner.os == 'macOS'
+        timeout-minutes: 20
         uses: ./.github/actions/ui-package
       - name: Verify contributor UI setup
         if: github.event_name != 'workflow_dispatch' && matrix.os == 'ubuntu-26.04'
@@ -163,7 +164,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Linux system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev pkg-config xvfb xauth mesa-vulkan-drivers libvulkan1
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.98.0
@@ -174,6 +175,7 @@ jobs:
       - uses: ./.github/actions/rust-path-cache
       - run: cargo test --locked
       - name: Build and smoke-test Linux UI package
+        timeout-minutes: 20
         uses: ./.github/actions/ui-package
 
   linux-updater:

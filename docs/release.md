@@ -16,7 +16,8 @@ there is no published release. Use a private delivery path for invited testers o
 
 Cut `release/0.5.0` from a verified green `main` commit. Protect the branch before tagging. Keep the scope
 small: fixes and release-critical work only, prioritizing `release-blocker` issues. New features stay on `main`.
-Review fixes by PR and carry them back to `main` if needed. Use the same pattern for later versions.
+Squash-merge fixes by PR with green CI and carry them back to `main` if needed. Other authors need approval;
+Theo's own PRs don't require a second reviewer. Use the same pattern for later versions.
 
 For a rehearsal, run **Release** in manual `test` mode on the release branch. A tag build can read `main`'s
 [warm engine cache](../.github/workflows/warm-release-engine.yml) but cannot save one. Changed native inputs
@@ -26,7 +27,7 @@ or a cold cache mean a fresh Ladybird build on that target.
    `./elaris check` and commit the refreshed `Cargo.lock` with the manifest. The application,
    packaging tools, Sparkle build number and both update fixtures read this version.
    Fixtures use adjacent builds on the same channel. Review the [release notes](release-notes/)
-   and merge to the release branch with approval and green CI. Verify each affected OS and resolve known regressions.
+   and merge to the release branch under the same rules. Verify each affected OS and resolve known regressions.
 2. Once approved to release, tag the exact tested release branch tip (`v0.5.0` for workspace version `0.5.0`).
    Push only that tag. The workflow checks the tag against the manifest and branch tip, then builds the tagged
    commit. Keep the branch for [update publication](update-publication.md), which checks tag ancestry.
