@@ -118,7 +118,7 @@ impl Split {
     }
 
     pub(crate) fn apply_ratio(&mut self, ratio: f32) {
-        if ratio == 0.5 {
+        if !ratio.is_finite() || ratio == 0.5 {
             return;
         }
         for row in self.row_ranges() {
@@ -128,7 +128,7 @@ impl Split {
             }
             let equal = 1.0 / n as f32;
             let first = if self.pane_count == 2 {
-                ratio.max(0.0001)
+                ratio.clamp(0.0001, 0.9999)
             } else {
                 (equal + ratio - 0.5).clamp(equal * 0.5, 1.0 - (n - 1) as f32 * equal * 0.5)
             };
@@ -647,5 +647,13 @@ mod tests {
         assert_eq!(PaneDrop::at([0.9, 0.5]), PaneDrop::After);
         assert_eq!(PaneDrop::at([0.5, 0.05]), PaneDrop::Above);
         assert_eq!(PaneDrop::at([0.2, 0.95]), PaneDrop::Below);
+    }
+
+    #[test]
+    fn apply_ratio_clamps_out_of_range_and_ignores_non_finite_values() {
+        for ratio in [1.5, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let split = Split::of(&tabs(2), ratio).unwrap();
+            assert!(split.valid_dividers(), "ratio {ratio}");
+        }
     }
 }

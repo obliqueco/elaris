@@ -145,12 +145,18 @@ impl Session {
 
 impl SessionSplit {
     pub(super) fn is_valid(&self, tabs: usize) -> bool {
-        self.left < tabs
+        self.additional.len() + 2 <= crate::split::MAX_PANES
+            && self.left < tabs
             && self.right < tabs
             && self.left != self.right
             && self.additional.iter().all(|index| *index < tabs)
             && !self.additional.contains(&self.left)
             && !self.additional.contains(&self.right)
+            && self
+                .additional
+                .iter()
+                .enumerate()
+                .all(|(i, index)| !self.additional[i + 1..].contains(index))
             && (self.rows.is_empty()
                 || (!self.rows.contains(&0)
                     && self
@@ -175,5 +181,35 @@ impl SessionFavicon {
                 })
                 .and_then(|pixels| pixels.checked_mul(4))
                 == Some(self.rgba.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_validation_rejects_duplicate_additional_indices_and_excess_panes() {
+        let valid = SessionSplit {
+            left: 0,
+            right: 1,
+            additional: vec![2, 3],
+            ratio: Some(5000),
+            dividers: Vec::new(),
+            rows: Vec::new(),
+        };
+        assert!(valid.is_valid(4));
+
+        let duplicate = SessionSplit {
+            additional: vec![2, 2],
+            ..valid.clone()
+        };
+        assert!(!duplicate.is_valid(4));
+
+        let too_many = SessionSplit {
+            additional: (2..=crate::split::MAX_PANES).collect(),
+            ..valid
+        };
+        assert!(!too_many.is_valid(crate::split::MAX_PANES + 2));
     }
 }
