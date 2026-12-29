@@ -25,6 +25,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
+      skip-browser: ${{ steps.changes.outputs.skip-browser }}
       skip-bridge: ${{ steps.changes.outputs.skip-bridge }}
       skip-framework: ${{ steps.changes.outputs.skip-framework }}
       skip-updater: ${{ steps.changes.outputs.skip-updater }}
@@ -54,11 +55,16 @@ jobs:
               echo "$output=true" >> "$GITHUB_OUTPUT"
             fi
           }
-          unchanged skip-bridge bridge vendor/ladybird .gitmodules .clang-format elaris tools .github
+          unchanged skip-browser . ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' \
+            ':(exclude)services' ':(exclude)tools/tests' ':(exclude).github/ISSUE_TEMPLATE' ':(exclude).github/PULL_REQUEST_TEMPLATE.md'
+          unchanged skip-bridge bridge vendor/ladybird .gitmodules .clang-format elaris tools/elaris_cli \
+            tools/cli.py .github/fetch-engine.sh .github/workflows/ci.yml
           unchanged skip-framework crates vendor .cargo Cargo.toml Cargo.lock rust-toolchain.toml \
-            src/platform/macos/Gallery.swift src/platform/macos/DevTools.swift clippy.toml .clippy.toml elaris tools .github
+            src/platform/macos/Gallery.swift src/platform/macos/DevTools.swift clippy.toml .clippy.toml elaris \
+            tools ':(exclude)tools/tests' .github/actions .github/workflows/ci.yml
           unchanged skip-updater crates/elaris-updater ':(glob)crates/*/Cargo.toml' packaging \
-            vendor .cargo Cargo.toml Cargo.lock rust-toolchain.toml build.rs clippy.toml .clippy.toml tools .github
+            vendor .cargo Cargo.toml Cargo.lock rust-toolchain.toml build.rs clippy.toml .clippy.toml \
+            tools ':(exclude)tools/tests' .github/actions .github/workflows/ci.yml
       # Only change detection gates the platform jobs.
 
   ui-source:
@@ -82,6 +88,7 @@ jobs:
   check:
     name: Check (${{ matrix.os }})
     needs: changes
+    if: needs.changes.outputs.skip-browser != 'true'
     env:
       # Tests inherit dev. Keep backtrace locations without generating full debug information.
       CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
@@ -154,6 +161,7 @@ jobs:
   browser-tests:
     name: Browser tests
     needs: changes
+    if: needs.changes.outputs.skip-browser != 'true'
     runs-on: ubuntu-26.04
     env:
       CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
@@ -240,11 +248,12 @@ jobs:
           SOURCE: ${{ needs.ui-source.result }}
           PLATFORMS: ${{ needs.check.result }}
           TESTS: ${{ needs.browser-tests.result }}
+          SKIP_BROWSER: ${{ needs.changes.outputs.skip-browser }}
           UPDATER: ${{ needs.linux-updater.result }}
           SKIP_UPDATER: ${{ needs.changes.outputs.skip-updater }}
         run: |
           test "$CHANGES" = success
           test "$SOURCE" = success
-          test "$PLATFORMS" = success
-          test "$TESTS" = success
+          [[ "$PLATFORMS" == success || ( "$SKIP_BROWSER" == true && "$PLATFORMS" == skipped ) ]]
+          [[ "$TESTS" == success || ( "$SKIP_BROWSER" == true && "$TESTS" == skipped ) ]]
           [[ "$UPDATER" == success || ( "$SKIP_UPDATER" == true && "$UPDATER" == skipped ) ]]

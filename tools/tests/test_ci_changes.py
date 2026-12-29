@@ -33,6 +33,29 @@ class WorkspaceLockfileTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("bash"), "requires bash")
 class ChangedPathsTests(unittest.TestCase):
+    def test_browser_exclusions_use_real_git_paths(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        script = workflow.split("      - id: changes\n", 1)[1].split("        run: |\n", 1)[1]
+        script = "unchanged() {" + script.split("unchanged() {", 1)[1].split("\n      #", 1)[0]
+        script = script.replace('"$BASE" HEAD', "--cached")
+        with tempfile.TemporaryDirectory() as folder:
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=folder, text=True).strip()
+
+            git("init", "-q")
+            output = Path(folder) / "outputs"
+            for path, skip in (("SETUP.md", True), ("docs/how/to.md", True), ("services/feedback/a.js", True),
+                               ("src/lib.rs", False), ("unknown", False)):
+                file = Path(folder) / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+                git("add", path)
+                output.write_text("")
+                subprocess.run(["bash", "-euc", script], cwd=folder, check=True,
+                               env={**os.environ, "GITHUB_OUTPUT": str(output)})
+                self.assertEqual("skip-browser=true" in output.read_text(), skip, path)
+                git("rm", "--cached", path)
+
     def test_shallow_multi_commit_push_and_unavailable_base(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         script = workflow.split("      - id: changes\n", 1)[1].split("        run: |\n", 1)[1]
