@@ -88,7 +88,8 @@ In repository settings:
    against deletion and force pushes; allow the repository's Actions token to push normal
    metadata commits. Do not require human review for the scheduled refresh environment.
 4. Create protected GitHub environments listed below. Allow publication runs only from
-   `main` and version tags (`v*`) that resolve to `main` history. Require an owner review for
+   `main` and version tags (`v*`) in the matching protected `release/X.Y.Z` history
+   (published versions through `v0.4.0` use `main` history). Require an owner review for
    `update-publication-linux-*` and `update-publication-macos`; let `update-refresh-linux-*`
    run without reviewer approval so expiring TUF timestamps can refresh on schedule.
 

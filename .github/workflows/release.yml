@@ -119,16 +119,15 @@ jobs:
             echo "Beta and stable release tags require approved update configuration; see docs/update-publication.md." >&2
             exit 1
           fi
-      - name: Verify version tag points to main history
+      - name: Verify version tag points to the stabilization branch tip
         if: steps.route.outputs.release_route == 'tag'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-            git fetch --no-tags --unshallow origin main
-          else
-            git fetch --no-tags origin main
-          fi
-          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || {
-            echo "A signed version tag must point to a commit contained in main." >&2
+          branch="release/${VERSION%%-*}"
+          git fetch --no-tags --depth=1 origin "refs/heads/$branch"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA" || {
+            echo "Tag $GITHUB_REF_NAME must match the verified tip of $branch." >&2
             exit 1
           }
 
