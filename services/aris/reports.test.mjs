@@ -118,6 +118,14 @@ test("a linked merge cannot hide a reverted fix and only tags retaining that fix
   assert.equal((await at(merge).proof(issue, [pull])).hash, merge);
   const undoDocs = make(`Revert docs\n\nThis reverts commit ${docs}.`, merge);
   assert.equal((await at(undoDocs).proof(issue, [pull])).hash, merge);
+  const abandoned = make(`Revert attempt\n\nThis reverts commit ${fix}.`, fix);
+  const replacement = make("Use another fix\n\nFixes #5", abandoned);
+  const revised = make("Merge pull request #6 from fixture", base, replacement);
+  assert.equal((await at(revised).proof(pull)).hash, revised);
+  assert.equal((await at(revised).proof(issue, [pull])).hash, revised);
+  const removed = make(`Revert replacement\n\nThis reverts commit ${replacement}.`, revised);
+  assert.equal(await at(removed).proof(pull), undefined);
+  assert.equal(await at(removed).proof(issue, [pull]), undefined);
   git(["update-ref", "refs/aris/tags/v0.4.0", undo]);
   assert.equal(await at(undo).proof(issue, [pull]), undefined);
   const main = at(restored);

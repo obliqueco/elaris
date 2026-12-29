@@ -154,16 +154,19 @@ export function source({ cwd = new URL("../..", import.meta.url), ref = "origin/
 
   async function fixingCommits(commit, item) {
     if (!commit.merge) return [commit.hash];
-    const log = await git("log", "--format=%H%x00%B%x00", `${commit.hash}^1..${commit.hash}`);
+    const [log, atMerge] = await Promise.all([
+      git("log", "--format=%H%x00%B%x00", `${commit.hash}^1..${commit.hash}`),
+      historyAt(commit.hash),
+    ]);
     const fields = log.split("\0");
     const branch = [], fixes = [];
     for (let i = 0; i + 1 < fields.length; i += 2) {
       const hash = fields[i].trim();
-      if (hash === commit.hash) continue;
+      if (hash === commit.hash || atMerge.reverted.has(hash) || /^This reverts commit [0-9a-f]{40}/m.test(fields[i + 1])) continue;
       branch.push(hash);
       if (!item.pull_request && closes(fields[i + 1], item.number)) fixes.push(hash);
     }
-    return [commit.hash, ...fixes.length ? fixes : branch];
+    return branch.length ? [commit.hash, ...(fixes.length ? fixes : branch)] : [];
   }
 
   async function proof(item, linked = []) {
@@ -172,7 +175,7 @@ export function source({ cwd = new URL("../..", import.meta.url), ref = "origin/
     if (!commit) return;
     const included = await fixingCommits(commit, item);
     const retained = ({ reverted }) => !included.some(hash => reverted.has(hash));
-    if (!retained(main)) return;
+    if (!included.length || !retained(main)) return;
     const refs = await git("for-each-ref", "--format=%(refname)", `--contains=${commit.hash}`, "refs/aris/tags/");
     const tags = [];
     for (const tag of refs.split("\n")) {
