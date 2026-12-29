@@ -16,7 +16,7 @@ const technical = /\b(?:source|code|implement\w*|architecture|repo\w*|rust|html|
 const pull = /\b(?:prs?|pull requests?|merge|review)\b|#\d+|\/pull\/\d+/i;
 const status = /\b(?:how many|number of|count|list|status|merged|closed|still open|are open|any open|who opened|who wrote)\b/i;
 
-export function luna(run, search = () => "", { web, taught = () => "", latest = () => null, pages = docs(), code = async () => "", project = async () => "", diffs = async () => "", refresh = async () => {}, commits = async () => "" } = {}) {
+export function luna(run, search = () => "", { web, taught = () => "", latest = () => null, pages = docs(), code = async () => "", project = async () => "", diffs = async () => "", refresh = async () => {}, commits = async () => "", evidence = async () => "" } = {}) {
   return async ({ direct, named, name = "this member", recent, history, question, images, voiceMode, speaks, lastVoice, post, earlier, attached, referenced, answering, open, member, others, engaged, past, account, action, draws, learned, own = [], remembered = { everyone: [], member: [] } }) => {
     const addressed = direct || named || answering || engaged;
     if (addressed) {
@@ -44,11 +44,12 @@ export function luna(run, search = () => "", { web, taught = () => "", latest = 
     const inspect = full && !others && technical.test(topic);
     const review = full && !others && pull.test(query) &&
       (!status.test(question) || /\b(?:review|diff|changes?|risks?|patch|tested|implementation)\b/i.test(question));
-    const [excerpts, conventions, changes, unreleased] = await Promise.all([
+    const [excerpts, conventions, changes, unreleased, verified] = await Promise.all([
       inspect ? lookUp("source", code(topic)) : "",
       review || inspect ? lookUp("project rules", project()) : "",
       review ? lookUp("pull request", diffs(question, history, name)) : "",
       check ? lookUp("commits", commits(newest?.name ?? described)) : "",
+      check ? lookUp("release evidence", evidence(query)) : "",
     ]);
     const outdated = newest && newest.name !== described;
     const rules = `You are Aris, the friendly support bot in the Elaris browser Discord.
@@ -111,6 +112,7 @@ Separate a member's current request from old topics. If someone changes the subj
 # GitHub and being right
 You have public GitHub data. Use the actual timestamps and headings for counts and status. State any coverage gaps. You can't see comments or CI.
 Open means open on GitHub. A fix can be on main before an issue closes. Only say "fixed on main" with evidence. Merged doesn't mean released.
+Use verified tag membership or explicit release notes to say a particular fix shipped. Never infer it from dates, issue closure, or a PR merge alone.
 Check corrections against the evidence, including your own earlier mistakes. Never agree just to please them.
 ${past ? `You can read back through this channel: "Earlier messages" in the notes has them, with times. When asked what someone said, found or reported, go through
 all of them and list what fits, with who said it. A bug is often described casually, without the word bug. Leave out what only you said. If they ask about something
@@ -209,7 +211,9 @@ ${pages.search(query)}
 It's ${new Date().toLocaleString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC", timeZoneName: "short" })}.${newest ? `
 The newest release is ${newest.name}${newest.published ? `, published ${newest.published.slice(0, 16).replace("T", " ")} UTC` : ""}.` : ""}
 # GitHub issues and pull requests
-${tracked}${unreleased ? `
+${tracked}${verified ? `
+# Evidence for the requested issues and pull requests
+${verified}` : ""}${unreleased ? `
 # Commits on main since ${newest?.name ?? described}, newest first (not released yet)
 ${unreleased}` : ""}${newest && (check || outdated) ? `
 # Release notes for ${newest.name}, the newest version, which is out now

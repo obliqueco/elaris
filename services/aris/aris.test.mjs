@@ -207,7 +207,7 @@ test("members hear when their issue closes and when a release includes it, even 
   const start = () => reports(github, async ({ user, channel }, text) => {
     if (failure) throw failure;
     told.push(`${user} ${channel} ${text}`);
-  }, file);
+  }, file, async number => number === 5 ? { tags: ["0.4.0", "0.5.0"] } : undefined);
   try {
     let filed = start();
     filed.add({ number: 5, user: "a", channel: "support" });
@@ -225,6 +225,9 @@ test("members hear when their issue closes and when a release includes it, even 
     assert.equal(told.length, 2);
     assert.match(told[0], /^a support .*#5.* is done/);
     assert.match(told[1], /^b undefined #6.*not planned/);
+    builds.unshift({ name: "0.3.1", built: "2026-12-29T00:00:00Z" });
+    await filed.check();
+    assert.equal(told.length, 2);
     builds = [{ name: "0.5.0", built: "2027-02-01T00:00:00Z" }, { name: "0.4.0", built: "2027-01-01T00:00:00Z" }, ...builds];
     filed = start();
     await filed.check();

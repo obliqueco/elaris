@@ -50,7 +50,7 @@ export function link(text) {
 
 export function chat(scope, ask, offer, now = Date.now, {
   usage = () => 0, account = () => "", draw, limit = limits(now), health = working, unsure = async () => {}, bad = async () => {}, greet = () => null, notes, request, voice = voiceReplies(now),
-  silence = quietMode({ now }), route,
+  silence = quietMode({ now }), route, issueStatus,
 } = {}) {
   const sessions = new Map();
   const pending = new Map();
@@ -282,7 +282,9 @@ export function chat(scope, ask, offer, now = Date.now, {
     const usageReport = open || owner ? account() : undefined;
     if (addressed && !catchingUp) {
       const why = followUp(text, lastAction, time);
-      const local = why ?? silence.recall?.(channelId, text) ?? immediate(text, usageReport);
+      let local = why ?? silence.recall?.(channelId, text) ?? immediate(text, usageReport) ?? issueStatus?.(message, text);
+      if (local?.then) local = await local;
+      if (hush()) return;
       if (local?.report && offer) {
         const action = { kind: "issue", detail: "I showed you a draft. It hasn’t been posted to GitHub." };
         const sent = await offer(message, local.report, { action });
@@ -290,7 +292,7 @@ export function chat(scope, ask, offer, now = Date.now, {
         return;
       }
       if (typeof local === "string") {
-        const sent = await message.reply({ content: local, flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [], repliedUser: false } });
+        const sent = await message.reply({ content: link(local), flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [], repliedUser: false } });
         record(why ? lastAction : undefined, sent, local);
         return;
       }

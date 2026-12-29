@@ -376,9 +376,17 @@ within two minutes sends only those fields and consent to the
 Names, attachments and other chat are not added. Luna cannot publish anything itself.
 Report [security problems privately](https://github.com/obliqueco/elaris/security/advisories/new).
 
-Aris saves the issue number and the member's Discord ID in `.reports.json`. When the issue closes, and again when a
-release built after that comes out, it pings them in the channel, or in a DM if they used `/issue`. It then
-forgets them. It checks every five minutes.
+Aris saves the issue number and the member's Discord ID in `.reports.json`. Ask
+**Aris, what happened to my issue?** in the same channel for the last report
+still being tracked, or **Aris, has #123 shipped?** for a public status check.
+Private `/issue` watches are never looked up by member in chat.
+
+Aris checks every five minutes. It reports closure separately from release.
+It looks for a closing commit on `main` or a linked merged PR and checks which
+published stable tags contain the change. A later date alone isn't proof. If
+it can't establish the link, it doesn't announce a release. Notifications go
+to the original channel or a DM for `/issue`. After a verified release or a
+closure as duplicate or not planned, Aris drops the watch.
 
 Aris blocks repeat submissions of the same report by the same member for ten minutes.
 Different reports, including another OS, can go through immediately. The Worker also

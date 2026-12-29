@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { closes } from "./tracker.mjs";
 import { terms } from "./words.mjs";
 
 const folders = ["src", "crates", "bridge", "services", "docs", "scripts", "tools", "packaging", "build.rs", "elaris",
@@ -10,10 +11,21 @@ const common = new Set(("about after all and any because been before being but c
   "think use used uses using very want was way were when where which while who why will work works would write you your").split(" "));
 const run = promisify(execFile);
 
+export function fixFor(changes, item, linked = []) {
+  if (!item || item.state_reason === "not_planned" || item.state_reason === "duplicate") return;
+  const pulls = item.pull_request ? [item] : linked;
+  return changes.find(change => {
+    if (change.time < Date.parse(item.created_at)) return false;
+    if (!item.pull_request && (closes(change.body, item.number) || closes(change.title, item.number))) return true;
+    return pulls.some(pr => change.pull === pr.number && Math.abs(change.time - Date.parse(pr.pull_request?.merged_at)) < 60_000);
+  });
+}
+
 // Finds the parts of Elaris's public source that best match a question, straight from Git, so no local edits or secrets are read.
 export function source({ cwd = new URL("../..", import.meta.url), ref = "origin/main", from = "https://github.com/obliqueco/elaris.git", most = 14_000 } = {}) {
   const git = async (...args) => (await run("git", args, { cwd, maxBuffer: 32 * 1024 * 1024, timeout: 5000 })).stdout;
   let rules;
+  let history;
   let updated = 0;
   let updating;
 
@@ -85,6 +97,7 @@ export function source({ cwd = new URL("../..", import.meta.url), ref = "origin/
       "--refmap=", from, `+main:${own}`, "+refs/tags/v*:refs/aris/tags/v*"], { cwd, timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
     ref = own;
     rules = undefined;
+    history = undefined;
     updated = Date.now();
   }
 
@@ -102,6 +115,37 @@ export function source({ cwd = new URL("../..", import.meta.url), ref = "origin/
       ...list.slice(0, 80).map(line => line.slice(0, 200))].join("\n");
   }
 
+  async function changes() {
+    if (ref !== "refs/aris/main") throw new Error("Main has not synced yet");
+    history ??= git("log", "--topo-order", "--format=%H%x00%ct%x00%s%x00%b%x00", ref).then(log => {
+      const fields = log.split("\0");
+      const reverted = new Set();
+      const changes = [];
+      for (let i = 0; i + 3 < fields.length; i += 4) {
+        const hash = fields[i].trim();
+        const title = fields[i + 2];
+        const body = fields[i + 3];
+        if (reverted.has(hash)) continue;
+        const undo = body.match(/^This reverts commit ([0-9a-f]{40})\./m);
+        if (undo) {
+          reverted.add(undo[1]);
+          continue;
+        }
+        const pull = title.match(/^Merge pull request #(\d+) from /)?.[1] ?? title.match(/\(#(\d+)\)$/)?.[1];
+        changes.push({ hash, time: Number(fields[i + 1]) * 1000, title, body, pull: Number(pull) });
+      }
+      return changes;
+    });
+    return history.catch(error => { history = undefined; throw error; });
+  }
+
+  async function proof(item, linked = []) {
+    const commit = fixFor(await changes(), item, linked);
+    if (!commit) return;
+    const refs = await git("for-each-ref", "--format=%(refname:strip=3)", `--contains=${commit.hash}`, "refs/aris/tags/");
+    return { hash: commit.hash, tags: refs.split("\n").filter(name => /^v\d/.test(name)).map(name => name.slice(1)) };
+  }
+
   // The project's own instructions for contributors.
   async function project() {
     rules ??= Promise.all(["AGENTS.md", "CONTRIBUTING.md"].map(file => git("show", `${ref}:${file}`))).then(files => files.join("\n\n"));
@@ -116,5 +160,5 @@ export function source({ cwd = new URL("../..", import.meta.url), ref = "origin/
     return files.filter(file => paths.some(path => `/${file.toLowerCase()}`.endsWith(`/${path}`))).slice(0, 3);
   }
 
-  return { search, update, refresh, commits, project };
+  return { search, update, refresh, commits, project, proof, changes };
 }

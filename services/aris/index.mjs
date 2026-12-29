@@ -16,7 +16,7 @@ import { memory } from "./memory.mjs";
 import { pulls } from "./pulls.mjs";
 import { quietMode } from "./quiet.mjs";
 import { releases } from "./releases.mjs";
-import { reports } from "./reports.mjs";
+import { issueEvidence, reports } from "./reports.mjs";
 import { review } from "./review.mjs";
 import { source } from "./source.mjs";
 import { tracker } from "./tracker.mjs";
@@ -81,6 +81,7 @@ const game = daily(scope, `${import.meta.dirname}/.daily.json`);
 const github = tracker(fetch, new URL(".github-cache.json", import.meta.url));
 const pages = docs(fetch, `${import.meta.dirname}/.release-docs.json`);
 const code = source();
+const evidence = issueEvidence(github, code);
 const silence = quietMode({
   file: `${import.meta.dirname}/.quiet.json`, run,
   propose: logChannel ? (...args) => answers.correction(...args) : undefined,
@@ -105,7 +106,7 @@ const filed = reports(github, async ({ user, channel }, text) => {
     content: channel ? `<@${user}> ${link(text)}` : link(text),
     allowedMentions: { users: [user] }, flags: MessageFlags.SuppressEmbeds,
   });
-}, new URL(".reports.json", import.meta.url));
+}, new URL(".reports.json", import.meta.url), evidence.proof);
 const news = releases(github, run, async data => {
   const channel = await client.channels.fetch(releaseChannel);
   if (silence.active(releaseChannel)) return false;
@@ -135,8 +136,9 @@ const answers = review(scope, async data => {
 });
 const onCommand = issues(scope, fetch, filed.add);
 const onMessage = chat(scope, luna(run, github.search, { web: webSearch(), taught: taught.search, latest: github.latest, pages, code: code.search, project: code.project, diffs: pulls(github),
-  refresh: () => Promise.all([github.refresh(), code.refresh()]), commits: code.commits }), onCommand.offer, Date.now, {
+  refresh: () => Promise.all([github.refresh(), code.refresh()]), commits: code.commits, evidence: evidence.forQuery }), onCommand.offer, Date.now, {
   ...answers, usage: () => used, account: () => usageText(windows), draw: drawing(), health: status, greet: welcome(`${import.meta.dirname}/.welcomed.json`),
+  issueStatus: (message, text) => evidence.lookup(message, text, filed.latest),
   notes: memory(new URL("memory.md", import.meta.url)), silence, route: channelRequests(scope, run, silence),
 });
 

@@ -4,6 +4,11 @@ import { terms, words } from "./words.mjs";
 const repo = "https://api.github.com/repos/obliqueco/elaris";
 const first = `${repo}/issues?state=all&per_page=100&sort=updated&direction=desc`;
 
+export function closes(text, number) {
+  const linked = text.matchAll(/^(?:[-*]\s+)?(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+(?:(?:obliqueco\/elaris)?#|https:\/\/github\.com\/obliqueco\/elaris\/issues\/)(\d+)\b/gim);
+  return [...linked].some(match => Number(match[1]) === number);
+}
+
 function status(item) {
   if (item.pull_request?.merged_at) return `merged ${item.pull_request.merged_at.slice(0, 10)}`;
   if (item.state === "open") return item.draft ? "open draft" : "open";
@@ -97,18 +102,22 @@ export function tracker(request = fetch, file) {
     if (file) writeFileSync(file, JSON.stringify({ since, items: [...items.values()] }));
   }
 
-  function search(query, { compact = false } = {}) {
-    if (!items.size) return "GitHub issues and pull requests aren't loaded right now.";
-    const all = [...items.values()].sort((a, b) => b.number - a.number);
+  function matches(query, count = 6) {
     const wanted = terms(query);
-    const named = [...query.matchAll(/(?:#|\/(?:issues|pull)\/|\b(?:issue|pr)\s+)(\d+)/gi)]
-      .map(match => items.get(Number(match[1]))).filter(Boolean);
-    const matches = all.map(item => {
+    return [...items.values()].map(item => {
       if (!index.has(item)) index.set(item, { title: words(item.title), body: words(item.body) });
       const { title, body } = index.get(item);
       return { item, score: wanted.reduce((sum, term) => sum + (title.has(term) ? 4 : 0) + Number(body.has(term)), 0) };
-    }).filter(match => match.score >= 4).sort((a, b) => b.score - a.score).slice(0, 6).map(match => match.item);
-    const details = [...new Set([...named.slice(0, 3), ...matches])].map(item =>
+    }).filter(match => match.score >= 4).sort((a, b) => b.score - a.score || b.item.number - a.item.number)
+      .slice(0, count).map(match => match.item);
+  }
+
+  function search(query, { compact = false } = {}) {
+    if (!items.size) return "GitHub issues and pull requests aren't loaded right now.";
+    const all = [...items.values()].sort((a, b) => b.number - a.number);
+    const named = [...query.matchAll(/(?:#|\/(?:issues|pull)\/|\b(?:issue|pr)\s+)(\d+)/gi)]
+      .map(match => items.get(Number(match[1]))).filter(Boolean);
+    const details = [...new Set([...named.slice(0, 3), ...matches(query)])].map(item =>
       `${line(item)}\n${item.body.slice(0, named.includes(item) ? 1500 : 300)}`);
     if (compact) return details.slice(0, 3).join("\n");
     const openPulls = all.filter(item => item.state === "open" && item.pull_request);
@@ -128,6 +137,8 @@ export function tracker(request = fetch, file) {
     ].join("\n");
   }
 
-  return { sync, refresh, search, releases, latest, get: number => items.get(number),
+  return { sync, refresh, search, matches, releases, latest, get: number => items.get(number),
+    current: () => items.size > 0 && Date.now() - checked < 10 * 60_000,
+    closing: number => [...items.values()].filter(item => item.pull_request?.merged_at && closes(item.body, number)),
     openPulls: () => [...items.values()].filter(item => item.pull_request && item.state === "open").sort((a, b) => b.number - a.number) };
 }
