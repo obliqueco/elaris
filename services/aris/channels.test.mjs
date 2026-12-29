@@ -571,3 +571,65 @@ test("a dated scan stops paging at the boundary and only triage inspects support
   assert.doesNotMatch(batches[0].question, /outside window/);
   assert.match(replies.at(-1).content, /1\/1 eligible images read/);
 });
+
+test("an active forum post with an older archive-status timestamp is still scanned", async () => {
+  const { say, bugs, fetched, prompt } = server();
+  const { guild } = prompt("Aris");
+  const { threads } = await guild.channels.fetchActiveThreads();
+  threads.get("11").archivedAt = new Date("2020-01-01T00:00:00Z");
+  threads.get("11").archived = false;
+  await say("Aris, collect feedback from #bug-reports since yesterday");
+  assert.ok(fetched.includes("Active"));
+});
+
+test("a failed selected image leaves the successful-scan watermark unchanged", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "aris-image-watermark-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tools = { ...toolsForReview(), file: join(dir, "bookmarks.json") };
+  let fail = true;
+  tools.request = async () => fail ? new Response(null, { status: 503 }) :
+    new Response("picture", { headers: { "content-type": "image/webp" } });
+  const { say, member, general, replies } = server(reviewAnswer, { tools });
+  const started = Date.now() - 90000;
+  await say("Aris triage feedback from #general", undefined, "owner", { createdTimestamp: started });
+  const saved = readFileSync(tools.file, "utf8");
+  const photo = { contentType: "image/png", width: 36, height: 24, proxyURL: "https://media.discordapp.net/a.png" };
+  general.messages.fetch = async () => [member(2, "", { createdTimestamp: started + 1000, attachments: new Map([["a", photo]]) })];
+  await say("Aris triage feedback from #general since last time");
+  assert.match(replies.at(-1).content, /couldn’t finish/);
+  assert.equal(readFileSync(tools.file, "utf8"), saved);
+  fail = false;
+  await say("Aris triage feedback from #general since last time");
+  assert.match(replies.at(-1).content, /1\/1 eligible images read/);
+  assert.ok(JSON.parse(readFileSync(tools.file))["triage:100"] > started);
+});
+
+test("a definite rejection preserves the review draft, but an ambiguous result cannot be immediately replayed", async () => {
+  const tools = toolsForReview();
+  let calls = 0;
+  tools.offer = issues({}, async () => {
+    calls++;
+    return new Response(null, { status: calls === 1 ? 429 : 503 });
+  }).offer;
+  const { say, replies } = server(reviewAnswer, { tools, click: async () => ({ customId: "publish", update: async () => {} }) });
+  await say("Aris triage feedback from #general");
+  await say("Aris preview draft 1 Linux 0.4.0");
+  await new Promise(setImmediate);
+  assert.match(replies.at(-1).content, /limit was reached/);
+  await say("Aris preview draft 1 Linux 0.4.0");
+  await new Promise(setImmediate);
+  assert.match(replies.at(-1).content, /before retrying/);
+  await say("Aris preview draft 1 Linux 0.4.0");
+  assert.match(replies.at(-1).content, /isn't available here/);
+  assert.equal(calls, 2);
+});
+
+test("a failed issue preview leaves an issue-specific receipt", async () => {
+  const tools = toolsForReview();
+  tools.offer = async () => { throw new Error("not delivered"); };
+  const { say, replies } = server(reviewAnswer, { tools });
+  await say("Aris triage feedback from #general");
+  await say("Aris preview draft 1 Linux 0.4.0");
+  await say("Aris did you file the issue?");
+  assert.match(replies.at(-1).content, /couldn’t confirm delivery/);
+});

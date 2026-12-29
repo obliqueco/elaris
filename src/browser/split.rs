@@ -334,6 +334,7 @@ impl Browser {
         );
         if let Some(page) = self.tab_mut(tab) {
             page.engine.pending_load = None;
+            page.opener = Some(source);
         }
         self.send(tab, super::ViewCommand::LoadPrepared { source, request });
         self.place_split(tab, side);
@@ -583,6 +584,11 @@ impl Browser {
     /// was the active page of the split on screen, the pane that takes its place becomes active;
     /// otherwise the active tab is kept.
     pub(crate) fn remove_from_split(&mut self, id: TabId) {
+        self.remove_from_split_showing(id, None);
+    }
+
+    /// [`Self::remove_from_split`], making `next` active instead when it is one of the panes left.
+    pub(super) fn remove_from_split_showing(&mut self, id: TabId, next: Option<TabId>) {
         self.release_parked(id);
         let Some(mut split) = self.split.filter(|split| split.contains(id)) else {
             return;
@@ -599,7 +605,9 @@ impl Browser {
         self.mark_session_changed();
         if shown {
             let (before, after) = split.panes().split_at(at);
-            if let Some(&next) = after.iter().chain(before.iter().rev()).flatten().next() {
+            let beside = after.iter().chain(before.iter().rev()).flatten().next();
+            let next = next.filter(|next| split.contains(*next));
+            if let Some(next) = next.or(beside.copied()) {
                 self.activate_tab(next);
             }
         }

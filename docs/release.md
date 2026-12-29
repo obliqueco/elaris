@@ -6,7 +6,7 @@ The [Release workflow](../.github/workflows/release.yml) builds macOS (Apple Sil
 | --- | --- | --- |
 | Manual `test` (default) | No credentials; verifies the signing plan | Unsigned test artifact; no release |
 | Manual `release` on `main` with `allow_public_signed_artifact` | Developer ID, notarization and stapling | Signed test artifact; no release |
-| Version tag from `main` | Developer ID, notarization and stapling | Draft pre-release; publish after review |
+| Version tag at the tip of `release/X.Y.Z` | Developer ID, notarization and stapling | Draft release; publish after review |
 | Trusted canary on `main` | Developer ID, notarization and stapling | Rolling canary pre-release |
 
 Signed-in readers of this public repo can download Actions artifacts until expiration, even if
@@ -14,23 +14,30 @@ there is no published release. Use a private delivery path for invited testers o
 
 ## Cut a release
 
-Before tagging, confirm the [Warm release Ladybird](../.github/workflows/warm-release-engine.yml) run for
-the version commit finished on all three targets. A tag build can read `main`'s engine cache but cannot save
-one, so without a warm cache each release recompiles Ladybird (about an hour on macOS).
+Cut `release/0.5.0` from a verified green `main` commit. Protect the branch before tagging. Keep the scope
+small: fixes and release-critical work only, prioritizing `release-blocker` issues. New features stay on `main`.
+Squash-merge fixes by PR with green CI and carry them back to `main` if needed. Other authors need approval;
+Theo's own PRs don't require a second reviewer. Use the same pattern for later versions.
+
+For a rehearsal, run **Release** in manual `test` mode on the release branch. A tag build can read `main`'s
+[warm engine cache](../.github/workflows/warm-release-engine.yml) but cannot save one. Changed native inputs
+or a cold cache mean a fresh Ladybird build on that target.
 
 1. Edit only `version` under `[workspace.package]` in the root `Cargo.toml`. Run
    `./elaris check` and commit the refreshed `Cargo.lock` with the manifest. The application,
    packaging tools, Sparkle build number and both update fixtures read this version.
    Fixtures use adjacent builds on the same channel. Review the [release notes](release-notes/)
-   and merge to `main` with CI green.
-2. Push the matching tag (`v` followed by the workspace version). A mismatch fails the release.
+   and merge to the release branch under the same rules. Verify each affected OS and resolve known regressions.
+2. Once approved to release, tag the exact tested release branch tip (`v0.5.0` for workspace version `0.5.0`).
+   Push only that tag. The workflow checks the tag against the manifest and branch tip, then builds the tagged
+   commit. Keep the branch for [update publication](update-publication.md), which checks tag ancestry.
 3. Wait for the `Release` workflow. `verify` runs formatting, Clippy and tests, then the platform jobs build,
    smoke-test and package macOS, Linux x86_64, and Linux ARM64. The macOS signing job needs the protected `apple-signing` environment
    and fails if any Apple credential is missing or invalid.
 4. Download each artifact's `.sha256` file and check it. Also validate the macOS DMG's stapled ticket, then run the
    browser from its archive on a clean machine; see [macOS code signing and notarization](macos-signing.md).
    [Check the installed helpers](#check-the-installed-helpers) on each native target before publication.
-5. Publish the draft on GitHub, with release notes listing the limitations of the tested builds.
+5. Publish the reviewed draft on GitHub with release notes listing limitations. Confirm the fixes shipped before closing linked issues.
 
 ## Check the installed helpers
 

@@ -287,6 +287,10 @@ pub(crate) const AUDIO_BUTTON: f32 = 20.0;
 pub(crate) const AUDIO_ICON: f32 = 14.0;
 pub(crate) const AUDIO_GAP: f32 = space::S1;
 pub(crate) const PLAYER_ARTIST: elaris_ui::TextStyle = elaris_ui::TextStyle::new(11.0, 400.0);
+/// How long the pointer rests on the players before they open, so crossing them on the way to the
+/// sidebar's bottom buttons leaves them stacked.
+pub(crate) const PLAYER_STACK_OPEN_DELAY: std::time::Duration =
+    std::time::Duration::from_millis(120);
 pub(crate) const PLAYER_TRACK_HEIGHT: f32 = space::S1 / 2.0;
 /// The space between the navigation buttons, and between them and the sidebar toggle while the
 /// sidebar is hidden.

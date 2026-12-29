@@ -415,20 +415,6 @@ fn with_accent(settings: &Settings, accent: Accent, system_dark: bool) -> Theme 
     if !glass(settings) {
         theme.window = theme.window.alpha(1.0);
     }
-    #[cfg(target_os = "linux")]
-    if theme.window.a < 1.0 {
-        let over = over_desktop(theme.window, system_dark);
-        // The app may blend its own press in either space, so take the one with less contrast.
-        let pressed = if system_dark {
-            paint(theme.press, over)
-        } else {
-            srgb_over(theme.press, over)
-        };
-        // Sleeping tabs fade to 90%. On a light surface that costs more contrast.
-        let minimum = if system_dark { 5.0 } else { 7.5 };
-        theme.text_muted = ink_on(theme.text_muted, &[pressed], minimum);
-        theme.focus = ink_on(theme.focus, &[pressed], 3.0);
-    }
     if INCREASED_CONTRAST.get() {
         theme.with_increased_contrast()
     } else {
@@ -520,23 +506,26 @@ pub(super) fn panel_alpha(look: &Settings, dark: bool) -> f32 {
         return 1.0;
     }
     let tint = f32::from(look.tint_opacity.min(100)) / 100.0;
-    if cfg!(target_os = "linux") {
-        let minimum = min_glass_alpha(dark);
-        minimum + (1.0 - minimum) * tint
-    } else if cfg!(elaris_ui = "linux") {
-        0.85 * tint * (2.0 - tint)
+    if cfg!(elaris_ui = "linux") {
+        if INCREASED_CONTRAST.get() {
+            let minimum = min_glass_alpha(dark);
+            minimum + (1.0 - minimum) * tint
+        } else {
+            0.85 * tint * (2.0 - tint)
+        }
     } else {
         tint * GLASS_MAX_TINT
     }
 }
 
-/// The least opaque a window tint gets over compositor blur. Blur does not dim the wallpaper, so
-/// this keeps tab titles readable over a white desktop in dark mode and a black one in light mode.
+/// The least opaque a window tint gets when worst-case backdrop legibility is enforced (under
+/// Increase Contrast on Linux, and on macOS space mixes whose mode differs from the system's).
+/// Blur does not dim the wallpaper, so this keeps tab titles readable over a white desktop in dark
+/// mode and a black one in light mode.
 fn min_glass_alpha(dark: bool) -> f32 {
     match (dark, SRGB_DESKTOP.get()) {
         (true, true) => 0.70,
         (true, false) => 0.92,
-        (false, _) if cfg!(target_os = "linux") => 0.67,
         (false, _) => 0.82,
     }
 }

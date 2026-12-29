@@ -18,17 +18,21 @@ Most interface work needs no engine. `./elaris run --ui` launches the browser wi
 
 These run on the Rust version `rust-toolchain.toml` pins, the one CI installs, so a local pass on a host matches CI on that host. Linux-only code is only compiled on Linux. For C++ bridge changes, run `./elaris cpp-format` and `./elaris cpp-tidy` after configuring the bridge, then follow the [bridge test guide](bridge/README.md).
 
-Routine CI links and runs the browser test binary. Changes limited to Markdown documentation, the feedback service, [Aris](services/aris/README.md) or CLI tests run only **Verify UI source**, which includes the CLI, feedback and Aris tests. CI skips the C++ and patch checks, UI lint ratchet and Linux updater tests when their inputs are unchanged. Manually running **CI** runs all checks and links the standalone UI-only application. To check that application build locally, run `./elaris setup --ui --build`.
+Every PR runs formatting, Clippy, browser and unit tests, platform builds and package smoke tests. **Verify UI source** includes the CLI, feedback and [Aris](services/aris/README.md) tests. CI skips the C++ and patch checks, UI lint ratchet and Linux updater tests when their inputs are unchanged. Run **CI** manually for all checks.
+
+Download `Elaris-UI-macOS-ARM64.tar.gz` or `Elaris-UI-Linux-X64.tar.gz` from the PR's **CI** run under **Artifacts** for seven days. Extract with `tar -xzf <archive>` and run `ElarisDev.app/Contents/MacOS/elaris` or `./elaris` on the matching OS. These are UI-only development builds, not signed releases. Only run trusted code; use a disposable test account. For web content or bridge changes, test with Ladybird separately.
 
 On fresh runners, a checkout makes even unchanged Rust path dependencies look newer than their compiled libraries. After the registry cache restores, CI restores the UI framework, vendored Rust libraries and the crates that depend on those patches together. It restores original input timestamps only when the file names, modes, contents, compiler and job configuration match. Cargo still checks freshness and builds the browser and test binaries. Only successful pushes to main save this cache; manual runs and retries bypass it.
 
-Explain what changed and how you checked it in your pull request. Mention which platforms you ran on and any limitations. Include screenshots for visible UI changes if useful.
-
 ## Keep pull requests easy to merge
 
+- Use a short-lived `fix/…`, `feat/…` or `perf/…` branch. Changes to `main` and [release branches](docs/release.md#cut-a-release) go through a PR with green CI (including **PR gate**) and a squash merge. Theo can merge his own PRs without another reviewer; other authors need approval. Keep new features on `main`.
 - Keep each pull request focused. Put an Elaris UI framework change in its own commit so framework failures are separate from browser changes. The framework lives in `crates/` and builds with the browser; there is no separate checkout or pin. See [docs/ElarisUI.md](docs/ElarisUI.md).
 - Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(scope): ...`, `fix: ...`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`.
-- Before merging, bring the PR up to date with `main` if it has moved and wait for **Verify UI source** and **Check** on macOS and both Linux architectures. For a visible UI change, also try the changed interaction in the app.
+- Link issues with `Refs #123` in the PR and squash message. Avoid closing keywords and GitHub's **Development** links. Close issues only after confirming the fix shipped.
+- Test on each affected OS, include the build and results, and attach screenshots for visible changes. Verify the interaction in the app, check for regressions and update docs and release notes as needed.
+
+For triage, use `bug` or `feature`. Reserve `release-blocker` for work that must ship in the next release. Use `needs-testing` while verification is missing; replace it with `ready-to-merge` once checks, testing and any required review are complete.
 
 ## Pull request volume and AI-assisted work
 

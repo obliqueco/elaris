@@ -44,7 +44,7 @@ pub(crate) struct SidebarState {
     tab_navigation: elaris_ui_kit::RovingFocus,
     pub(crate) pending_background_rows: Vec<crate::tab::TabId>,
     scrub: Option<(crate::tab::TabId, f64)>,
-    expanded_players: std::collections::HashMap<crate::tab::TabId, usize>,
+    players: player::Stack,
     reveal: reveal::Reveal,
     pager: spaces::Pager,
     /// Collapsed, but floating over the page while the pointer is on it.
@@ -107,7 +107,7 @@ impl Default for SidebarState {
             tab_navigation: elaris_ui_kit::RovingFocus::both(),
             pending_background_rows: Vec::new(),
             scrub: None,
-            expanded_players: Default::default(),
+            players: Default::default(),
             reveal: reveal::Reveal::default(),
             pager: spaces::Pager::default(),
             peeking: false,
@@ -139,6 +139,11 @@ impl Default for SidebarState {
 }
 
 impl SidebarState {
+    #[cfg(test)]
+    pub(crate) fn players_open(&self) -> bool {
+        self.players.open
+    }
+
     pub(crate) fn reset_strip(&mut self) {
         self.horizontal_strip_width = None;
         self.overflow_menu_open = false;

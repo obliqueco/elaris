@@ -43,6 +43,7 @@ async function extract(run, rows, stopped, request, stats) {
     if (!row.files.length) continue;
     if (stopped()) return [];
     const loaded = await load(row.files, request);
+    if (loaded.length !== row.files.length) throw new Error("Could not read every selected feedback image");
     stats.viewed += loaded.length;
     for (const image of loaded) row.text += ` [image ${images.push(image)}]`;
   }
@@ -79,7 +80,7 @@ async function posts(guild, forums, stopped, since) {
       before = next;
     }
   }
-  return [...found.values()].filter(thread => thread.type === ChannelType.PublicThread && !(thread.archivedAt && thread.archivedAt < since) &&
+  return [...found.values()].filter(thread => thread.type === ChannelType.PublicThread && !(thread.archived && thread.archivedAt && thread.archivedAt < since) &&
     forums.some(forum => forum.id === thread.parentId));
 }
 

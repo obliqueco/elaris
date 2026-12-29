@@ -1636,3 +1636,39 @@ test("does not repeat ambiguous submissions or relay arbitrary links", async () 
     assert.match(run.replies.at(-1).content, status === 429 ? /limit/ : /before retrying/);
   }
 });
+
+test("stopping Codex stops every retired server and prevents new calls or timeout retries", async () => {
+  const run = fakeCodex("isolated", 1000);
+  try {
+    await run(prompt("Hello"));
+    const retired = assert.rejects(run(prompt("hang")), /stopped/);
+    run.restart();
+    const active = assert.rejects(run(prompt("hang")), /stopped/);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    run.stop();
+    await Promise.all([retired, active]);
+    run.restart();
+    await assert.rejects(run(prompt("Hello")), /stopped/);
+    await assert.rejects(run.usage(), /stopped/);
+  } finally {
+    run.stop();
+  }
+});
+
+test("unknown usage allows ordinary chat but does not enable drawing", async () => {
+  const asked = [], replies = [];
+  const send = chat(scope, async input => { asked.push(input); return "Sure."; }, undefined, () => 0, {
+    usage: () => undefined, draw: () => assert.fail("unknown usage must not enable drawing"),
+  });
+  await send(message({ content: "Aris tell me a joke", reply: async data => { replies.push(data.content ?? data); return { id: "r" }; } }));
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].draws, false);
+  assert.deepEqual(replies, ["Sure."]);
+});
+
+test("a confirmed issue stays confirmed even if tracking cannot be persisted", async () => {
+  const run = interaction("publish");
+  const url = "https://github.com/obliqueco/elaris/issues/123";
+  await issues(scope, async () => Response.json({ url }, { status: 201 }), () => { throw new Error("disk full"); })(run);
+  assert.equal(run.replies.at(-1).content, `Filed: <${url}>`);
+});

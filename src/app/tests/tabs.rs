@@ -1361,6 +1361,53 @@ fn going_back_to_a_links_page_keeps_find_open_past_history() {
     assert_eq!(state.find_tab, Some(source));
 }
 
+/// Closing a tab a favourite's link opened shows the favourite again. Closing it along with other
+/// tabs shows a neighbour, as closing several always does.
+#[test]
+fn only_closing_a_link_tab_by_itself_returns_to_its_source() {
+    use crate::engine::{Engine, Update};
+
+    for several in [false, true] {
+        let mut state = AppState::new(Some("source.example"));
+        let source = state.browser.active_tab().unwrap().id();
+        let other = state.browser.open_tab("other.example").unwrap();
+        state
+            .browser
+            .move_tab_to(source, TabSection::Favourite, 0)
+            .unwrap();
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        fake.updates
+            .send(Update::NewTab(
+                source,
+                "https://link.example/".into(),
+                1,
+                true,
+            ))
+            .unwrap();
+        state.browser.poll();
+        let link = state.browser.active_tab().unwrap().id();
+        assert_ne!(link, source);
+        let extra = state.browser.open_tab("extra.example").unwrap();
+        for tab in [link, extra] {
+            // Pages that never loaded have nothing to ask before closing.
+            state.browser.tab_mut(tab).unwrap().engine.pending_load = Some("about:blank".into());
+        }
+
+        if several {
+            state.begin_close(
+                vec![link, extra],
+                crate::app::tabs::CloseAction::Tabs { keep: None },
+            );
+        } else {
+            state.close(link);
+        }
+        assert!(state.browser.tab(link).is_none());
+        let expected = if several { other } else { source };
+        assert_eq!(state.browser.active_tab().unwrap().id(), expected);
+    }
+}
+
 #[test]
 fn an_address_error_shows_until_another_page_does() {
     // A start page that cannot open leaves the restored tabs and its error for the first sync.

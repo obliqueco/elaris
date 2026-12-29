@@ -50,6 +50,8 @@ struct View {
     height: f32,
     offset: f32,
     shown: bool,
+    /// Whether the open players cut the row off, or something else did meanwhile.
+    waiting: bool,
     /// The collapsed folder whose header stood for the row, and how far below the top of the list
     /// the row or header was while it showed whole.
     covering: Option<FolderId>,
@@ -271,6 +273,11 @@ pub(crate) fn reveal_active(state: &mut AppState, tx: &mut Tx) -> bool {
         && last.shown
         && height < last.height
         && state.tab_drag.row_whole_in(last.height, id, covering) != Some(false);
+    // The open players take the end of the list's room only while they are in use, so a row cut off
+    // meanwhile waits for them to close. By then it has its room back, or the list moves for it.
+    let waited = last.waiting && last.active == Some(at) && offset == last.offset;
+    let waiting = state.sidebar.players.open && (cut_off || waited);
+    let cut_off = !state.sidebar.players.open && (cut_off || waited);
     let position = last.position(at, entering);
     // A favourite has no row in the list.
     let asks = (horizontal || section != TabSection::Favourite)
@@ -330,6 +337,7 @@ pub(crate) fn reveal_active(state: &mut AppState, tx: &mut Tx) -> bool {
     }
     view.active = Some(at);
     view.shown = shown;
+    view.waiting = waiting;
     view.covering = covering;
     if laid_out {
         view.height = height;

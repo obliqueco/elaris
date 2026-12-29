@@ -68,8 +68,7 @@ impl SpaceTarget {
 /// What a space keeps while another is on screen.
 #[derive(Default)]
 pub(super) struct SpaceMemory {
-    /// The tab it showed when it was left, which it shows again. A favourite counts only while
-    /// favourites are separate, since a shared one is no space's own.
+    /// The tab it showed when it was left, which it shows again when still shown in that space.
     pub(super) last_tab: Option<TabId>,
 }
 
@@ -269,11 +268,7 @@ impl Browser {
         if id == self.active_space {
             return;
         }
-        if let Some(tab) = self
-            .active_tab()
-            .filter(|tab| self.belongs_to_shown_space(tab))
-            .map(Tab::id)
-        {
+        if let Some(tab) = self.active_tab().filter(|tab| self.shows(tab)).map(Tab::id) {
             self.space_memory
                 .entry(self.active_space)
                 .or_default()
@@ -311,22 +306,14 @@ impl Browser {
         true
     }
 
-    /// Whether the active space shows `tab` as its own, rather than as a favourite every space
-    /// of the profile shares.
-    fn belongs_to_shown_space(&self, tab: &Tab) -> bool {
-        self.shows(tab) && (self.separate_favourites || tab.section() != TabSection::Favourite)
-    }
-
-    /// The tab space `id` showed when it was left, if it is still its own.
+    /// The tab space `id` showed when it was left, if it still shows in that space.
     pub(crate) fn remembered_tab(&self, id: SpaceId) -> Option<TabId> {
         self.space_memory
             .get(&id)
             .and_then(|memory| memory.last_tab)
             .filter(|tab| {
-                self.tab(*tab).is_some_and(|tab| {
-                    self.tab_in_space(tab, id, self.space_profile(id))
-                        && (self.separate_favourites || tab.section() != TabSection::Favourite)
-                })
+                self.tab(*tab)
+                    .is_some_and(|tab| self.tab_in_space(tab, id, self.space_profile(id)))
             })
     }
 
@@ -348,7 +335,11 @@ impl Browser {
     }
 
     pub(crate) fn remember_space_tab(&mut self, space: SpaceId, tab: TabId) {
-        if self.spaces.contains(space) && self.tab(tab).is_some_and(|t| t.space() == space) {
+        if self.spaces.contains(space)
+            && self
+                .tab(tab)
+                .is_some_and(|t| self.tab_in_space(t, space, self.space_profile(space)))
+        {
             self.space_memory.entry(space).or_default().last_tab = Some(tab);
         }
     }

@@ -22,7 +22,8 @@ export function codex({ command = "codex", args = ["app-server"], timeout = 12_0
   const env = Object.fromEntries(inherited.filter(name => process.env[name]).map(name => [name, process.env[name]]));
   if (hosted) env.TMPDIR = cwd;
   env.CODEX_HOME = home;
-  let server;
+  let server, stopped = false;
+  const servers = new Set();
 
   function start() {
     const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "ignore"] });
@@ -31,19 +32,24 @@ export function codex({ command = "codex", args = ["app-server"], timeout = 12_0
     let nextId = 0;
     const send = message => child.stdin.write(`${JSON.stringify(message)}\n`);
     const call = (method, params) => new Promise((resolve, reject) => {
+      if (stopped || current.closed) return reject(new Error("Codex stopped"));
       const id = ++nextId;
       calls.set(id, { resolve, reject });
       send({ id, method, params });
     });
-    const stop = () => {
-      if (server?.child === child) server = undefined;
+    const current = { child, call, turns, active: 0, retired: false, closed: false };
+    servers.add(current);
+    current.stop = () => {
+      current.closed = true;
+      if (server === current) server = undefined;
       for (const { reject } of [...calls.values(), ...turns.values()]) reject(new Error("Codex stopped"));
       calls.clear();
       turns.clear();
     };
-    child.on("error", stop);
-    child.on("exit", stop);
-    child.stdin.on("error", stop);
+    const exited = () => { current.stop(); servers.delete(current); };
+    child.once("error", exited);
+    child.once("exit", exited);
+    child.stdin.on("error", () => { current.stop(); child.kill(); });
     createInterface({ input: child.stdout }).on("line", line => {
       const { id, method, params, result, error } = JSON.parse(line);
       if (method && id !== undefined) {
@@ -68,11 +74,11 @@ export function codex({ command = "codex", args = ["app-server"], timeout = 12_0
         }
       }
     });
-    const ready = call("initialize", {
+    current.ready = call("initialize", {
       clientInfo: { name: "elaris-aris", version: "1" },
       capabilities: { experimentalApi: true },
     }).then(() => send({ method: "initialized" }));
-    return { child, call, turns, ready, active: 0, retired: false };
+    return current;
   }
 
   async function ask({ rules, notes, effort, history, question, images = [], outputSchema }, { call, turns, ready }) {
@@ -122,6 +128,7 @@ export function codex({ command = "codex", args = ["app-server"], timeout = 12_0
   }
 
   async function attempt(request, execute = ask) {
+    if (stopped) throw new Error("Codex stopped");
     const current = server ??= start();
     current.active++;
     let timer;
@@ -141,7 +148,7 @@ export function codex({ command = "codex", args = ["app-server"], timeout = 12_0
   }
 
   const run = request => attempt(request).catch(error => {
-    if (hosted || error.message !== "Codex timed out") throw error;
+    if (stopped || hosted || error.message !== "Codex timed out") throw error;
     return attempt(request);
   });
   // The ChatGPT account's Codex limits, usually one for five hours and one for the week.
@@ -153,7 +160,13 @@ export function codex({ command = "codex", args = ["app-server"], timeout = 12_0
     return windows;
   });
   // A fresh start picks up a new sign-in, which a running server ignores.
-  run.restart = () => { if (server) retire(server); };
-  run.stop = () => server?.child.kill();
+  run.restart = () => { if (!stopped && server) retire(server); };
+  run.stop = () => {
+    stopped = true;
+    for (const current of servers) {
+      current.stop();
+      current.child.kill();
+    }
+  };
   return run;
 }

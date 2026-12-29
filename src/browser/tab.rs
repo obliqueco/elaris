@@ -294,7 +294,10 @@ pub(crate) struct Tab {
     pub(crate) navigation_items: Vec<elaris::engine_api::NavigationItem>,
     pub(crate) navigation_request: u64,
     pub(crate) can_go_back: bool,
+    /// The tab whose link Back returns to, once this page has no history of its own.
     pub(crate) link_source: Option<TabId>,
+    /// The tab whose page opened this one, popups included; see [`super::Browser::close_tab`].
+    pub(super) opener: Option<TabId>,
     pub(crate) can_go_forward: bool,
     /// The query and latest acknowledged Ladybird result for this tab.
     pub(crate) find: FindState,
@@ -571,6 +574,7 @@ impl Tab {
             navigation_request: 0,
             can_go_back: false,
             link_source: None,
+            opener: None,
             can_go_forward: false,
             find: FindState::default(),
             surface: Default::default(),
@@ -703,6 +707,7 @@ impl Tab {
         }
         if section != TabSection::Regular {
             self.link_source = None;
+            self.opener = None;
         }
         if section == TabSection::Regular {
             self.set_pinned_page(None);

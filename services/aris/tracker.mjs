@@ -4,9 +4,13 @@ import { terms, words } from "./words.mjs";
 const repo = "https://api.github.com/repos/obliqueco/elaris";
 const first = `${repo}/issues?state=all&per_page=100&sort=updated&direction=desc`;
 
-export function closes(text, number) {
+function closingNumbers(text) {
   const linked = text.matchAll(/^(?:[-*]\s+)?(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+(?:(?:obliqueco\/elaris)?#|https:\/\/github\.com\/obliqueco\/elaris\/issues\/)(\d+)\b/gim);
-  return [...linked].some(match => Number(match[1]) === number);
+  return [...new Set([...linked].map(match => Number(match[1])))];
+}
+
+export function closes(text, number) {
+  return closingNumbers(text).includes(number);
 }
 
 function status(item) {
@@ -34,7 +38,7 @@ export function tracker(request = fetch, file) {
     const saved = JSON.parse(readFileSync(file, "utf8"));
     items = new Map(saved.items.map(item => [item.number, item]));
     // Copies saved before dates and labels were kept are downloaded again.
-    since = saved.items.every(item => "created_at" in item) ? saved.since : undefined;
+    since = saved.items.every(item => "created_at" in item && (!item.pull_request || Array.isArray(item.closingNumbers))) ? saved.since : undefined;
     if (since) checked = Date.parse(since) + 60_000;
   } catch {}
 
@@ -93,6 +97,7 @@ export function tracker(request = fetch, file) {
           number, title: title.slice(0, 200), body: (body ?? "").slice(0, 3000), state, state_reason, draft, closed_at, author: user?.login ?? null,
           created_at: created_at ?? null, labels: labels?.map(({ name }) => name) ?? [],
           pull_request: pull_request && { merged_at: pull_request.merged_at },
+          ...(pull_request ? { closingNumbers: closingNumbers(body ?? "") } : {}),
         });
       }
       url = response.headers.get("link")?.match(/<(https:\/\/api\.github\.com\/[^>]+)>; rel="next"/)?.[1];
@@ -139,6 +144,6 @@ export function tracker(request = fetch, file) {
 
   return { sync, refresh, search, matches, releases, latest, get: number => items.get(number),
     current: () => items.size > 0 && Date.now() - checked < 10 * 60_000,
-    closing: number => [...items.values()].filter(item => item.pull_request?.merged_at && closes(item.body, number)),
+    closing: number => [...items.values()].filter(item => item.pull_request?.merged_at && item.closingNumbers?.includes(number)),
     openPulls: () => [...items.values()].filter(item => item.pull_request && item.state === "open").sort((a, b) => b.number - a.number) };
 }

@@ -360,7 +360,10 @@ impl Browser {
             return None;
         }
         self.reset_input();
-        let PeekState { page, source, .. } = self.peek.take()?;
+        let PeekState {
+            mut page, source, ..
+        } = self.peek.take()?;
+        page.opener = Some(source);
         let id = page.id();
         if page.committed_url != "about:blank" && page.error.is_none() {
             self.promoted_visit = Some((

@@ -61,7 +61,7 @@ const tellStaff = async (content, ping) => {
 const status = health((content, ping) => {
   tellStaff(content, ping).catch(error => console.warn(`Couldn't tell staff about Codex. ${error.message}`));
 });
-let used = 0;
+let used;
 let windows = [];
 async function checkUsage() {
   if (status.down()) run.restart();
@@ -71,7 +71,7 @@ async function checkUsage() {
   } catch (error) {
     console.warn(`Couldn't check the Codex limit. ${error.message}`);
     windows = [];
-    used = 100;
+    used = undefined;
     if (status.unchecked()) run.restart();
     return;
   }

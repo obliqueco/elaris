@@ -117,7 +117,7 @@ export function source({ cwd = new URL("../..", import.meta.url), ref = "origin/
 
   async function changes() {
     if (ref !== "refs/aris/main") throw new Error("Main has not synced yet");
-    history ??= git("log", "--topo-order", "--format=%H%x00%ct%x00%s%x00%b%x00", ref).then(log => {
+    history ??= git("log", "--topo-order", "--format=%H%x00%ct%x00%s%x00%b%x00", ref).then(async log => {
       const fields = log.split("\0");
       const reverted = new Set();
       const changes = [];
@@ -126,9 +126,14 @@ export function source({ cwd = new URL("../..", import.meta.url), ref = "origin/
         const title = fields[i + 2];
         const body = fields[i + 3];
         if (reverted.has(hash)) continue;
-        const undo = body.match(/^This reverts commit ([0-9a-f]{40})\./m);
+        const undo = body.match(/^This reverts commit ([0-9a-f]{40})(?:\.|, reversing\s+changes made to ([0-9a-f]{40})\.)/m);
         if (undo) {
           reverted.add(undo[1]);
+          // A merge revert also removes the commits brought in by that merge.
+          if (undo[2]) {
+            const removed = await git("rev-list", undo[1], `^${undo[2]}`);
+            for (const commit of removed.trim().split("\n")) reverted.add(commit);
+          }
           continue;
         }
         const pull = title.match(/^Merge pull request #(\d+) from /)?.[1] ?? title.match(/\(#(\d+)\)$/)?.[1];

@@ -13,8 +13,11 @@ use crate::ui::theme::{self, Theme};
 /// a pale yellow or a navy favicon still shows against the tile.
 const LIGHT_THEME_MAX: f32 = 0.68;
 const DARK_THEME_MIN: f32 = 0.6;
+/// Oklab chroma below which a corner is treated as monochrome and kept at its own tone rather than
+/// pushed towards mid-grey.
+const NEUTRAL_CHROMA: f32 = 0.03;
 
-/// The border colours of `tab`, or none when its favicon is missing or grey.
+/// The border colours of `tab`, or none when its favicon is missing or transparent.
 pub(super) fn colors(tab: &Tab, theme: &Theme) -> Option<FaviconColors> {
     tab.favicon_colors().map(|colors| on_tile(colors, theme))
 }
@@ -26,6 +29,9 @@ pub(super) fn on_tile(colors: FaviconColors, theme: &Theme) -> FaviconColors {
 
 fn legible(color: Color, dark: bool) -> Color {
     let [lightness, a, b, alpha] = color.to_oklab();
+    if a.hypot(b) < NEUTRAL_CHROMA {
+        return color;
+    }
     let lightness = if dark {
         lightness.max(DARK_THEME_MIN)
     } else {
@@ -80,6 +86,19 @@ mod tests {
         for (kept, dark) in [(navy, false), (yellow, true)] {
             let to = legible(kept, dark);
             assert!((to.r - kept.r).abs() + (to.g - kept.g).abs() + (to.b - kept.b).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn monochrome_borders_keep_their_own_tone() {
+        let color = |r, g, b| Color { r, g, b, a: 1.0 };
+        let black = color(0.0, 0.0, 0.0);
+        let white = color(1.0, 1.0, 1.0);
+        let charcoal = color(0.018, 0.022, 0.028);
+        for neutral in [black, white, charcoal] {
+            for dark in [true, false] {
+                assert_eq!(legible(neutral, dark), neutral);
+            }
         }
     }
 }

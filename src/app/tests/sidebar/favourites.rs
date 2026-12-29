@@ -464,7 +464,7 @@ fn only_the_favourite_on_screen_takes_a_border_from_its_favicon() {
     for (tab, has_border) in [
         (badge, true),
         (purple, true),
-        (grey, false),
+        (grey, true),
         (missing, false),
         (pinned, false),
         (regular, false),
@@ -480,7 +480,7 @@ fn only_the_favourite_on_screen_takes_a_border_from_its_favicon() {
         }
     }
 
-    // Asleep, a favourite keeps its colours. A new favicon brings its own.
+    // Asleep, a favourite keeps its colours. A transparent favicon clears the border.
     runtime.update(|state, _| {
         state.activate(badge);
         state.browser.tab_mut(badge).unwrap().asleep = true;
@@ -493,7 +493,7 @@ fn only_the_favourite_on_screen_takes_a_border_from_its_favicon() {
             elaris::engine_api::Favicon {
                 width: 1,
                 height: 1,
-                rgba: vec![90, 90, 92, 255],
+                rgba: vec![0, 0, 0, 0],
             },
         )));
     });

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { issueEvidence, reports } from "./reports.mjs";
-import { fixFor } from "./source.mjs";
+import { fixFor, source } from "./source.mjs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { tracker } from "./tracker.mjs";
 
 const closed = "2026-12-22T00:00:00Z";
@@ -50,4 +54,44 @@ test("only a published stable tag containing the change counts, even if dates su
   await filed.check();
   assert.equal(sent.length, 2);
   assert.match(sent[1], /out now in Elaris 0\.4\.0/);
+});
+
+test("closing references are extracted from the full body before shortening the display excerpt", async () => {
+  const github = tracker(async () => Response.json([
+    { ...pull, number: 6, body: "x".repeat(2992) + "\nFixes #50" },
+    { ...pull, number: 7, body: "x".repeat(4000) + "\nFixes #5." },
+  ]));
+  await github.sync();
+  assert.deepEqual(github.closing(5).map(x => x.number), [7]);
+  assert.deepEqual(github.closing(50).map(x => x.number), [6]);
+});
+
+test("a standard merge revert removes the merged branch's fixes from release evidence", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "aris-revert-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", ...args],
+    { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-b", "main");
+  writeFileSync(join(cwd, "browser"), "broken");
+  git("add", "browser");
+  git("commit", "-m", "Initial");
+  git("switch", "-c", "fix");
+  writeFileSync(join(cwd, "browser"), "fixed");
+  git("commit", "-am", "fix: browser", "-m", "Fixes #5.");
+  const fix = git("rev-parse", "HEAD");
+  git("switch", "main");
+  git("merge", "--no-ff", "fix", "-m", "Merge pull request #6 from fixture/fix");
+  const merge = git("rev-parse", "HEAD");
+  git("update-ref", "refs/aris/main", merge);
+  git("update-ref", "refs/aris/tags/v0.4.0", merge);
+  const before = await source({ cwd, ref: "refs/aris/main" }).proof(issue);
+  assert.equal(before.hash, fix);
+  assert.deepEqual(before.tags, ["0.4.0"]);
+  git("revert", "--no-edit", "-m", "1", merge);
+  const reverted = git("rev-parse", "HEAD");
+  git("update-ref", "refs/aris/main", reverted);
+  git("update-ref", "refs/aris/tags/v0.5.0", reverted);
+  const after = source({ cwd, ref: "refs/aris/main" });
+  assert.equal(await after.proof(issue), undefined);
+  assert.ok(!(await after.changes()).some(change => change.hash === fix || change.hash === merge));
 });

@@ -31,15 +31,15 @@ async function publish(report, request) {
       signal: AbortSignal.timeout(20000),
       body: JSON.stringify({ ...report, public: true }),
     });
-    if (response.status === 429) return "The feedback limit was reached. Try again later.";
+    if (response.status === 429) return { content: "The feedback limit was reached. Try again later.", rejected: true };
     if (response.status === 201) {
       const { url } = await response.json();
-      if (/^https:\/\/github\.com\/obliqueco\/elaris\/issues\/[1-9]\d*$/.test(url)) return `Filed: <${url}>`;
+      if (/^https:\/\/github\.com\/obliqueco\/elaris\/issues\/[1-9]\d*$/.test(url)) return { content: `Filed: <${url}>`, number: Number(url.split("/").at(-1)) };
     }
   } catch {
     console.warn("Feedback request failed.");
   }
-  return "I couldn’t confirm submission. Check <https://github.com/obliqueco/elaris/issues> before retrying.";
+  return { content: "I couldn’t confirm submission. Check <https://github.com/obliqueco/elaris/issues> before retrying." };
 }
 
 export function issues(scope, request = fetch, onFiled = () => {}) {
@@ -62,7 +62,7 @@ export function issues(scope, request = fetch, onFiled = () => {}) {
     };
   }
 
-  async function confirm(prompt, user, report, edit, channel, minutes = 2, { action, allowed = () => true, onSubmit } = {}) {
+  async function confirm(prompt, user, report, edit, channel, minutes = 2, { action, allowed = () => true, onSubmit, onOutcome } = {}) {
     const finish = (content, update = edit) => {
       if (action) action.detail = content;
       return update({ content, components: [] });
@@ -78,15 +78,32 @@ export function issues(scope, request = fetch, onFiled = () => {}) {
     const id = key(user, report);
     if (submitted.has(id)) return finish(limited, update);
     submitted.add(id);
-    setTimeout(() => submitted.delete(id), 600000).unref();
-    await click.update({ content: "Posting to GitHub…", components: [] });
-    if (!allowed()) return finish("This preview is no longer available. Nothing posted.");
-    onSubmit?.();
+    try {
+      await click.update({ content: "Posting to GitHub…", components: [] });
+      if (!allowed()) {
+        submitted.delete(id);
+        return finish("This preview is no longer available. Nothing posted.");
+      }
+      onSubmit?.();
+    } catch (error) {
+      submitted.delete(id);
+      throw error;
+    }
     if (action) action.detail = "I’m waiting for GitHub to confirm the submission.";
     const result = await publish(report, request);
-    const number = Number(result.match(/^Filed: .*\/(\d+)>$/)?.[1]);
-    if (number) onFiled({ number, user, channel });
-    await finish(result);
+    if (result.rejected) submitted.delete(id);
+    else setTimeout(() => submitted.delete(id), 600000).unref();
+    // The receipt is authoritative even if the local tracking file cannot be saved.
+    if (action) action.detail = result.content;
+    onOutcome?.(result);
+    if (result.number) {
+      try {
+        onFiled({ number: result.number, user, channel });
+      } catch {
+        console.warn("Could not save issue tracking.");
+      }
+    }
+    await finish(result.content);
   }
 
   const onCommand = async interaction => {

@@ -56,9 +56,12 @@ transparency, Elaris uses a solid background. On Hyprland, Elaris also checks th
 blur switch once a second, even when another window has focus. While the switch is off or
 cannot be read, the window is solid and asks for no blur. Glass returns when blur is on again.
 
-The tint keeps a minimum strength even at maximum transparency, so text stays readable over any
-wallpaper. In dark mode that minimum is much stronger unless Hyprland confirms standard dynamic
-range blending, because HDR and linear blending let more of a bright wallpaper through.
+Without Increase Contrast, Glass has no minimum tint strength so the transparency slider reaches
+clear blurred glass on every compositor; if text is hard to read over a bright or busy wallpaper,
+lower transparency or turn Increase Contrast on. With Increase Contrast on, the tint keeps a
+minimum strength even at maximum transparency, so text stays readable over any wallpaper. In dark
+mode that minimum is stronger unless Hyprland confirms standard dynamic range blending, because
+HDR and linear blending let more of a bright wallpaper through.
 
 ## Spare renderer
 

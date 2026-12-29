@@ -100,12 +100,20 @@ export function channelRequests(scope, run, silence, { github, code, offer, file
       const batch = reviews.get(channel.id);
       const item = batch?.drafts[preview - 1];
       const allowed = () => reviews.get(channel.id) === batch && item === batch.drafts[preview - 1] && batch.author === guild.ownerId &&
-        now() < batch.until && !hush() && batch.allowed();
+        now() < batch.until && !hush() && batch.allowed() && !batch.submitting.has(preview);
       if (!offer || !item || !allowed()) return reply("That draft isn't available here. Ask me to triage feedback again.");
       const result = draft(item, `${item.os ?? ""} ${item.version ?? ""}`, details);
       if (!result.report) return reply(`${result} Add the missing details after \`Aris, preview draft ${preview}\`.`);
       const action = { kind, detail: "I showed you a draft. It hasn’t been posted to GitHub." };
-      const sent = await offer(message, result.report, { action, allowed, onSubmit: () => { batch.drafts[preview - 1] = null; } });
+      const sent = await offer(message, result.report, {
+        action, allowed,
+        onSubmit: () => batch.submitting.add(preview),
+        onOutcome: ({ rejected }) => {
+          batch.submitting.delete(preview);
+          // A definite rejection is retryable; an uncertain result must be checked on GitHub first.
+          if (!rejected) batch.drafts[preview - 1] = null;
+        },
+      });
       action.id = sent.id;
       return action;
     }
@@ -177,7 +185,7 @@ export function channelRequests(scope, run, silence, { github, code, offer, file
       }
       if (owner && result?.delivered && !cancelled()) {
         if (review) {
-          const batch = { author: message.author.id, drafts: report.drafts, until: now() + 30 * 60_000,
+          const batch = { author: message.author.id, drafts: report.drafts, submitting: new Set(), until: now() + 30 * 60_000,
             allowed: () => !cancelled() && writable() };
           reviews.set(target.id, batch);
           setTimeout(() => { if (reviews.get(target.id) === batch) reviews.delete(target.id); }, 30 * 60_000).unref();
@@ -206,7 +214,7 @@ export function channelRequests(scope, run, silence, { github, code, offer, file
       if (hush()) return;
       const detail = "I couldn’t confirm delivery. Check the destination before trying again.";
       const sent = await message.reply({ ...safe, content: detail });
-      return { id: sent.id, kind: action.ping ? "ping" : action.from ? "feedback" : "message", detail };
+      return { id: sent.id, kind: action.preview !== undefined ? "issue" : action.ping ? "ping" : action.from ? "feedback" : "message", detail };
     });
   };
 }

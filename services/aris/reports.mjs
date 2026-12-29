@@ -4,6 +4,12 @@ function included(releases, proof) {
   return releases.findLast(release => !release.prerelease && proof?.tags.includes(release.name));
 }
 
+// Current status must not be answered from an old submission receipt.
+export function currentIssueQuestion(question) {
+  const text = question.replace(/^(?:hey )?aris\b[\s,:!]*/i, "").replace(/[?!. ]+$/, "");
+  return /^(?:what (?:happened to|about|is the status of)|where is) (?:my|that|the) (?:github )?(?:issue|report|bug)(?: yet)?$/i.test(text);
+}
+
 export function issueEvidence(github, source) {
   const proof = number => source.proof(github.get(number), github.closing(number));
 

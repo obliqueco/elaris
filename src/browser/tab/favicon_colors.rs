@@ -28,9 +28,9 @@ const SPECK: f32 = 0.005;
 const SAMPLES: u32 = 64;
 
 impl FaviconColors {
-    /// The colours of straight-alpha `rgba` pixels, or none for a favicon with nothing to see or
-    /// only greys. Stronger colours count for more, so a white background or a black outline
-    /// does not dull them.
+    /// The colours of straight-alpha `rgba` pixels, or none for an empty or transparent favicon.
+    /// Stronger colours count for more, so a white background or a black outline does not dull
+    /// them. A favicon with only greys falls back to its own monochrome tones.
     pub(crate) fn of(width: u32, height: u32, rgba: &[u8]) -> Option<Self> {
         let size = (width as usize)
             .checked_mul(height as usize)?
@@ -42,8 +42,10 @@ impl FaviconColors {
             let step = side.div_ceil(SAMPLES);
             (step / 2..side).step_by(step as usize)
         };
-        // Each corner's red, green, blue and weight.
+        // Each corner's red, green, blue and weight: one pass for coloured pixels, and a neutral
+        // fallback used only when the favicon has no colour of its own.
         let mut corners = [[0.0f32; 4]; 4];
+        let mut neutral = [[0.0f32; 4]; 4];
         let (mut colorfulness, mut colored, mut coverage) = (0.0, 0.0, 0.0);
         for y in samples(height) {
             for x in samples(width) {
@@ -51,41 +53,61 @@ impl FaviconColors {
                 let &[red, green, blue, alpha] = rgba.get(start..start + 4)? else {
                     return None;
                 };
+                if alpha == 0 {
+                    continue;
+                }
                 let strongest = f32::from(red.max(green).max(blue)) / 255.0;
                 let weakest = f32::from(red.min(green).min(blue)) / 255.0;
                 let alpha = f32::from(alpha) / 255.0;
                 let chroma = (strongest - weakest - GREY).max(0.0);
                 coverage += alpha;
                 colorfulness += alpha * chroma;
-                if alpha * chroma <= 0.0 {
-                    continue;
+                if chroma > 0.0 {
+                    colored += alpha;
                 }
-                colored += alpha;
                 let color =
                     [red, green, blue].map(|channel| srgb_decode(f32::from(channel) / 255.0));
                 let place = |at: u32, side: u32| (at as f32 + 0.5) / side as f32 * 2.0 - 1.0;
                 let (across, down) = (place(x, width), place(y, height));
-                for (corner, [left, top]) in corners.iter_mut().zip([
+                for (index, [left, top]) in [
                     [-CORNER, -CORNER],
                     [CORNER, -CORNER],
                     [-CORNER, CORNER],
                     [CORNER, CORNER],
-                ]) {
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     let distance = (across - left).powi(2) + (down - top).powi(2);
                     let near = (-distance / (2.0 * SPREAD * SPREAD)).exp();
-                    let weight = alpha * chroma * chroma * near;
-                    for (sum, channel) in corner.iter_mut().zip(color) {
-                        *sum += weight * channel;
+                    let neutral_weight = alpha * near;
+                    for (sum, channel) in neutral[index].iter_mut().zip(color) {
+                        *sum += neutral_weight * channel;
                     }
-                    corner[3] += weight;
+                    neutral[index][3] += neutral_weight;
+                    if chroma > 0.0 {
+                        let weight = alpha * chroma * chroma * near;
+                        for (sum, channel) in corners[index].iter_mut().zip(color) {
+                            *sum += weight * channel;
+                        }
+                        corners[index][3] += weight;
+                    }
                 }
             }
         }
-        if colored <= 0.0 || colored / coverage < SPECK || colorfulness / colored < COLORLESS {
+        if coverage <= 0.0 {
             return None;
         }
+        let chosen = if colored > 0.0
+            && colored / coverage >= SPECK
+            && colorfulness / colored >= COLORLESS
+        {
+            corners
+        } else {
+            neutral
+        };
         let [top_left, top_right, bottom_left, bottom_right] =
-            corners.map(|[r, g, b, weight]| Color {
+            chosen.map(|[r, g, b, weight]| Color {
                 r: r / weight,
                 g: g / weight,
                 b: b / weight,
@@ -168,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn a_small_mark_counts_but_a_speck_or_a_faint_tint_does_not() {
+    fn a_small_mark_counts_but_a_speck_or_a_faint_tint_falls_back_to_neutral() {
         let mark = |size: u32, color: [u8; 4], around: [u8; 4]| {
             colors(
                 32,
@@ -180,20 +202,59 @@ mod tests {
         for around in [WHITE, [0, 0, 0, 255], [120, 120, 124, 255]] {
             let found = mark(3, RED, around).unwrap();
             assert!(corners(found).into_iter().all(|color| is(color, RED)));
-            assert_eq!(mark(1, RED, around), None);
+            let speck = mark(1, RED, around).unwrap();
+            assert!(
+                corners(speck).into_iter().all(|color| is(color, around)),
+                "{around:?}"
+            );
         }
-        assert_eq!(mark(32, [200, 200, 173, 255], WHITE), None);
+        let faint = [200, 200, 173, 255];
+        let found = mark(32, faint, WHITE).unwrap();
+        assert!(corners(found).into_iter().all(|color| is(color, faint)));
     }
 
     #[test]
-    fn grey_and_unseen_favicons_have_no_colours() {
-        for pixel in [
-            CLEAR,
-            WHITE,
-            [0, 0, 0, 255],
-            [36, 41, 47, 255],
-            [255, 0, 0, 0],
-        ] {
+    fn monochrome_favicons_keep_their_neutral_tones() {
+        for pixel in [WHITE, [0, 0, 0, 255], [36, 41, 47, 255]] {
+            let found = colors(16, |_, _| pixel).unwrap();
+            assert!(
+                corners(found).into_iter().all(|color| is(color, pixel)),
+                "{pixel:?}"
+            );
+        }
+        // A white mark on a transparent background (like GitHub) stays white.
+        let white_mark = colors(32, |x, y| {
+            if (8..24).contains(&x) && (8..24).contains(&y) {
+                WHITE
+            } else {
+                CLEAR
+            }
+        })
+        .unwrap();
+        assert!(
+            corners(white_mark)
+                .into_iter()
+                .all(|color| is(color, WHITE))
+        );
+        // A thin white mark on a black tile (like X) stays dark near the corners.
+        let black_tile = colors(32, |x, y| {
+            if (14..18).contains(&x) && (10..22).contains(&y) {
+                WHITE
+            } else {
+                [0, 0, 0, 255]
+            }
+        })
+        .unwrap();
+        assert!(
+            corners(black_tile)
+                .into_iter()
+                .all(|color| color.r < 0.05 && color.g < 0.05 && color.b < 0.05)
+        );
+    }
+
+    #[test]
+    fn unseen_favicons_have_no_colours() {
+        for pixel in [CLEAR, [255, 0, 0, 0]] {
             assert_eq!(colors(16, |_, _| pixel), None, "{pixel:?}");
         }
         assert_eq!(FaviconColors::of(0, 0, &[]), None);

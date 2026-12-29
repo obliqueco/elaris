@@ -325,3 +325,43 @@ test("a false action claim is replaced with what is known and disputed photos ge
   await say("what screenshot?");
   assert.match(sent.at(-1), /no image attached to this message/);
 });
+
+test("current issue status supersedes an old submission receipt, but filing questions keep the receipt", async () => {
+  let statusCalls = 0;
+  const { say, sent } = room(async () => assert.fail("no model"), {
+    route: message => /file a bug/.test(message.content) ? Promise.resolve({ id: "issue", kind: "issue", detail: "Filed: #22" }) : undefined,
+    issueStatus: (_, text) => { statusCalls++; return /what happened/.test(text) ? Promise.resolve("#22 is closed.") : undefined; },
+  });
+  await say("Aris file a bug");
+  await say("Aris did you file the issue?");
+  assert.match(sent.at(-1), /Filed:/);
+  assert.equal(statusCalls, 0);
+  await say("Aris what happened to my issue?");
+  assert.match(sent.at(-1), /is closed/);
+  assert.equal(statusCalls, 1);
+});
+
+test("a code example is not mistaken for a claim that Aris took an action", async () => {
+  const { say, sent } = room(luna(async () => 'Here is the example:\n```json\n{"message":"I checked the web."}\n```'));
+  await say("Aris give me a JSON example");
+  assert.match(sent.at(-1), /"message":"I checked the web."/);
+});
+
+test("the local draft supersedes an unfinished turn while the member adds the complete report", async () => {
+  const pending = Promise.withResolvers();
+  const { say, sent, drafts } = room(luna(() => pending.promise));
+  const first = say("Aris, file a bug");
+  await new Promise(setImmediate);
+  await say("File a bug\nTabs freeze when closing a split\nmacOS\n0.5.0");
+  assert.equal(drafts.length, 1);
+  pending.resolve("Which OS?");
+  await first;
+  assert.deepEqual(sent, []);
+});
+
+test("an unconfirmed submission warning is not replaced with generic capability guidance", async () => {
+  const ask = luna(async () => "I cannot file an issue.");
+  const receipt = "I couldn’t confirm submission. Check GitHub before retrying.";
+  const result = await ask({ history: [], question: "What happened?", action: { kind: "issue", detail: receipt }, tools: { issue: "I can draft an issue." } });
+  assert.equal(result, receipt);
+});

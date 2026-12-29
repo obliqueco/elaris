@@ -286,14 +286,16 @@ The newest message is from ${name}.`;
     }
     const json = answer.match(/^ISSUE\b[\s:]*?(?:```(?:json)?\s*)?(\{.*\})(?:\s*```)?$/is)?.[1];
     if (!json) {
-      if (tools && /\bI (?:can['’]?t|cannot|am unable to) (?:file|submit|create|open) (?:an? )?(?:github )?issues?\b/i.test(answer)) return tools.issue;
-      if (/\bI(?:['’]ve| have)? (?:just |already )?(?:filed|submitted|opened|created|posted) (?:an? |the |your |that )?(?:github )?(?:issue|bug report)\b/i.test(answer)) {
+      let claim = "";
+      outsideCode(answer, part => { claim += ` ${part}`; return part; });
+      if (tools && /\bI (?:can['’]?t|cannot|am unable to) (?:file|submit|create|open) (?:an? )?(?:github )?issues?\b/i.test(claim)) return action?.kind === "issue" ? action.detail : tools.issue;
+      if (/\bI(?:['’]ve| have)? (?:just |already )?(?:filed|submitted|opened|created|posted) (?:an? |the |your |that )?(?:github )?(?:issue|bug report)\b/i.test(claim)) {
         return action?.kind === "issue" ? action.detail : "I don’t have a confirmed GitHub submission for that. I can prepare a preview for you to check.";
       }
-      if (/\bI(?:['’]ve| have)? (?:just |already )?(?:pinged you|sent (?:it|that|the (?:message|report)) to |posted (?:it|that) in )/i.test(answer)) {
+      if (/\bI(?:['’]ve| have)? (?:just |already )?(?:pinged you|sent (?:it|that|the (?:message|report)) to |posted (?:it|that) in )/i.test(claim)) {
         return action && action.kind !== "issue" ? action.detail : "I don’t have a delivery confirmation for that.";
       }
-      if (/\bI(?:['’]ve| have)? (?:just )?(?:searched|checked|browsed) the (?:live )?(?:web|internet)\b/i.test(answer)) {
+      if (/\bI(?:['’]ve| have)? (?:just )?(?:searched|checked|browsed) the (?:live )?(?:web|internet)\b/i.test(claim)) {
         return "I haven’t verified that with a live web search.";
       }
       const listed = new Set(tracked.match(/^#\d+/gm));

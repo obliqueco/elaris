@@ -8,6 +8,7 @@ import { limits } from "./limits.mjs";
 import { quietCommand, quietMode } from "./quiet.mjs";
 import { voiceReplies } from "./voice.mjs";
 import { outsideCode } from "./words.mjs";
+import { currentIssueQuestion } from "./reports.mjs";
 
 const minute = 60_000;
 const working = { down: () => false, answered() {}, failed() {} };
@@ -288,20 +289,25 @@ export function chat(scope, ask, offer, now = Date.now, {
       lines.findLast(line => line.toId === user && line.action && followUp(text, line.action, time, false));
     const lastAction = fresh ? undefined : (receipt ?? prior)?.action;
     const usageReport = open || owner ? account() : undefined;
-    const draws = !inForum && !!draw && usage() < 80;
+    const used = usage();
+    const draws = !inForum && !!draw && Number.isFinite(used) && used < 80;
     const tools = capabilities({
       down, owner, draws, web: ask.web, issues: !!offer, channels: !!route, speaks: !!voice && !inForum,
       remembers: !!notes, history: !inForum && !!message.channel?.messages?.fetch && memberHistory(message.channel, message),
     });
+    const replacePrevious = () => {
+      if (before && (extending || (poster || answering) && before.follows || direct && (!text || bare.test(text)))) before.replaced = true;
+    };
     if (addressed && !catchingUp) {
       const why = followUp(text, receipt?.action, time);
       const clarification = !files.length && noPicture.test(text) && /\b(?:screenshot|image|picture|photo|attachment)\b/i.test(prior?.text ?? "") ?
         "There’s no image attached to this message. I shouldn’t have assumed there was one." : undefined;
       let local = why ?? clarification ?? silence.recall?.(channelId, text) ?? immediate(text, usageReport) ?? about(text, tools, prior);
-      const status = local == null && issueStatus?.(message, text);
+      const status = (local == null || currentIssueQuestion(text)) && issueStatus?.(message, text);
       if (status) local = await status;
       if (hush()) return;
       if (local?.report && offer) {
+        replacePrevious();
         const action = { kind: "issue", detail: "I showed you a draft. It hasn’t been posted to GitHub." };
         const sent = await offer(message, local.report, { action });
         record(action, sent, action.detail);
@@ -309,7 +315,7 @@ export function chat(scope, ask, offer, now = Date.now, {
       }
       if (typeof local === "string") {
         const sent = await message.reply({ content: link(local), flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [], repliedUser: false } });
-        record(why ? lastAction : undefined, sent, local, status ? ["issue tracking records"] : why ? receipt.checks : []);
+        record(why && !status ? lastAction : undefined, sent, local, status ? ["issue tracking records"] : why ? receipt.checks : []);
         return;
       }
     }
@@ -319,7 +325,7 @@ export function chat(scope, ask, offer, now = Date.now, {
     }
     // People often add details in several messages. The newest one gets a single answer that covers them all.
     const follows = (poster || answering) && !direct && !called;
-    if (before && (extending || (poster || answering) && before.follows || direct && (!text || bare.test(text)))) before.replaced = true;
+    replacePrevious();
     const turn = { direct: direct || called || answering, follows, time };
     pending.set(key, turn);
     let post;

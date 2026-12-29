@@ -906,13 +906,18 @@ impl super::AppState {
         self.closed_overflow
             .borrow_mut()
             .save(&self.recently_closed, targets.len());
+        let several = targets.len() > 1;
         let mut remembered = Vec::with_capacity(targets.len());
         for tab in targets.into_iter().rev() {
             if let Some(tab_state) = self.browser.tab(tab) {
                 let entry = RecentlyClosedTab::from_tab(tab_state, &self.browser);
                 let entry = self.remember_closed(entry);
                 remembered.push(entry);
-                self.browser.close_tab(tab);
+                if several {
+                    self.browser.close_tab_of_several(tab);
+                } else {
+                    self.browser.close_tab(tab);
+                }
             }
         }
         // Closing a background tab, as archiving does, leaves the active page as it is. Find waits
