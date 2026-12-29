@@ -23,9 +23,16 @@ if(EXISTS "${pdfjs_source}/web/viewer.html")
 endif()
 
 set(ELARIS_RUST_DIR "${CMAKE_BINARY_DIR}/elaris-rust-dependencies")
-file(GLOB_RECURSE compositor_sources CONFIGURE_DEPENDS RELATIVE "${CMAKE_SOURCE_DIR}"
-    "${CMAKE_SOURCE_DIR}/Services/Compositor/Rust/*.rs"
-    "${CMAKE_SOURCE_DIR}/Services/Compositor/Rust/*.toml")
+set(compositor_root "${CMAKE_SOURCE_DIR}/Services/Compositor")
+file(GLOB_RECURSE compositor_entries LIST_DIRECTORIES true "${compositor_root}/Rust/*")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${compositor_root}" "${compositor_root}/Rust")
+foreach(entry IN LISTS compositor_entries)
+    if(IS_DIRECTORY "${entry}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${entry}")
+    endif()
+endforeach()
+file(GLOB_RECURSE compositor_sources RELATIVE "${CMAKE_SOURCE_DIR}"
+    "${compositor_root}/Rust/*.rs" "${compositor_root}/Rust/*.toml" "${compositor_root}/*.ipc")
 elaris_stage_ladybird("${ELARIS_RUST_DIR}"
     "Cargo.lock;Cargo.toml;Meta/CMake/rust_crate.cmake;Meta/CMake/licenses.cmake;${compositor_sources}"
     rust-dependencies compact-tile-surfaces live-content-frame-size ctrl-wheel-compositor peek-compositor)

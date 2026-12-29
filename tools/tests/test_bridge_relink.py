@@ -15,6 +15,33 @@ from tools.elaris_cli import bridge_tests, release_engine
 
 
 class BridgeCacheTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"), "requires CMake and Ninja")
+    def test_compositor_globs_do_not_force_a_dry_run_reconfigure(self):
+        source = (Path(__file__).resolve().parents[2] / "bridge/CMakeLists.txt").read_text()
+        discovery = source[source.index("set(compositor_root"):source.index("elaris_stage_ladybird(")]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            nested = root / "Services/Compositor/Rust/src"
+            nested.mkdir(parents=True)
+            (nested.parents[1] / "Server.ipc").touch()
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.22)\nproject(probe NONE)\n" + discovery
+                + 'file(WRITE "${CMAKE_BINARY_DIR}/sources" "${compositor_sources}")\n'
+            )
+            subprocess.run(["cmake", "-S", ".", "-B", "build", "-G", "Ninja"], cwd=root, check=True, capture_output=True)
+            self.assertIn("Services/Compositor/Server.ipc", (root / "build/sources").read_text())
+
+            def probe():
+                return subprocess.check_output(["ninja", "-C", "build", "-n"], cwd=root, text=True)
+
+            self.assertIn("no work to do", probe())
+            file = nested / "new.rs"
+            file.touch()
+            self.assertIn("Re-running CMake", probe())
+            subprocess.run(["ninja", "-C", "build"], cwd=root, check=True, capture_output=True)
+            file.unlink()
+            self.assertIn("Re-running CMake", probe())
+
     def test_only_an_implementation_edit_reuses_the_sdk(self):
         sources = {name: [0o644, "old"] for name in (
             "bridge/src/bridge.cpp", "bridge/src/extensions.inc", "bridge/src/bridge/dialogs.inc",
