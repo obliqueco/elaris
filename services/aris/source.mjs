@@ -25,7 +25,7 @@ export function fixFor(changes, item, linked = []) {
 export function source({ cwd = new URL("../..", import.meta.url), ref = "origin/main", from = "https://github.com/obliqueco/elaris.git", most = 14_000 } = {}) {
   const git = async (...args) => (await run("git", args, { cwd, maxBuffer: 32 * 1024 * 1024, timeout: 5000 })).stdout;
   let rules;
-  let history;
+  const histories = new Map();
   let updated = 0;
   let updating;
 
@@ -97,7 +97,7 @@ export function source({ cwd = new URL("../..", import.meta.url), ref = "origin/
       "--refmap=", from, `+main:${own}`, "+refs/tags/v*:refs/aris/tags/v*"], { cwd, timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
     ref = own;
     rules = undefined;
-    history = undefined;
+    histories.clear();
     updated = Date.now();
   }
 
@@ -115,14 +115,16 @@ export function source({ cwd = new URL("../..", import.meta.url), ref = "origin/
       ...list.slice(0, 80).map(line => line.slice(0, 200))].join("\n");
   }
 
-  async function changes() {
+  async function historyAt(target) {
     if (ref !== "refs/aris/main") throw new Error("Main has not synced yet");
-    history ??= git("log", "--topo-order", "--format=%H%x00%ct%x00%s%x00%b%x00", ref).then(async log => {
+    if (histories.has(target)) return histories.get(target);
+    const filter = target === ref ? [] : ["--grep=^This reverts commit "];
+    const history = git("log", "--topo-order", "--format=%H %P%x00%ct%x00%s%x00%b%x00", ...filter, target).then(async log => {
       const fields = log.split("\0");
       const reverted = new Set();
       const changes = [];
       for (let i = 0; i + 3 < fields.length; i += 4) {
-        const hash = fields[i].trim();
+        const [hash, ...parents] = fields[i].trim().split(" ");
         const title = fields[i + 2];
         const body = fields[i + 3];
         if (reverted.has(hash)) continue;
@@ -137,18 +139,47 @@ export function source({ cwd = new URL("../..", import.meta.url), ref = "origin/
           continue;
         }
         const pull = title.match(/^Merge pull request #(\d+) from /)?.[1] ?? title.match(/\(#(\d+)\)$/)?.[1];
-        changes.push({ hash, time: Number(fields[i + 1]) * 1000, title, body, pull: Number(pull) });
+        changes.push({ hash, time: Number(fields[i + 1]) * 1000, title, body, pull: Number(pull), merge: parents.length > 1 });
       }
-      return changes;
+      return { changes, reverted };
     });
-    return history.catch(error => { history = undefined; throw error; });
+    histories.set(target, history);
+    return history.catch(error => {
+      if (histories.get(target) === history) histories.delete(target);
+      throw error;
+    });
+  }
+
+  const changes = async () => (await historyAt(ref)).changes;
+
+  async function fixingCommits(commit, item) {
+    if (!commit.merge) return [commit.hash];
+    const log = await git("log", "--format=%H%x00%B%x00", `${commit.hash}^1..${commit.hash}`);
+    const fields = log.split("\0");
+    const branch = [], fixes = [];
+    for (let i = 0; i + 1 < fields.length; i += 2) {
+      const hash = fields[i].trim();
+      if (hash === commit.hash) continue;
+      branch.push(hash);
+      if (!item.pull_request && closes(fields[i + 1], item.number)) fixes.push(hash);
+    }
+    return [commit.hash, ...fixes.length ? fixes : branch];
   }
 
   async function proof(item, linked = []) {
-    const commit = fixFor(await changes(), item, linked);
+    const main = await historyAt(ref);
+    const commit = fixFor(main.changes, item, linked);
     if (!commit) return;
-    const refs = await git("for-each-ref", "--format=%(refname:strip=3)", `--contains=${commit.hash}`, "refs/aris/tags/");
-    return { hash: commit.hash, tags: refs.split("\n").filter(name => /^v\d/.test(name)).map(name => name.slice(1)) };
+    const included = await fixingCommits(commit, item);
+    const retained = ({ reverted }) => !included.some(hash => reverted.has(hash));
+    if (!retained(main)) return;
+    const refs = await git("for-each-ref", "--format=%(refname)", `--contains=${commit.hash}`, "refs/aris/tags/");
+    const tags = [];
+    for (const tag of refs.split("\n")) {
+      const version = tag.match(/^refs\/aris\/tags\/v(\d.*)$/)?.[1];
+      if (version && retained(await historyAt(tag))) tags.push(version);
+    }
+    return { hash: commit.hash, tags };
   }
 
   // The project's own instructions for contributors.

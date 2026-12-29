@@ -95,3 +95,35 @@ test("a standard merge revert removes the merged branch's fixes from release evi
   assert.equal(await after.proof(issue), undefined);
   assert.ok(!(await after.changes()).some(change => change.hash === fix || change.hash === merge));
 });
+
+test("a linked merge cannot hide a reverted fix and only tags retaining that fix qualify", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "aris-tag-proof-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (args, input) => execFileSync("git", args, { cwd, input, encoding: "utf8" }).trim();
+  git(["init", "--bare", "--quiet", "--object-format=sha1"]);
+  const tree = git(["mktree"], "");
+  const identity = `Fixture <test@example.invalid> ${Date.parse(closed) / 1000} +0000`;
+  const make = (text, ...parents) => git(["hash-object", "-t", "commit", "-w", "--stdin"],
+    [`tree ${tree}`, ...parents.map(hash => `parent ${hash}`), `author ${identity}`, `committer ${identity}`, "", text, ""].join("\n"));
+  const base = make("Base");
+  const fix = make("Fix tabs\n\nFixes #5", base);
+  const docs = make("Update docs", fix);
+  const merge = make("Merge pull request #6 from fixture", base, docs);
+  const undo = make(`Revert fix\n\nThis reverts commit ${fix}.`, merge);
+  const restored = make(`Restore fix\n\nThis reverts commit ${undo}.`, undo);
+  const at = hash => {
+    git(["update-ref", "refs/aris/main", hash]);
+    return source({ cwd, ref: "refs/aris/main" });
+  };
+  assert.equal((await at(merge).proof(issue, [pull])).hash, merge);
+  const undoDocs = make(`Revert docs\n\nThis reverts commit ${docs}.`, merge);
+  assert.equal((await at(undoDocs).proof(issue, [pull])).hash, merge);
+  git(["update-ref", "refs/aris/tags/v0.4.0", undo]);
+  assert.equal(await at(undo).proof(issue, [pull]), undefined);
+  const main = at(restored);
+  assert.deepEqual(await main.proof(issue), { hash: fix, tags: [] });
+  assert.deepEqual(await main.proof(issue, [pull]), { hash: merge, tags: [] });
+  git(["update-ref", "refs/aris/tags/v0.5.0", restored]);
+  assert.deepEqual((await main.proof(issue)).tags, ["0.5.0"]);
+  assert.deepEqual((await main.proof(issue, [pull])).tags, ["0.5.0"]);
+});
