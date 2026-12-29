@@ -10,7 +10,7 @@ export async function load(files, request = fetch) {
   const loaded = await Promise.all(files.map(async ({ proxyURL, width, height }) => {
     try {
       const url = new URL(proxyURL);
-      if (url.hostname !== "media.discordapp.net") return null;
+      if (url.origin !== "https://media.discordapp.net" || url.username || url.password) return null;
       const scale = Math.min(1, longest / Math.max(width, height));
       url.searchParams.set("format", "webp");
       url.searchParams.set("width", Math.round(width * scale));

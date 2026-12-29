@@ -62,7 +62,7 @@ export function issues(scope, request = fetch, onFiled = () => {}) {
     };
   }
 
-  async function confirm(prompt, user, report, edit, channel, minutes = 2, { action, allowed = () => true } = {}) {
+  async function confirm(prompt, user, report, edit, channel, minutes = 2, { action, allowed = () => true, onSubmit } = {}) {
     const finish = (content, update = edit) => {
       if (action) action.detail = content;
       return update({ content, components: [] });
@@ -81,6 +81,7 @@ export function issues(scope, request = fetch, onFiled = () => {}) {
     setTimeout(() => submitted.delete(id), 600000).unref();
     await click.update({ content: "Posting to GitHub…", components: [] });
     if (!allowed()) return finish("This preview is no longer available. Nothing posted.");
+    onSubmit?.();
     if (action) action.detail = "I’m waiting for GitHub to confirm the submission.";
     const result = await publish(report, request);
     const number = Number(result.match(/^Filed: .*\/(\d+)>$/)?.[1]);

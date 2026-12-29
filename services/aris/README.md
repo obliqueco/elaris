@@ -50,7 +50,9 @@ checks for changes every five minutes, and again right before answering a questi
 
 Only listed channels in that server are eligible. DMs, bots, webhooks and
 non-image files aren't requests. Up to three PNG, JPEG, WebP or GIF images go to OpenAI with a message Aris
-considers answering, or from the message a member pings Aris about. A picture posted on its own isn't sent.
+considers answering, or from the message a member pings Aris about. A picture
+posted on its own doesn't trigger an answer. An owner-requested public feedback
+review can inspect screenshots, including image-only posts (see below).
 Aris keeps six exchanges per member **per channel** for an hour after the last answer,
 plus the last 60 messages in each text channel for an hour. Direct questions use
 the member's own conversation or the answer they replied to. Requests about the room
@@ -89,7 +91,8 @@ time, and sends the last 20 to OpenAI. It leaves posts from before it was set up
 
 ## Review answers
 
-Set `DISCORD_LOG_CHANNEL_ID` to a private channel where Aris can **View Channel** and **Send Messages**.
+Set `DISCORD_LOG_CHANNEL_ID` to a separate private channel outside the help and
+forum lists where Aris can **View Channel** and **Send Messages**.
 Aris posts the question and its answer there when someone reacts 👎 to a reply or tells it an answer
 was wrong, and when it can't answer an Elaris question. Everyone in that channel can read quotes from every channel Aris uses.
 
@@ -232,6 +235,33 @@ author IDs with temporary numbers and processes the text in batches without
 saving transcripts. Reports link back to the supporting messages. If the
 results won't fit in one Discord message, Aris attaches `feedback.md` with
 the full list. One report runs at a time.
+
+### Review new issues
+
+The server owner can ask:
+
+- **Aris, check all feedback since yesterday, skip anything already filed or fixed, and show me the new issue drafts.**
+- **Aris, triage feedback from #general since last time and send it to #contributors.**
+- **Aris, preview draft 1** in the report's destination. Supply missing fields
+  like **Aris, preview draft 1 on Linux 0.4.0**. Check the exact public text and
+  click **Post publicly** on that draft. No bulk or automatic publishing.
+
+Triage defaults to the enabled public channels and forums. Private history
+can't be used, even in place. It compares grouped reports to matching issues,
+open and merged PRs, and changes on `main`. These are suggested matches, not
+a guarantee against duplicates. It reads up to 12 relevant public images per
+scan, at most three per batch, using Discord's image proxy. The report shows
+how many were read. The review links to the source messages, but those links,
+names and images aren't fields in the GitHub submission. Each preview uses
+one report's OS and build, not a mix of different people's setups.
+
+Both summaries and triage accept **since today**, **since yesterday**,
+**since YYYY-MM-DD** (midnight UTC) and, for the owner, **since last time**.
+The last option starts at the previous successful delivery for the same type
+of scan and source channels. `.feedback.json` stores only scan times keyed by
+type and channel IDs. Drafts are kept in memory in the destination for 30
+minutes or until the next review there. Permissions are checked again before
+publishing. If the GitHub comparison fails, the scan doesn't advance.
 
 ## Pictures
 

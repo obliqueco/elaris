@@ -3,7 +3,7 @@ import { validate } from "../feedback/worker.mjs";
 const version = /(?<![\w.])v?(\d+\.\d+\.\d+)(?:-([a-z0-9]+(?:[.-][a-z0-9]+)*)|[ \t]+\(?((?:dev|nightly|alpha|beta|rc)(?:[ .-]?\d+)?)\)?)?(?![\w-]|\.\d)/i;
 const platform = /\b(mac(?:[ \t]?os|book)?|os x|linux|ubuntu|fedora|debian|arch linux|windows)\b/i;
 const filing = /\b(?:make|create|open|raise|file|post|submit|log|draft|report)\b.{0,45}\b(?:issues?|bug|report|suggestion|feature request|github)\b/i;
-const sensitive = /\b(?:security (?:issue|bug|flaw|report|vuln)|vulnerabilit\w*|exploit|credential leak|private key|api[ _-]?key|access token|CVE-\d+|remote code execution|xss|rce|csrf)\b/i;
+export const sensitive = /\b(?:security (?:issue|bug|flaw|report|vuln)|vulnerabilit\w*|exploit|credential leak|private key|api[ _-]?key|access token|CVE-\d+|remote code execution|xss|rce|csrf)\b/i;
 const privateReport = "Please report security problems privately: <https://github.com/obliqueco/elaris/security/advisories/new>.";
 
 export function release(text) {
@@ -21,6 +21,11 @@ function supplied(text, pattern, convert, proposed) {
   const values = new Set([...text.matchAll(new RegExp(pattern, "gi"))].map(([raw]) => convert(raw)));
   if (values.size === 1) return [...values][0];
   if (values.has(proposed)) return proposed;
+}
+
+export function reportedSetup(text) {
+  const systemText = text.replace(/\bwindows\b/g, "");
+  return { os: supplied(systemText, platform, system), version: supplied(text, version, release) };
 }
 
 export function draft(fields, said, current = said) {

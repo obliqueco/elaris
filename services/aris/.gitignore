@@ -19,3 +19,5 @@ answers.md
 .quiet.json.tmp
 .release-docs.json
 .release-docs.json.tmp
+.feedback.json
+.feedback.json.tmp

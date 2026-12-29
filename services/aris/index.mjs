@@ -50,6 +50,7 @@ if (![guildId, ...channels, ...forums, ...[logChannel, releaseChannel].filter(Bo
 }
 const token = required("DISCORD_TOKEN");
 const run = codex();
+if (logChannel && (channels.has(logChannel) || forums.has(logChannel))) throw new Error("Keep the private review log outside the help channels.");
 const scope = { guildId, channels, forums, open, community: channels.difference(open) };
 const tellStaff = async (content, ping) => {
   if (!logChannel) return;
@@ -139,7 +140,8 @@ const onMessage = chat(scope, luna(run, github.search, { web: webSearch(), taugh
   refresh: () => Promise.all([github.refresh(), code.refresh()]), commits: code.commits, evidence: evidence.forQuery }), onCommand.offer, Date.now, {
   ...answers, usage: () => used, account: () => usageText(windows), draw: drawing(), health: status, greet: welcome(`${import.meta.dirname}/.welcomed.json`),
   issueStatus: (message, text) => evidence.lookup(message, text, filed.latest),
-  notes: memory(new URL("memory.md", import.meta.url)), silence, route: channelRequests(scope, run, silence),
+  notes: memory(new URL("memory.md", import.meta.url)), silence,
+  route: channelRequests(scope, run, silence, { github, code, offer: onCommand.offer, file: `${import.meta.dirname}/.feedback.json` }),
 });
 
 client.on(Events.Error, () => console.error("Discord connection error."));
