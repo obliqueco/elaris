@@ -216,6 +216,9 @@ impl PermissionStore {
             ("https", _, Some(host)) => host,
             _ => authority.as_str(),
         };
+        if authority.is_empty() || authority.starts_with(':') {
+            return None;
+        }
         Some(format!("{scheme}://{authority}"))
     }
 
@@ -246,6 +249,7 @@ impl PermissionStore {
 
     pub fn decision(&self, origin: &str, kind: PermissionKind) -> PermissionDecision {
         match self.state(origin, kind) {
+            PermissionState::Ask if self.default_blocked(kind) => PermissionDecision::Block,
             PermissionState::Ask => PermissionDecision::Prompt,
             PermissionState::Allow => PermissionDecision::Allow,
             PermissionState::Block => PermissionDecision::Block,
@@ -328,5 +332,31 @@ mod tests {
             store.decision(origin, PermissionKind::Camera),
             PermissionDecision::Prompt
         );
+    }
+
+    #[test]
+    fn decision_respects_blocked_by_default_and_origin_rejects_hostless_ports() {
+        let mut store = PermissionStore::default();
+        let origin = "https://example.com";
+        store.block_by_default(PermissionKind::Notifications);
+        assert!(!store.prompts(origin, PermissionKind::Notifications));
+        assert_eq!(
+            store.decision(origin, PermissionKind::Notifications),
+            PermissionDecision::Block
+        );
+        store.set(
+            origin,
+            PermissionKind::Notifications,
+            PermissionState::Allow,
+        );
+        assert_eq!(
+            store.decision(origin, PermissionKind::Notifications),
+            PermissionDecision::Allow
+        );
+
+        assert_eq!(PermissionStore::origin("http://:80/"), None);
+        assert_eq!(PermissionStore::origin("https://:443/"), None);
+        assert_eq!(PermissionStore::origin("http://:8080/"), None);
+        assert_eq!(PermissionStore::host("https://:443/"), None);
     }
 }

@@ -532,11 +532,12 @@ impl DownloadList {
             next.started_at = item.started_at;
             next.from_previous_session = item.from_previous_session && !next.status.is_running();
             let notice = match next.status {
-                _ if item.private != private || next.private != private => None,
                 Status::Completed if item.status.is_active() => {
-                    self.modes[usize::from(private)].completions.insert(id);
-                    Some(Notice::Completed)
+                    self.modes[usize::from(next.private)].completions.insert(id);
+                    (item.private == private && next.private == private)
+                        .then_some(Notice::Completed)
                 }
+                _ if item.private != private || next.private != private => None,
                 Status::Paused | Status::Failed | Status::Cancelled if item.status.is_running() => {
                     Some(Notice::Stopped)
                 }
@@ -567,11 +568,13 @@ impl DownloadList {
             return None;
         }
         let notice = match update.status {
-            _ if update.private != private => None,
             Status::Completed if update.announced => {
-                self.modes[usize::from(private)].completions.insert(id);
-                Some(Notice::Completed)
+                self.modes[usize::from(update.private)]
+                    .completions
+                    .insert(id);
+                (update.private == private).then_some(Notice::Completed)
             }
+            _ if update.private != private => None,
             status if status.is_running() => Some(Notice::Started(update.filename.clone())),
             _ => None,
         };
@@ -1070,5 +1073,35 @@ mod progress_tests {
             PublicProgress::from_downloads(&downloads).percent,
             Some(100)
         );
+    }
+
+    #[test]
+    fn cross_mode_apply_queues_completion_for_the_downloads_own_mode() {
+        let mut list = DownloadList::default();
+        let id = DownloadId::next().unwrap();
+        let mut event = Update {
+            filename: "file.bin".into(),
+            source_url: "https://example.com/file.bin".into(),
+            destination: Some(PathBuf::from("/tmp/file.bin")),
+            status: Status::Downloading,
+            bytes_downloaded: 0,
+            total_bytes: Some(100),
+            error: None,
+            private: false,
+            can_resume: true,
+            retrying: false,
+            announced: true,
+            native_id: 1,
+        };
+        assert!(matches!(
+            list.apply(id, event.clone(), false),
+            Some(Notice::Started(_))
+        ));
+
+        event.bytes_downloaded = 100;
+        event.status = Status::Completed;
+        assert_eq!(list.apply(id, event, true), None);
+        assert_eq!(list.take_completion(true), None);
+        assert_eq!(list.take_completion(false).map(|(done, _)| done), Some(id));
     }
 }

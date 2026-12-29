@@ -223,7 +223,7 @@ pub fn destination_for_input(input: &str) -> Result<Destination, &'static str> {
     let host = host_for_address(input);
     if is_local_host(host) {
         Ok(Destination::Url(format!("http://{input}")))
-    } else if host.contains('.') {
+    } else if host.contains('.') || host.parse::<IpAddr>().is_ok() {
         Ok(Destination::Url(format!("https://{input}")))
     } else {
         Ok(Destination::Search(input.to_owned()))
@@ -322,6 +322,7 @@ pub fn compact_address(url: &str) -> &str {
 pub fn host_for_address(input: &str) -> &str {
     let input = split_scheme(input).map_or(input, |(_, rest)| rest);
     let authority = input.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit('@').next().unwrap_or_default();
     if let Some(end) = authority
         .strip_prefix('[')
         .and_then(|value| value.find(']'))
@@ -540,5 +541,21 @@ mod tests {
         assert!(CustomSearchEngine::new("x", "", "https://example.com/").is_err());
         assert!(CustomSearchEngine::new("x", "", "ftp://example.com/%s").is_err());
         assert_eq!(CustomSearchEngine::new("x", " ", url).unwrap().name(), "x");
+    }
+
+    #[test]
+    fn ipv6_literals_and_userinfo_localhost_are_urls() {
+        assert_eq!(
+            destination_for_input("[2001:db8::1]"),
+            Ok(Destination::Url("https://[2001:db8::1]".into()))
+        );
+        assert_eq!(
+            destination_for_input("[fe80::1]:8080/path"),
+            Ok(Destination::Url("https://[fe80::1]:8080/path".into()))
+        );
+        assert_eq!(
+            destination_for_input("user@localhost:8000"),
+            Ok(Destination::Url("http://user@localhost:8000".into()))
+        );
     }
 }

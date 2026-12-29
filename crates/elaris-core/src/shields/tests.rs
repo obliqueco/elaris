@@ -409,3 +409,26 @@ fn prepared_rules_have_the_expected_network_effect() {
         Some("script-src 'none'")
     );
 }
+
+#[test]
+fn line_continuation_resets_across_blank_lines_comments_and_directives() {
+    let list = prepare_rules(
+        "!#if env_chromium\n||a.example^\\\n!#endif\n||b.example^\n||c.example^\\\n\n||d.example^\n||e.example^\\\n! comment\n||f.example^\n",
+    )
+    .unwrap();
+    assert_eq!(list.rules, "||b.example^\n||d.example^\n||f.example^\n");
+}
+
+#[test]
+fn regex_dollar_anchors_do_not_bypass_network_option_checks() {
+    for bad in [
+        "||example.com^$tag=foo,removeparam=/^ref$/",
+        "||example.com^$method=delete,removeparam=/^ref$/",
+        "||example.com^$removeparam=/^ref$/,tag=foo",
+    ] {
+        assert!(validate_rules(bad).is_err(), "{bad}");
+        let prepared = prepare_rules(bad).unwrap();
+        assert!(prepared.rules.is_empty(), "{bad}");
+        assert_eq!(prepared.skipped, 1, "{bad}");
+    }
+}

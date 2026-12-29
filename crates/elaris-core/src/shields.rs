@@ -56,14 +56,23 @@ pub fn prepare_rules(input: &str) -> Result<PreparedList, String> {
     let mut skipped = 0;
     let mut depth = 0usize;
     let mut continuation = false;
-    for (number, line) in lines(input) {
+    for (index, raw) in input.lines().enumerate() {
+        let number = index + 1;
+        let line = clean_line(raw);
+        if line.contains('\0') {
+            return Err(format!("Line {number}: expected a text filter list"));
+        }
+        if is_ignored(line) {
+            continuation = false;
+            continue;
+        }
         if line.starts_with(['<', '{'])
             || (line.starts_with('[') && !line.starts_with("[$") && !line.contains("]#"))
-            || line.contains('\0')
         {
             return Err(format!("Line {number}: expected a text filter list"));
         }
         if let Some(directive) = line.strip_prefix("!#") {
+            continuation = false;
             let name = directive
                 .trim_start()
                 .split([' ', '\t', '('])
@@ -95,23 +104,26 @@ pub fn prepare_rules(input: &str) -> Result<PreparedList, String> {
     Ok(PreparedList { rules, skipped })
 }
 
+fn clean_line(raw: &str) -> &str {
+    raw.trim().trim_start_matches('\u{feff}').trim()
+}
+
+fn is_ignored(line: &str) -> bool {
+    line.is_empty()
+        || (line.starts_with('!') && !line.starts_with("!#"))
+        || line == "#"
+        || line.starts_with("# ")
+        || line.starts_with("#\t")
+        || (line.ends_with(']') && (line.starts_with("[Adblock") || line.starts_with("[uBlock")))
+}
+
 fn lines(input: &str) -> impl Iterator<Item = (usize, &str)> {
     input.lines().enumerate().filter_map(|(index, line)| {
-        let line = line.trim().trim_start_matches('\u{feff}').trim();
+        let line = clean_line(line);
         if line.contains('\0') {
             return Some((index + 1, line));
         }
-        if line.is_empty()
-            || (line.starts_with('!') && !line.starts_with("!#"))
-            || line == "#"
-            || line.starts_with("# ")
-            || line.starts_with("#\t")
-            || (line.ends_with(']')
-                && (line.starts_with("[Adblock") || line.starts_with("[uBlock")))
-        {
-            return None;
-        }
-        Some((index + 1, line))
+        (!is_ignored(line)).then_some((index + 1, line))
     })
 }
 
@@ -142,8 +154,46 @@ fn valid_domain(value: &str) -> bool {
     })
 }
 
+fn skip_regex(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+        } else if bytes[i] == b'/' {
+            return i + 1;
+        } else {
+            i += 1;
+        }
+    }
+    i
+}
+
+fn split_options(line: &str) -> (&str, &str) {
+    let bytes = line.as_bytes();
+    let mut i = if line.starts_with("@@") { 2 } else { 0 };
+    if bytes.get(i) == Some(&b'/') {
+        i = skip_regex(bytes, i + 1);
+        return if bytes.get(i) == Some(&b'$') {
+            (&line[..i], &line[i + 1..])
+        } else {
+            (line, "")
+        };
+    }
+    let mut dollar = None;
+    while i < bytes.len() {
+        if bytes[i] == b'=' && bytes.get(i + 1) == Some(&b'/') {
+            i = skip_regex(bytes, i + 2);
+            continue;
+        }
+        if bytes[i] == b'$' {
+            dollar = Some(i);
+        }
+        i += 1;
+    }
+    dollar.map_or((line, ""), |at| (&line[..at], &line[at + 1..]))
+}
+
 fn check_network(line: &str, filter: &NetworkFilter<'_>) -> Result<(), &'static str> {
-    let (pattern, options) = line.rsplit_once('$').unwrap_or((line, ""));
+    let (pattern, options) = split_options(line);
     let pattern = pattern.strip_prefix("@@").unwrap_or(pattern);
     if pattern.contains(char::is_whitespace)
         || pattern.starts_with(['<', '{', '[', '#', '!'])
