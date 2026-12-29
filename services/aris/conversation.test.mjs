@@ -126,6 +126,13 @@ test("replying to an older answer selects its original photo, not a more recent 
   assert.deepEqual(calls[2].history, [{ role: "assistant", content: "Answer 1" }]);
   assert.doesNotMatch(calls[2].recent, /toolbar|Answer 2/);
   assert.deepEqual(calls[2].own, ["Aris, what's this error?"]);
+  await say("Aris can you explain the button on the left?");
+  assert.deepEqual(calls[3].images, calls[0].images);
+  assert.doesNotMatch(calls[3].recent, /toolbar|Answer 2/);
+  await say("Aris, how do I import bookmarks?");
+  assert.deepEqual(calls[4].images, []);
+  assert.deepEqual(calls[4].history, []);
+  assert.doesNotMatch(calls[4].recent, /error|toolbar|button/);
 });
 
 test("a multi-message report supersedes incomplete replies instead of dropping the OS and build", async () => {
@@ -269,4 +276,52 @@ test("history permissions are rechecked before a model answer is sent", async ()
   done.resolve("Feedback");
   await pending;
   assert.deepEqual(sent, []);
+});
+
+test("capability questions use actual tools, authority and availability, not the model", async () => {
+  let down = false;
+  const { say, sent } = room(luna(() => assert.fail("local question"), undefined, { web: async () => {} }), {
+    route() {}, voice: null, health: { down: () => down },
+  });
+  await say("Aris can you actually file GitHub issues?");
+  assert.match(sent.at(-1), /public GitHub issue.*confirming the preview/);
+  await say("Aris what can you do?");
+  assert.match(sent.at(-1), /live web.*Only the server owner/);
+  assert.doesNotMatch(sent.at(-1), /voice notes|make pictures/);
+  await say("Aris what tools do you have?", { author: { id: "theo" } });
+  assert.match(sent.at(-1), /ping you.*triage public feedback/);
+  down = true;
+  await say("Aris what can you do?", { author: { id: "theo" } });
+  assert.match(sent.at(-1), /offline.*isn’t available.*ping you/);
+  assert.doesNotMatch(sent.at(-1), /triage public feedback/);
+});
+
+test("source receipts are per member, include successful lookups only and don't cause new searches", async () => {
+  const calls = [];
+  const ask = luna(async request => { calls.push(request); return "I reviewed the diff."; }, () => "#22 PR, open: Tabs", {
+    diffs: async () => "## Pull request #22\nchanges", code: async () => { throw new Error("offline"); },
+  });
+  const { say, sent } = room(ask);
+  await say("Aris, double-check the code for conflicting changes in PR #22");
+  assert.equal(calls[0].effort, "high");
+  await say("Aris what did you actually check?");
+  assert.match(sent.at(-1), /GitHub issue and PR index.*public PR diffs.*No verified live web search/);
+  assert.doesNotMatch(sent.at(-1), /public source on main/);
+  await say("Aris what did you check?", { author: { id: "other" } });
+  assert.match(sent.at(-1), /don’t have a record/);
+  assert.equal(calls.length, 1);
+});
+
+test("a false action claim is replaced with what is known and disputed photos get a factual answer", async () => {
+  const guesses = ["I’ve already filed your issue.", "I pinged you in contributors.", "I checked the web.", "The screenshot shows a disk."];
+  const { say, sent } = room(luna(async () => guesses.shift()));
+  await say("Aris, what about the thing we discussed?");
+  assert.match(sent.at(-1), /don’t have a confirmed GitHub submission/);
+  await say("Aris, how did that go?");
+  assert.match(sent.at(-1), /don’t have a delivery confirmation/);
+  await say("Aris, how did you find it?");
+  assert.match(sent.at(-1), /haven’t verified/);
+  await say("Aris, what about my computer?");
+  await say("what screenshot?");
+  assert.match(sent.at(-1), /no image attached to this message/);
 });

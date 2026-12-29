@@ -19,11 +19,13 @@ export function explicitSearch(question) {
 export function webSearch(options) {
   const search = hostedTool("search", { timeout: 35_000, ...options });
   if (!search) return;
-  return async query => {
+  return async (query, checked) => {
     if (query.length > 600 || privateData.test(query)) return "Please give me a short public search topic without private details or signed links.";
     try {
       const text = (await search(rules, query))?.trim();
       if (!text || !/https:\/\/[^\s/]+\.[^\s]+/i.test(text) || /^(?:NO_RESULTS|ISSUE|DRAW|REMEMBER|FORGET|REACT|SEARCH)\b/.test(text)) return missing;
+      const hosts = [...text.matchAll(/https:\/\/([a-z0-9.-]+\.[a-z]{2,})\b/gi)].map(m => m[1].toLowerCase());
+      checked?.(`live web search${hosts.length ? ` (${[...new Set(hosts)].slice(0, 3).join(", ")})` : ""}`);
       return text.replace(/\s*—\s*|\s+–\s+/g, ", ");
     } catch (error) {
       if (error.message === "Already searching") return "I’m already doing two searches. Try again in a moment.";

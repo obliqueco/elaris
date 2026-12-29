@@ -7,6 +7,13 @@ or “Aris, file a bug”. A bare `Aris` or ping picks up the
 member's preceding question. Direct answers can use 1,900 characters.
 Unprompted help stays short (350 characters) and out of other people's conversations.
 
+**Aris, what can you do?** describes the current member's tools and permissions.
+**Aris, what did you check?** reports sources consulted for the last answer
+to that member, including whether a verified live web search ran and the
+domains it cited. These questions don't launch another search. Most chat uses
+low reasoning effort; history, images and code use medium, and large reviews,
+conflicting evidence and explicit double-checks get high effort.
+
 ## Connect Discord and Luna
 
 1. Create **Aris** in the [Discord Developer Portal](https://discord.com/developers/applications).
@@ -217,8 +224,8 @@ expiry and the returned GitHub link for follow-ups. These receipts are in memory
 
 Only the server owner can send anything to another channel. Name one listed
 text channel or select it with Discord's `#` picker. Only a new, direct command
-can send a message. History, model output and commands missed during downtime
-can't trigger a delivery. Quiet time in either channel stops it.
+can send a message. History, model output, catch-up and requests arriving more
+than two minutes late can't trigger a delivery. Quiet time in either channel stops it.
 
 Server-wide reports use the public channels and forums in `DISCORD_CHANNEL_IDS`
 and `DISCORD_FORUM_IDS`, not private rooms, contributor chat or staff logs. Channels with role or member

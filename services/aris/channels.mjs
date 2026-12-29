@@ -20,7 +20,9 @@ function addressedRequest(message) {
     addressed = text.replace(new RegExp(`[, ]+${name}[?!\\.]*$`, "i"), "");
     if (addressed === text || !/^(?:(?:can|could|would) you |please |pls )/i.test(addressed)) return;
   }
-  return addressed.replace(/^(?:(?:can|could|would|will) you |please |pls |just |go ahead and )+/i, "");
+  return addressed.replace(/^(?:(?:can|could|would|will) you |please |pls |just |go ahead and |i(?:['’]d like| need| want) you to )+/i, "")
+    .replace(/^mind (?:pinging|mentioning|tagging|notifying) me\b/i, "ping me")
+    .replace(/^(?:send|give) me a ping\b/i, "ping me");
 }
 
 function instruction(message) {
@@ -113,13 +115,13 @@ export function channelRequests(scope, run, silence, { github, code, offer, file
     const writable = () => !elsewhere || message.author.id === guild.ownerId && can(target, guild.members.me, P.SendMessages);
     const until = silence.until(target.id);
     const stopped = () => hush() || silence.active(target.id) || silence.until(target.id) !== until;
-    if (stopped()) return reply(`I’m quiet in that channel until <t:${Math.ceil(until / 1000)}:T>. Ask again then.`, { until });
+    if (stopped()) return reply(`I’m quiet in that channel until <t:${Math.ceil(until / 1000)}:T>. Ask again then.`, { until, destination: target.name });
     if (!writable()) return reply("I can’t send messages in that channel.");
     const deliver = async data => {
       if (!data || stopped()) return;
       if (!writable() || data.files && !can(target, guild.members.me, P.AttachFiles)) return reply("I can’t send that report here. Check my posting and attachment permissions.");
       const sent = await (elsewhere ? target.send({ ...safe, ...data }) : message.reply({ ...safe, ...data }));
-      const detail = `${ping ? "I pinged you" : from ? "I sent the feedback report" : "I posted the message"} ${elsewhere ? "in the requested channel" : "here"}.`;
+      const detail = `${ping ? "I pinged you" : from ? "I sent the feedback report" : "I posted the message"} ${elsewhere ? `in #${target.name}` : "here"}.`;
       if (!elsewhere) return { id: sent.id, kind, detail, delivered: true };
       const receipt = `${ping ? "Pinged you in" : "Sent to"} <#${target.id}>. [Open message](<${sent.url}>)`;
       return reply(receipt, { delivered: true, detail }).catch(() => ({ kind, detail, delivered: true }));
@@ -169,6 +171,10 @@ export function channelRequests(scope, run, silence, { github, code, offer, file
       if (!readable()) return reply("Channel permissions changed. I haven’t shared the report.");
       if (!report) return reply("I couldn’t finish checking the channel history. Nothing was sent.");
       const result = await deliver(report.data);
+      if (result?.delivered) {
+        result.checks = ["permitted Discord history"];
+        if (review) result.checks.push("the public GitHub issue and PR index", "main");
+      }
       if (owner && result?.delivered && !cancelled()) {
         if (review) {
           const batch = { author: message.author.id, drafts: report.drafts, until: now() + 30 * 60_000,
@@ -195,7 +201,7 @@ export function channelRequests(scope, run, silence, { github, code, offer, file
     if (!action) return;
     const target = action.to ? resolve(listed(message.guild, scope.channels), action.to) : message.channel;
     if (!target && action.content && !action.ping && !/^<?#/.test(action.to)) return;
-    if (catchingUp) return Promise.resolve();
+    if (catchingUp || now() - message.createdTimestamp > 120_000) return Promise.resolve();
     return handle(message, action, target, hush, down).catch(async () => {
       if (hush()) return;
       const detail = "I couldn’t confirm delivery. Check the destination before trying again.";

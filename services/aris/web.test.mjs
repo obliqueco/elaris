@@ -73,5 +73,10 @@ test("web research is sandboxed, requires sources and refuses private queries be
   assert.equal(existsSync(options.home), false);
   result = "From [Opera](https://www.opera.com/features/tab-islands)";
   assert.equal(await web("Opera tab islands"), result);
+  const checks = [];
+  assert.equal(await web("Opera tab islands", item => checks.push(item)), result);
+  result = "NO_RESULTS";
+  await web("Opera tab islands", item => checks.push(item));
+  assert.deepEqual(checks, ["live web search (www.opera.com)"]);
   assert.throws(() => codex({ hosted: "search", cwd: folder }), /sandbox/);
 });
