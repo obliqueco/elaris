@@ -100,10 +100,10 @@ pub(crate) fn open_copy(path: &Path, dir: &Path) -> Result<Connection, Error> {
     Connection::open_with_flags(&copy, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(Error::invalid)
 }
 
-fn collect(
+fn collect<T: rusqlite::types::FromSql>(
     database: &Connection,
     sql: &str,
-    time: impl Fn(f64) -> i64,
+    time: impl Fn(T) -> i64,
 ) -> rusqlite::Result<Vec<Visit>> {
     let mut statement = database.prepare(sql)?;
     let rows = statement.query_map(params![MAX_VISITS as i64], |row| {
@@ -123,20 +123,20 @@ fn collect(
 pub(crate) fn chromium(database: &Connection) -> rusqlite::Result<Vec<Visit>> {
     collect(
         database,
-        "SELECT url, title, CAST(last_visit_time AS REAL), visit_count FROM urls
+        "SELECT url, title, last_visit_time, visit_count FROM urls
          WHERE last_visit_time > 0 AND hidden = 0
          ORDER BY last_visit_time DESC LIMIT ?1",
-        |time| time as i64 - CHROMIUM_EPOCH_US,
+        |time: i64| time - CHROMIUM_EPOCH_US,
     )
 }
 
 pub(crate) fn firefox(database: &Connection) -> rusqlite::Result<Vec<Visit>> {
     collect(
         database,
-        "SELECT url, title, CAST(last_visit_date AS REAL), visit_count FROM moz_places
+        "SELECT url, title, last_visit_date, visit_count FROM moz_places
          WHERE last_visit_date IS NOT NULL AND visit_count > 0 AND hidden = 0
          ORDER BY last_visit_date DESC LIMIT ?1",
-        |time| time as i64,
+        |time: i64| time,
     )
 }
 
@@ -148,7 +148,7 @@ pub(crate) fn safari(database: &Connection) -> rusqlite::Result<Vec<Visit>> {
                 MAX(v.visit_time), i.visit_count
          FROM history_items i JOIN history_visits v ON v.history_item = i.id
          GROUP BY i.id ORDER BY MAX(v.visit_time) DESC LIMIT ?1",
-        |time| ((time + SAFARI_EPOCH_S) * 1e6) as i64,
+        |time: f64| ((time + SAFARI_EPOCH_S) * 1e6) as i64,
     )
 }
 
@@ -178,6 +178,13 @@ mod tests {
             visits[0].last_visited,
             13_350_000_000_000_000 - CHROMIUM_EPOCH_US
         );
+
+        let odd = self::database(
+            "CREATE TABLE urls (url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER, hidden INTEGER);
+             INSERT INTO urls VALUES ('https://odd.example/', 'Odd', 1, 11644473600000123, 0);",
+        );
+        let visits = chromium(&odd).unwrap();
+        assert_eq!(visits[0].last_visited, 123);
     }
 
     #[test]

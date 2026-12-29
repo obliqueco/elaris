@@ -14,6 +14,13 @@ pub(crate) fn parse(html: &str) -> Import {
     let mut rest = html;
     while let Some(start) = rest.find('<') {
         rest = &rest[start + 1..];
+        if let Some(comment) = rest.strip_prefix("!--") {
+            let Some(end) = comment.find("-->") else {
+                break;
+            };
+            rest = &comment[end + 3..];
+            continue;
+        }
         let Some(end) = rest.find('>') else { break };
         let tag = &rest[..end];
         rest = &rest[end + 1..];
@@ -29,7 +36,8 @@ pub(crate) fn parse(html: &str) -> Import {
                 rest = after;
                 pending = Some(Open {
                     named: true,
-                    toolbar: attribute(tag, "personal_toolbar_folder").is_some_and(|v| v == "true"),
+                    toolbar: attribute(tag, "personal_toolbar_folder")
+                        .is_some_and(|v| v.eq_ignore_ascii_case("true")),
                     node: Node::folder(title, seconds(tag), Vec::new()),
                 });
             }
@@ -156,25 +164,42 @@ fn strip_tags(text: &str) -> String {
 
 /// An attribute's decoded value, matched ignoring case.
 fn attribute(tag: &str, name: &str) -> Option<String> {
-    let lower = tag.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(found) = lower[from..].find(name) {
-        let at = from + found;
-        from = at + name.len();
-        let boundary = at == 0 || lower.as_bytes()[at - 1].is_ascii_whitespace();
-        let value = tag[from..]
-            .trim_start()
-            .strip_prefix('=')
-            .map(str::trim_start);
-        let (true, Some(value)) = (boundary, value) else {
+    let mut rest = tag.trim_start();
+    let after_name = rest
+        .find(|c: char| c.is_whitespace() || c == '/')
+        .unwrap_or(rest.len());
+    rest = &rest[after_name..];
+    while !rest.is_empty() {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');
+        if rest.is_empty() {
+            break;
+        }
+        let key_end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '=' | '/'))
+            .unwrap_or(rest.len());
+        let key = &rest[..key_end];
+        rest = rest[key_end..].trim_start();
+        let Some(after_eq) = rest.strip_prefix('=') else {
             continue;
         };
-        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
-        let value = match quote {
-            Some(quote) => value[1..].split(quote).next()?,
-            None => value.split(char::is_whitespace).next()?,
+        let after_eq = after_eq.trim_start();
+        let (value, tail) = match after_eq.chars().next() {
+            Some(q @ ('"' | '\'')) => {
+                let inner = &after_eq[1..];
+                match inner.find(q) {
+                    Some(end) => (&inner[..end], &inner[end + 1..]),
+                    None => (inner, ""),
+                }
+            }
+            _ => {
+                let end = after_eq.find(char::is_whitespace).unwrap_or(after_eq.len());
+                (&after_eq[..end], &after_eq[end..])
+            }
         };
-        return Some(decode(value));
+        if key.eq_ignore_ascii_case(name) {
+            return Some(decode(value));
+        }
+        rest = tail;
     }
     None
 }

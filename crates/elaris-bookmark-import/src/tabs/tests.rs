@@ -94,6 +94,7 @@ fn ardia_reads_keyed_rows_and_brings_pins_shown_in_every_window_once() {
             "https://open.test/"
         ]
     );
+    assert_eq!(tabs[1].folders.len(), 2);
 }
 
 #[test]
@@ -337,6 +338,8 @@ fn chromium_replays_navigation_order_pins_and_closures() {
     command(12, &pair(5, 1));
     command(16, &pair(3, 0));
     command(17, &pair(2, 0));
+    command(7, &pair(2, 1));
+    command(5, &pair(2, 1));
     command(7, &pair(1, 1));
     command(24, &[pair(1, 0), 1i32.to_le_bytes().to_vec()].concat());
     let tabs = chromium::parse(&log).unwrap();
@@ -368,6 +371,21 @@ fn arc_keeps_favourites_pins_and_unpinned_tabs_separate() {
         [TabKind::Favourite, TabKind::Pinned, TabKind::Regular]
     );
     assert_eq!(tabs[2].folders[0].name, "Work");
+
+    let modern = br#"{"sidebar":{"containers":[
+        {"incognito":{}},
+        {"spaces":["inc",{"title":"Private","newContainerIDs":[{"unpinned":{}},"inc_u"]}],
+         "items":[{"id":"inc_u","childrenIds":["inc_t"]},{"id":"inc_t","data":{"tab":{"savedURL":"https://secret.test"}}}]},
+        {"spaces":["s1",{"newContainerIDs":[{"pinned":{}},"p",{"unpinned":{}},"u"]}],
+         "items":[{"id":"p","childrenIds":["t1"]},{"id":"u","childrenIds":["t2"]},
+           {"id":"t1","data":{"tab":{"savedURL":"https://pin.test"}}},
+           {"id":"t2","data":{"tab":{"savedURL":"https://open.test"}}}]}]}}"#;
+    let tabs = arc::tabs(modern).unwrap();
+    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs[0].url, "https://pin.test/");
+    assert_eq!(tabs[0].folders[0].name, "Space 1");
+    assert_eq!(tabs[1].url, "https://open.test/");
+    assert_eq!(tabs[1].folders[0].name, "Space 1");
 }
 
 #[test]

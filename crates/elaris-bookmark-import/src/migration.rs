@@ -62,7 +62,6 @@ impl Source {
                 .and_then(|dir| Some(dir.parent()?.to_owned())),
             _ => layout.chromium_data(),
         };
-        let mut shared_session = false;
         match layout {
             Layout::Arc if categories.bookmarks || categories.tabs => {
                 let sidebar = self
@@ -118,27 +117,26 @@ impl Source {
                     data.add_tabs(tabs);
                 }
             }
-            Layout::Dia if categories.tabs => {
-                if let Some(path) = self
-                    .tab_file()
-                    .filter(|p| p.ends_with("StorableProfileContainers.json"))
-                    && let Some(tabs) = record(self.read_tabs(&path), &mut data.tab_error)
-                {
-                    shared_session = true;
-                    data.add_dia_tabs(tabs);
-                }
-            }
             _ => {}
         }
+        let dia_tab_file = (matches!(layout, Layout::Dia) && categories.tabs)
+            .then(|| self.tab_file())
+            .flatten()
+            .filter(|p| p.ends_with("StorableProfileContainers.json"));
         if let Some(root) = root {
             data.read_profiles(
                 self,
                 &root,
                 Categories {
-                    tabs: categories.tabs && !shared_session,
+                    tabs: categories.tabs && dia_tab_file.is_none(),
                     ..categories
                 },
             );
+        }
+        if let Some(path) = dia_tab_file
+            && let Some(tabs) = record(self.read_tabs(&path), &mut data.tab_error)
+        {
+            data.add_dia_tabs(tabs);
         }
         data.profiles.retain(|p| {
             !p.bookmarks.bar.is_empty()
@@ -222,14 +220,23 @@ impl BrowserData {
 
     pub fn add_dia_tabs(&mut self, mut tabs: Vec<OpenTab>) {
         for tab in &mut tabs {
-            if let Some(folder) = tab.folders.pop()
-                && tab.profile.is_empty()
-            {
-                let mut matches = self.profiles.iter().filter(|p| p.name == folder.name);
-                tab.profile = match (matches.next(), matches.next()) {
-                    (Some(profile), None) => profile.key.clone(),
-                    _ => folder.name,
-                };
+            if tab.profile.is_empty() {
+                if !tab.folders.is_empty() {
+                    let folder = tab.folders.remove(0);
+                    let mut matches = self.profiles.iter().filter(|p| p.name == folder.name);
+                    tab.profile = match (matches.next(), matches.next()) {
+                        (Some(profile), None) => profile.key.clone(),
+                        _ => folder.name,
+                    };
+                }
+            } else if tab.folders.first().is_some_and(|f| {
+                f.name == tab.profile
+                    || self
+                        .profiles
+                        .iter()
+                        .any(|p| p.key == tab.profile && p.name == f.name)
+            }) {
+                tab.folders.remove(0);
             }
         }
         let mut first = std::collections::HashMap::new();

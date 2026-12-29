@@ -166,10 +166,22 @@ fn strings(list: &Value) -> impl Iterator<Item = &str> {
 
 /// `group` and the folders around it, outermost first.
 fn path<'a>(groups: &HashMap<&str, &'a Value>, group: &'a Value) -> Vec<&'a Value> {
-    let parent = |group: &&'a Value| groups.get(group["parentId"].as_str()?).copied();
-    let mut path: Vec<_> = std::iter::successors(Some(group), parent)
-        .take(MAX_DEPTH)
-        .collect();
+    let mut seen = HashSet::new();
+    let mut path = Vec::new();
+    let mut current = Some(group);
+    while let Some(node) = current
+        && path.len() < MAX_DEPTH
+    {
+        if let Some(id) = node["id"].as_str()
+            && !seen.insert(id)
+        {
+            break;
+        }
+        path.push(node);
+        current = node["parentId"]
+            .as_str()
+            .and_then(|id| groups.get(id).copied());
+    }
     path.reverse();
     path
 }

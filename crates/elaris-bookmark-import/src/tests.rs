@@ -259,6 +259,49 @@ fn flattened_folders_share_their_parents_duplicate_checks() {
     assert_eq!(deepest.title, "0");
     assert_eq!(deepest.children().len(), 2);
     assert_eq!(deepest.children()[1].label(), "Second");
+
+    let mut restored = Bookmarks::default();
+    let mut nested = vec![
+        Node::link("First", "https://example.org/", 1),
+        Node::folder(
+            "Too deep",
+            0,
+            vec![Node::link("Second", "https://example.org/", 2)],
+        ),
+    ];
+    for i in 0..32 {
+        nested = vec![Node::folder(i.to_string(), 0, nested)];
+    }
+    let summary = crate::restore_roots(
+        &mut restored,
+        &Import {
+            bar: nested,
+            other: vec![],
+        },
+        3,
+    )
+    .unwrap();
+    assert_eq!((summary.added, summary.skipped), (2, 0));
+    assert_eq!(
+        restored.links().map(|b| b.label()).collect::<Vec<_>>(),
+        ["First", "Second"]
+    );
+}
+
+#[test]
+fn netscape_skips_comments_respects_quotes_and_uppercase_toolbar() {
+    let html = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
+        <DL><p>
+            <!-- <DT><A HREF="https://commented.test/">Commented</A> -->
+            <DT><H3 PERSONAL_TOOLBAR_FOLDER="TRUE">Bar</H3>
+            <DL><p>
+                <DT><A TITLE="see href=https://wrong.test/" HREF="https://right.test/">Right</A>
+            </DL><p>
+        </DL><p>"#;
+    let parsed = netscape::parse(html);
+    assert_eq!(parsed.bar.len(), 1);
+    assert_eq!(parsed.bar[0].url.as_deref(), Some("https://right.test/"));
+    assert!(parsed.other.is_empty());
 }
 
 #[test]

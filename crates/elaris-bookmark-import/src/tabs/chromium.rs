@@ -116,7 +116,12 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<OpenTab>, Error> {
             }
             4 | 17 => tabs.retain(|_, tab| tab.window != Some(id)),
             5 => {
-                tabs.entry(id).or_default().pages.split_off(&second()?);
+                let prune_at = second()?;
+                let tab = tabs.entry(id).or_default();
+                tab.pages.split_off(&prune_at);
+                if tab.selected.is_some_and(|sel| sel >= prune_at) {
+                    tab.selected = tab.pages.last_key_value().map(|(&idx, _)| idx);
+                }
             }
             6 => {
                 let (tab, index, url, name) = navigation(data).ok_or_else(invalid)?;

@@ -226,4 +226,23 @@ fn dia_shared_pins_join_their_profiles_first_window() {
     assert_eq!(data.spaces[0].tabs.len(), 2);
     assert!(data.spaces[0].tabs[0].folders.is_empty());
     assert_eq!(data.spaces[2].key, "2");
+
+    // Unset profile infers from the outermost folder and preserves nested folders.
+    let mut data = BrowserData::default();
+    data.profile("Profile 1").name = "Work".into();
+    let mut tab = OpenTab::new("https://docs.test/", "Docs", TabKind::Pinned, "").unwrap();
+    tab.folders = vec![
+        crate::TabFolder::named("Work"),
+        crate::TabFolder::named("Docs"),
+    ];
+    let mut already_set = OpenTab::new("https://keep.test/", "Keep", TabKind::Pinned, "").unwrap();
+    already_set.profile = "Profile 1".into();
+    already_set.folders = vec![crate::TabFolder::named("Notes")];
+    data.add_dia_tabs(vec![tab, already_set]);
+    assert_eq!(data.spaces.len(), 1);
+    assert_eq!(data.spaces[0].profile, "Profile 1");
+    assert_eq!(data.spaces[0].tabs[0].folders.len(), 1);
+    assert_eq!(data.spaces[0].tabs[0].folders[0].name, "Docs");
+    assert_eq!(data.spaces[0].tabs[1].folders.len(), 1);
+    assert_eq!(data.spaces[0].tabs[1].folders[0].name, "Notes");
 }

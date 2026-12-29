@@ -77,6 +77,26 @@ fn add_all(
     distinct: bool,
 ) {
     let mut occurrences = std::collections::HashMap::new();
+    add_nodes(
+        folder,
+        nodes,
+        now,
+        depth,
+        summary,
+        distinct,
+        &mut occurrences,
+    );
+}
+
+fn add_nodes<'a>(
+    folder: &mut FolderMerge<'_>,
+    nodes: &'a [Node],
+    now: u64,
+    depth: usize,
+    summary: &mut Summary,
+    distinct: bool,
+    occurrences: &mut std::collections::HashMap<(bool, &'a str), usize>,
+) {
     for node in nodes {
         let added = if node.added == 0 { now } else { node.added };
         match &node.url {
@@ -91,7 +111,15 @@ fn add_all(
                 }
             }
             None if depth >= MAX_DEPTH => {
-                add_all(folder, &node.children, now, depth + 1, summary, distinct)
+                add_nodes(
+                    folder,
+                    &node.children,
+                    now,
+                    depth + 1,
+                    summary,
+                    distinct,
+                    occurrences,
+                );
             }
             None => {
                 let occurrence = occurrences.entry((false, node.title.trim())).or_insert(0);

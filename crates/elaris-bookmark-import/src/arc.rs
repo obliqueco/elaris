@@ -37,7 +37,7 @@ fn read_sidebar(bytes: &[u8], section: &str) -> Result<Import, Error> {
         .and_then(Value::as_array)
         .ok_or_else(|| Error::invalid("it isn't an Arc sidebar file"))?;
     let mut import = Import::default();
-    for container in containers.iter().filter(|c| c["items"].is_array()) {
+    for (_, container) in item_containers(containers) {
         import.other.extend(read_container(container, section));
     }
     if import.link_count() == 0 {
@@ -82,7 +82,7 @@ pub(crate) fn tabs(bytes: &[u8]) -> Result<Vec<OpenTab>, Error> {
         .and_then(Value::as_array)
         .ok_or_else(|| Error::invalid("it isn't an Arc sidebar file"))?;
     let mut tabs = Vec::new();
-    for container in containers.iter().filter(|c| c["items"].is_array()) {
+    for (_, container) in item_containers(containers) {
         let tree = Tree::new(container);
         collect(
             tree.favourites(container),
@@ -133,22 +133,22 @@ impl<'a> Tree<'a> {
             .collect()
     }
 
-    fn spaces(&self, container: &Value, section: &str) -> Vec<Node> {
+    fn spaces(&self, container: &Value, section_name: &str) -> Vec<Node> {
         container
             .get("spaces")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
+            .filter(|space| space.is_object())
             .enumerate()
             .filter_map(|(index, space)| {
-                let ids = strings(space.get("containerIDs"));
-                let root = ids
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .find(|pair| pair[0] == section)?[1];
+                let root = section(space, section_name)?;
                 let children = self.children(root, 0);
-                let title = space.get("title").and_then(Value::as_str);
+                let title = space
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
                 Some(Node::folder(
                     title.map_or_else(|| format!("Space {}", index + 1), str::to_owned),
                     0,
@@ -198,6 +198,12 @@ impl<'a> Tree<'a> {
         data.get("list")?;
         Some(Node::folder(title, added, self.children(id, depth)))
     }
+}
+
+fn item_containers(containers: &[Value]) -> impl Iterator<Item = (usize, &Value)> {
+    containers.iter().enumerate().filter(|(index, c)| {
+        c["items"].is_array() && !(*index > 0 && containers[*index - 1].get("incognito").is_some())
+    })
 }
 
 fn strings(value: Option<&Value>) -> Vec<&str> {
@@ -257,14 +263,7 @@ pub(crate) fn migrate(bytes: &[u8], options: Categories) -> Result<BrowserData, 
         .and_then(Value::as_array)
         .ok_or_else(|| Error::invalid("it isn't an Arc sidebar file"))?;
     let mut data = BrowserData::default();
-    for (index, container) in containers
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| c["items"].is_array())
-    {
-        if index > 0 && containers[index - 1].get("incognito").is_some() {
-            continue;
-        }
+    for (index, container) in item_containers(containers) {
         let tree = Tree::new(container);
         let mut favourites = Vec::new();
         let mut owner = "Default";
