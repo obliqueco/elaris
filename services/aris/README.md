@@ -108,13 +108,20 @@ only pauses unsolicited replies until the next direct request or 30 minutes.
 
 During the break Aris refreshes GitHub and the stable release's official docs
 (`.release-docs.json`), even if the release hasn't changed. It reviews up to 100
-preceding messages (18,000 characters) from the same channel. Luna picks up to
-four relevant corrections from `quiet.mjs`, such as reusing supplied OS and build
-details or separating merged changes from released ones. Aris keeps up to six
-per channel and uses them on later turns. `.quiet.json` contains only channel IDs,
-deadlines and lesson keys. It doesn't save the transcript, rewrite code or turn a
-member's arbitrary text into permanent instructions. Keep these ignored files
-writable; a failed review never cancels quiet time.
+messages (18,000 characters) since the last quiet period here. It picks up to
+four relevant reminders from `quiet.mjs` and keeps the latest six per channel.
+If a member supplied a concrete correction, Aris checks the cited question,
+bot answer and later evidence against the exchange. It sends a proposed answer
+to the private review log. Staff can verify it and reply **approve** to that
+message, provide their own replacement or ignore it. Only a staff-approved
+answer goes into `answers.md` for future questions across the server.
+
+**Aris, what did you learn?** shows the reminders and how often each came up.
+**Aris, how many times have you been shushed today?** counts recorded quiet
+periods in this channel (UTC), not guesses from recent messages. The ignored
+`.quiet.json` stores deadlines, totals, up to two days of start times and
+lesson counts by channel, not the transcript or proposed rules. Counts begin
+when recording starts. A failed review never cancels quiet time.
 
 ## Welcomes and releases
 

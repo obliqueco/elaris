@@ -31,18 +31,22 @@ export async function* messagePages(channel, before, most = Infinity) {
 }
 
 // Reads back through a channel, newest messages first, until it has enough of them. Returns them oldest first.
-export async function readBack(channel, nameOf, { before, most = 300, room = 40_000, bot } = {}) {
+export async function readBack(channel, nameOf, { before, after, most = 300, room = 40_000, bot, rows } = {}) {
   const lines = [];
   let left = room;
   for await (const page of messagePages(channel, before, most)) {
     for (const message of page) {
+      if (message.createdTimestamp < after) return lines.reverse().join("\n");
       if (message.webhookId || message.author.bot && message.author.id !== bot) continue;
       const replied = message.mentions?.repliedUser;
       const text = (message.cleanContent ?? message.content).replace(/\s+/g, " ").trim().slice(0, 1000);
       const line = `[${time(message.createdTimestamp)}] ${nameOf(message)}${replied ? ` → ${nameOf({ author: replied })}` : ""}: ${text}${pictures(message).length ? " [picture]" : ""}`;
       left -= line.length;
       if (left < 0) return lines.reverse().join("\n");
-      if (text || pictures(message).length) lines.push(line);
+      if (text || pictures(message).length) {
+        lines.push(line);
+        rows?.unshift({ author: message.author.id, to: replied?.id, text });
+      }
     }
   }
   return lines.reverse().join("\n");

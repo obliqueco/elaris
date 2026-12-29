@@ -83,6 +83,7 @@ const pages = docs(fetch, `${import.meta.dirname}/.release-docs.json`);
 const code = source();
 const silence = quietMode({
   file: `${import.meta.dirname}/.quiet.json`, run,
+  propose: logChannel ? (...args) => answers.correction(...args) : undefined,
   refresh: async () => {
     await Promise.allSettled([github.refresh(), code.refresh(), github.releases()]);
     await pages.update(github.latest()?.name ?? pages.version(), { force: true });

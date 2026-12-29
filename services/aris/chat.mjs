@@ -282,7 +282,7 @@ export function chat(scope, ask, offer, now = Date.now, {
     const usageReport = open || owner ? account() : undefined;
     if (addressed && !catchingUp) {
       const why = followUp(text, lastAction, time);
-      const local = why ?? immediate(text, usageReport);
+      const local = why ?? silence.recall?.(channelId, text) ?? immediate(text, usageReport);
       if (local?.report && offer) {
         const action = { kind: "issue", detail: "I showed you a draft. It hasn’t been posted to GitHub." };
         const sent = await offer(message, local.report, { action });

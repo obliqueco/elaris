@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { PermissionFlagsBits } from "discord.js";
-import { questionIn } from "./review.mjs";
+import { questionIn, suggestionIn } from "./review.mjs";
 import { terms, words } from "./words.mjs";
 
 const intro = "Answers staff taught Aris by replying in the log channel. Edit them freely; changes apply to the next message.";
@@ -40,19 +40,20 @@ export function lessons(file) {
     for (let i = 0; i < 4 && current?.reference; i++) {
       current = await current.fetchReference().catch(() => null);
       const question = current?.author.id === message.client.user.id && questionIn(current.content);
-      if (question) return oneLine(question);
+      if (question) return { question: oneLine(question), suggestion: i === 0 && suggestionIn(current.content) };
     }
     return null;
   }
 
   async function onReply(message) {
     if (message.author.bot || !message.reference) return;
-    const question = await logged(message);
+    const { question, suggestion } = await logged(message) ?? {};
     if (!question) return;
     if (!message.member?.permissions.has(PermissionFlagsBits.ManageGuild)) {
       return message.reply("Only server staff can teach me.");
     }
-    const answer = oneLine(message.content);
+    const input = oneLine(message.content);
+    const answer = /^approve[.!]?$/i.test(input) && suggestion ? suggestion : input;
     const taught = load();
     if (/^(undo|delete|forget)( it| that)?[.!]?$/i.test(answer)) {
       if (!taught.delete(question)) return message.reply("I haven’t been taught an answer to that.");

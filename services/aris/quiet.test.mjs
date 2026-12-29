@@ -6,8 +6,10 @@ import { test } from "node:test";
 import { MessageType } from "discord.js";
 import { chat } from "./chat.mjs";
 import { docs } from "./docs.mjs";
+import { lessons } from "./lessons.mjs";
 import { luna } from "./luna.mjs";
 import { quietCommand, quietMode } from "./quiet.mjs";
+import { review } from "./review.mjs";
 import { voiceReplies } from "./voice.mjs";
 
 const scope = { guildId: "server", channels: new Set(["general", "help"]) };
@@ -142,4 +144,84 @@ test("quiet review refreshes the same release on disk and failed downloads keep 
   status = 500;
   await assert.rejects(pages.update(pages.version(), { force: true }), /500/);
   assert.match(docs(fetchDocs, file).search("retrieval"), /Retrieval fixture/);
+});
+
+test("a proposed correction stays in private review until staff verify it, then survives restart and undo", async t => {
+  const file = folder(t);
+  const answers = `${file}.md`;
+  const taught = lessons(answers);
+  const { message, now, advance } = conversation();
+  const transcript = [message("Where are the theme settings?")];
+  advance(1000);
+  transcript.push(message("Themes are gone.", { author: aris, mentions: { repliedUser: { id: "owner" } } }));
+  advance(1000);
+  transcript.push(message("No, they're in Appearance. member@example.org <@555>"));
+  const mode = quietMode({
+    file, now,
+    run: async input => {
+      assert.match(input.question, /1 \[.*\] Member 1: Where/);
+      assert.match(input.question, /2 \[.*\] Aris → Member 1: Themes/);
+      return JSON.stringify({ lessons: ["product", "product", "correction"], correction: {
+        question: 1, answer: 2, evidence: 3, replacement: "Go to Settings → Appearance.",
+      } });
+    },
+    propose: review(scope, async data => posts.push(data)).correction,
+  });
+  const posts = [];
+  const command = message("Aris shush", { channel: { messages: { fetch: async () => transcript } }, url: "link" });
+  await mode.start(command);
+  assert.equal(posts.length, 1);
+  assert.doesNotMatch(posts[0].content, /member@example|555/);
+  assert.match(posts[0].content, /theme settings[^]*Themes are gone[^]*Appearance[^]*approve/);
+  assert.doesNotMatch(readFileSync(file, "utf8"), /Themes|Appearance|example/);
+  assert.equal(taught.search("theme settings"), "");
+  const reply = (content, staff) => taught.onReply(message(content, {
+    member: { permissions: { has: () => staff } }, reference: { messageId: "log" },
+    fetchReference: async () => ({ author: aris, ...posts[0] }),
+  }));
+  await reply("approve", false);
+  assert.equal(taught.search("theme settings"), "");
+  await reply("approve", true);
+  assert.match(lessons(answers).search("theme settings"), /A: Go to Settings → Appearance\./);
+  await reply("undo", true);
+  assert.equal(taught.search("theme settings"), "");
+});
+
+test("quiet counts and repeated mistake categories survive restarts without replaying stale evidence", async t => {
+  const file = folder(t);
+  const { message, now, advance, sent } = conversation();
+  const reviews = [];
+  const posts = [];
+  const mode = quietMode({
+    file, now, propose: async data => posts.push(data),
+    run: async ({ question }) => {
+      reviews.push(question);
+      return JSON.stringify({ lessons: ["audience", "audience", "invented"], correction: {
+        question: 1, answer: 2, evidence: 48, replacement: "Not supported by a real row",
+      } });
+    },
+  });
+  const history = [];
+  for (let i = 1; i <= 2; i++) {
+    history.push(message(`Question ${i}`));
+    advance(1000);
+    history.push(message(`Bad answer ${i}`, { author: aris }));
+    const command = message("shush", { channel: { messages: { fetch: async () => history } } });
+    await mode.start(command);
+    await mode.start(command);
+    advance(31 * minutes);
+  }
+  assert.equal(reviews.length, 2);
+  assert.doesNotMatch(reviews[1], /Question 1|Bad answer 1/);
+  assert.deepEqual(posts, []);
+  const silence = quietMode({ now, file });
+  assert.match(silence.recall("general", "Aris what did you learn?"), /replying to whom.*2 reviews/);
+  assert.doesNotMatch(silence.recall("general", "Aris what did you learn?"), /invented/);
+  assert.match(silence.recall("help", "shush count"), /don’t have/);
+  const send = chat(scope, () => assert.fail("no chat call"), undefined, now, { silence, health: { down: () => true } });
+  await send(message("Aris how many times have you been shushed today?"));
+  assert.match(sent.at(-1), /recorded 2 quiet periods here today/);
+  advance(24 * 60 * minutes);
+  assert.match(silence.recall("general", "shush count today"), /recorded 0/);
+  assert.match(silence.recall("general", "shush count yesterday"), /recorded 2/);
 });
