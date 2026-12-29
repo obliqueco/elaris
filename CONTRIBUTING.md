@@ -12,15 +12,15 @@ Most interface work needs no engine. `./elaris run --ui` launches the browser wi
 | --- | --- |
 | While editing | `./elaris check --fast` (formatting, type checking, architecture boundaries, source rules, CLI tests) |
 | Before pushing | `./elaris check` (adds Clippy, browser tests and Elaris UI tests) |
-| To match CI exactly | `./elaris check --ci` (adds the C++ formatting and Ladybird patch checks) |
+| Native checks on this host | `./elaris check --ci` (adds C++ formatting and Ladybird patch checks when their tools are available) |
 | One step | `./elaris check --only clippy` (`--list` shows the names) |
 | Visible UI change | `./elaris shots --baseline <earlier captures>`; see [Screenshots and comparisons](docs/ui-design.md#screenshots-and-comparisons) |
 
 These run on the Rust version `rust-toolchain.toml` pins, the one CI installs, so a local pass on a host matches CI on that host. Linux-only code is only compiled on Linux. For C++ bridge changes, run `./elaris cpp-format` and `./elaris cpp-tidy` after configuring the bridge, then follow the [bridge test guide](bridge/README.md).
 
-Every PR runs formatting, Clippy, browser and unit tests, platform builds and package smoke tests. **Verify UI source** includes the CLI and feedback relay tests. CI skips the C++ and patch checks, UI lint ratchet and Linux updater tests when their inputs are unchanged. Run **CI** manually for all checks.
+Every PR runs **Detect changes**, **Verify UI source** (including CLI and feedback relay tests) and **PR gate**. Changes confined to root Markdown, Markdown under `docs/`, `services/`, `tools/tests/`, `.github/ISSUE_TEMPLATE/` or `.github/PULL_REQUEST_TEMPLATE.md` skip the three platform jobs and browser tests. Add a Rust file to the same PR and those jobs run. The C++ and patch checks, UI lint ratchet and Linux updater tests have separate input filters. If CI cannot determine the base, it runs the full set. To request that set yourself, run **CI** manually.
 
-Download `Elaris-UI-macOS-ARM64.tar.gz` or `Elaris-UI-Linux-X64.tar.gz` from the PR's **CI** run under **Artifacts** for seven days. Extract with `tar -xzf <archive>` and run `ElarisDev.app/Contents/MacOS/elaris` or `./elaris` on the matching OS. These are UI-only development builds, not signed releases. Only run trusted code; use a disposable test account. For web content or bridge changes, test with Ladybird separately.
+When the package jobs run, download `Elaris-UI-macOS-ARM64.tar.gz` or `Elaris-UI-Linux-X64.tar.gz` from **CI → Artifacts** for seven days. Extract with `tar -xzf <archive>` and run `ElarisDev.app/Contents/MacOS/elaris` or `./elaris` on the matching OS. These are UI-only development builds, not signed releases. Only run trusted code; use a disposable test account. For web content or bridge changes, test with Ladybird separately.
 
 On fresh runners, a checkout makes even unchanged Rust path dependencies look newer than their compiled libraries. After the registry cache restores, CI restores the UI framework, vendored Rust libraries and the crates that depend on those patches together. It restores original input timestamps only when the file names, modes, contents, compiler and job configuration match. Cargo still checks freshness and builds the browser and test binaries. Only successful pushes to main save this cache; manual runs and retries bypass it.
 

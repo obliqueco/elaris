@@ -53,6 +53,7 @@ With [GitHub CLI](https://cli.github.com/) signed in to github.com and read acce
 ```sh
 ./elaris setup --run       # first time
 ./elaris run               # after editing Elaris
+./elaris build --fast      # compile without launching or rebuilding Ladybird
 ```
 
 A compatible Ladybird already built locally is used first, even if your Rust UI changed. Otherwise, a matching
@@ -63,7 +64,9 @@ newer, at least the producer's macOS version. Keep Xcode selected for app icons 
 The CLI never prompts for GitHub credentials. A verified engine in `build/dev-engines/` works offline for up
 to seven days from the actual native build, not from any later artifact upload. UI-only edits do not invalidate it.
 
-Without a fresh match, the CLI asks before compiling Ladybird. This is expected on a feature branch that
+Without a fresh match, `build --fast` stops instead of starting an engine build. Run `./elaris setup --build` to install prerequisites and build both from source, or `./elaris build` if the prerequisites are already installed.
+
+`setup --run` and `run` ask before compiling Ladybird. This is expected on a feature branch that
 changes native inputs before a matching build exists on main. The default answer is no. Noninteractive runs
 never start the build unless you explicitly allow it:
 

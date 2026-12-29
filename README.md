@@ -42,9 +42,16 @@ Preview the packages and steps first with `./elaris setup --ui --dry-run` (inter
 
 **Work on the interface:** run `./elaris setup --ui --run`. This builds and opens the browser shell without Ladybird, so it cannot load websites. On macOS, install the Xcode Command Line Tools first. Homebrew and full Xcode are not needed for this route.
 
-**Run the full browser:** run `./elaris setup --run`. This builds Ladybird on the first run. On macOS, install Homebrew and select Xcode 26 or newer first. On Linux, setup uses your system package manager and may need sudo. If your distro does not provide a recent Qt development kit, see the Docker option in [Development setup](SETUP.md#linux-in-docker).
+**Run the full browser:** run `./elaris setup --run`. It looks for a current local Ladybird, then a [verified prebuilt engine](SETUP.md#work-on-the-ui-with-real-web-pages), and asks before compiling Ladybird from source. On macOS, select Xcode 26 or newer and install Homebrew if building Ladybird locally. On Linux, setup may need sudo. If your distro lacks a recent Qt development kit, see [Linux in Docker](SETUP.md#linux-in-docker).
 
-After the first run, use `./elaris run --ui` for the shell or `./elaris run https://example.com` for the full browser.
+After setup, use `./elaris run --ui` for the shell or `./elaris run https://example.com` for real pages. To compile without opening a window:
+
+| What changed? | Command |
+| --- | --- |
+| Interface only, no web pages needed | `./elaris build --ui` |
+| Browser code, keeping the same engine | `./elaris build --fast` |
+| Ladybird or the C++ bridge | `./elaris build --ladybird` |
+| Both browser and engine, from source | `./elaris build` |
 
 ## Find your guide
 

@@ -17,6 +17,13 @@ Example: “Fix keyboard focus after closing the active tab. Include a regressio
 - Keep default `cargo run` independent of Ladybird. Integrate the pinned upstream engine from Elaris. Leave vendor sources untouched and document any necessary minimal patches.
 - Prefer the current checkout. If a worktree is necessary, reuse the main Ladybird build where possible.
 
+## Build and test
+
+- For interface work, use `./elaris build --ui` or `./elaris run --ui`. For real pages, `./elaris build --fast` compiles against a current local or verified prebuilt Ladybird without launching. It stops if neither is available.
+- After native changes, use `./elaris build --ladybird` for the engine and bridge or `./elaris build` for both engine and browser. Preserve warm caches; don't start with a clean build.
+- Use `./elaris check --fast` while editing, then follow the acceptance table below. [CI selects jobs by changed paths](CONTRIBUTING.md#check-your-change); a skipped platform job is not a passing platform test.
+- In macOS window tests, the native Site Control Centre lives outside the browser tree. Use `site_controls::window_with_site_controls` in `src/app/tests/` to exercise its shared panel alongside the page.
+
 ## Commits, pushes and pull requests
 
 - At the end of every task, commit the verified changes in logical groups before reporting completion. Make one Conventional Commit per focused change, including its tests. Leave unrelated work untouched, even if it is already staged.
