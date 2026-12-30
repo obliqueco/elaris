@@ -171,6 +171,7 @@ impl Mixer {
             Change::Preset(i) => {
                 mix = SpaceTheme {
                     noise: mix.noise,
+                    glass: mix.glass,
                     ..preset(i, mix.mode)
                 }
             }
@@ -179,7 +180,11 @@ impl Mixer {
                 mix.colors[index] = point;
                 self.dragging = down.then_some(index);
             }
-            Change::Intensity(value) => mix.intensity = value.min(100),
+            Change::Intensity(value) => {
+                mix.intensity = value.min(100);
+                // Solid, the slider could only change half of what it is for.
+                mix.glass = true;
+            }
             Change::Noise(value) | Change::PreviewNoise(value) => mix.noise = value.min(100),
             Change::Add => {
                 let first = mix.colors[0];

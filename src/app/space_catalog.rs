@@ -55,7 +55,16 @@ impl AppState {
         let changed = catalog.entries() != self.browser.catalog.entries();
         self.browser.catalog = catalog;
         if changed {
+            let customized_theme = |state: &Self| {
+                let id = state.customize.as_ref()?.space;
+                state.browser.spaces().get(id).map(|space| space.theme)
+            };
+            let before = customized_theme(self);
             self.load_catalog_spaces(self.browser.active_profile(), false);
+            if customized_theme(self) != before {
+                // Normal dismissal would save a stale grain preview and re-enter sync.
+                self.customize = None;
+            }
         }
         true
     }
@@ -85,10 +94,23 @@ impl AppState {
         let shared = self.session_shared();
         let mut windows = shared.sessions();
         let current = Arc::ptr_eq(&windows.catalog, &self.browser.catalog);
-        self.browser.publish_spaces(
-            Arc::make_mut(&mut windows.catalog),
-            self.spaces_ui.published.as_ref().map(|(spaces, _)| spaces),
-        );
+        let previous = self.spaces_ui.published.as_ref().map(|(spaces, _)| spaces);
+        // Customize publishes a whole theme. Resolve a concurrent edit before it can be overwritten.
+        if !current
+            && let Some(open) = self.customize
+            && let Some(old) = previous.and_then(|spaces| spaces.get(open.space))
+            && let Some(incoming) = windows
+                .catalog
+                .entries()
+                .iter()
+                .find(|entry| entry.catalog_id == old.catalog_id)
+            && incoming.theme != old.theme
+        {
+            self.customize = None;
+            self.browser.set_space_theme(open.space, incoming.theme);
+        }
+        self.browser
+            .publish_spaces(Arc::make_mut(&mut windows.catalog), previous);
         // A save can precede the next poll. Leave unseen changes pending for sync.
         if current {
             self.browser.catalog = Arc::clone(&windows.catalog);

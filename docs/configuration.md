@@ -19,11 +19,15 @@ swatch or roll the die. The sun, half-circle and moon choose light, system or da
 the browser, not websites. Click outside to keep the mix or press Escape to undo this edit.
 Each Space remembers its mix after a restart, even when Spaces share settings.
 
-The wave controls the tint and blur together. At zero the background is solid. Moving right
-increases tint opacity and, on macOS, blends in more frosted material. On Linux it enables
-blur where available; the compositor sets the blur radius. The round dial controls noise only.
-The mix overrides the default window effects. Right-click the colour field to remove it
-and restore the previous accent and effects.
+The wave controls how strong and how opaque the tint is. At zero the desktop shows clearly
+through the window. Moving right adds colour and covers more of the desktop and, on macOS,
+blends in more frosted material. On Linux the compositor sets the blur radius. The round dial
+controls noise only.
+
+While a Space has a mix, **Settings → Appearance → Window effects** edits that Space alone.
+**Transparency** there is the wave in reverse: 30% transparency is 70% tint. Turning **Glass**
+off makes the Space's background solid, and moving the wave turns it back on. Right-click the
+colour field to remove it and restore the previous accent and effects.
 
 Choosing **Accent colour** replaces the mix. With several Spaces, it changes only the
 Space on screen. A Space without its own colour uses the default accent for Spaces

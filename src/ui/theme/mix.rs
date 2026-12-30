@@ -33,7 +33,14 @@ pub(crate) fn mix_color(point: ThemePoint) -> Color {
 }
 
 pub(super) fn glass_requested(mix: SpaceTheme) -> bool {
-    mix.intensity > 0 && !REDUCED_TRANSPARENCY.get()
+    mix.glass && !REDUCED_TRANSPARENCY.get()
+}
+
+/// How much a mix at `strength` covers the desktop. The upper half stays gentle, since most mixes
+/// sit there, and the lower half falls away to clearly see-through.
+fn glass_alpha(strength: f32) -> f32 {
+    let below_half = (0.5 - strength).max(0.0);
+    0.55 + 0.40 * strength - 1.6 * below_half * below_half
 }
 
 fn tone(point: ThemePoint, dark: bool, strength: f32, depth: f32) -> Color {
@@ -60,15 +67,12 @@ pub(crate) fn for_mix(settings: &Settings, mix: SpaceTheme, system_dark: bool) -
     let dark = mix.dark(system_dark);
     let strength = f32::from(mix.intensity) / 100.0;
     let glass = super::glass_supported() && glass_requested(mix);
-    let translucent = if cfg!(elaris_ui = "macos") {
-        dark == system_dark
-    } else {
-        !INCREASED_CONTRAST.get()
-    };
+    let translucent =
+        !INCREASED_CONTRAST.get() && (cfg!(not(elaris_ui = "macos")) || dark == system_dark);
     let alpha = if !glass {
         1.0
     } else if translucent {
-        0.55 + 0.40 * strength
+        glass_alpha(strength)
     } else {
         let minimum = super::min_glass_alpha(dark);
         minimum + (0.99 - minimum) * strength

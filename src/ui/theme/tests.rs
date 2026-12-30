@@ -153,6 +153,35 @@ fn mixed_chrome_stays_legible_at_the_edges_of_the_wheel() {
     }
 }
 
+#[test]
+fn a_mix_ranges_from_clear_glass_to_nearly_solid() {
+    let _guard = SystemPrefsGuard;
+    follow_compositor_blur(true);
+    let alpha = |intensity, glass| {
+        let mix = SpaceTheme {
+            intensity,
+            glass,
+            ..Default::default()
+        };
+        for_mix(&Settings::default(), mix, true).window.a
+    };
+    let steps: Vec<_> = (0..=100).map(|strength| alpha(strength, true)).collect();
+    assert!(steps[0] < 0.2, "{}", steps[0]);
+    assert!((steps[100] - 0.95).abs() < 1e-5);
+    for pair in steps.windows(2) {
+        // Every step shows, and none jumps.
+        assert!((0.003..0.03).contains(&(pair[1] - pair[0])), "{pair:?}");
+    }
+    // Mixes at 50% and above look as they did before the range grew.
+    for (strength, alpha) in steps.iter().enumerate().skip(50) {
+        let before = 0.55 + 0.40 * strength as f32 / 100.0;
+        assert!((alpha - before).abs() < 1e-5, "{strength}");
+    }
+    for strength in [0, 50, 100] {
+        assert_eq!(alpha(strength, false), 1.0);
+    }
+}
+
 #[cfg(elaris_ui = "linux")]
 #[test]
 fn wayland_mix_stays_translucent_with_legible_stops() {

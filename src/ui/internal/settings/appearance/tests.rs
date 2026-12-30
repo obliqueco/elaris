@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::tab::TabSection;
 use elaris_core::context::ProfileId;
 use elaris_session::spaces::SpaceTheme;
 use elaris_ui::{Env, Key, KeyEvent, Mods, Runtime};
@@ -28,7 +29,22 @@ fn rect(ui: &Runtime<AppState>, key: &str) -> [f32; 4] {
 }
 
 fn click(ui: &mut Runtime<AppState>, key: &str) {
-    let [x, y, w, h] = rect(ui, key);
+    click_rect(ui, rect(ui, key));
+}
+
+fn switch_rect(ui: &Runtime<AppState>, label: &str) -> [f32; 4] {
+    ui.elements()
+        .into_iter()
+        .find(|e| e.role == "switch" && e.label.as_deref() == Some(label) && !e.exiting)
+        .unwrap_or_else(|| panic!("missing {label}"))
+        .rect
+}
+
+fn click_switch(ui: &mut Runtime<AppState>, label: &str) {
+    click_rect(ui, switch_rect(ui, label));
+}
+
+fn click_rect(ui: &mut Runtime<AppState>, [x, y, w, h]: [f32; 4]) {
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     ui.pointer_move(x, y);
     ui.pointer_down(x, y);
@@ -162,8 +178,6 @@ fn themed(noise: u8, noise_only: bool) -> Option<SpaceTheme> {
     })
 }
 
-const GRAIN_SWITCH: &str = "page-switch-0-grain";
-
 #[test]
 fn grain_controls_edit_the_active_spaces_own_grain() {
     for noise_only in [false, true] {
@@ -182,9 +196,9 @@ fn grain_controls_edit_the_active_spaces_own_grain() {
         assert_eq!(ui.state.space_theme(), themed(51, noise_only));
 
         // Off is 0%, where the dial shows it too, and on brings the strength back.
-        click(&mut ui, GRAIN_SWITCH);
+        click_switch(&mut ui, "Grain");
         assert_eq!(ui.state.space_theme(), themed(0, noise_only));
-        click(&mut ui, GRAIN_SWITCH);
+        click_switch(&mut ui, "Grain");
         assert_eq!(ui.state.space_theme(), themed(51, noise_only));
 
         // Reaching 0% keeps the slider under the pointer.
@@ -256,7 +270,7 @@ fn customize_and_appearance_share_a_themed_spaces_grain() {
     assert_eq!(state.space_grain(), (true, 64));
 
     // Neither Escape nor the mixer's older copy may undo the edit made in Appearance.
-    state.grain_owner().set(&mut state, 35);
+    state.grain_owner().set_grain(&mut state, 35);
     state.apply_customize(Change::Cancel);
     assert_eq!(state.space_theme(), themed(35, false));
     state.open_customize();
@@ -273,7 +287,7 @@ fn grain_stays_the_profiles_without_a_space_theme_or_with_webpage_themes() {
         state.set_space_grain_enabled(false);
         assert!(!state.settings.grain_enabled);
         state.set_space_grain_enabled(true);
-        state.grain_owner().set(state, strength);
+        state.grain_owner().set_grain(state, strength);
         assert!(state.settings.grain_enabled);
         assert_eq!(state.settings.grain, strength);
     };
@@ -302,7 +316,7 @@ fn a_removed_grain_owner_cannot_restore_a_theme_or_write_the_profile() {
     let owner = state.grain_owner();
     let profile = state.settings.grain;
     state.set_space_theme(None);
-    owner.set(&mut state, 70);
+    owner.set_grain(&mut state, 70);
     assert_eq!(state.space_theme(), None);
     assert_eq!(state.settings.grain, profile);
 }
@@ -363,6 +377,230 @@ fn cancelling_a_grain_drag_keeps_the_strength_to_turn_back_on_at() {
     assert_eq!(ui.state.space_grain(), (false, 0));
     ui.update(|state, _| state.set_space_grain_enabled(true));
     assert_eq!(ui.state.space_grain(), (true, 70));
+}
+
+fn themed_glass() -> Runtime<AppState> {
+    let mut ui = appearance(1280.0, true);
+    ui.set_window_backdrop_supported(elaris_ui::WindowBackdrop::Blur, true);
+    ui.update(|state, _| {
+        state.settings.glass_enabled = false;
+        state.settings.tint_opacity = 20;
+        state.set_space_theme(themed(24, false));
+    });
+    ui.frame(0.016);
+    ui.frame(0.016);
+    ui
+}
+
+fn alpha(ui: &Runtime<AppState>) -> f32 {
+    crate::ui::theme::for_window(&ui.state, true).window.a
+}
+
+#[test]
+fn transparency_and_glass_change_a_themed_spaces_window() {
+    let mut ui = themed_glass();
+    let mut other = ui.state.browser.active_space();
+    ui.update(|state, _| {
+        other = state
+            .browser
+            .create_space("Second", None, None, ProfileId::DEFAULT)
+            .unwrap();
+        state.browser.set_space_theme(other, themed(24, false));
+    });
+    click(&mut ui, "transparency-slider");
+    let mut last = 1.0;
+    for (key, transparency) in [(Key::Home, 0), (Key::Right, 1), (Key::End, 100)] {
+        press(&mut ui, key);
+        assert_eq!(ui.state.glass_owner().transparency(&ui.state), transparency);
+        assert!(alpha(&ui) < last, "{transparency}");
+        last = alpha(&ui);
+    }
+    assert!(last < 0.2, "{last}");
+
+    let clear = ui.state.space_theme().unwrap();
+    click_switch(&mut ui, "Glass");
+    assert_eq!(alpha(&ui), 1.0);
+    assert!(ui.find("transparency-slider").is_none());
+    click_switch(&mut ui, "Glass");
+    assert_eq!(alpha(&ui), last);
+    assert_eq!(ui.state.space_theme(), Some(clear));
+
+    // Neither the profile nor another space follows.
+    assert!(!ui.state.settings.glass_enabled);
+    assert_eq!(ui.state.settings.tint_opacity, 20);
+    let other = ui.state.browser.spaces().get(other).unwrap();
+    assert_eq!(other.theme, themed(24, false));
+}
+
+#[test]
+fn grain_and_glass_switches_leave_each_other_alone() {
+    let mut ui = themed_glass();
+    let look = |ui: &Runtime<AppState>| {
+        let mix = ui.state.space_theme().unwrap();
+        (mix.noise, mix.glass, mix.intensity)
+    };
+    assert_eq!(look(&ui), (24, true, 68));
+    click_switch(&mut ui, "Grain");
+    assert_eq!(look(&ui), (0, true, 68));
+    click_switch(&mut ui, "Glass");
+    assert_eq!(look(&ui), (0, false, 68));
+    // Grain comes back at its own strength, on a solid window and on glass.
+    click_switch(&mut ui, "Grain");
+    assert_eq!(look(&ui), (24, false, 68));
+    click_switch(&mut ui, "Grain");
+    click_switch(&mut ui, "Glass");
+    click(&mut ui, "transparency-slider");
+    assert_eq!(look(&ui), (0, true, 50));
+    click_switch(&mut ui, "Grain");
+    assert_eq!(look(&ui), (24, true, 50));
+    click(&mut ui, "grain-slider");
+    assert_eq!(look(&ui), (50, true, 50));
+}
+
+#[test]
+fn a_switch_dragged_while_changing_space_leaves_both_spaces_alone() {
+    use crate::shortcuts::{Shortcut, dispatch};
+
+    for (name, redraw_before_release) in [
+        ("Glass", false),
+        ("Glass", true),
+        ("Grain", false),
+        ("Grain", true),
+    ] {
+        let mut ui = themed_glass();
+        let first = ui.state.browser.active_space();
+        ui.update(|state, _| {
+            let second = state
+                .browser
+                .create_space("Second", None, None, ProfileId::DEFAULT)
+                .unwrap();
+            state.browser.set_space_theme(second, themed(20, false));
+            // Favourites are shared, so this page stays under the pointer in both spaces.
+            let settings = state.browser.active_tab().unwrap().id();
+            state
+                .browser
+                .move_tab_to(settings, TabSection::Favourite, 0)
+                .unwrap();
+            state.browser.focus_space(second);
+            state.browser.activate_tab(settings);
+            state.browser.focus_space(first);
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        let [x, y, w, h] = switch_rect(&ui, name);
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.pointer_move(x - w, y);
+        ui.frame(0.016);
+        ui.update(|state, tx| dispatch(state, Shortcut::NextSpace, tx));
+        if redraw_before_release {
+            ui.frame(0.016);
+            ui.frame(0.016);
+            switch_rect(&ui, name);
+        }
+        assert_ne!(ui.state.browser.active_space(), first);
+        ui.pointer_up(x - w, y);
+        ui.frame(0.016);
+        let first = ui.state.browser.spaces().get(first).unwrap().theme;
+        let case = format!("{name}, redraw_before_release={redraw_before_release}");
+        assert_eq!(first, themed(24, false), "{case}");
+        assert_eq!(ui.state.space_theme(), themed(20, false), "{case}");
+    }
+}
+
+#[test]
+fn a_grain_only_theme_leaves_glass_to_the_profile() {
+    let mut ui = themed_glass();
+    ui.update(|state, _| state.set_space_theme(themed(24, true)));
+    ui.frame(0.016);
+    click_switch(&mut ui, "Glass");
+    assert!(ui.state.settings.glass_enabled);
+    click(&mut ui, "transparency-slider");
+    press(&mut ui, Key::End);
+    assert_eq!(ui.state.settings.tint_opacity, 0);
+    assert_eq!(ui.state.space_theme(), themed(24, true));
+}
+
+#[test]
+fn customize_and_appearance_share_a_themed_spaces_transparency() {
+    use crate::ui::customize::Change;
+
+    let mut state = AppState::new(None);
+    let shown = |state: &AppState| state.glass_owner().transparency(state);
+    state.set_space_theme(themed(24, false));
+    state.open_customize();
+    for strength in [0, 35, 100] {
+        state.apply_customize(Change::Intensity(strength));
+        assert_eq!(shown(&state), 100 - strength);
+    }
+    state.apply_customize(Change::Cancel);
+    assert_eq!(state.space_theme(), themed(24, false));
+
+    // An edit made in Appearance shows in Customize, and its older copy can't undo it.
+    state.open_customize();
+    state.glass_owner().set_transparency(&mut state, 58);
+    state.apply_customize(Change::Cancel);
+    state.open_customize();
+    let intensity = |state: &AppState| state.customize.unwrap().mixer.theme.unwrap().intensity;
+    assert_eq!((shown(&state), intensity(&state)), (58, 42));
+
+    // Picking other colours keeps glass off.
+    state.glass_owner().set_glass(&mut state, false);
+    state.open_customize();
+    state.apply_customize(Change::Preset(1));
+    let solid = state.space_theme();
+    assert!(!solid.unwrap().glass);
+
+    // The slider brings it back, and Escape returns to the solid look.
+    state.apply_customize(Change::Close);
+    state.open_customize();
+    state.apply_customize(Change::Intensity(30));
+    assert!(state.space_theme().unwrap().glass);
+    assert_eq!(shown(&state), 70);
+    state.apply_customize(Change::Cancel);
+    assert_eq!(state.space_theme(), solid);
+}
+
+#[test]
+fn a_themed_transparency_drag_is_cancelled_on_its_own_space() {
+    use crate::shortcuts::{Shortcut, dispatch};
+
+    for switch in [false, true] {
+        let mut ui = themed_glass();
+        let first = ui.state.browser.active_space();
+        ui.update(|state, _| {
+            let second = state
+                .browser
+                .create_space("Second", None, None, ProfileId::DEFAULT)
+                .unwrap();
+            state.browser.set_space_theme(second, themed(20, false));
+        });
+        ui.frame(0.016);
+        let [x, y, w, h] = rect(&ui, "transparency-slider");
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.frame(0.016);
+        assert_eq!(ui.state.space_theme().unwrap().intensity, 50);
+        // The control is rebuilt for each step, and the drag must follow it.
+        ui.pointer_move(x + super::SLIDER_TRAVEL * 0.25, y);
+        ui.frame(0.016);
+        assert_eq!(ui.state.space_theme().unwrap().intensity, 25);
+        if switch {
+            ui.update(|state, tx| dispatch(state, Shortcut::NextSpace, tx));
+            ui.frame(0.016);
+            ui.frame(0.016);
+            assert_eq!(ui.state.space_theme(), themed(20, false));
+        } else {
+            press(&mut ui, Key::Escape);
+        }
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        let theme = ui.state.browser.spaces().get(first).unwrap().theme;
+        assert_eq!(theme, themed(24, false));
+        assert_eq!(ui.state.settings.tint_opacity, 20);
+    }
 }
 
 #[test]

@@ -155,6 +155,7 @@ const PINNED_CLOSE: Entry = Entry::new("pinned-close", "When closing a pinned ta
         "reset",
         "switch",
         "sleep",
+        "unload",
     ]);
 const PINNED_RESTORE: Entry = Entry::new(
     "pinned-restore-home",

@@ -54,6 +54,13 @@ pub struct SpaceTheme {
     pub noise: u8,
     #[serde(default)]
     pub noise_only: bool,
+    /// Whether the desktop shows through the tint.
+    #[serde(default = "glass_by_default")]
+    pub glass: bool,
+}
+
+fn glass_by_default() -> bool {
+    true
 }
 
 impl Default for SpaceTheme {
@@ -66,6 +73,7 @@ impl Default for SpaceTheme {
             intensity: 68,
             noise: 24,
             noise_only: false,
+            glass: true,
         }
     }
 }
@@ -92,8 +100,14 @@ impl SpaceTheme {
     pub(crate) fn read<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<Self>, D::Error> {
-        let theme: Option<Self> = crate::session::lenient(deserializer)?;
-        Ok(theme.filter(Self::valid))
+        let saved = serde_json::Value::deserialize(deserializer)?;
+        // Before the glass switch, a mix at 0% was solid. It keeps that look.
+        let solid = saved.get("glass").is_none() && saved["intensity"] == 0;
+        let theme: Option<Self> = serde_json::from_value(saved).unwrap_or_default();
+        Ok(theme.filter(Self::valid).map(|mut theme| {
+            theme.glass &= !solid;
+            theme
+        }))
     }
 }
 

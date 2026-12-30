@@ -400,7 +400,7 @@ placement rule that snaps to the nearest slot. Reopening a closed tab returns it
 folder survives. Links and duplicates opened from a regular folder tab stay in the folder; new tabs
 and links from pinned tabs land outside. Resetting or hibernating a pinned tab keeps its folder. A
 split joins into one row only when its tabs share a section and folder, and splitting never moves
-tabs. Private windows keep folders like any window and never save them. Unload All Tabs asks every
+tabs. Private windows keep folders like any window and never save them. Hibernate Tabs asks every
 awake page inside a folder and its subfolders through the usual unload check, and cancels if a page
 stays or the folder's awake tabs change meanwhile. Once all agree it moves off them once, onto an
 awake tab whose split holds none of them or else the blank page, sleeps them and closes the folder.

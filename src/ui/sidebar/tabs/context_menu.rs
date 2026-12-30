@@ -759,7 +759,7 @@ fn folder_menu(state: &AppState, theme: &Theme, menu: Menu, folder: FolderId) ->
     }
     if !empty {
         menu = menu.separator().item(
-            MenuItem::new("Unload Tabs")
+            MenuItem::new("Hibernate Tabs")
                 .disabled(state.browser.private || state.folder_unload_targets(folder).is_empty())
                 .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
                     state.dismiss_context_menu();
@@ -1081,7 +1081,7 @@ mod tests {
                 "Move to",
                 "Sort Tabs",
                 "Copy Links",
-                "Unload Tabs",
+                "Hibernate Tabs",
                 "Ungroup Folder",
                 "Delete Folder",
             ]

@@ -144,7 +144,7 @@ static CATEGORIES: &[Category] = &[
             short: "Memory",
             icon: &icons::ACTIVITY,
         },
-        summary: "Put inactive tabs to sleep and choose which sites stay awake.",
+        summary: "Hibernate inactive tabs and choose which sites stay awake.",
         entries: memory::ENTRIES,
         sections: memory::sections,
     },

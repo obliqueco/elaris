@@ -206,7 +206,7 @@ impl AppState {
         self.browser.delete_empty_folder(folder);
     }
 
-    /// The tabs Unload All Tabs puts to sleep: the awake web pages anywhere inside `folder`.
+    /// The tabs Hibernate Tabs puts to sleep: the awake web pages anywhere inside `folder`.
     pub(crate) fn folder_unload_targets(&self, folder: FolderId) -> Vec<TabId> {
         self.browser
             .folder_tabs(folder)

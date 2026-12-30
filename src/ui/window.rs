@@ -632,8 +632,13 @@ mod tests {
         assert_eq!(opacity(&ui, "window-solid"), 1.0);
         assert!(opacity(&ui, "window-grain") > 0.0);
         ui.set_system_reduced_transparency(false);
-        draw(&mut ui, 0, 100);
+        let clear = draw(&mut ui, 0, 100);
+        assert_eq!(opacity(&ui, "window-solid"), 0.0);
+        assert!(clear.window.a < 0.2);
+        ui.update(|state, _| state.glass_owner().set_glass(state, false));
+        ui.frame(0.016);
         assert_eq!(opacity(&ui, "window-solid"), 1.0);
+        assert_eq!(theme::for_window(&ui.state, false).window.a, 1.0);
         assert!(!ui.state.settings.glass_enabled && !ui.state.settings.grain_enabled);
     }
 }

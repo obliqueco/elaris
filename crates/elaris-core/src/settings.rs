@@ -571,8 +571,8 @@ impl PinnedClose {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::ResetSleepSwitch => "Reset, sleep and switch",
-            Self::SleepSwitch => "Sleep and switch",
+            Self::ResetSleepSwitch => "Reset, hibernate and switch",
+            Self::SleepSwitch => "Hibernate and switch",
             Self::ResetSwitch => "Reset and switch",
             Self::Switch => "Switch only",
             Self::Reset => "Reset only",

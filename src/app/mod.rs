@@ -93,7 +93,6 @@ mod profile_actions;
 mod search_engines;
 mod session;
 mod settings_actions;
-pub(crate) use settings_actions::GrainOwner;
 mod settings_search;
 mod settings_sharing;
 mod shields_picker;

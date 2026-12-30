@@ -10,7 +10,7 @@ use elaris_core::appearance::{Accent, AccentColor};
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{Drag, El, Key, Phase, col, el, row, text, text_input};
 
-use crate::app::{AppState, GrainOwner};
+use crate::app::AppState;
 use crate::platform::haptics::{self, Haptic};
 use crate::ui::components::menu::Dropdown;
 use crate::ui::internal::PageContext;
@@ -66,7 +66,7 @@ const GLASS_STYLE: Entry = Entry::new(
     "Applies to the window and sidebar. Liquid Glass requires macOS 26 or later.",
 )
 .keywords(&["frosted", "liquid"])
-.when(glass_on);
+.when(glass_style_shown);
 const TRANSPARENCY: Entry = Entry::new(
     "glass-transparency",
     "Transparency",
@@ -150,7 +150,13 @@ fn accent_color_control(selected: Accent, theme: &Theme) -> El {
     choices
 }
 fn glass_on(state: &AppState) -> bool {
-    theme::glass_supported() && state.settings.glass_enabled
+    theme::glass_supported() && state.glass_owner().glass(state)
+}
+
+/// A space's own colours always tint the same glass.
+#[cfg(not(elaris_ui = "linux"))]
+fn glass_style_shown(state: &AppState) -> bool {
+    glass_on(state) && state.own_space_theme().is_none_or(|mix| mix.noise_only)
 }
 
 fn grain_on(state: &AppState) -> bool {
@@ -229,23 +235,30 @@ fn glass_rows(cx: &mut PageContext) -> Vec<El> {
     if !(GLASS.visible)(state) {
         return Vec::new();
     }
-    let glass = cx.switch(GLASS.id, GLASS.title, glass_on, |state, next, tx| {
-        state.set_glass_enabled(next);
-        tx.animated();
+    let owner = state.glass_owner();
+    let key = owner.key(GLASS.id);
+    let glass = cx.switch(&key, GLASS.title, glass_on, move |state, next, tx| {
+        if state.glass_owner() == owner {
+            owner.set_glass(state, next);
+            tx.animated();
+        }
     });
     let mut rows = vec![toggle(cx, &GLASS, glass)];
     // The other glass settings only show through glass, so their rows leave while it is off.
     if glass_on(state) {
         // Compositor blur has one look, so the style choice is the Mac's alone.
         #[cfg(not(elaris_ui = "linux"))]
-        rows.push(setting(cx, &GLASS_STYLE, glass_style(cx)));
+        if glass_style_shown(state) {
+            rows.push(setting(cx, &GLASS_STYLE, glass_style(cx)));
+        }
         let control = material_slider(
             cx,
             &TRANSPARENCY,
             "transparency-slider",
-            |state| 100u8.saturating_sub(state.settings.tint_opacity),
-            |state, value| state.set_tint_opacity(100u8.saturating_sub(value)),
+            move |state| owner.transparency(state),
+            move |state, value| owner.set_transparency(state, value),
         );
+        let control = control.key(owner.key("transparency"));
         rows.push(setting(cx, &TRANSPARENCY, control));
     }
     rows
@@ -272,26 +285,28 @@ fn glass_style(cx: &PageContext) -> El {
 fn material(cx: &mut PageContext) -> El {
     let state = cx.state;
     let mut rows = glass_rows(cx);
-    let grain = cx.switch(GRAIN.id, GRAIN.title, grain_on, |state, next, tx| {
-        state.set_space_grain_enabled(next);
-        tx.animated();
+    let owner = state.grain_owner();
+    let key = owner.key(GRAIN.id);
+    let grain = cx.switch(&key, GRAIN.title, grain_on, move |state, next, tx| {
+        if state.grain_owner() == owner {
+            state.set_space_grain_enabled(next);
+            tx.animated();
+        }
     });
     rows.push(toggle(cx, &GRAIN, grain));
     if grain_intensity_shown(state) {
-        let owner = state.grain_owner();
-        // A held drag follows a rebuilt control at the same path. A new owner ends it.
-        let key = match owner {
-            GrainOwner::Space(id) => format!("grain-space-{}", id.raw()),
-            GrainOwner::Profile(id) => format!("grain-profile-{}", id.raw()),
-        };
         let control = material_slider(
             cx,
             &GRAIN_INTENSITY,
             "grain-slider",
-            move |state| owner.get(state).1,
-            move |state, value| owner.set(state, value),
+            move |state| owner.grain(state).1,
+            move |state, value| owner.set_grain(state, value),
         );
-        rows.push(setting(cx, &GRAIN_INTENSITY, control.key(key)));
+        rows.push(setting(
+            cx,
+            &GRAIN_INTENSITY,
+            control.key(owner.key("grain")),
+        ));
     }
     if let Some(mix) = state.own_space_theme() {
         let reset = crate::ui::components::controls::settings_button("Remove Space Theme")
@@ -303,8 +318,10 @@ fn material(cx: &mut PageContext) -> El {
             &SPACE_THEME,
             Some(if mix.noise_only {
                 "This Space uses its own grain. Grain changes below apply only here."
+            } else if glass_on(state) {
+                "This Space has its own colours. Changes below apply only here, and higher transparency also fades the colours."
             } else {
-                "This Space uses its own tint and blur. Grain changes below apply only here."
+                "This Space has its own colours. Changes below apply only here."
             }),
             Some(reset),
             rows,

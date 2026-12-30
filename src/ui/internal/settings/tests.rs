@@ -331,6 +331,25 @@ fn compact_categories_have_readable_labels_and_reachable_targets() {
 }
 
 #[test]
+fn memory_saver_is_found_by_every_word_for_hibernating() {
+    let state = settings_state("settings-general");
+    for query in [
+        "hibernate",
+        "sleep",
+        "sleeping tabs",
+        "inactive tabs",
+        "wake tab",
+        "unload tabs",
+    ] {
+        let hits = search(query, &state, CATEGORIES);
+        assert!(
+            hits.iter().any(|hit| hit.title == "Memory Saver"),
+            "{query}"
+        );
+    }
+}
+
+#[test]
 fn search_groups_reveal_all_matches_and_reset_for_a_new_query() {
     let mut state = settings_state("settings-general");
     state.settings_search.replace_text("tab");

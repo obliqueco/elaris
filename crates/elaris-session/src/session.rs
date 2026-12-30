@@ -1976,6 +1976,33 @@ mod tests {
     }
 
     #[test]
+    fn a_mix_saved_before_the_glass_switch_keeps_its_look() {
+        use serde_json::json;
+        let mut spaces = Spaces::default();
+        let id = spaces.first();
+        spaces.set_theme(id, Some(SpaceTheme::default()));
+        let mut saved = serde_json::to_value(v7(1, &spaces)).unwrap();
+        for (intensity, glass, expected) in [
+            (0, None, false),
+            (1, None, true),
+            (68, None, true),
+            (0, Some(true), true),
+            (68, Some(false), false),
+        ] {
+            let theme = &mut saved["spaces"][0]["theme"];
+            theme["intensity"] = json!(intensity);
+            theme.as_object_mut().unwrap().remove("glass");
+            if let Some(glass) = glass {
+                theme["glass"] = json!(glass);
+            }
+            let bytes = serde_json::to_vec(&saved).unwrap();
+            let restored = decode(&bytes).unwrap().unwrap()[0].saved_spaces();
+            let theme = restored.get(id).unwrap().theme.unwrap();
+            assert_eq!((theme.intensity, theme.glass), (intensity, expected));
+        }
+    }
+
+    #[test]
     fn a_malformed_mix_does_not_cost_the_space_its_tabs_or_accent() {
         use serde_json::json;
         let mut spaces = Spaces::default();

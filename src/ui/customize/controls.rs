@@ -360,7 +360,7 @@ pub(super) fn wave<S: 'static>(mix: SpaceTheme, theme: &Theme, apply: Apply<S>) 
                 .text_muted
                 .mix(theme.overlay_panel, if theme.dark { 0.05 } else { 0.15 }),
         );
-    let label = "Tint and blur";
+    let label = "Tint and opacity";
     let control = canvas(shape)
         .key("customize-intensity")
         .cursor(elaris_ui::Cursor::ResizeEw)

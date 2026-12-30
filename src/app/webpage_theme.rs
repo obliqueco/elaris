@@ -150,5 +150,6 @@ fn webpage_theme(rgb: [u8; 3]) -> SpaceTheme {
         intensity: 100,
         noise: 0,
         noise_only: false,
+        glass: true,
     }
 }

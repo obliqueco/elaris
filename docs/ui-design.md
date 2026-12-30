@@ -65,7 +65,7 @@ Remove from Folder, which moves up one level. The sidebar's empty space offers N
 outside private windows, New Pinned Folder. The folder row's menu offers, in groups: New Tab in
 Folder (regular folders) and New Subfolder (off at the fifth level); Rename, Customize, Duplicate,
 Move to and Sort Tabs (by Site or Title); Copy Links (plain or as Markdown, folders with an
-address); Unload Tabs; then Ungroup Folder, which keeps every tab and subfolder in place one level
+address); Hibernate Tabs; then Ungroup Folder, which keeps every tab and subfolder in place one level
 up, and Delete Folder, which shows how many tabs it will close. An empty folder goes at once.
 One with tabs first asks in a dialog naming the folder and how many tabs and subfolders it holds,
 with a Don't ask again box. **Settings → Tabs & sidebar → Tabs → Ask before deleting a

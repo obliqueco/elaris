@@ -21,9 +21,19 @@ use super::section;
 const MEMORY_SAVER: Entry = Entry::new(
     "memory-saver",
     "Memory Saver",
-    "Inactive tabs stay open but sleep to free memory. Select a sleeping tab to wake it.",
+    "Hibernates background tabs to free memory. A tab reloads when you return to it.",
 )
-.keywords(&["hibernate", "sleep", "ram", "memory", "tabs", "performance"]);
+.keywords(&[
+    "hibernate",
+    "sleeping",
+    "wake",
+    "unload",
+    "inactive",
+    "ram",
+    "memory",
+    "tabs",
+    "performance",
+]);
 const KEEP_AWAKE: Entry = Entry::new(
     "keep-awake-sites",
     "Keep a site awake",
@@ -183,11 +193,11 @@ fn freed() -> Option<String> {
     match crate::app::memory_saver_freed() {
         (_, 0) => None,
         (0, tabs) => Some(format!(
-            "Memory Saver put {} to sleep since Elaris started.",
+            "Memory Saver hibernated {} since Elaris started.",
             tabs_label(tabs)
         )),
         (bytes, tabs) => Some(format!(
-            "{} freed by putting {} to sleep since Elaris started.",
+            "{} freed by hibernating {} since Elaris started.",
             elaris_core::processes::format_memory(bytes),
             tabs_label(tabs)
         )),
@@ -270,7 +280,7 @@ fn kept_site(site: &str, cx: &PageContext) -> El {
     let removed = site.to_owned();
     let remove = controls::icon_button(
         &format!("keep-awake-remove-{site}"),
-        &format!("Let {site} sleep"),
+        &format!("Let {site} hibernate"),
         &icons::CLOSE,
         theme::CLOSE_BUTTON,
         cx.theme,

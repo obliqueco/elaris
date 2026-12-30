@@ -3969,6 +3969,110 @@ fn windows_share_space_edits_but_keep_their_own_tabs() {
 }
 
 #[test]
+fn an_unpublished_customization_cannot_overwrite_another_windows_glass_change() {
+    use crate::ui::customize::Change;
+
+    enum First {
+        Poll,
+        Save,
+        Close,
+        EditGrain,
+    }
+    for first in [First::Poll, First::Save, First::Close, First::EditGrain] {
+        let profile = ProfileShared::detached();
+        let mut one = AppState::new_in(&profile, None);
+        one.set_space_theme(Some(Default::default()));
+        one.persist_session_if_changed();
+        let mut two = AppState::new_in(&profile, None);
+
+        one.open_customize();
+        one.apply_customize(Change::Intensity(42));
+        one.browser.rename_space(one.browser.active_space(), "Home");
+        two.glass_owner().set_glass(&mut two, false);
+        two.persist_session_if_changed();
+        let mut expected = two.space_theme().unwrap();
+        assert!(!expected.glass);
+
+        match first {
+            First::Poll => assert!(one.sync_space_catalog()),
+            First::Save => one.persist_session_if_changed(),
+            First::Close => one.apply_customize(Change::Close),
+            First::EditGrain => {
+                one.grain_owner().set_grain(&mut one, 35);
+                expected.noise = 35;
+            }
+        }
+        assert!(one.customize.is_none());
+        assert_eq!(one.space_theme(), Some(expected));
+        one.apply_customize(Change::Cancel);
+        one.persist_session_if_changed();
+        two.sync_space_catalog();
+        assert_eq!(two.space_theme(), Some(expected));
+        assert_eq!(two.browser.spaces().all()[0].name, "Home");
+    }
+}
+
+#[test]
+fn another_windows_glass_change_survives_cancel_in_customize() {
+    use crate::ui::customize::Change;
+    use elaris_session::spaces::SpaceTheme;
+
+    let profile = ProfileShared::detached();
+    let mut one = AppState::new_in(&profile, None);
+    one.set_space_theme(Some(SpaceTheme::default()));
+    one.persist_session_if_changed();
+    let mut two = AppState::new_in(&profile, None);
+    one.open_customize();
+    one.apply_customize(Change::Intensity(42));
+
+    // Other catalog changes merge with the local edit without ending Customize.
+    let other = two
+        .browser
+        .create_space("Reading", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    two.browser
+        .set_space_theme(other, Some(SpaceTheme::default()));
+    two.browser.rename_space(two.browser.active_space(), "Home");
+    two.persist_session_if_changed();
+    assert!(one.sync_space_catalog());
+    assert!(one.customize.is_some());
+    assert!(two.sync_space_catalog());
+    assert_eq!(two.space_theme().unwrap().intensity, 42);
+
+    two.glass_owner().set_glass(&mut two, false);
+    two.persist_session_if_changed();
+    assert!(one.sync_space_catalog());
+    assert!(one.customize.is_none());
+    one.apply_customize(Change::Cancel);
+    one.persist_session_if_changed();
+    two.sync_space_catalog();
+    assert!(!two.space_theme().unwrap().glass);
+    assert_eq!(one.space_theme(), two.space_theme());
+}
+
+#[test]
+fn a_new_space_theme_discards_another_windows_pending_grain_preview() {
+    use crate::ui::customize::Change;
+
+    for change in [Change::FinishNoise, Change::Close, Change::Preset(1)] {
+        let profile = ProfileShared::detached();
+        let mut one = AppState::new_in(&profile, None);
+        let mut two = AppState::new_in(&profile, None);
+        one.open_customize();
+        one.apply_customize(Change::PreviewNoise(72));
+        two.set_grain(35);
+        two.set_space_theme(Some(Default::default()));
+        two.persist_session_if_changed();
+
+        one.apply_customize(change);
+        assert!(one.customize.is_none());
+        assert_eq!(one.space_theme(), two.space_theme());
+        two.sync_shared_settings();
+        assert_eq!(two.settings.grain, 35, "{change:?}");
+    }
+}
+
+#[test]
 fn changing_a_shared_spaces_profile_reaches_other_windows_without_reloading_tabs() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();

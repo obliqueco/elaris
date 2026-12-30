@@ -200,46 +200,56 @@ pub(crate) fn claim(window: u64) {
 /// Shows, moves, refreshes or hides the popover for `state`, saving its edits. Returns whether
 /// the window's state changed.
 pub(crate) fn poll(state: &mut AppState) -> bool {
+    let Some((owner, showing)) =
+        HOST.with_borrow(|host| host.as_ref().map(|host| (host.owner, host.showing)))
+    else {
+        return false;
+    };
+    if owner != Some(state.window_id) {
+        // Another window took the popover.
+        let was_open = state.customize.is_some();
+        state.close_customize();
+        return was_open;
+    }
+    let edit = EDIT
+        .take()
+        .filter(|e| e.showing == showing && state.customize.is_some());
+    if edit.is_some() {
+        state.sync_shared_settings();
+    }
+    let switched = state
+        .customize
+        .is_some_and(|open| open.space != state.browser.active_space());
+    if switched {
+        state.close_customize();
+    } else if let Some(edit) = edit
+        && let Some(open) = &mut state.customize
+    {
+        open.mixer = edit.mixer;
+        if edit.close != Some(Change::Cancel) {
+            state.set_space_theme(edit.mixer.theme);
+            if let Some((enabled, grain)) = edit.grain {
+                state.set_grain_from_dial(enabled, grain);
+            }
+        }
+        if let Some(change) = edit.close {
+            state.apply_customize(change);
+        }
+    }
+    let dismissed = DISMISSED.get() == Some(showing);
+    if dismissed {
+        DISMISSED.set(None);
+        state.close_customize();
+    }
     HOST.with_borrow_mut(|host| {
-        let Some(host) = host else { return false };
-        let window = state.window_id;
-        if host.owner != Some(window) {
-            // Another window took the popover.
-            let was_open = state.customize.is_some();
-            state.close_customize();
-            return was_open;
+        let Some(host) = host else { return };
+        if host.owner != owner || host.showing != showing {
+            return;
         }
-        if state
-            .customize
-            .is_some_and(|open| open.space != state.browser.active_space())
-        {
-            state.close_customize();
-            host.hide();
-            return true;
-        }
-        let mut edited = false;
-        if let Some(edit) = EDIT.take().filter(|e| e.showing == host.showing)
-            && let Some(open) = &mut state.customize
-        {
-            open.mixer = edit.mixer;
-            if edit.close != Some(Change::Cancel) {
-                state.set_space_theme(edit.mixer.theme);
-                if let Some((enabled, grain)) = edit.grain {
-                    state.sync_shared_settings();
-                    state.set_grain_from_dial(enabled, grain);
-                }
-            }
-            if let Some(change) = edit.close {
-                state.apply_customize(change);
-            }
-            edited = true;
-        }
-        if DISMISSED.get().is_some_and(|show| show == host.showing) {
-            DISMISSED.set(None);
+        if dismissed {
             host.owner = None;
             host.shown = None;
-            state.close_customize();
-            return true;
+            return;
         }
         match state.customize {
             Some(open) => {
@@ -260,8 +270,8 @@ pub(crate) fn poll(state: &mut AppState) -> bool {
             }
             None => host.hide(),
         }
-        edited
-    })
+    });
+    edit.is_some() || switched || dismissed
 }
 
 impl Host {

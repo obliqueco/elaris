@@ -60,13 +60,14 @@ impl MemorySaver {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Off => "Background tabs stay awake.",
+            Self::Off => "Background tabs don't hibernate automatically.",
             Self::Balanced => {
-                "Tabs sleep after 30 minutes of inactivity, or sooner if memory is low. \
+                "Tabs hibernate after 30 minutes of inactivity, or sooner if memory is low. \
                  Favourites stay awake unless memory is critically low."
             }
             Self::Maximum => {
-                "Tabs sleep after 10 minutes of inactivity, or within a minute if memory is low."
+                "Tabs, including Favourites, hibernate after 10 minutes of inactivity, or much sooner \
+                 if memory is low."
             }
         }
     }
