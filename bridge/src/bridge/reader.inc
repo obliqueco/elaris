@@ -5,8 +5,6 @@ static void cancel_reader(ElarisLadybirdView* handle) {
     if (!request)
         return;
     request->timeout->stop();
-    if (request->answer.has_value())
-        handle->view->on_resolved_dom_node_url.remove(*request->answer);
 }
 
 // No answer means the page was busy, went away or can't be read now, and says nothing about what it holds.
@@ -39,8 +37,7 @@ extern "C" int32_t elaris_ladybird_request_reader(ElarisLadybirdView* handle, ui
         finish_reader(handle);
         return succeed();
     }
-    // Patched in WebContent to answer with the projection. The view numbers these requests, so an answer can't be
-    // taken for another one's, and the handler goes away with the request.
+    // WebContent answers this URL request with the reader projection.
     view.resolve_dom_node_url(
         {}, "elaris:reader"_string,
         [handle, request_id, weak = std::weak_ptr(handle->snapshot_generation),
@@ -48,7 +45,6 @@ extern "C" int32_t elaris_ladybird_request_reader(ElarisLadybirdView* handle, ui
          document = view.traversable().active_document().id()](ErrorOr<String> result) {
             if (weak.expired() || !handle->reader || handle->reader->id != request_id)
                 return;
-            handle->reader->answer.clear();
             auto& view = *handle->view;
             if (result.is_error() || generation != *handle->snapshot_generation || !view.has_traversable() ||
                 !view.traversable().display_page() || view.traversable().active_document().id() != document) {
@@ -64,7 +60,5 @@ extern "C" int32_t elaris_ladybird_request_reader(ElarisLadybirdView* handle, ui
             }
             finish_reader(handle, std::string{bytes.characters_without_null_termination(), bytes.length()});
         });
-    for (auto const& handler : view.on_resolved_dom_node_url)
-        handle->reader->answer = max(handler.key, handle->reader->answer.value_or(0));
     return succeed();
 }

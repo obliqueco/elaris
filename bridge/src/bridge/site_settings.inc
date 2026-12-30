@@ -33,17 +33,46 @@ static Optional<ParsedAutoplay> parse_autoplay_settings(int32_t default_policy, 
     return ParsedAutoplay{*policy, AK::move(sites)};
 }
 
+// Use the same partial updates as Ladybird's UI so observers see one complete settings change.
+static void apply_setting(StringView key, JsonObject value) {
+    JsonObject changes;
+    changes.set(key, AK::move(value));
+    WebView::Application::settings().apply_changes(changes.serialized().to_byte_string());
+}
+
+static JsonObject built_in_lists() {
+    auto settings = MUST(JsonValue::from_string(WebView::Application::settings().serialized()));
+    return AK::move(*settings.as_object().get_object("contentBlockers"sv)->get_object("builtInLists"sv));
+}
+
 extern "C" int32_t elaris_ladybird_set_autoplay(ElarisLadybird* bridge, int32_t default_policy, char const* json) {
     if (!bridge || !s_application || !on_owner_thread(bridge) || !json)
         return fail("autoplay settings require the bridge owner thread");
     auto parsed = parse_autoplay_settings(default_policy, json);
     if (!parsed.has_value())
         return fail("invalid autoplay settings");
-    auto& settings = WebView::Application::settings();
-    settings.remove_all_autoplay_site_filters();
-    for (auto const& [site, site_policy] : parsed->sites)
-        settings.add_autoplay_site_filter(site, site_policy);
-    settings.set_autoplay_policy(parsed->policy);
+    auto name = [](Web::HTML::AutoplayPolicy policy) {
+        switch (policy) {
+        case Web::HTML::AutoplayPolicy::AllowAudioAndVideo:
+            return "allow-audio-and-video"sv;
+        case Web::HTML::AutoplayPolicy::BlockAudio:
+            return "block-audio"sv;
+        case Web::HTML::AutoplayPolicy::BlockAudioAndVideo:
+            return "block-audio-and-video"sv;
+        }
+        VERIFY_NOT_REACHED();
+    };
+    JsonArray filters;
+    for (auto const& [site, policy] : parsed->sites) {
+        JsonObject filter;
+        filter.set("filter"sv, site);
+        filter.set("policy"sv, name(policy));
+        filters.must_append(AK::move(filter));
+    }
+    JsonObject autoplay;
+    autoplay.set("policy"sv, name(parsed->policy));
+    autoplay.set("siteFilters"sv, AK::move(filters));
+    apply_setting("autoplay"sv, AK::move(autoplay));
     return succeed();
 }
 
@@ -69,20 +98,18 @@ extern "C" int32_t elaris_ladybird_set_force_dark(ElarisLadybird* bridge, int32_
     auto overrides = parse_force_dark_overrides(json);
     if (!overrides.has_value())
         return fail("invalid force-dark site overrides");
-    auto& settings = WebView::Application::settings();
-    auto content_settings = settings.content_settings();
-    auto next_overrides = overrides.release_value();
-    bool changed = content_settings.enable_force_dark != (enabled != 0) ||
-                   content_settings.force_dark_per_host.size() != next_overrides.size();
-    for (auto const& [host, value] : next_overrides) {
-        if (content_settings.force_dark_per_host.get(host) != value)
-            changed = true;
+    auto const& current = WebView::Application::settings().content_settings();
+    JsonObject hosts;
+    for (auto const& [host, value] : current.force_dark_per_host) {
+        if (!overrides->contains(host))
+            hosts.set(host, JsonValue{});
     }
-    if (changed) {
-        content_settings.enable_force_dark = enabled != 0;
-        content_settings.force_dark_per_host = move(next_overrides);
-        settings.set_content_settings(move(content_settings));
-    }
+    for (auto const& [host, value] : *overrides)
+        hosts.set(host, value);
+    JsonObject content;
+    content.set("enableForceDark"sv, enabled != 0);
+    content.set("forceDarkPerHost"sv, AK::move(hosts));
+    apply_setting("content"sv, AK::move(content));
     return succeed();
 }
 
@@ -113,16 +140,13 @@ extern "C" int32_t elaris_ladybird_set_content_blocking(ElarisLadybird* bridge, 
         selected.set(row.as_string());
     }
 
-    auto& settings = WebView::Application::settings();
-    for (auto const& list : Vector<WebView::ContentBlockerList>(settings.content_blocker_lists())) {
-        if (!list.built_in)
-            continue;
-        auto should_enable = selected.contains(list.identifier);
-        if (should_enable != list.enabled)
-            settings.set_content_blocker_list_enabled(list.identifier, should_enable);
-    }
-
-    settings.set_content_blocker_enabled(enabled != 0);
+    auto lists = built_in_lists();
+    JsonObject enabled_lists;
+    lists.for_each_member([&](auto const& id, auto const&) { enabled_lists.set(id, selected.contains(id)); });
+    JsonObject blockers;
+    blockers.set("enabled"sv, enabled != 0);
+    blockers.set("builtInLists"sv, AK::move(enabled_lists));
+    apply_setting("contentBlockers"sv, AK::move(blockers));
     return succeed();
 }
 
@@ -136,12 +160,30 @@ extern "C" int32_t elaris_ladybird_add_content_blocker_subscription(ElarisLadybi
     if (!url.has_value() || !url->scheme().is_one_of("http"sv, "https"sv))
         return fail("filter subscriptions must use HTTP or HTTPS");
 
+    auto built_in = built_in_lists();
+    JsonArray subscriptions;
+    auto append = [&](String const& id, URL::URL const& address, bool enabled) {
+        JsonObject item;
+        item.set("identifier"sv, id);
+        item.set("url"sv, address.serialize());
+        item.set("enabled"sv, enabled);
+        subscriptions.must_append(AK::move(item));
+    };
     auto& settings = WebView::Application::settings();
     for (auto const& list : settings.content_blocker_lists()) {
-        if (!list.built_in && list.url == url)
+        if (!list.url.has_value() || built_in.has(list.identifier))
+            continue;
+        if (list.url == url)
             return succeed();
+        append(list.identifier, *list.url, list.enabled);
     }
-    settings.add_content_blocker_list(url->serialize(), url);
+    auto id = MUST(String::formatted("list-{:016x}", AK::get_random<u64>()));
+    append(id, *url, true);
+    JsonObject blockers;
+    blockers.set("customSubscriptions"sv, AK::move(subscriptions));
+    apply_setting("contentBlockers"sv, AK::move(blockers));
+    if (!settings.content_blocker_list(id).has_value())
+        return fail("could not add content blocker subscription");
     return succeed();
 }
 
@@ -169,9 +211,10 @@ extern "C" int32_t elaris_ladybird_content_blocker_lists(ElarisLadybird* bridge,
     if (!bridge || !s_application || !on_owner_thread(bridge) || !out_json)
         return fail("content blocker lists require the bridge owner thread");
 
+    auto built_in = built_in_lists();
     AK::JsonArray lists;
     for (auto const& list : WebView::Application::settings().content_blocker_lists()) {
-        if (list.built_in)
+        if (built_in.has(list.identifier))
             continue;
         AK::JsonObject item;
         item.set("identifier"sv, list.identifier);
@@ -193,7 +236,7 @@ extern "C" int32_t elaris_ladybird_remove_content_blocker_list(ElarisLadybird* b
 
     auto& settings = WebView::Application::settings();
     auto list = settings.content_blocker_list(identifier.value());
-    if (!list.has_value() || list->built_in)
+    if (!list.has_value() || built_in_lists().has(list->identifier))
         return fail("custom content blocker list was not found");
     if (!settings.remove_content_blocker_list(identifier.value()))
         return fail("custom content blocker list could not be removed");
@@ -225,6 +268,8 @@ extern "C" int32_t elaris_ladybird_set_custom_content_blocker_filters(ElarisLady
     auto filters = String::from_utf8(StringView{raw_filters, strlen(raw_filters)});
     if (filters.is_error() || filters.value().bytes().size() > 4 * MiB)
         return fail("custom content filters must be valid UTF-8 and no larger than 4 MiB");
-    WebView::Application::settings().set_custom_content_blocker_filters(filters.release_value());
+    JsonObject blockers;
+    blockers.set("customFilters"sv, filters.release_value());
+    apply_setting("contentBlockers"sv, AK::move(blockers));
     return succeed();
 }

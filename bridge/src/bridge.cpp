@@ -45,6 +45,7 @@
 #include <AK/JsonObject.h>
 #include <AK/LexicalPath.h>
 #include <AK/OwnPtr.h>
+#include <AK/Random.h>
 #include <AK/String.h>
 #include <AK/Utf16String.h>
 
@@ -97,6 +98,7 @@
 #include <LibWebView/FileDownloader.h>
 #include <LibWebView/FileSystemStore.h>
 #include <LibWebView/HeadlessWebView.h>
+#include <LibWebView/NotificationBackend.h>
 #include <LibWebView/NowPlayingInfo.h>
 #include <LibWebView/PageBackingStores.h>
 #include <LibWebView/PageHost.h>
@@ -171,7 +173,6 @@ static Core::EventLoop* s_event_loop;
 static std::thread::id s_event_loop_thread;
 static Optional<AK::ByteString> s_download_directory_override;
 
-static ErrorOr<AK::LexicalPath> unique_download_path(AK::ByteString const& directory, AK::String const& file);
 static std::string to_utf8(URL::URL const& url);
 
 // clang-format off
@@ -205,6 +206,7 @@ struct ElarisLadybird {
     std::unique_ptr<ElarisDownloadObserver> download_observer;
     // A delayed reply must never match a replacement view reusing the host tab ID.
     uint64_t next_request{};
+    std::map<uint64_t, WebView::ExtensionTabs::WindowRequestCallback> window_requests{};
     bool permissions_initialized{};
     // Elaris's browser defaults. Ladybird only prompts when a site has no decision, so a blocked default
     // turns that prompt into a silent refusal and leaves explicit site exceptions in charge.
@@ -272,7 +274,6 @@ struct Inspector {
     u64 sequence{};
     u64 document{};
     i64 overlay_node{};
-    std::deque<i64> properties;
     RefPtr<Core::Timer> refresh;
 };
 
@@ -285,8 +286,6 @@ struct PickedNode {
 struct ReaderRequest {
     u64 id;
     RefPtr<Core::Timer> timeout;
-    // Our entry in the view's resolved-URL handlers, until the page answers it.
-    Optional<u64> answer;
 };
 
 struct ElarisLadybirdView {
@@ -300,14 +299,14 @@ struct ElarisLadybirdView {
     double playback_second{-1};
     Gfx::IntSize copied_size{};
     uint64_t menu_request{};
-    Optional<Web::HTML::PreparedNavigationDescriptor> menu_target{};
-    std::map<uint64_t, Web::HTML::PreparedNavigationDescriptor> pending_tabs{};
+    Optional<WebView::WebContentPage::NavigationFromPage> menu_target{};
+    std::map<uint64_t, WebView::WebContentPage::NavigationFromPage> pending_tabs{};
     // ViewImplementation reports find callbacks in the order its page IPC handles requests.
     std::deque<uint64_t> pending_find_requests{};
     RefPtr<Core::Timer> element_pick_wait{};
-    // DOM trees carry no request ID either. The oldest `dom_trees_superseded` of those still due have no reader.
-    size_t dom_trees_due{};
-    size_t dom_trees_superseded{};
+    uint64_t dom_tree_generation{};
+    uint64_t overlay_generation{};
+    uint64_t element_pick_id{};
     Function<void(JsonObject)> dom_tree_reader{};
     std::unique_ptr<Inspector> inspector{};
     std::unique_ptr<ReaderRequest> reader{};
@@ -572,7 +571,7 @@ static std::string to_utf8(URL::URL const& url) {
     return {utf8.characters(), utf8.length()};
 }
 
-void ElarisApplication::open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation,
+void ElarisApplication::open_navigation_in_new_tab(WebView::WebContentPage::NavigationFromPage navigation,
                                                    Web::HTML::ActivateTab activate,
                                                    WebView::ViewImplementation const* source) const {
     // Only registered Elaris views receive input. Auxiliary headless views have no Elaris tab.

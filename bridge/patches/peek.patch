@@ -36,6 +36,14 @@
      }
  };
 
+@@ -985,6 +986,7 @@
+     void replace_context_menu_misspelling(Utf16String const&);
+     void ignore_misspelling(Utf16String const&);
+     void learn_misspelling(Utf16String const&);
++    Optional<WebContentPage::NavigationFromPage> take_context_menu_navigation(u64, ContextMenuNavigationTarget);
+     void do_context_menu_navigation_action(u64 context_menu_id, ContextMenuNavigationTarget, ContextMenuNavigationAction);
+     void do_context_menu_media_action(ContextMenuMediaAction);
+     void copy_context_menu_image();
 --- a/Libraries/LibWebView/WebContentPage.cpp
 +++ b/Libraries/LibWebView/WebContentPage.cpp
 @@ -79,6 +79,8 @@
@@ -58,7 +66,7 @@
 +        auto disposition = mini ? Elaris::mini_disposition
 +            : (modifiers & Elaris::open_link_in_window) ? Elaris::window_disposition : Elaris::peek_disposition;
 +        if (view().take_input_to_open_link_in_new_tab({}, *this))
-+            view().open_navigation_in_new_tab(verified_navigation.release_value(), disposition);
++            view().open_navigation_in_new_tab(from_page.release_value(), disposition);
          return;
      }
      auto open_in_background = modifiers == Web::UIEvents::Mod_PlatformCtrl;

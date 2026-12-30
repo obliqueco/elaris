@@ -6,7 +6,7 @@ static std::set<uint64_t> network_children(WebView::BrowsingSession& session) {
             return;
         auto client = process.client<Requests::RequestControlClient>();
         WebView::Application::request_server_manager().for_each_instance([&](auto& instance) {
-            if (&instance.session() == &session && &instance.control_client() == client.ptr())
+            if (instance.session() == &session && &instance.control_client() == client.ptr())
                 children.insert(process.child_id());
             return IterationDecision::Continue;
         });
@@ -438,11 +438,8 @@ static WebView::BrowsingSession* shields_session(ElarisLadybird* bridge, uint64_
     return it == bridge->sessions.end() ? nullptr : it->second.ptr();
 }
 
+#if !defined(AK_OS_WINDOWS)
 extern "C" int32_t elaris_ladybird_prepare_shields(uint8_t const* data, size_t size, int32_t compiled) {
-#if defined(AK_OS_WINDOWS)
-    // An IPC::File owns a Windows handle, which this descriptor API cannot return.
-    return -1;
-#else
     if (!data || !size || size > 256 * MiB)
         return -1;
     ReadonlyBytes bytes{data, size};
@@ -456,8 +453,8 @@ extern "C" int32_t elaris_ladybird_prepare_shields(uint8_t const* data, size_t s
     }
     auto file = WebView::BrowsingSession::FilterSnapshot::share(bytes);
     return file.is_error() ? -1 : file.value().take_fd();
-#endif
 }
+#endif
 
 static ErrorOr<bool> install_filter_snapshot(WebView::BrowsingSession& session, char const* rules, int fd = -1) {
     if (!rules)
@@ -504,7 +501,10 @@ static int32_t set_shields(WebView::BrowsingSession* session, int32_t enabled, c
         return fail("invalid content blocking sites");
     WebView::BrowsingSession::ContentBlockingPolicy policy{enabled != 0, {}};
     for (auto const& row : rows.value().as_array().values()) {
-        auto host = row.is_string() ? Web::canonical_content_blocking_host(row.as_string()) : Optional<String>{};
+        if (!row.is_string() || !URL::Parser::parse_host(row.as_string()).has_value())
+            return fail("invalid content blocking site");
+        auto url = URL::Parser::basic_parse(ByteString::formatted("https://{}", row.as_string()));
+        auto host = url.has_value() ? Web::content_blocking_site(*url) : Optional<String>{};
         if (!host.has_value())
             return fail("invalid content blocking site");
         policy.disabled_sites.set(host.release_value());

@@ -22,7 +22,7 @@ static String association(wchar_t const* scheme, ASSOCSTR property) {
 class WindowsURLHandler final : public WebView::ExternalURLHandler {
   public:
     WindowsURLHandler(String name, String executable, bool is_elaris)
-        : ExternalURLHandler(move(name), is_elaris), m_executable(move(executable)) {}
+        : ExternalURLHandler(AK::move(name), is_elaris), m_executable(AK::move(executable)) {}
 
     void launch(URL::URL const& url, LaunchCallback callback) const override {
         auto scheme = to_wide_string(url.scheme());
@@ -54,7 +54,7 @@ void resolve_external_url_handler(URL::URL const& url, WebView::ExternalURLHandl
     if (executable.is_empty() || name.is_empty())
         return callback(nullptr);
     bool is_elaris = executable.bytes_as_string_view().ends_with("\\elaris.exe"sv, CaseSensitivity::CaseInsensitive);
-    callback(adopt_ref(*new WindowsURLHandler(move(name), move(executable), is_elaris)));
+    callback(adopt_ref(*new WindowsURLHandler(AK::move(name), AK::move(executable), is_elaris)));
 }
 
 } // namespace Elaris

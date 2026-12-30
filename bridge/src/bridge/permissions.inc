@@ -68,9 +68,10 @@ static bool permission_still_pending(ElarisLadybirdView const& handle, PendingPe
         return true;
     auto const& manager = *handle.view->session().permission_manager;
     auto const& request = pending.request;
+    auto permission = manager.site_permission(request.name, request.top_level_origin);
     return !blocked_by_policy(*handle.bridge, handle.view->session(), request.name) &&
-           manager.decision_generation(request.name, request.top_level_origin) == pending.generation &&
-           manager.effective_state(request.name, request.top_level_origin) == Web::Permissions::EffectiveState::Prompt;
+           permission.decision_generation == pending.generation &&
+           permission.effective_state == Web::Permissions::EffectiveState::Prompt;
 }
 
 static bool permission_supported_by_elaris(Web::Permissions::PermissionName name) {
@@ -210,10 +211,9 @@ extern "C" int32_t elaris_ladybird_private_site_permission(ElarisLadybirdView* h
         return succeed();
 
     auto& manager = *handle->view->session().permission_manager;
-    // Its profile's block binds a private view. Do not store an Allow that could take effect only after it is lifted.
-    if (choice >= 0 && (choice != 1 || !manager.ordinary_session_blocks(*name, origin)))
+    if (choice >= 0)
         manager.set_decision(*name, origin, permission_choice(choice));
-    auto decision = manager.decision(*name, origin);
+    auto decision = manager.site_permission(*name, origin).decision;
     if (decision == WebView::PermissionDecision::Block)
         *result = 2;
     else

@@ -57,41 +57,26 @@ static bool download_path_in_use(AK::LexicalPath const& path) {
     return WebView::Application::the().file_downloader().has_active_download_path(path);
 }
 
-static bool download_path_is_available(AK::LexicalPath const& path) {
-    return !FileSystem::exists(path.string()) && !download_path_in_use(path);
-}
-
-static ErrorOr<AK::LexicalPath> unique_download_path(AK::ByteString const& directory, AK::String const& file) {
-    if (!FileSystem::is_directory(directory))
-        return Error::from_errno(ENOENT);
-
-    auto destination = AK::LexicalPath::join(directory, file);
-    if (download_path_is_available(destination))
-        return destination;
-
-    auto filename_bytes = file.to_byte_string();
-    for (u64 index = 1;; ++index) {
-        auto candidate_filename = Web::numbered_download_filename(filename_bytes, index);
-        auto candidate = AK::LexicalPath::join(directory, candidate_filename.view());
-        if (download_path_is_available(candidate))
-            return candidate;
-    }
-}
-
-ErrorOr<AK::LexicalPath> ElarisApplication::default_path_for_downloaded_file(AK::ByteString const& file) const {
-    if (!s_download_directory_override.has_value())
-        return WebView::Application::default_path_for_downloaded_file(file);
-    return unique_download_path(*s_download_directory_override, Web::sanitize_suggested_download_filename(file));
+ErrorOr<AK::ByteString> ElarisApplication::default_download_directory() const {
+    if (s_download_directory_override.has_value())
+        return *s_download_directory_override;
+    return WebView::Application::default_download_directory();
 }
 
 // Where a session other than the engine's own saves what nobody chose a path for. An empty directory is the platform
 // Downloads directory, never the engine's override, which belongs to another profile.
 static void save_downloads_in(WebView::BrowsingSession& session, AK::ByteString directory) {
-    session.choose_download_path = [directory =
-                                        AK::move(directory)](AK::ByteString const& file) -> ErrorOr<AK::LexicalPath> {
-        if (directory.is_empty())
-            return WebView::Application::the().WebView::Application::default_path_for_downloaded_file(file);
-        return unique_download_path(directory, Web::sanitize_suggested_download_filename(file));
+    session.choose_download_path =
+        [&session, directory = AK::move(directory)](AK::ByteString const& file) -> ErrorOr<AK::LexicalPath> {
+        auto& app = WebView::Application::the();
+        auto folder = directory.is_empty() ? TRY(app.WebView::Application::default_download_directory()) : directory;
+        if (!FileSystem::is_directory(folder))
+            return Error::from_errno(ENOENT);
+        auto name = Web::sanitize_suggested_download_filename(file);
+        auto path = session.file_downloader().free_destination(folder, name.bytes_as_string_view());
+        if (download_path_in_use(path))
+            return Error::from_errno(EEXIST);
+        return path;
     };
 }
 

@@ -168,8 +168,11 @@ class ElarisApplication final : public WebView::Application {
     }
     // Ladybird has loaded its saved settings and registered the loader observer, but has not started extensions yet.
     void create_platform_actions() override {
-        if (settings().global_privacy_control() != m_global_privacy_control)
-            settings().set_global_privacy_control(m_global_privacy_control);
+        if (settings().global_privacy_control() != m_global_privacy_control) {
+            JsonObject changes;
+            changes.set("globalPrivacyControl"sv, m_global_privacy_control == WebView::GlobalPrivacyControl::Yes);
+            settings().apply_changes(changes.serialized().to_byte_string());
+        }
     }
     NonnullOwnPtr<WebView::NotificationBackend> create_notification_backend() override {
 #if defined(AK_OS_MACOS)
@@ -192,13 +195,11 @@ class ElarisApplication final : public WebView::Application {
         return authorizer;
     }
 
-    ErrorOr<AK::LexicalPath> default_path_for_downloaded_file(AK::ByteString const& file) const override;
-#if defined(AK_OS_MACOS) || defined(AK_OS_LINUX)
+    ErrorOr<AK::ByteString> default_download_directory() const override;
     void resolve_external_url_handler(URL::URL const& url,
                                       WebView::ExternalURLHandlerCallback callback) const override {
         Elaris::resolve_external_url_handler(url, AK::move(callback));
     }
-#endif
     void display_error_dialog(AK::StringView message) const override;
 
     bool supports_picture_in_picture() const override {
@@ -216,7 +217,7 @@ class ElarisApplication final : public WebView::Application {
     bool const m_restore_session_cookies;
     WebView::GlobalPrivacyControl const m_global_privacy_control;
 
-    void open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor, Web::HTML::ActivateTab,
+    void open_navigation_in_new_tab(WebView::WebContentPage::NavigationFromPage, Web::HTML::ActivateTab,
                                     WebView::ViewImplementation const*) const override;
     Core::EventLoop& create_platform_event_loop() override;
 

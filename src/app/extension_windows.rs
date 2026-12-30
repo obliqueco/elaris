@@ -329,6 +329,30 @@ impl AppState {
             }
             changed = true;
             match request.kind {
+                WindowAction::RemoveTab => {
+                    // Ladybird rechecks the document and reports the close after this acknowledgement.
+                    let result = request
+                        .tab
+                        .ok_or("Missing tab")
+                        .and_then(|raw| self.extension_tab(raw, request.container))
+                        .and_then(|tab| {
+                            if self.browser.private != request.private
+                                || super::transfer::involves(self.window_id)
+                            {
+                                return Err("Tab is no longer in this window");
+                            }
+                            if self.browser.tabs().len() == 1
+                                && self.browser.any_unfinished_downloads()
+                            {
+                                return Err("Downloads are still active");
+                            }
+                            if self.browser.tab(tab).is_some_and(|tab| tab.awaiting_close) {
+                                return Err("Tab is already closing");
+                            }
+                            Ok(None)
+                        });
+                    self.answer_window(id, result);
+                }
                 WindowAction::OpenWindow if request.tab.is_some() => {
                     let tab =
                         self.extension_tab(request.tab.unwrap_or_default(), request.container);
@@ -718,6 +742,33 @@ mod tests {
             matches!(commands.as_slice(), [Command::ReportWindow(report)]
             if report.current.is_none() && report.tabs == [0, 0])
         );
+    }
+
+    #[test]
+    fn extension_tab_removal_waits_for_engine_confirmation() {
+        let mut state = AppState::new(Some("https://example.org"));
+        let tab = state.browser.open_tab("https://example.net").unwrap();
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        let mut tx = Tx::default();
+        state.poll_extension_windows(false, &mut tx);
+        let mut remove = request(WindowAction::RemoveTab);
+        remove.window = state.window_id;
+        remove.tab = Some(tab.raw());
+        fake.updates
+            .send(Update::WindowRequest(1, Box::new(remove)))
+            .unwrap();
+        state.browser.poll();
+        assert!(state.poll_extension_windows(false, &mut tx));
+        assert!(
+            fake.commands
+                .try_iter()
+                .any(|command| matches!(command, Command::WindowRequestDone(1, Ok(None))))
+        );
+        assert!(state.browser.tab(tab).is_some());
+        fake.updates.send(Update::PopupClosed(tab)).unwrap();
+        state.browser.poll();
+        assert!(state.browser.tab(tab).is_none());
     }
 
     #[test]

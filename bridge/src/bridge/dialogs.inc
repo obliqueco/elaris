@@ -83,17 +83,17 @@ static void cancel_form_picker(ElarisLadybirdView& handle, bool notify_page) {
         case FormPicker::None:
             break;
         case FormPicker::File:
-            handle.view->file_picker_closed(engine_picker_id, {});
+            handle.view->file_picker_closed({});
             break;
         case FormPicker::Color:
             handle.view->color_picker_update(engine_picker_id, {}, Web::HTML::ColorPickerUpdateState::Closed);
             break;
         case FormPicker::Date:
-            handle.view->date_picker_closed(engine_picker_id, {});
+            handle.view->date_picker_closed({});
             break;
         case FormPicker::Select:
         case FormPicker::Datalist:
-            handle.view->select_dropdown_closed(engine_picker_id, {});
+            handle.view->select_dropdown_closed({});
             break;
         }
     }
@@ -125,9 +125,8 @@ static void install_form_pickers(ElarisLadybirdView& handle) {
     handle.view->on_withdraw_file_picker = [withdraw] { withdraw(FormPicker::File); };
     handle.view->on_withdraw_color_picker = [withdraw] { withdraw(FormPicker::Color); };
     handle.view->on_withdraw_date_picker = [withdraw] { withdraw(FormPicker::Date); };
-    handle.view->on_request_file_picker = [&handle](u64 id, auto const& filter, auto multiple) {
+    handle.view->on_request_file_picker = [&handle](auto const& filter, auto multiple) {
         cancel_form_picker(handle, true);
-        handle.engine_picker_id = id;
         // Extensions without their dot, MIME types, and ranges such as image/*.
         AK::JsonArray accept;
         for (auto const& item : filter.filters) {
@@ -163,10 +162,9 @@ static void install_form_pickers(ElarisLadybirdView& handle) {
                     MUST(String::formatted("#{:02x}{:02x}{:02x}", color.red(), color.green(), color.blue())));
         show_form_picker(handle, FormPicker::Color, payload);
     };
-    handle.view->on_request_date_picker = [&handle](u64 id, auto const& type, auto const& value, auto const& minimum,
+    handle.view->on_request_date_picker = [&handle](auto const& type, auto const& value, auto const& minimum,
                                                     auto const& maximum) {
         cancel_form_picker(handle, true);
-        handle.engine_picker_id = id;
         AK::JsonObject payload;
         payload.set("kind"sv, "date"sv);
         payload.set("input_type"sv, type.to_utf8());
@@ -179,15 +177,13 @@ static void install_form_pickers(ElarisLadybirdView& handle) {
         if (handle.picker == FormPicker::Select || handle.picker == FormPicker::Datalist)
             cancel_form_picker(handle, false);
     };
-    handle.view->on_request_select_dropdown = [&handle](u64 request_id, Gfx::IntRect rect, float,
-                                                        Vector<Web::HTML::SelectItem> items) {
+    auto show_select = [&handle](Gfx::IntRect rect, float, Vector<Web::HTML::SelectItem> items) {
         auto datalist = !items.is_empty() && items.first().has<Web::HTML::DataListSuggestion>();
         // An updated menu supersedes the earlier UI but must not dismiss the new request.
-        if (datalist && handle.picker == FormPicker::Datalist && handle.engine_picker_id == request_id)
+        if (datalist && handle.picker == FormPicker::Datalist)
             handle.picker_options.clear();
         else
             cancel_form_picker(handle, handle.picker != FormPicker::Select && handle.picker != FormPicker::Datalist);
-        handle.engine_picker_id = request_id;
         if (datalist && rect.is_empty()) {
             handle.picker = FormPicker::Datalist;
             cancel_form_picker(handle, true);
@@ -242,4 +238,6 @@ static void install_form_pickers(ElarisLadybirdView& handle) {
         payload.set("rows"sv, AK::move(rows));
         show_form_picker(handle, datalist ? FormPicker::Datalist : FormPicker::Select, payload);
     };
+    handle.view->on_request_select_dropdown = decltype(show_select)(show_select);
+    handle.view->on_update_select_dropdown = AK::move(show_select);
 }

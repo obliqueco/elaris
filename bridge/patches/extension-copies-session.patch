@@ -226,9 +226,9 @@
          (void)send_sync_to_helper<Messages::RequestServerControl::TrustCertificate>(*control_client, exception.host, exception.port, exception.fingerprint, exception.errors, exception.error_details);
 
 +    // NB: The process started with what the extensions of the ordinary or the private session listen for.
-+    if (instance.session().extension_realm() != 0) {
-+        auto events = ExtensionWebRequests::observed_events(instance.session());
-+        control_client->async_set_web_request_interception(events.before_request, events.before_send_headers, events.headers_received, events.finished, events.request_body_url_patterns);
++    if (instance.session()->extension_realm() != 0) {
++        auto events = ExtensionWebRequests::observed_events(*instance.session());
++        (void)send_sync_to_helper<Messages::RequestServerControl::SetWebRequestInterception>(*control_client, events.before_request, events.before_send_headers, events.headers_received, events.finished, events.request_body_url_patterns, events.observed_url_patterns);
 +    }
 +
      instance.m_control_client = move(control_client);

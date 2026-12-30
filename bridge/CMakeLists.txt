@@ -6,7 +6,7 @@ set(ELARIS_BRIDGE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 include("${ELARIS_BRIDGE_DIR}/Peek.cmake")
 
 # Keep the build directory in debug info stable across checkouts for ccache.
-if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+if(NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     get_filename_component(elaris_root "${ELARIS_BRIDGE_DIR}" DIRECTORY)
     add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fdebug-prefix-map=${elaris_root}=.>")
 endif()
@@ -55,7 +55,7 @@ list(APPEND webview_sources Libraries/RustPanic.rs Libraries/RustDemangle.rs
     Meta/static-fly-string-sources.txt Libraries/LibWeb/Namespace.h Libraries/LibWeb/idl_files.cmake)
 elaris_stage_ladybird("${ELARIS_RUST_DIR}"
     "Cargo.lock;Cargo.toml;Meta/CMake/rust_crate.cmake;Meta/CMake/licenses.cmake;${compositor_sources};${webview_sources}"
-    rust-dependencies ctrl-wheel-compositor peek-compositor extension-copies-rust passkey-dismissal private-session-blocks-rust wheel-scroll-rust peek-input active-download-path)
+    rust-dependencies ctrl-wheel-compositor peek-compositor extension-copies-rust passkey-dismissal private-session-blocks-rust wheel-scroll-rust peek-input active-download-path accessibility-rust)
 file(GLOB rust_peers RELATIVE "${CMAKE_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/Libraries/*" "${CMAKE_SOURCE_DIR}/Libraries/LibWeb/*"
     "${CMAKE_SOURCE_DIR}/Services/*" "${CMAKE_SOURCE_DIR}/Meta/*")
@@ -140,6 +140,8 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/Settings.h)
     target_include_directories(LibWebView PRIVATE "${ELARIS_BRIDGE_DIR}/src")
     target_include_directories(LibWeb PRIVATE "${ELARIS_BRIDGE_DIR}/src")
+    target_sources(LibWeb PRIVATE "${ELARIS_BRIDGE_DIR}/src/WebAccessibility.cpp")
+    target_include_directories(webcontentservice PRIVATE "${ELARIS_BRIDGE_DIR}/src")
     elaris_patch_ladybird(private-request-servers
         Libraries/LibWebView/Application.cpp
         Libraries/LibWebView/RequestServerManager.cpp
@@ -252,7 +254,7 @@ function(elaris_add_ladybird_bridge)
             target_sources(${target} PRIVATE
                 "${platform_dir}/ladybird_sessions.cpp" "${platform_dir}/external_url_handler.cpp")
             target_link_libraries(${target} PRIVATE shell32 shlwapi)
-            target_include_directories(${target} PRIVATE "${platform_dir}")
+            target_include_directories(${target} PRIVATE "${platform_dir}" "${ELARIS_BRIDGE_DIR}/src")
         elseif(LINUX)
             find_package(PkgConfig REQUIRED)
             pkg_check_modules(ELARIS_GIO REQUIRED IMPORTED_TARGET gio-2.0)
@@ -286,7 +288,7 @@ function(elaris_add_ladybird_bridge)
         )
         target_link_libraries(${target} PRIVATE AK LibGamepad LibRequests LibWebView LibWebCommon LibCore LibCrypto LibFileSystem LibGfx LibHTTP LibIPC LibURL LibUnicode)
 
-        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        if(NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
             target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
         endif()
         if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")

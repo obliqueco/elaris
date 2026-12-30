@@ -25,7 +25,7 @@
      HashMap<ByteString, Vector<RejectedCertificate>> rejected_certificates;
 
 +    // Compiled filters, which sessions with the same rules share.
-+    struct FilterSnapshot final : RefCounted<FilterSnapshot>
++    struct WEBVIEW_API FilterSnapshot final : RefCounted<FilterSnapshot>
 +        , Weakable<FilterSnapshot> {
 +        Crypto::Hash::Digest rules_digest;
 +        Web::ContentBlocker blocker;
@@ -106,7 +106,7 @@
          send_content_blockers(*client);
      if (auto observed_urls = ExtensionWebRequests::urls_that_extensions_observe(client->is_private()); !observed_urls.is_empty())
          client->async_set_urls_that_extensions_observe(Vector<String> { observed_urls });
-@@ -4956,10 +4962,90 @@
+@@ -4956,10 +4962,85 @@
      return m_content_blocker_list_buffer.has_value() && m_content_blocker_list_buffer->size() > 0;
  }
 
@@ -121,12 +121,7 @@
 +{
 +    if (!session.content_blocking_policy.has_value())
 +        return host_manages_content_blocking() ? HashTable<String> {} : sites_without_content_blocking();
-+    HashTable<String> sites;
-+    for (auto const& site : session.content_blocking_policy->disabled_sites) {
-+        if (auto host = Web::canonical_content_blocking_host(site); host.has_value())
-+            sites.set(host.release_value());
-+    }
-+    return sites;
++    return session.content_blocking_policy->disabled_sites;
 +}
 +
  void Application::apply_content_blocking_policy(WebContentPage& page)
@@ -199,7 +194,7 @@
  }
 
  void Application::content_blocker_settings_changed(Badge<ApplicationSettingsObserver>)
-@@ -4969,6 +5055,8 @@
+@@ -4969,6 +5050,8 @@
 
  void Application::apply_content_blocker_settings()
  {
@@ -208,7 +203,7 @@
      rebuild_content_blocker_list_paths();
      bool rules_changed = false;
 
-@@ -4981,11 +5069,13 @@
+@@ -4981,11 +5064,13 @@
      auto disabled_sites = m_settings->content_blocker_disabled_sites().values();
 
      WebContentClient::for_each_client([&](WebContentClient& client) {

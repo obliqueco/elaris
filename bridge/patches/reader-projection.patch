@@ -8,7 +8,7 @@
  #include <LibWeb/HTML/RemoteNavigable.h>
  #include <LibWeb/HTML/Scripting/DevToolsConsole.h>
  #include <LibWeb/HTML/Scripting/Environments.h>
-@@ -2640,6 +2641,139 @@
+@@ -2640,6 +2641,140 @@
      reply({}, properties.release_value());
  }
 
@@ -51,7 +51,8 @@
 +            if (auto const* text = as_if<Web::DOM::Text>(*node)) {
 +                if (!visible)
 +                    continue;
-+                if (!set("text"sv, text->data().utf16_view()))
++                auto data = text->text_content().value_or(Utf16String {});
++                if (!set("text"sv, data.utf16_view()))
 +                    return false;
 +                output.must_append(move(row));
 +                continue;
@@ -69,7 +70,7 @@
 +                return element->get_attribute(name);
 +            };
 +            if (attribute("hidden"_utf16_fly_string).has_value() || attribute("inert"_utf16_fly_string).has_value()
-+                || element->is_content_editable())
++                || element->is_editable_or_editing_host())
 +                continue;
 +            if (auto hidden = attribute("aria-hidden"_utf16_fly_string); hidden.has_value() && hidden->equals_ignoring_ascii_case(u"true"sv))
 +                continue;
@@ -148,7 +149,7 @@
  void ConnectionFromClient::resolve_dom_node_url(Web::PageId page_id, Optional<Web::UniqueNodeID> node_id, String url, IPC::Reply<String> reply)
  {
      auto page = this->page(page_id);
-@@ -2648,6 +2782,11 @@
+@@ -2648,6 +2783,11 @@
          return;
      }
 

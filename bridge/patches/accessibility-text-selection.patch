@@ -1,6 +1,13 @@
 --- a/Services/WebContent/ConnectionFromClient.cpp
 +++ b/Services/WebContent/ConnectionFromClient.cpp
-@@ -2352,6 +2352,32 @@
+@@ -99,4 +99,6 @@
+ #include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
+ #include <LibWeb/UIEvents/EventNames.h>
++#include "WebAccessibility.h"
++#include <LibWeb/Selection/Selection.h>
+ #include <LibWeb/UIEvents/InputTypes.h>
+ #include <LibWeb/UIEvents/MouseEvent.h>
+@@ -2352,6 +2354,34 @@
          if (!node)
              return;
 
@@ -22,10 +29,12 @@
 +            auto code_units = [node](u32 offset) -> u32 {
 +                if (!node->is_text())
 +                    return offset;
-+                auto view = static_cast<Web::DOM::Text const&>(*node).data().utf16_view();
++                auto text = node->text_content().value_or(Utf16String {});
++                auto view = text.utf16_view();
 +                return static_cast<u32>(view.code_unit_offset_of(min(static_cast<size_t>(offset), view.length_in_code_points())));
 +            };
-+            (void)selection->set_base_and_extent(*node, code_units(range->start), *node, code_units(range->end));
++            if (!Elaris::select_text(*selection, *node, code_units(range->start), code_units(range->end)))
++                return;
 +            page->schedule_accessibility_tree_update(PageClient::AccessibilityUpdateDelay::Minimum);
 +            return;
 +        }

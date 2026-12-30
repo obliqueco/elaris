@@ -163,7 +163,6 @@ impl Browser {
     }
 
     /// Whether any profile this window browses with still has a transfer, private or not.
-    #[cfg(any(test, all(target_os = "linux", feature = "linux-updates")))]
     pub(crate) fn any_unfinished_downloads(&self) -> bool {
         // The list on screen is usually one of the profiles' lists too.
         let others = self

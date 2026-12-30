@@ -154,7 +154,7 @@
 +) -> bool {
 +    abort_on_panic(|| {
 +        // SAFETY: The caller lends the bytes.
-+        let directory = unsafe { path_of(directory) };
++        let directory = unsafe { directory.to_path() };
 +        let Some(entries) = super::installed::InstalledExtensions::packages_for_copy(&directory) else {
 +            return false;
 +        };

@@ -311,7 +311,7 @@ extern "C" uint64_t elaris_ladybird_test_session_child(ElarisLadybirdView* handl
             if (!client || !client->is_open())
                 return;
             WebView::Application::request_server_manager().for_each_instance([&](auto& instance) {
-                if (&instance.session() == &session && instance.site().has_value() &&
+                if (instance.session() == &session && instance.site().has_value() &&
                     &instance.control_client() == client.ptr())
                     child = process.child_id();
                 return IterationDecision::Continue;
@@ -331,7 +331,7 @@ extern "C" uint64_t elaris_ladybird_test_private_request_servers(ElarisLadybird*
         return 0;
     uint64_t count = 0;
     WebView::Application::request_server_manager().for_each_instance([&](auto& instance) {
-        if (instance.session().is_private() == WebView::IsPrivate::Yes)
+        if (instance.session() && instance.session()->is_private() == WebView::IsPrivate::Yes)
             ++count;
         return IterationDecision::Continue;
     });

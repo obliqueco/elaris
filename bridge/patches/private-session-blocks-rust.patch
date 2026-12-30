@@ -16,7 +16,7 @@
                  generations: HashMap::new(),
                  global_defaults: [EffectiveState::Prompt; PermissionName::ALL.len()],
                  os_denies_geolocation: false,
-@@ -242,6 +244,17 @@
+@@ -242,6 +244,28 @@
              ordinary_session,
              ordinary_session_revision: Cell::new(0),
          })
@@ -31,10 +31,21 @@
 +        }
 +        state.inherited_blocks = Some(blocks);
 +        state.revision += 1;
++    }
++
++    fn inherited_block(&self, name: PermissionName, origin: &SiteOrigin) -> (bool, u64) {
++        let state = self.state.borrow();
++        match &state.inherited_blocks {
++            Some(blocks) => (blocks.iter().any(|(n, site)| *n == name && site == origin), 0),
++            None => self.ordinary_session().map_or((false, 0), |session| {
++                let inherited = session.site_permission(name, Some(origin));
++                (inherited.decision == Some(PermissionDecision::Block), inherited.decision_generation)
++            }),
++        }
      }
 
      fn ordinary_session(&self) -> Option<Rc<Self>> {
-@@ -283,13 +296,14 @@
+@@ -283,13 +307,8 @@
              };
          };
 
@@ -45,17 +56,11 @@
 -            inherited.is_some_and(|inherited| inherited.decision == Some(PermissionDecision::Block));
 -
          let state = self.state.borrow();
-+        let (is_blocked_in_ordinary_session, inherited_generation) = match &state.inherited_blocks {
-+            Some(blocks) => (blocks.iter().any(|(n, site)| *n == name && site == origin), 0),
-+            None => self.ordinary_session().map_or((false, 0), |session| {
-+                let inherited = session.site_permission(name, Some(origin));
-+                (inherited.decision == Some(PermissionDecision::Block), inherited.decision_generation)
-+            }),
-+        };
++        let (is_blocked_in_ordinary_session, inherited_generation) = self.inherited_block(name, origin);
          let entry = state.find_entry(name, origin);
          let decision = if is_blocked_in_ordinary_session {
              Some(PermissionDecision::Block)
-@@ -323,7 +337,7 @@
+@@ -323,7 +342,7 @@
          // The generation of a private session moves with that of the ordinary session for the same site too, so an
          // answer given while the ordinary session blocked the site (and even unblocked it again) is stale.
          let decision_generation = state.generations.get(&(name, origin.clone())).copied().unwrap_or(0)
@@ -64,6 +69,19 @@
 
          SitePermission {
              effective_state,
+@@ -352,6 +371,12 @@
+         let Some(origin) = origin else {
+             return PermissionChange::Nothing;
+         };
++        // A private grant must not spring into effect when its profile lifts a block.
++        if matches!(decision, Some(PermissionDecision::Allow | PermissionDecision::AllowOnce))
++            && self.inherited_block(name, origin).0
++        {
++            return PermissionChange::Nothing;
++        }
+         let mut state = self.state.borrow_mut();
+         state.bump_generation(name, origin);
+
 --- a/Libraries/LibWebView/Rust/src/permissions_ffi.rs
 +++ b/Libraries/LibWebView/Rust/src/permissions_ffi.rs
 @@ -35,6 +35,33 @@

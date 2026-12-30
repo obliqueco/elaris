@@ -102,6 +102,7 @@ pub enum WindowAction {
     OpenWindow,
     ChangeWindow,
     RemoveWindow,
+    RemoveTab,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]

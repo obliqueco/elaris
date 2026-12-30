@@ -10,9 +10,9 @@
 +{
 +}
 +
-+ViewImplementation::ViewImplementation(BrowsingSession& session)
-+    : m_is_private(session.is_private())
-+    , m_session(session)
++ViewImplementation::ViewImplementation(BrowsingSession& browsing_session)
++    : m_is_private(browsing_session.is_private())
++    , m_session(browsing_session)
      , m_document_cookie_version_buffer(Core::create_shared_version_buffer())
      , m_view_id(s_view_count++)
  {

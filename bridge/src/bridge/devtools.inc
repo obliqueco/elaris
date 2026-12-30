@@ -147,7 +147,6 @@ static void inspect_document(ElarisLadybirdView* handle) {
     auto& inspector = *handle->inspector;
     inspector.document = ++next_document;
     inspector.overlay_node = 0;
-    inspector.properties.clear();
     inspector.tree_size = 0;
     inspector.refresh->stop();
     inspector_event(handle, "reset"sv);
@@ -165,17 +164,12 @@ static void detach_inspector(ElarisLadybirdView* handle) {
     handle->inspector.reset();
     auto& view = *handle->view;
     supersede_dom_trees(*handle);
-    view.on_received_dom_node_properties = nullptr;
     view.on_dom_mutation_received = nullptr;
-    view.on_finished_editing_dom_node = nullptr;
     view.on_console_message = nullptr;
     view.on_network_request_started = nullptr;
     view.on_network_response_headers_received = nullptr;
     view.on_network_response_body_received = nullptr;
     view.on_network_request_finished = nullptr;
-    view.on_received_js_console_result = nullptr;
-    view.on_received_devtools_source.clear();
-    view.on_received_devtools_sources.clear();
     if (!inspector_ready(handle))
         return;
     view.stop_node_picker();
@@ -208,47 +202,7 @@ static void attach_inspector(ElarisLadybirdView* handle) {
         inspector.tree_dirty = true;
         schedule_tree_refresh(inspector);
     };
-    view.on_received_dom_node_properties = [handle](WebView::DOMNodeProperties result) {
-        if (result.type == InspectorProperty::Layout && result.properties.is_object()) {
-            auto const& layout = result.properties.as_object();
-            if (auto id = layout.get_i64("overlayNode"sv); id.has_value()) {
-                if (*id != handle->inspector->overlay_node)
-                    return;
-                if (!layout.get_bool("top"sv).value_or(true))
-                    handle->view->highlight_dom_node(Web::UniqueNodeID(*id), {});
-                JsonObject event;
-                event.set("node"sv, *id);
-                event.set("value"sv, AK::move(result.properties));
-                inspector_event(handle, "hover"sv, AK::move(event));
-                return;
-            }
-        }
-        auto& queue = handle->inspector->properties;
-        if (queue.empty())
-            return;
-        JsonObject event;
-        event.set("node"sv, queue.front());
-        queue.pop_front();
-        event.set("value"sv, AK::move(result.properties));
-        auto kind = result.type == InspectorProperty::Layout          ? "layout"sv
-                    : result.type == InspectorProperty::ComputedStyle ? "computed"sv
-                                                                      : "styles"sv;
-        inspector_event(handle, kind, AK::move(event));
-    };
-    view.on_finished_editing_dom_node = [handle](auto const& id) {
-        if (!id.has_value())
-            inspector_error(handle, "The node could not be edited."sv);
-        else
-            inspector_event(handle, "edited"sv);
-        refresh_inspector(handle);
-    };
     view.on_console_message = [handle](WebView::ConsoleOutput output) { inspector_log(handle, output); };
-    view.on_received_js_console_result = [handle](WebView::DebuggerValue value) {
-        JsonObject event;
-        event.set("level"sv, "result"sv);
-        event.set("message"sv, console_result(value));
-        inspector_event(handle, "console"sv, AK::move(event));
-    };
     view.did_connect_devtools_client();
     attach_network(handle);
     inspect_document(handle);
@@ -256,55 +210,82 @@ static void attach_inspector(ElarisLadybirdView* handle) {
 }
 
 static void list_inspector_sources(ElarisLadybirdView* handle, u64 document) {
-    handle->view->retrieve_devtools_sources(
-        [handle, document](ErrorOr<Vector<Web::HTML::ScriptRegistryDescription>> result) {
-            if (!handle->inspector || handle->inspector->document != document)
-                return;
-            if (result.is_error())
-                return inspector_error(handle, "Could not list page scripts."sv);
-            JsonArray sources;
-            for (auto const& source : result.value()) {
-                JsonObject item;
-                item.set("document"sv, source.id.document_id.value());
-                item.set("script"sv, source.id.script_id);
-                item.set("url"sv, MUST(String::from_utf16_with_replacement_character(source.display_url)));
-                item.set("line"sv, source.source_start_line);
-                item.set("inline"sv, source.is_inline_source);
-                sources.must_append(AK::move(item));
-            }
-            JsonObject event;
-            event.set("sources"sv, AK::move(sources));
-            inspector_event(handle, "sources"sv, AK::move(event));
-        });
+    handle->view->retrieve_devtools_sources([handle, document, weak = std::weak_ptr(handle->snapshot_generation)](
+                                                ErrorOr<Vector<Web::HTML::ScriptRegistryDescription>> result) {
+        if (weak.expired() || !handle->inspector || handle->inspector->document != document)
+            return;
+        if (result.is_error())
+            return inspector_error(handle, "Could not list page scripts."sv);
+        JsonArray sources;
+        for (auto const& source : result.value()) {
+            JsonObject item;
+            item.set("document"sv, source.id.document_id.value());
+            item.set("script"sv, source.id.script_id);
+            item.set("url"sv, MUST(String::from_utf16_with_replacement_character(source.display_url)));
+            item.set("line"sv, source.source_start_line);
+            item.set("inline"sv, source.is_inline_source);
+            sources.must_append(AK::move(item));
+        }
+        JsonObject event;
+        event.set("sources"sv, AK::move(sources));
+        inspector_event(handle, "sources"sv, AK::move(event));
+    });
 }
 
 static void inspector_source(ElarisLadybirdView* handle, u64 document, Web::HTML::ScriptRegistryIdentifier id) {
     auto& view = *handle->view;
-    view.on_received_devtools_source.set(
-        id, [handle, document, id](Optional<Web::HTML::ScriptRegistryContent> content) {
-            if (!handle->inspector || handle->inspector->document != document)
-                return;
-            if (!content.has_value())
-                return inspector_error(handle, "Script no longer available."sv);
-            JsonObject event;
-            event.set("document"sv, id.document_id.value());
-            event.set("script"sv, id.script_id);
-            event.set("text"sv, MUST(String::from_utf16_with_replacement_character(content->text)));
-            inspector_event(handle, "source"sv, AK::move(event));
-        });
-    view.request_devtools_source(id);
+    view.request_devtools_source(id, [handle, document, weak = std::weak_ptr(handle->snapshot_generation),
+                                      id](ErrorOr<Web::HTML::ScriptRegistryContent> content) {
+        if (weak.expired() || !handle->inspector || handle->inspector->document != document)
+            return;
+        if (content.is_error())
+            return inspector_error(handle, "Script no longer available."sv);
+        JsonObject event;
+        event.set("document"sv, id.document_id.value());
+        event.set("script"sv, id.script_id);
+        event.set("text"sv, MUST(String::from_utf16_with_replacement_character(content.value().text)));
+        inspector_event(handle, "source"sv, AK::move(event));
+    });
 }
 
 static void inspect_property(ElarisLadybirdView* handle, Web::UniqueNodeID id, InspectorProperty property) {
-    handle->inspector->properties.push_back(id.value());
-    handle->view->inspect_dom_node(id, property, {});
+    handle->view->inspect_dom_node(
+        id, property, {}, {},
+        [handle, id, document = handle->inspector->document,
+         weak = std::weak_ptr(handle->snapshot_generation)](WebView::DOMNodeProperties result) {
+            if (weak.expired() || !handle->inspector || handle->inspector->document != document)
+                return;
+            JsonObject event;
+            event.set("node"sv, id.value());
+            event.set("value"sv, AK::move(result.properties));
+            auto kind = result.type == InspectorProperty::Layout          ? "layout"sv
+                        : result.type == InspectorProperty::ComputedStyle ? "computed"sv
+                                                                          : "styles"sv;
+            inspector_event(handle, kind, AK::move(event));
+        });
 }
 
 static void inspector_overlay(ElarisLadybirdView* handle, Web::UniqueNodeID id) {
     auto& view = *handle->view;
     handle->inspector->overlay_node = id.value();
     view.clear_highlighted_dom_node();
-    request_element_overlay(view, id);
+    request_element_overlay(view, id,
+                            [handle, id, document = handle->inspector->document,
+                             weak = std::weak_ptr(handle->snapshot_generation)](WebView::DOMNodeProperties result) {
+                                if (weak.expired() || !handle->inspector || handle->inspector->document != document)
+                                    return;
+                                if (!result.properties.is_object() || handle->inspector->overlay_node != id.value())
+                                    return;
+                                auto const& layout = result.properties.as_object();
+                                if (layout.get_i64("overlayNode"sv) != id.value())
+                                    return;
+                                if (!layout.get_bool("top"sv).value_or(true))
+                                    handle->view->highlight_dom_node(id, {});
+                                JsonObject event;
+                                event.set("node"sv, id.value());
+                                event.set("value"sv, AK::move(result.properties));
+                                inspector_event(handle, "hover"sv, AK::move(event));
+                            });
 }
 
 static void inspector_pick(ElarisLadybirdView* handle, bool pick, Web::DevicePixelPoint point) {
@@ -368,6 +349,16 @@ extern "C" int32_t elaris_ladybird_devtools(ElarisLadybirdView* handle, uint64_t
         return succeed();
     auto id = Web::UniqueNodeID(args.get_i64("node"sv).value_or(0));
     auto text = args.get_string("text"sv).value_or({});
+    auto edited = [handle, document, weak = std::weak_ptr(handle->snapshot_generation)](
+                      IPC::ReplyOr<Optional<Web::UniqueNodeID>> result) {
+        if (weak.expired() || !handle->inspector || handle->inspector->document != document)
+            return;
+        if (result.is_error() || !result.value().has_value())
+            inspector_error(handle, "The node could not be edited."sv);
+        else
+            inspector_event(handle, "edited"sv);
+        refresh_inspector(handle);
+    };
     if (kind == "refresh"sv)
         refresh_inspector(handle);
     else if (kind == "sources"sv)
@@ -377,7 +368,17 @@ extern "C" int32_t elaris_ladybird_devtools(ElarisLadybirdView* handle, uint64_t
             handle, document,
             {Web::UniqueNodeID(args.get_i64("document"sv).value_or(0)), args.get_u64("script"sv).value_or(0)});
     else if (kind == "evaluate"sv)
-        view.js_console_input(text);
+        view.js_console_input(text, [handle, document, weak = std::weak_ptr(handle->snapshot_generation)](
+                                        ErrorOr<WebView::DebuggerValue> value) {
+            if (weak.expired() || !handle->inspector || handle->inspector->document != document)
+                return;
+            if (value.is_error())
+                return inspector_error(handle, "Could not evaluate the expression."sv);
+            JsonObject event;
+            event.set("level"sv, "result"sv);
+            event.set("message"sv, console_result(value.value()));
+            inspector_event(handle, "console"sv, AK::move(event));
+        });
     else if (kind == "hover"sv || kind == "pick"sv)
         inspector_pick(handle, kind == "pick"sv, {args.get_i32("x"sv).value_or(0), args.get_i32("y"sv).value_or(0)});
     else if (kind == "clear"sv) {
@@ -397,9 +398,9 @@ extern "C" int32_t elaris_ladybird_devtools(ElarisLadybirdView* handle, uint64_t
     } else if (kind == "attribute"sv) {
         auto name = args.get_string("name"sv).value_or({});
         WebView::Attribute attribute{Utf16FlyString::from_utf8(name), Utf16String::from_utf8(text)};
-        view.add_dom_node_attributes(id, {&attribute, 1});
+        view.add_dom_node_attributes(id, {&attribute, 1}, AK::move(edited));
     } else if (kind == "text"sv)
-        view.set_dom_node_text(id, text);
+        view.set_dom_node_text(id, text, AK::move(edited));
     else
         return fail("unknown DevTools command");
     return succeed();

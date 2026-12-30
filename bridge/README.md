@@ -212,7 +212,10 @@ upstream provides a lightweight one-shot DOM watch.
 The [overlay patch](patches/devtools-overlay.patch) adds one opt-in layout query
 to WebContent. It returns viewport geometry and accessibility data without changing
 the inspected node on hover. This replaces the built-in debug label and highlight
-for top-level elements. Remove it when Ladybird exposes an equivalent read-only query.
+for top-level elements. The [Rust bindings patch](patches/accessibility-rust.patch)
+provides the computed role, accessible name and document selection operations that
+moved out of Ladybird's C++ API. Remove these patches when Ladybird exposes
+equivalent queries and selection controls.
 After `./elaris engine build --tests`, use the Rust boundary environment below with
 `cargo test --locked --features ladybird-bridge --test ladybird_devtools`.
 Run `cargo test --locked --features ladybird-bridge --bin elaris live_responsive_viewport -- --ignored`
