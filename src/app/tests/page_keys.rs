@@ -266,12 +266,10 @@ fn shifted_alt_shortcut_takes_priority_over_the_page_and_extension() {
         .insert("find".into(), vec![Chord::alt('1', true)]);
     press(&mut window);
     assert!(window.state.find_open);
-    assert!(
-        !fake.commands.try_iter().any(|c| matches!(
-            c,
-            Command::View(_, ViewCommand::Key(_) | ViewCommand::ExtensionShortcut(_))
-        ))
-    );
+    assert!(!fake.commands.try_iter().any(|c| matches!(
+        c,
+        Command::View(_, ViewCommand::Key(_) | ViewCommand::ExtensionShortcut(_))
+    )));
 }
 
 #[test]
