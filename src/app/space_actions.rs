@@ -19,7 +19,7 @@ use crate::platform::haptics::{self, Haptic};
 use crate::tab::{Tab, TabSection};
 use crate::ui::theme;
 
-const CANNOT_OPEN: &str = "This container is unavailable. Choose another Space.";
+const CANNOT_OPEN: &str = "This profile is unavailable. Choose another Space.";
 
 /// What the Space editor asks before it acts.
 pub(crate) enum SpaceConfirm {
@@ -47,6 +47,8 @@ pub(crate) struct SpaceEditor {
     pub(crate) engine: Option<String>,
     /// None creates a profile on save.
     pub(crate) profile: Option<ProfileId>,
+    shared_profile: ProfileId,
+    pub(crate) more_options: bool,
     pub(crate) container: ContainerId,
     source: SpaceSource,
     /// The question in place of the fields, if any.
@@ -300,7 +302,6 @@ impl AppState {
 
     pub(crate) const SPACE_SEARCH_ENGINE_PICKER: &str = "space-search-engine";
     pub(crate) const SPACE_PROFILE_PICKER: &str = "space-profile";
-    pub(crate) const CONTAINER_PICKER: &str = "space-container";
     pub(crate) const SPACE_ICON_PICKER: &str = "space-icon-picker";
 
     fn dismiss_space_picker(&mut self) -> bool {
@@ -309,7 +310,6 @@ impl AppState {
                 [
                     Self::SPACE_SEARCH_ENGINE_PICKER,
                     Self::SPACE_PROFILE_PICKER,
-                    Self::CONTAINER_PICKER,
                     Self::SPACE_ICON_PICKER,
                 ]
                 .contains(key)
@@ -337,9 +337,13 @@ impl AppState {
             .browser
             .space_container_key(source)
             .map_or(ContainerId::DEFAULT, |key| key.1);
+        let mut name = TextEdit::new(existing.as_ref().map_or("", |space| space.name.as_str()));
+        name.set_selection(0, name.text.len());
         self.spaces_ui.editor = Some(SpaceEditor {
             settings: self.draft_settings(profile),
             profile: Some(profile),
+            shared_profile: profile,
+            more_options: false,
             container,
             source: SpaceSource {
                 id: source,
@@ -348,7 +352,7 @@ impl AppState {
             },
             confirm: None,
             target: existing.as_ref().map(|space| space.id),
-            name: TextEdit::new(existing.as_ref().map_or("", |space| space.name.as_str())),
+            name,
             icon: existing.as_ref().and_then(|space| space.icon.clone()),
             icon_lands_at: None,
             closed_height: None,
@@ -364,6 +368,14 @@ impl AppState {
     pub(crate) fn pick_space_engine(&mut self, engine: Option<String>) {
         if let Some(editor) = self.spaces_ui.editor.as_mut() {
             editor.engine = engine;
+        }
+    }
+
+    pub(crate) fn toggle_separate_profile(&mut self) {
+        if let Some(editor) = &self.spaces_ui.editor
+            && editor.target.is_none()
+        {
+            self.pick_space_profile(editor.profile.is_none().then_some(editor.shared_profile));
         }
     }
 
@@ -383,7 +395,14 @@ impl AppState {
         let settings = profile.and_then(|id| self.draft_settings(id));
         let editor = self.spaces_ui.editor.as_mut().unwrap();
         editor.profile = profile;
-        editor.container = ContainerId::DEFAULT;
+        if let Some(profile) = profile {
+            editor.shared_profile = profile;
+        }
+        editor.container = if profile == Some(editor.source.profile) {
+            editor.source.container
+        } else {
+            ContainerId::DEFAULT
+        };
         editor.engine = offered_engine(
             editor.engine.take(),
             settings.as_deref().unwrap_or(&self.settings),
@@ -393,15 +412,10 @@ impl AppState {
         self.dismiss_space_picker();
     }
 
-    pub(crate) fn pick_space_container(&mut self, choice: Option<ContainerId>) {
-        let Some(editor) = &mut self.spaces_ui.editor else {
-            return;
-        };
-        if let Some(id) = choice {
+    pub(crate) fn pick_space_container(&mut self, id: ContainerId) {
+        if let Some(editor) = &mut self.spaces_ui.editor {
             editor.container = id;
             editor.error = None;
-        } else if let Some(profile) = editor.profile {
-            self.edit_container(profile, None);
         }
     }
 
@@ -753,7 +767,7 @@ impl AppState {
         self.closing_tabs
             .iter()
             .any(|close| close.space_edit().is_some_and(|edit| edit.id == space))
-            .then(|| "Wait for the container change to finish.".into())
+            .then(|| "Wait for the Space update to finish.".into())
     }
 
     /// Moves a space `step` places in the dock, which does nothing at either end.

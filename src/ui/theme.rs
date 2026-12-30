@@ -836,7 +836,7 @@ fn accent_values(accent: AccentColor) -> (f32, f32, f32) {
         AccentColor::Gray => (0.65, 0.015, HUE),
     }
 }
-fn ink_on(color: Color, surfaces: &[Color], minimum: f32) -> Color {
+pub(super) fn ink_on(color: Color, surfaces: &[Color], minimum: f32) -> Color {
     if surfaces
         .iter()
         .all(|&surface| contrast(color, surface) >= minimum)

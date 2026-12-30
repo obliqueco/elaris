@@ -12,7 +12,7 @@ use crate::app::{AppState, Container};
 use crate::ui::components::widgets::actions;
 use crate::ui::components::{
     controls,
-    menu::{Dropdown, Menu, MenuItem},
+    menu::{Dropdown, Menu, MenuItem, Submenu},
 };
 use crate::ui::internal::PageContext;
 use crate::ui::{icons, profiles, spaces, theme};
@@ -23,7 +23,7 @@ use super::entry::Entry;
 pub(super) static SPACES: Entry = Entry::new(
     "spaces",
     "Spaces",
-    "A profile holds history, bookmarks, extensions and containers. Each Space chooses a container for new tabs.",
+    "Spaces can share a profile or use separate profiles for history, bookmarks and extensions.",
 )
 .keywords(&[
     "accounts",
@@ -33,9 +33,6 @@ pub(super) static SPACES: Entry = Entry::new(
     "work",
     "personal",
     "profiles",
-    "containers",
-    "logins",
-    "site data",
     "new space",
     "edit",
     "delete",
@@ -88,7 +85,15 @@ pub(super) static CONTAINERS: Entry = Entry::new(
     "make a space",
     "delete",
 ])
-.when(|state| state.has_spaces() && !state.containers().is_empty());
+.when(|state| !managed_containers(state).is_empty());
+
+fn managed_containers(state: &AppState) -> Vec<Container<'_>> {
+    if state.settings.containers_enabled && state.has_spaces() {
+        state.containers()
+    } else {
+        Vec::new()
+    }
+}
 
 pub(super) fn section(cx: &mut PageContext) -> El {
     let create = Button::new("New Space")
@@ -103,9 +108,11 @@ pub(super) fn section(cx: &mut PageContext) -> El {
     {
         rows.push(alert(cx, error.clone()));
     }
-    for profile in cx.state.openable_profiles() {
-        if let Err(error) = cx.state.containers_of(profile.id) {
-            rows.push(alert(cx, format!("Could not read containers: {error}")));
+    if cx.state.settings.containers_enabled {
+        for profile in cx.state.openable_profiles() {
+            if let Err(error) = cx.state.containers_of(profile.id) {
+                rows.push(alert(cx, format!("Could not read containers: {error}")));
+            }
         }
     }
     for space in cx.state.browser.spaces().all() {
@@ -129,7 +136,7 @@ pub(super) fn section(cx: &mut PageContext) -> El {
     if (SHARE_SETTINGS.visible)(cx.state) {
         rows.push(super::sharing::row(cx));
     }
-    let containers = cx.state.containers();
+    let containers = managed_containers(cx.state);
     if !containers.is_empty() {
         let heading = col()
             .w_full()
@@ -197,7 +204,7 @@ fn space_row(cx: &mut PageContext, space: &Space) -> El {
             tx.focus_when_shown(first.clone(), true);
         }
     });
-    let menu = Menu::new(format!("{key}-menu"))
+    let mut menu = Menu::new(format!("{key}-menu"))
         .trigger(trigger)
         .focus_return(key)
         .placement(elaris_ui::Side::Bottom, elaris_ui::Align::End)
@@ -214,7 +221,45 @@ fn space_row(cx: &mut PageContext, space: &Space) -> El {
                 state.space_actions_menu = None;
                 state.open_space_window(id, tx);
             }),
-        )
+        );
+    if cx.state.settings.containers_enabled
+        && let Some((profile, current)) = cx.state.browser.space_container_key(id)
+    {
+        let mut choices = Submenu::new("Container");
+        for info in cx
+            .state
+            .containers()
+            .into_iter()
+            .filter(|info| info.profile == profile)
+        {
+            let container = info.container;
+            choices = choices.item(
+                MenuItem::new(info.menu_label(profile))
+                    .checked(container == current)
+                    .on_select_tx(move |state: &mut AppState, tx| {
+                        state.space_actions_menu = None;
+                        if state.settings.containers_enabled
+                            && state.browser.space_container_key(id) == Some((profile, current))
+                            && container != current
+                        {
+                            state.open_space_editor(Some(id), tx);
+                            state.pick_space_container(container);
+                            state.save_space_editor(tx);
+                        }
+                    }),
+            );
+        }
+        choices = choices
+            .separator()
+            .item(
+                MenuItem::new("New Container…").on_select(move |state: &mut AppState| {
+                    state.space_actions_menu = None;
+                    state.edit_container(profile, None);
+                }),
+            );
+        menu = menu.nested(choices);
+    }
+    let menu = menu
         .separator()
         .item(MenuItem::new("Delete Space…").disabled(only).on_select_tx(
             move |state: &mut AppState, tx| {

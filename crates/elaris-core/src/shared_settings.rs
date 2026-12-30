@@ -239,6 +239,7 @@ groups! {
         ExtensionAccess => extension_access,
         KeepAwakeSites => keep_awake_sites,
         WebpageThemes => webpage_themes,
+        Containers => containers_enabled,
     }
 }
 

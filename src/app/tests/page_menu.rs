@@ -207,6 +207,7 @@ fn a_link_opens_in_another_profile_without_the_page_it_was_on() {
     ] {
         let (mut runtime, fake, tab) = window(false);
         let state = &mut runtime.state;
+        state.settings.containers_enabled = true;
         state.profile_directory = [(ProfileId::DEFAULT, "Personal"), (work, "Work")]
             .map(|(id, name)| ProfileInfo {
                 id,
@@ -285,6 +286,7 @@ fn only_web_links_without_sign_in_details_open_in_a_container() {
         let lease = host.services(home).unwrap().lease();
         let container = lease.create_container("Mail", "blue").unwrap();
         let (mut runtime, fake, tab) = window(false);
+        runtime.state.settings.containers_enabled = true;
         open_menu(&mut runtime, &fake, tab, link(url));
         let rows = labels(&runtime);
         let offers = |label: &str| rows.iter().any(|row| row == label);
@@ -357,6 +359,7 @@ fn a_native_page_menu_answers_only_for_itself() {
     let services = host.services(elaris_core::context::ProfileId::DEFAULT);
     let _lease = services.unwrap().lease();
     let (mut runtime, fake, tab) = window(false);
+    runtime.state.settings.containers_enabled = true;
     let opens = |fake: &FakeEngine, request| {
         fake.commands.try_iter().any(|command| {
             command

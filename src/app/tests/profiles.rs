@@ -860,7 +860,7 @@ fn editing_the_profile_waits_for_pages_and_reports_why_it_cannot_start() {
         state.answer_space_reload(true, &mut tx);
         assert_eq!(
             state.spaces_ui.editor.as_ref().unwrap().error.as_deref(),
-            Some("Wait for the container change to finish.")
+            Some("Wait for the Space update to finish.")
         );
         state.close_space_editor();
 

@@ -140,7 +140,7 @@ impl DeleteSpace {
         match self.action {
             Action::Move { .. } => "Delete Space",
             Action::Erase if self.site.whole_profile() => "Erase Space data",
-            Action::Erase => "Erase Container",
+            Action::Erase => "Erase site data",
         }
     }
 
@@ -155,7 +155,7 @@ impl DeleteSpace {
                 };
                 let kept = extra.as_ref().map_or_else(
                     || "Nothing is erased.".to_owned(),
-                    |label| format!("“{label}” stays in Containers because it’s still in use."),
+                    |label| format!("Data for “{label}” stays because it’s still in use."),
                 );
                 format!("{tabs} {kept}")
             }

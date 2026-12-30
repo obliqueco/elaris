@@ -55,7 +55,10 @@ pub(super) fn container_fade(
 }
 
 pub(super) fn container_menu(state: &AppState, menu: Menu, source: CopySource, url: &str) -> Menu {
-    if !state.has_spaces() || !crate::app::opens_in_containers(url) {
+    if !state.settings.containers_enabled
+        || !state.has_spaces()
+        || !crate::app::opens_in_containers(url)
+    {
         return menu;
     }
     let active = state.browser.active_space();

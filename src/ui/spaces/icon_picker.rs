@@ -90,7 +90,7 @@ fn motion(state: &AppState, tx: &mut Tx) {
 }
 
 pub(super) fn header(state: &AppState, editor: &SpaceEditor, theme: &Theme, compact: bool) -> El {
-    let size = if compact { 40.0 } else { 56.0 };
+    let size = if compact { 40.0 } else { 80.0 };
     let gap = if compact { space::S1 } else { space::S3 };
     let open = editor.closed_height.is_some();
     let grid = open.then(|| {
@@ -132,14 +132,34 @@ pub(super) fn header(state: &AppState, editor: &SpaceEditor, theme: &Theme, comp
     });
     let mut header = row().key("space-order").w_full().center();
     let editing = editor.target.is_some();
-    if editing && state.can_add_space() && !open {
+    if editing && !open {
+        header = header.child(
+            icon_button_frame(
+                "space-more",
+                "More Space options",
+                theme::ACTION_HEIGHT,
+                theme,
+            )
+            .role("button")
+            .press_on_return()
+            .expanded(editor.more_options)
+            .pin(None, Some(0.0), Some(0.0), None)
+            .child(icon(&icons::MORE, theme::ICON).color(theme.text_muted))
+            .on_press(|state: &mut AppState| {
+                if let Some(editor) = &mut state.spaces_ui.editor {
+                    editor.more_options = !editor.more_options;
+                }
+            }),
+        );
+    }
+    if editor.more_options && state.can_add_space() && !open {
         header = header.child(
             icon_button_frame("space-new", "New Space", theme::ACTION_HEIGHT, theme)
                 .radius(theme::ACTION_HEIGHT / 2.0)
                 .fill(theme.dialog_well())
                 .role("button")
                 .press_on_return()
-                .pin(None, Some(0.0), Some(0.0), None)
+                .pin(Some(0.0), Some(0.0), None, None)
                 .transition(Transition::opacity().combined(Transition::scale(0.7)))
                 .child(icon(&icons::PLUS, theme::ICON).color(theme.icon))
                 .on_press_tx(|state: &mut AppState, tx| state.open_space_editor(None, tx)),
@@ -148,7 +168,7 @@ pub(super) fn header(state: &AppState, editor: &SpaceEditor, theme: &Theme, comp
     let neighbour = |step| {
         editor
             .target
-            .filter(|_| state.browser.spaces().len() > 1)
+            .filter(|_| editor.more_options && state.browser.spaces().len() > 1)
             .map(|id| order_side(state, theme, id, step, open))
     };
     let row = row()
@@ -156,15 +176,12 @@ pub(super) fn header(state: &AppState, editor: &SpaceEditor, theme: &Theme, comp
         .w_full()
         .center()
         .gap(10.0)
-        .mt(if editing {
-            if compact {
-                space::S3
-            } else {
-                theme::ACTION_HEIGHT
-            }
+        .mt(if editor.more_options {
+            theme::ACTION_HEIGHT
         } else {
             0.0
         })
+        .mb(if compact { 0.0 } else { space::S3 })
         .children(neighbour(-1))
         .child(button(state, editor, theme, size))
         .children(neighbour(1));
@@ -271,41 +288,10 @@ fn button(state: &AppState, editor: &SpaceEditor, theme: &Theme, size: f32) -> E
             Transition::opacity(),
         ))
     };
-    let diameter = size * 0.5;
-    let badge = el()
-        .key("space-icon-badge")
-        .pin(None, None, Some(-3.0), Some(-3.0))
-        .size(diameter, diameter)
-        .center()
-        .radius(diameter / 2.0)
-        .border(3.0, theme.overlay_panel)
-        .fill(
-            theme
-                .overlay_panel
-                .mix(theme.text, if theme.dark { 0.09 } else { 0.40 }),
-        )
-        .inert()
-        .a11y_hidden()
-        .child(
-            icon(
-                if open { &icons::CLOSE } else { &icons::EDIT },
-                diameter * 0.46,
-            )
-            .color(theme.text)
-            .rotate(if open {
-                std::f32::consts::FRAC_PI_2
-            } else {
-                0.0
-            }),
-        );
     let button = el()
         .key(BUTTON)
         .center()
-        .fill(
-            theme
-                .overlay_panel
-                .mix(theme.text, if theme.dark { 0.025 } else { 0.09 }),
-        )
+        .fill(theme.overlay_panel.mix(theme.text, 0.09))
         .border(1.0, theme.overlay_border)
         .role("button")
         .label("Choose icon")
@@ -341,8 +327,7 @@ fn button(state: &AppState, editor: &SpaceEditor, theme: &Theme, size: f32) -> E
             motion(state, tx);
             tx.focus_when_shown(focus.clone(), tx.focus_visible());
         })
-        .child(glyph)
-        .child(badge);
+        .child(glyph);
     #[cfg(elaris_ui = "macos")]
     if open && crate::platform::macos::space_icons::installed() {
         return button.child(crate::platform::macos::space_icons::anchor(size));

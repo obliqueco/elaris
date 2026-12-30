@@ -24,7 +24,6 @@ pub(crate) struct Dropdown<T> {
     style: FieldStyle,
     current: Option<T>,
     options: Vec<(T, String)>,
-    separator: Option<usize>,
     on_open: Option<fn(&mut AppState, &mut elaris_ui::Tx)>,
     choose: Option<fn(&mut AppState, T)>,
     search: Option<El>,
@@ -40,7 +39,6 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
             style: FieldStyle::Outlined,
             current: None,
             options: Vec::new(),
-            separator: None,
             on_open: None,
             choose: None,
             search: None,
@@ -56,14 +54,6 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
             .into_iter()
             .map(|(value, label)| (value, label.into()))
             .collect();
-        self
-    }
-
-    pub(crate) fn separate_option(mut self, value: T, label: &str) -> Self {
-        if !self.options.is_empty() {
-            self.separator = Some(self.options.len());
-        }
-        self.options.push((value, label.into()));
         self
     }
 
@@ -199,9 +189,6 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
                 menu = menu.hide_state_column();
             }
             for (index, (value, label)) in self.options.iter().enumerate() {
-                if self.separator == Some(index) {
-                    menu = menu.separator();
-                }
                 menu = menu.item(
                     PopupItem::new(index.to_string(), label.clone())
                         .checked(Some(value) == self.current.as_ref()),
@@ -261,10 +248,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
         if matches!(self.style, FieldStyle::Pill(_)) {
             menu = menu.placement(Side::Bottom, Align::End);
         }
-        for (index, (value, label)) in self.options.into_iter().enumerate() {
-            if self.separator == Some(index) {
-                menu = menu.separator();
-            }
+        for (value, label) in self.options {
             let selected = Some(&value) == self.current.as_ref();
             let item = MenuItem::new(label);
             let mut item = if matches!(self.style, FieldStyle::Pill(_)) {

@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use elaris_ui::tok::{space, type_};
-use elaris_ui::{Align, El, ScrollSpec, TextStyle, col, el, icon, row, text};
+use elaris_ui::{Align, El, ScrollSpec, TextStyle, col, el, row, text};
 use elaris_ui_kit::{Button, ButtonVariant};
 
 use super::{fields, icon_picker};
 use crate::app::{AppState, space_actions::SpaceConfirm};
+use crate::ui::components::widgets;
 use crate::ui::theme::{self, Theme};
-use crate::ui::{
-    components::{controls::icon_button_frame, widgets},
-    icons,
-};
 
+const PANEL_HEIGHT: f32 = 448.0;
 pub(in crate::ui) const EDITOR_WIDTH: f32 = 320.0;
 
 pub(super) fn panel_key(creating: bool) -> &'static str {
@@ -72,11 +70,11 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .gap(if compact { space::S1 } else { space::S3 })
-        .pt(if creating && !compact { space::S2 } else { 0.0 });
+        .pt(if compact { 0.0 } else { space::S3 + space::S2 });
     if let Some(confirm) = &editor.confirm {
         let (key, message) = match confirm {
             SpaceConfirm::Delete(delete) => ("space-delete-message", delete.message()),
-            SpaceConfirm::Reload => ("space-reload-question", "Reload the tabs in this Space with its new container, or leave them signed in as they are.".into()),
+            SpaceConfirm::Reload => ("space-reload-question", "Reload the tabs in this Space to use the new logins, or leave them signed in as they are.".into()),
         };
         body = body
             .child(
@@ -112,8 +110,13 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
             .color(theme.danger)
     }));
     let action = |button: Button, key| {
+        let mut action_kit = kit.clone();
+        if key == "space-delete" {
+            action_kit.c.bg_icon_button_contrast =
+                theme::ink_on(theme.danger, &[action_kit.c.submit_fg], 4.5);
+        }
         button
-            .build(&kit)
+            .build(&action_kit)
             .key(key)
             .h(action_height)
             .radius(action_height / 2.0)
@@ -142,26 +145,30 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
             "space-save",
         ),
     };
-    let delete = (!creating && editor.confirm.is_none() && spaces.len() > 1).then(|| {
-        icon_button_frame("space-delete", "Delete Space", action_height, theme)
-            .role("button")
-            .press_on_return()
-            .radius(action_height / 2.0)
-            .fill(well)
-            .child(icon(&icons::TRASH, theme::ICON).color(theme.danger))
-            .on_press_tx(AppState::ask_delete_space)
-    });
+    let (cancel, cancel_key) = if !creating && editor.confirm.is_none() && spaces.len() > 1 {
+        (
+            Button::new("Delete Space")
+                .variant(ButtonVariant::Submit)
+                .on_press_tx(AppState::ask_delete_space),
+            "space-delete",
+        )
+    } else {
+        (cancel, "space-cancel")
+    };
     let actions = row()
         .w_full()
         .padding(theme::DIALOG_ACTION_INSET)
         .gap(space::S2)
-        .children(delete)
-        .child(action(cancel, "space-cancel").w(0.0).grow(1.0))
+        .child(action(cancel, cancel_key).w(0.0).grow(1.0))
         .child(action(submit, key).w(0.0).grow(1.0));
+    let fixed = editor.confirm.is_none() && editor.closed_height.is_none() && !compact;
+    if fixed {
+        body = body.grow(1.0);
+    }
     let panel = widgets::block_pointer(col())
         .key(panel_key(creating))
         .w_full()
-        .max_w(EDITOR_WIDTH)
+        .max_w(theme.widen(EDITOR_WIDTH))
         .shrink()
         .min_h(0.0)
         .pt(theme::DIALOG_ACTION_INSET)
@@ -172,6 +179,11 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
         .transition(theme::overlay_reveal(state.reduced_motion()))
         .child(body.px(theme::DIALOG_ACTION_INSET))
         .child(actions);
+    let panel = if fixed {
+        panel.h(PANEL_HEIGHT.min(crate::ui::window::size(state)[1] - 2.0 * space::S3))
+    } else {
+        panel
+    };
     let closed_height = editor.closed_height.filter(|_| editor.confirm.is_none());
     let layer = col()
         .key("space-editor-layer")
@@ -230,32 +242,54 @@ fn profile_options(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
                     .a11y_hidden(),
             )
     };
-    let mut rows =
-        vec![setting("Profile").child(fields::profile_picker(state, theme, editor, menus))];
-    if let Some(profile) = editor.profile {
-        rows.push(setting("Container").child(fields::container_picker(
-            state,
-            theme,
-            profile,
-            editor.container,
-            menus,
-        )));
-    }
-    if editor.target.is_some() {
-        let native = crate::ui::components::menu::native_menus();
-        rows.push(setting("Search").child(fields::engine_picker(state, theme, native, menus)));
-    }
+    let editing = editor.target.is_some();
+    let separate = editor.profile.is_none()
+        || (editing
+            && !state.browser.spaces().all().iter().any(|other| {
+                Some(other.id) != editor.target
+                    && Some(state.browser.space_profile(other.id)) == editor.profile
+            }));
+    let key = "space-separate-profile";
+    let switch = state
+        .switch_drag
+        .switch(
+            &theme.dialog_kit(),
+            key,
+            "Separate Profile",
+            separate,
+            !editing,
+            |state: &mut AppState, _| state.toggle_separate_profile(),
+        )
+        .key(key);
     let mut well = col()
-        .key("space-profile-options")
         .w_full()
         .radius(height / 2.0)
         .continuous_corners()
         .fill(theme.dialog_well());
-    for (i, row) in rows.into_iter().enumerate() {
-        if i > 0 {
-            well = well.child(el().w_full().h(0.5).fill(theme.separator));
+    let divider = || el().w_full().h(0.5).fill(theme.separator);
+    if editor.more_options {
+        let native = crate::ui::components::menu::native_menus();
+        well = well
+            .child(setting("Profile").child(fields::profile_picker(state, theme, editor, menus)))
+            .child(divider())
+            .child(setting("Search").child(fields::engine_picker(state, theme, native, menus)));
+    } else {
+        well = well.child(setting("Separate Profile").child(switch));
+        if !separate {
+            well = well.child(divider()).child(
+                setting("Share Profile with…")
+                    .child(fields::profile_picker(state, theme, editor, menus)),
+            );
         }
-        well = well.child(row);
     }
-    well
+    let mut options = col()
+        .key("space-profile-options")
+        .w_full()
+        .gap(space::S2)
+        .child(well);
+    if !editor.more_options {
+        options = options.child(text("When on, this Space gets its own profile with separate logins, extensions and browsing history.")
+            .key("space-profile-description").w_full().px(14.0).font(TextStyle::new(11.5, 400.0).lh(16.0)).color(theme.text_muted).wrap());
+    }
+    options
 }

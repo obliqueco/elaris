@@ -20,6 +20,7 @@ fn info(id: ProfileId, name: &str) -> ProfileInfo {
 /// A window whose home space browses with the default profile, with "Work" open beside it.
 fn window() -> (Runtime<AppState>, ProfileId) {
     let mut state = AppState::new(Some("elaris://newtab"));
+    state.settings.containers_enabled = true;
     state.settings.glass_enabled = false;
     let work = crate::profiles::other_profile_id();
     state.browser.add_profile(work, None);
@@ -198,11 +199,30 @@ fn new_tab_in_lists_each_container_once_and_keeps_the_current_space() {
 }
 
 #[test]
+fn disabling_containers_keeps_the_standard_menus_available() {
+    let (mut runtime, _) = window();
+    runtime.state.set_containers_enabled(false);
+    let tab = runtime.state.browser.active_tab().unwrap().id();
+    open_tab_menu(&mut runtime, tab);
+    assert!(offers(&runtime, "Close Tab"));
+    assert!(!offers(&runtime, "Open in"));
+    runtime.update(|state, tx| {
+        state.dismiss_context_menu();
+        crate::app::open_new_tab_menu(state, PointerPress { x: 40.0, y: 200.0 }, tx);
+    });
+    runtime.frame(1.0);
+    assert!(!runtime.state.new_tab_menu_open());
+    assert!(offers(&runtime, "New Tab"));
+    assert!(!offers(&runtime, "New Tab in"));
+}
+
+#[test]
 fn one_container_still_offers_to_create_another() {
     let root = tempfile::tempdir().unwrap();
     let _host =
         crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
-    let state = AppState::new(Some("elaris://newtab"));
+    let mut state = AppState::new(Some("elaris://newtab"));
+    state.settings.containers_enabled = true;
     let mut runtime = Runtime::new(state, crate::ui::view, (1280.0, 800.0), Env::default());
     runtime.update(|state, tx| {
         crate::app::open_new_tab_menu(state, PointerPress { x: 40.0, y: 200.0 }, tx)

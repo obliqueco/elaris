@@ -87,7 +87,7 @@ See [upgrades](profile-migrations.md) for the former `[profiles].default` key.
 
 ## Share settings
 
-Spaces that share history also share settings. When you use **New Profile**,
+Spaces that share history also share settings. When you turn on **Separate Profile**,
 **Settings → General → Spaces → Share settings** lets you keep selected preferences
 the same across all Spaces. Appearance, Tabs & sidebar, Performance, and Keyboard
 shortcuts start shared. Open windows keep their sidebar width and visibility.
@@ -109,6 +109,10 @@ sharing it. **Reset…** resets shared groups in all Spaces.
 
 ## Containers and website data
 
+**Settings → Experimental → Containers** saves `containers = true` under
+`[experimental]` for the current profile. It defaults to off. Turning it off
+hides the controls without changing saved containers or extension access.
+
 See [Spaces and containers](browsing-contexts.md) to choose what to share, open a
 page in a different container, or delete a Space. On a focused tab, press Shift+F10
 to open the tab menu. Use the arrow keys and Enter to choose an action.
@@ -127,7 +131,7 @@ about the risks. **Continue** saves `install_warning_acknowledged = true` under
 `[extensions]` in the original `config.toml` for all windows. You still review each
 extension separately. **Cancel** discards the selection and leaves the warning on.
 
-- **Works in** lists your containers, including the current one. Enabled extensions always
+- With **Containers** enabled, **Works in** lists your containers. Enabled extensions always
   have access to the original container. Every other container starts with access off.
   Spaces that share a container use the same switch.
 - **Allow in private windows** lets the extension see or change activity in private

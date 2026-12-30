@@ -2220,7 +2220,7 @@ fn horizontal_spaces_switch_reorder_and_open_the_editor() {
         window.state.spaces_ui.editor.as_ref().unwrap().target,
         Some(second)
     );
-    click(&mut window, "space-cancel");
+    click(&mut window, "space-save");
     choose(&mut window, "New space");
     assert!(window.state.making_space());
     click(&mut window, "space-cancel");

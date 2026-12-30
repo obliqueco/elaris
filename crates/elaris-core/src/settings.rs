@@ -1004,6 +1004,7 @@ pub struct Settings {
     pub keep_awake_sites: Vec<String>,
     pub keep_spare_renderer: bool,
     pub webpage_themes: bool,
+    pub containers_enabled: bool,
     pub content_blocking: ContentBlocking,
     /// Keyboard shortcut overrides from `[keybindings]`; actions not listed keep their defaults.
     pub keybindings: crate::keybindings::KeyBindings,
@@ -1085,6 +1086,7 @@ impl Default for Settings {
             keep_awake_sites: Vec::new(),
             keep_spare_renderer: false,
             webpage_themes: false,
+            containers_enabled: false,
             content_blocking: ContentBlocking::default(),
             keybindings: Default::default(),
         }
@@ -1420,6 +1422,7 @@ pub enum SettingsChange {
     KeepAwakeSites(Vec<String>),
     KeepSpareRenderer(bool),
     WebpageThemes(bool),
+    Containers(bool),
     SplitViewLimit(usize),
     SplitAllTitles(bool),
     ContentBlocking(bool),
