@@ -21,9 +21,9 @@ use crate::app::AppState;
 use crate::tab::{TabId, TabSection};
 use crate::ui::toolbar::{self as areas, Bar};
 pub(in crate::ui) use columns::reveal_key;
-use elaris_core::settings::{Toolbar, ToolbarArea, ToolbarItem};
+use elaris_core::settings::{ToolbarArea, ToolbarItem};
 pub(in crate::ui) use tab::icon_only;
-use tab::{SectionLayout, divider, section_view};
+use tab::{divider, section_view};
 use toolbar::{navigation, navigation_contents, new_tab_button};
 pub(in crate::ui) use widths::full_tab;
 pub(in crate::ui) use widths::{StripWidths, hold_for_close};
@@ -320,25 +320,13 @@ pub(super) fn view(
     } else {
         0.0
     };
-    let first_tab_inset = if leading > theme::HORIZONTAL_VIEWPORT_INSET
-        && !compact
-        && !state.connected_tabs()
-        && state.toolbar_customize.is_none()
-        && state.toolbar().start == Toolbar::HORIZONTAL_START
-        && !state.browser.shown_tabs().is_empty()
-    {
-        let field = theme::HORIZONTAL_VIEWPORT_INSET + areas::area_width(state, ToolbarArea::Start);
-        (field - leading).max(0.0)
-    } else {
-        edge
-    };
     let leading_edge = if sections
         .first()
         .is_some_and(|(section, items)| *section == TabSection::Favourite && items.is_empty())
     {
-        (first_tab_inset - theme::HORIZONTAL_EMPTY_SECTION).max(0.0)
+        (edge - theme::HORIZONTAL_EMPTY_SECTION).max(0.0)
     } else {
-        first_tab_inset
+        edge
     };
     let measure = |widths: &std::collections::HashMap<TabId, f32>| {
         let mut total = dividers as f32 * theme::HORIZONTAL_DIVIDER_SPACE + leading_edge + edge;
@@ -427,14 +415,8 @@ pub(super) fn view(
     if overflow && !cx.system_screen_reader() && !state.browser.accessibility_active() {
         tracker.columns = columns::Columns::new(state, &regular, &widths, &tracker.folded);
     }
-    let layout = SectionLayout {
-        pinned_shows: sections
-            .iter()
-            .any(|(section, _)| *section == TabSection::Pinned),
-        favourite_overlap: (first_tab_inset - edge).min(theme::HORIZONTAL_EMPTY_SECTION),
-    };
     let mut follows_tabs = false;
-    for entry in &sections {
+    for (index, entry) in sections.iter().enumerate() {
         let (section, _) = entry;
         if populated(entry) {
             if follows_tabs {
@@ -444,8 +426,8 @@ pub(super) fn view(
         }
         content = content.child(section_view(
             state,
-            entry,
-            &layout,
+            &sections,
+            index,
             strip_for(*section),
             &widths,
             &mut tracker,
@@ -473,7 +455,7 @@ pub(super) fn view(
                 .center_y()
                 .window_drag()
                 .scroll_x()
-                .scroll_margin(first_tab_inset)
+                .scroll_margin(edge)
                 .on_scroll_offset(move |position| {
                     scroll.set(if overflow {
                         [position.offset[0], position.max[0]]

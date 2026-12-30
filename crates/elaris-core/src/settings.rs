@@ -352,12 +352,9 @@ impl Default for Toolbar {
 }
 
 impl Toolbar {
-    pub const HORIZONTAL_START: [ToolbarItem; 3] =
-        [ToolbarItem::Back, ToolbarItem::Forward, ToolbarItem::Reload];
-
     pub fn horizontal() -> Self {
         Self {
-            start: Self::HORIZONTAL_START.to_vec(),
+            start: vec![ToolbarItem::Back, ToolbarItem::Forward, ToolbarItem::Reload],
             end: vec![
                 ToolbarItem::Downloads,
                 ToolbarItem::Extensions,
