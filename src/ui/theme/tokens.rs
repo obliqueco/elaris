@@ -603,13 +603,13 @@ pub(crate) const MENU_GLASS_DARK_ALPHA: f32 = 0.96;
 pub(crate) const MENU_GLASS_LIGHT_ALPHA: f32 = 0.86;
 pub(crate) const MENU_BACKDROP_BLUR: f32 = OMNIBOX_BACKDROP_BLUR;
 pub(crate) const MENU_SCALE_FROM: f32 = 0.985;
-pub(crate) const MENU_HEADER_TILE: f32 = 32.0;
-pub(crate) const MENU_HEADER_ICON: f32 = 18.0;
+pub(crate) const MENU_HEADER_TILE: f32 = 28.0;
+pub(crate) const MENU_HEADER_ICON: f32 = 16.0;
 pub(crate) const MENU_HEADER_TITLE: elaris_ui::TextStyle =
     elaris_ui::TextStyle::new(14.0, 600.0).lh(19.0);
-pub(crate) const MENU_HEADER_PADDING: f32 = space::S2;
-pub(crate) const MENU_NAV_WIDTH: f32 = 92.0;
-pub(crate) const MENU_NAV_HEIGHT: f32 = 30.0;
+pub(crate) const MENU_HEADER_PADDING: f32 = 5.0;
+pub(crate) const MENU_NAV_WIDTH: f32 = 80.0;
+pub(crate) const MENU_NAV_HEIGHT: f32 = 26.0;
 pub(crate) const MENU_NAV_GAP: f32 = space::S1;
 pub(crate) const MENU_NAV_RADIUS: f32 = MENU_ITEM_RADIUS - MENU_INSET;
 
