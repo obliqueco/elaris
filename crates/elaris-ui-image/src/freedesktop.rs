@@ -795,9 +795,10 @@ mod spec {
     }
 
     fn strip_icon_extension(name: &str) -> &str {
-        for ext in [".png", ".svg", ".xpm"] {
-            if name.len() > ext.len() && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext) {
-                return &name[..name.len() - ext.len()];
+        let bytes = name.as_bytes();
+        for ext in [b".png", b".svg", b".xpm"] {
+            if bytes.len() > ext.len() && bytes[bytes.len() - ext.len()..].eq_ignore_ascii_case(ext) {
+                return &name[..bytes.len() - ext.len()];
             }
         }
         name
@@ -997,5 +998,18 @@ mod spec {
 
     fn read_bounded_text(path: &Path) -> Option<String> {
         String::from_utf8(read_bounded_bytes(path, MAX_TEXT_FILE_BYTES).ok()?).ok()
+    }
+
+    #[cfg(test)]
+    mod strip_tests {
+        use super::strip_icon_extension;
+
+        #[test]
+        fn strip_icon_extension_handles_non_ascii_names() {
+            assert_eq!(strip_icon_extension("icon.PNG"), "icon");
+            assert_eq!(strip_icon_extension("🎨a"), "🎨a");
+            assert_eq!(strip_icon_extension("日本語"), "日本語");
+            assert_eq!(strip_icon_extension("日本語.svg"), "日本語");
+        }
     }
 }
