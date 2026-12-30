@@ -41,7 +41,7 @@ python3 -B benchmarks/scripts/window-scroll.py target/release/elaris "$out/wheel
   --probe "$out/probe" --input wheel
 python3 -B benchmarks/scripts/window-scroll.py target/release/elaris "$out/paced" \
   --probe "$out/probe" --input paced-warm --check-pacing
-python3 -B -m unittest discover -s benchmarks -p test_pacing.py
+python3 -B -m unittest discover -s benchmarks/scripts -p test_pacing.py
 ```
 
 The commands reproduce stock observations. The experimental switches and per-event logs were temporary. For the diagnostic comparison, pair host dispatch and handler timestamps in order only when counts agree and each dispatch precedes its corresponding handler. Never pair individual high-rate injections with dispatches. AppKit can coalesce them. The warm-up is outside the active window. The first two isolated pairs and early paced attempts overlapped a Rust test build, so use later repetitions to check them.

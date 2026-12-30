@@ -13,7 +13,7 @@ swiftc -parse-as-library -O benchmarks/native/window-motion.swift -o /tmp/window
 out=$(mktemp -d)
 python3 -B benchmarks/scripts/window-scroll.py target/release/elaris "$out/paced" \
   --input paced --check-pacing
-python3 -B -m unittest discover -s benchmarks -p test_pacing.py
+python3 -B -m unittest discover -s benchmarks/scripts -p test_pacing.py
 ```
 
 The new mode requests 120 two-pixel deltas per second on absolute monotonic deadlines. A delayed injection does not shift every later deadline. Check the measured stream because the OS can still batch events. The original burst mode remains available for comparison. The separate slow wheel mode remains the appropriate input-latency test.
