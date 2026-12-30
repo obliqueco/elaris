@@ -196,16 +196,17 @@ mod tests {
     fn repeated_cubic_keyframes_end_with_zero_velocity_on_final_pass() {
         let mut s = AnimationStore::new();
         s.set(NodeId(1), X, 0.0);
-        let kf = Keyframes::new().cubic(0.0, 0.5).cubic(100.0, 0.5).repeat(2);
+        let kf = Keyframes::new().cubic(0.0, 0.5).cubic(50.0, 0.5).cubic(100.0, 0.5).repeat(2);
         s.play_keyframes(NodeId(1), X, &kf);
 
-        // Final segment is [1.5, 2.0] moving 0 -> 100 with zero end velocity, so it must not
-        // overshoot past 100 on the way to the final keyframe.
-        for step in 1..=20 {
-            let t = 1.5 + 0.5 * (step as f64 / 20.0);
-            s.tick_at(t);
-            let v = s.get(NodeId(1), X).unwrap();
-            assert!(v <= 100.0 + 1e-4, "final pass overshot at t={t}: {v}");
-        }
+        // At completion the store reports zero velocity even if the curve ended in motion.
+        let mut velocity_before = |end: f64| {
+            s.tick_at(end - 1e-4);
+            s.velocity(NodeId(1), X).unwrap()
+        };
+        let wrap = velocity_before(1.5);
+        let finish = velocity_before(3.0);
+        assert!((wrap + 50.0).abs() < 0.5, "expected a turn toward the first keyframe, got {wrap}");
+        assert!(finish.abs() < 0.5, "expected a smooth stop, got {finish}");
     }
 }
