@@ -1,0 +1,3 @@
+interface:
+  display_name: "Elaris Performance"
+  short_description: "Measure frame pacing, startup and resource use"

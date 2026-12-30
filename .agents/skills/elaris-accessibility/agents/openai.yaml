@@ -1,0 +1,3 @@
+interface:
+  display_name: "Elaris Accessibility"
+  short_description: "Verify keyboard navigation and accessibility trees"

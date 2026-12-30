@@ -1,0 +1,3 @@
+interface:
+  display_name: "Elaris Testing"
+  short_description: "Choose regression tests for Elaris browser behaviour"
