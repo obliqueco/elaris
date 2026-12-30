@@ -379,7 +379,7 @@ With horizontal tabs, right-click empty space on the tab strip or toolbar and op
 **Show Bookmarks Bar**, or go to **Settings → Tabs & sidebar → Bookmarks bar**.
 Set `bookmarks_bar` to `false` (always hide, the default), `true` (always show)
 or `"new_tab"` (show only on the New Tab page). Press `mod+alt+shift+b` to
-toggle the bar. Vertical tabs keep their existing bookmarks menu.
+toggle the bar. With vertical tabs, use the [bookmarks menu](#editing-bookmarks).
 
 Choose **Connected** under **Tab style** (`horizontal_connected_tabs`) to curve the
 active tab into the toolbar in Horizontal and Dynamic layouts. This uses edge-to-edge
@@ -680,14 +680,22 @@ the profile shown in the focused window decides which apply.
 
 ## Editing bookmarks
 
-New page bookmarks go into **Bookmarks Bar**. Only its immediate links and folders
-appear on the horizontal row. **All Bookmarks** on the right also lists items from
-**Other Bookmarks**, where imports stay grouped under **Imported from [browser]**.
+New page bookmarks go into the **Bookmarks Bar** folder. Moving a link or folder
+there doesn't make the bar visible. Elaris doesn't run `javascript:` bookmarklets.
 
-Use the grid button on the left to manage bookmarks. Right-click a link or folder
-in the manager and choose **Move to Bookmarks Bar** to put it on the row. To take
-it off without deleting it, right-click it on the row and choose **Move to Other
-Bookmarks**. Use **Edit…** to choose a different folder.
+- **Vertical tabs** use a menu instead of a bookmarks row. Right-click empty
+  space in the sidebar and choose **Customize Toolbar…**. Drag **Bookmarks** from
+  **Tabs and pages** onto the toolbar and click **Done**. This button lists the
+  folder's contents. The star inside the address field edits the current page's
+  bookmark instead.
+- With **horizontal tabs**, right-click empty space on the tab strip and choose
+  **Show Bookmarks Bar → Always Show** to see the row on regular pages. The grid
+  button on the left opens the manager. **All Bookmarks** on the right also lists
+  items from **Other Bookmarks**, where imports stay grouped under **Imported from [browser]**.
+
+In either layout, press `mod+alt+b` to manage bookmarks. Right-click a link or
+folder and choose **Move to Bookmarks Bar** or **Move to Other Bookmarks**.
+Use **Edit…** to choose a different folder.
 
 Open the Bookmarks page and right-click a blank area for **Edit bookmarks.toml** and
 **Reload bookmarks.toml**. Save in your editor, then reload to apply the changes in every
