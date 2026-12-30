@@ -255,6 +255,47 @@ fn block_removal(directory: &Path) -> impl FnOnce() {
     }
 }
 
+/// Hold a genuinely competing SQLite writer in another process. The test binary links
+/// bundled rusqlite and Ladybird's SQLite; their separate lock bookkeeping cannot reliably
+/// simulate an external writer in the same process on POSIX systems.
+fn start_blocking_writer(base: &Path) -> std::process::Child {
+    let ready = base.join("writer-ready");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST, "--nocapture"])
+        .env(PHASE, "writer")
+        .env(HOME, base)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !ready.exists() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "competing SQLite writer exited before acquiring its lock"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "competing SQLite writer never locked"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child
+}
+
+fn hold_blocking_writer(base: &Path) {
+    use std::io::Read;
+
+    let database = Paths::for_profile_root(&base.join("app"))
+        .profile_dir
+        .join("data/Ladybird.db");
+    let writer = rusqlite::Connection::open(database).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::fs::write(base.join("writer-ready"), "").unwrap();
+    // The parent's pipe closes even if an assertion fails, releasing the writer.
+    std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
+    writer.execute_batch("ROLLBACK").unwrap();
+}
+
 fn run_phase(phase: &str, base: &Path, origin: String) {
     let paths = Paths::for_profile_root(&base.join("app"));
     let engine_profile = paths.profile_dir.clone();
@@ -389,10 +430,9 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
         let files = database.parent().unwrap().join("ServiceWorkers");
         let scripts = files.join("Scripts");
         let caches = files.join("Caches");
-        let writer = rusqlite::Connection::open(database).unwrap();
         let holder = browser.open(&ordinary);
         assert_eq!(browser.visit(&ordinary, holder, "hold"), "held");
-        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let mut blocker = start_blocking_writer(base);
         ordinary.handle.send(Command::Close(holder));
         assert!(deliver(&mut browser.runtime, &browser.fake).is_empty());
         assert_eq!(
@@ -404,7 +444,10 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
             .clear_on_quit(vec![(None, site_data)])
             .unwrap_err();
         assert!(error.contains("could not clear"), "{error}");
-        writer.execute_batch("ROLLBACK").unwrap();
+        // EOF releases the transaction; wait for its rollback before testing later failures.
+        drop(blocker.stdin.take());
+        assert!(blocker.wait().unwrap().success());
+        let writer = rusqlite::Connection::open(database).unwrap();
 
         let restore_scripts = block_removal(&scripts);
         // Fail between the name and item deletes. A retry needs the cache to stay named.
@@ -470,6 +513,10 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
 fn site_containers_keep_one_origins_sign_ins_storage_and_workers_apart() {
     if let Ok(phase) = std::env::var(PHASE) {
         let base = PathBuf::from(std::env::var_os(HOME).unwrap());
+        if phase == "writer" {
+            hold_blocking_writer(&base);
+            return;
+        }
         let origin = std::env::var(ORIGIN).unwrap();
         if phase == "reopen" {
             run_phase("restart", &base, origin.clone());
