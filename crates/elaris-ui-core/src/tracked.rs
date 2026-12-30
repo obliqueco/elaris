@@ -310,12 +310,12 @@ impl Reads {
 }
 
 /// Runs `f`, recording which [`Tracked`] values it reads. A region building around the call
-/// reads them too.
+/// reads them too, even if it catches a panic from `f`.
 pub fn tracked_reads<R>(f: impl FnOnce() -> R) -> (R, Reads) {
     struct Guard;
     impl Drop for Guard {
         fn drop(&mut self) {
-            let _ = end();
+            Reads(end()).read();
         }
     }
     begin();
