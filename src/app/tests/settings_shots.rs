@@ -114,6 +114,11 @@ fn modal_actions_follow_the_panel_corners_and_stay_clear_of_content() {
             close(surface.radius, inset + h / 2.0);
             assert!(surface.border_color.is_some());
             let content = find(last);
+            if fixture_key.starts_with("spaces-new") {
+                let [left, top, width, _] = content.rect;
+                let [x, y, w, _] = find("control").rect;
+                close(left + width - x - w, y - top);
+            }
             assert!(
                 content.rect[1] + content.rect[3] <= y - inset + 0.5,
                 "{fixture_key} at {size:?}"
