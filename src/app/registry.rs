@@ -127,6 +127,7 @@ fn ordinary_windows(profile: Option<elaris_core::context::ProfileId>) -> usize {
 }
 
 /// How many ordinary windows of `profile` are open.
+#[cfg(target_os = "linux")]
 pub(crate) fn open_windows_of(profile: elaris_core::context::ProfileId) -> usize {
     ordinary_windows(Some(profile))
 }

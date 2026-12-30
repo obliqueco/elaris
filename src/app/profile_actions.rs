@@ -64,6 +64,7 @@ impl AppState {
     }
 
     /// Whether `id` has an ordinary window open now.
+    #[cfg(target_os = "linux")]
     pub(crate) fn profile_has_windows(&self, id: ProfileId) -> bool {
         super::open_windows_of(id) > 0
     }
