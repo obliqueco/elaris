@@ -39,22 +39,24 @@ pub(super) fn divider(section: TabSection, theme: &Theme) -> El {
     .a11y_hidden()
 }
 
-/// The section at `index` of those the strip shows, with their items. The regular tabs lay out from
-/// `strip`, with their folders.
+pub(super) struct SectionLayout {
+    pub(super) pinned_shows: bool,
+    pub(super) favourite_overlap: f32,
+}
+
+/// The regular tabs lay out from `strip`, with their folders.
 pub(super) fn section_view(
     state: &AppState,
-    sections: &[(TabSection, Vec<PreviewItem>)],
-    index: usize,
+    entry: &(TabSection, Vec<PreviewItem>),
+    layout: &SectionLayout,
     strip: &Strip,
     widths: &Widths,
     tracker: &mut Tracker,
     theme: &Theme,
 ) -> El {
-    let (section, items) = &sections[index];
+    let (section, items) = entry;
     let section = *section;
-    let pinned_shows = sections
-        .iter()
-        .any(|(section, _)| *section == TabSection::Pinned);
+    let pinned_shows = layout.pinned_shows;
     let roomless = section == TabSection::Pinned && strip.only_holds_press();
     let mut group = row()
         .key(match section {
@@ -123,6 +125,14 @@ pub(super) fn section_view(
     }
     let units = units(state, section, items);
     let mut x = 0.0;
+    if layout.favourite_overlap > 0.0
+        && !items.is_empty()
+        && state.tab_drag.has_preview()
+        && state.browser.section_tabs(section).next().is_none()
+    {
+        x = layout.favourite_overlap;
+        group = group.ml(-x).pl(x);
+    }
     let mut spans = Vec::new();
     for unit in &units {
         let width = unit_width(state, section, unit, &widths.tabs);

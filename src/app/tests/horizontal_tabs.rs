@@ -40,6 +40,111 @@ fn center([x, y, width, height]: [f32; 4]) -> [f32; 2] {
     [x + width / 2.0, y + height / 2.0]
 }
 
+#[cfg(elaris_ui = "macos")]
+fn separate_window(section: TabSection) -> (Runtime<AppState>, TabId) {
+    let mut state = AppState::new(Some("one.example"));
+    state.set_tab_layout(TabLayout::Horizontal);
+    let first = state.browser.active_tab().unwrap().id();
+    state.browser.move_tab_to(first, section, 0).unwrap();
+    let mut window = runtime(state, 960.0);
+    window.set_titlebar_inset(
+        theme::traffic_lights_origin().0 + theme::TrafficLights::current().width(),
+    );
+    settle(&mut window);
+    (window, first)
+}
+
+#[cfg(elaris_ui = "macos")]
+#[test]
+fn separate_tabs_align_the_first_section_with_the_default_address_field() {
+    for section in TabSection::ORDER {
+        let (mut window, first) = separate_window(section);
+        let aligned = |window: &Runtime<AppState>| {
+            let tab = rect(window, &horizontal_tabs::key(first));
+            let field = rect(window, "toolbar-address-bar");
+            assert!(
+                (tab[0] - field[0]).abs() <= 0.5,
+                "{section:?}: {tab:?}, {field:?}"
+            );
+        };
+        aligned(&window);
+        window.set_viewport(theme::WINDOW_MIN_SIZE, 2.0);
+        window.update(|state, tx| {
+            for i in 0..24 {
+                state.browser.open_tab(&format!("tab-{i}.example")).unwrap();
+            }
+            let last = state.browser.shown_tabs().last().unwrap().id();
+            state.activate(last);
+            crate::ui::reveal_active_tab(state, tx);
+        });
+        settle(&mut window);
+        assert!(window.presented("tab-overflow").is_some());
+        assert!(window.state.tab_drag.scroll_live().get()[0] > 0.0);
+        window.update(|state, tx| {
+            state.activate(first);
+            crate::ui::reveal_active_tab(state, tx);
+        });
+        settle(&mut window);
+        aligned(&window);
+    }
+}
+
+#[cfg(elaris_ui = "macos")]
+#[test]
+fn separate_tabs_keep_the_empty_favourites_target_while_previewing_a_drop() {
+    let (mut window, first) = separate_window(TabSection::Regular);
+    let key = horizontal_tabs::key(first);
+    let target = rect(&window, "horizontal-favourites");
+    assert_eq!(target[2], theme::HORIZONTAL_EMPTY_SECTION);
+    let [x, y] = center(target);
+    let start = rect(&window, &key)[0] + theme::ROW_PADDING + 2.0;
+    window.pointer_move(start, y);
+    window.pointer_down(start, y);
+    window.frame(0.0);
+    window.pointer_move(x, y);
+    settle(&mut window);
+    let preview = rect(&window, &format!("{key}-drop"));
+    assert_eq!(rect(&window, "horizontal-favourites")[0], target[0]);
+    window.pointer_move(x + 1.0, y);
+    settle(&mut window);
+    assert_eq!(rect(&window, &format!("{key}-drop")), preview);
+    window.pointer_up(x + 1.0, y);
+    settle(&mut window);
+    assert_eq!(
+        window.state.browser.tab(first).unwrap().section(),
+        TabSection::Favourite
+    );
+    assert_eq!(rect(&window, &key), preview);
+    assert_eq!(rect(&window, "horizontal-favourites")[0], preview[0]);
+}
+
+#[cfg(elaris_ui = "macos")]
+#[test]
+fn separate_tabs_keep_their_natural_start_without_controls_or_with_a_custom_toolbar() {
+    let (mut window, first) = separate_window(TabSection::Regular);
+    let unshifted = |window: &Runtime<AppState>| {
+        let left = rect(window, horizontal_tabs::SCROLL)[0];
+        assert_eq!(
+            rect(window, &horizontal_tabs::key(first))[0],
+            left + theme::HORIZONTAL_EMPTY_SECTION
+        );
+    };
+    window.update(AppState::open_toolbar_customize);
+    settle(&mut window);
+    unshifted(&window);
+    window.update(|state, tx| {
+        state.edit_toolbar(|toolbar| toolbar.start.swap(0, 2));
+        state.close_toolbar_customize(tx);
+    });
+    settle(&mut window);
+    unshifted(&window);
+    assert!(rect(&window, "reload")[0] < rect(&window, "back")[0]);
+    window.update(|state, _| state.reset_toolbar());
+    window.set_titlebar_inset(0.0);
+    settle(&mut window);
+    unshifted(&window);
+}
+
 #[test]
 fn overflow_reveals_the_full_active_tab_including_connected_corners() {
     for compact in [false, true] {
