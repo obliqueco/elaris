@@ -365,6 +365,7 @@ unsafe extern "C" {
         logging: i32,
         json: *mut *mut c_char,
     ) -> i32;
+    #[cfg(unix)]
     pub(super) fn elaris_ladybird_prepare_shields(
         data: *const u8,
         size: usize,

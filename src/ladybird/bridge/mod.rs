@@ -5,6 +5,7 @@
 mod app;
 mod callback;
 mod ffi;
+#[cfg_attr(windows, path = "../../platform/windows/shields.rs")]
 mod shields;
 mod view;
 

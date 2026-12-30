@@ -667,6 +667,9 @@ impl WebView {
         let shared = !raw.io_surface.is_null();
         #[cfg(target_os = "linux")]
         let shared = owned_fd.is_some();
+        // Windows uses copy_frame_into until the bridge can transfer a shared GPU texture.
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let shared = false;
         if !shared || raw.width <= 0 || raw.height <= 0 {
             return Err("Ladybird described an unsupported GPU frame".to_owned());
         }
