@@ -490,7 +490,7 @@ def bundle(args: argparse.Namespace) -> None:
         ui.success(f"Bundled {bundled.parents[2]}")
     elif sys.platform.startswith("linux"):
         prefix = ROOT / "build" / "linux" / "Elaris"
-        packaging.linux_prefix_bundle(executable, prefix, fresh=fresh_bundle)
+        packaging.linux_prefix_bundle(executable, prefix, channel, fresh=fresh_bundle)
         ui.success(f"Bundled {prefix}")
         ui.info(f"Install with: cp -R {prefix}/. ~/.local/  (then run update-desktop-database ~/.local/share/applications)")
     else:
@@ -857,7 +857,7 @@ def register_commands(commands) -> None:
             subcommand.add_argument("--release-app-cache-key", help=argparse.SUPPRESS)
             subcommand.add_argument("--release-app-cache-hit", action="store_true", help=argparse.SUPPRESS)
             subcommand.add_argument(
-                "--canary", action="store_true", help="Name the build as canary, with the yellow icon (macOS)"
+                "--canary", action="store_true", help="Bundle the Canary build with its yellow icon"
             )
         elif handler is build:
             subcommand.add_argument("--fast", action="store_true", help="Build the debug browser with local or prebuilt Ladybird, never compile the engine")

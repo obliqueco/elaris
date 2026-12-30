@@ -97,6 +97,17 @@ fn build_channel() {
                 "stable".to_owned()
             }
         });
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let icon = match channel.as_str() {
+            "dev" | "canary" => "packaging/windows/honey.ico",
+            _ => "packaging/windows/eclipse.ico",
+        };
+        println!("cargo:rerun-if-changed={icon}");
+        winresource::WindowsResource::new()
+            .set_icon(icon)
+            .compile_for("elaris")
+            .expect("embed the Elaris executable icon");
+    }
     println!("cargo::rustc-env=ELARIS_CHANNEL={channel}");
     println!("cargo:rerun-if-env-changed=ELARIS_CHANNEL");
 }

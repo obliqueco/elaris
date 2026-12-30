@@ -2,10 +2,8 @@
 
 //! Elaris branding, build versions, the Passport and open source acknowledgements.
 
-use std::sync::{Arc, OnceLock};
-
 use elaris_ui::tok::{space, type_};
-use elaris_ui::{El, Image, ImageCache, Link, LinkPaint, Span, col, el, rich, row, text};
+use elaris_ui::{El, Link, LinkPaint, Span, col, el, rich, row, text};
 
 use crate::app::AppState;
 use crate::ui::components::widgets;
@@ -112,7 +110,10 @@ fn brand_mark(channel: BuildChannel, theme: &Theme) -> El {
         .key("about-logo")
         .size(LOGO_SIZE, LOGO_SIZE)
         .center()
-        .pixels(elaris_logo(channel.uses_yellow_logo()))
+        .pixels(crate::platform::app_icon::pixels(
+            channel.uses_yellow_logo(),
+            theme.dark,
+        ))
         .role("img")
         .label(description);
     if let (Some(label), Some((fill, text_color))) = (label, channel.badge_colors(theme)) {
@@ -169,29 +170,6 @@ fn acknowledgements(theme: &Theme) -> El {
     });
 
     super::settings_rows(theme, [credit])
-}
-
-fn elaris_logo(yellow: bool) -> &'static elaris_ui::Pixels {
-    static BLUE_LOGO: OnceLock<Image> = OnceLock::new();
-    static YELLOW_LOGO: OnceLock<Image> = OnceLock::new();
-    let logo = if yellow {
-        YELLOW_LOGO.get_or_init(|| load_logo(include_bytes!(
-            "../../../../assets/brand-kit/apple/Icon Exports/Icon-Dev.icon/Assets/logo-color.svg"
-        )))
-    } else {
-        BLUE_LOGO.get_or_init(|| {
-            load_logo(include_bytes!(
-                "../../../../assets/brand-kit/logo/logo-color.svg"
-            ))
-        })
-    };
-    logo.pixels()
-}
-
-fn load_logo(bytes: &[u8]) -> Image {
-    let cache = ImageCache::new(Arc::new(crate::engine::wake_all_windows));
-    // The fixed-size logo slot can paint before its pixels arrive.
-    cache.load_scaled(bytes, LOGO_SIZE, 3.0)
 }
 
 #[derive(Clone, Copy)]

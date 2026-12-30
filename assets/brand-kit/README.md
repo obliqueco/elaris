@@ -18,6 +18,12 @@ Each set pairs a 1024×1024 profile picture with a 1500×500 X banner. The banne
 | Eclipse · [avatar](social/elaris/eclipse-avatar.png) · [banner](social/elaris/eclipse-banner.png) | Graphite · [avatar](social/canary/graphite-avatar.png) · [banner](social/canary/graphite-banner.png) |
 | Eclipse Gradient · [avatar](social/elaris/eclipse-gradient-avatar.png) · [banner](social/elaris/eclipse-gradient-banner.png) | Graphite Gradient · [avatar](social/canary/graphite-gradient-avatar.png) · [banner](social/canary/graphite-gradient-banner.png) |
 
+## Desktop icons
+
+Stable, beta and alpha builds use Eclipse. Canary and dev use Honey in light mode and Graphite in dark mode. The [Icon Composer documents](apple/Icon%20Exports/) supply the macOS appearance variants. The Linux and Windows window icons follow the desktop appearance where supported. Static launcher and executable icons use the light variant.
+
+When changing the artwork, update the [Linux release](../../packaging/linux/icons/hicolor/) and [development](../../packaging/linux/icons-dev/hicolor/) sizes and scalable SVGs together with the [Windows ICO files](../../packaging/windows/). The browser also uses the 256 px Linux PNGs and [Graphite](apple/Icon%20Exports/Graphite.png) in About and onboarding.
+
 ## Website
 Copy web/ contents into your site's /brand/ public directory, and social/ to /brand/social/. Adapt metadata.html to your framework. Replace example.com and description placeholders; adjust start_url if needed. A manifest alone does not create an installable PWA.
 

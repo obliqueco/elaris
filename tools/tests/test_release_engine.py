@@ -19,6 +19,27 @@ ELF_ARM64 = ELF[:18] + b"\xb7\x00"
 MACH = b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01" + bytes(12)
 
 
+class MacBundleIcons(unittest.TestCase):
+    def test_switching_back_to_a_cached_channel_restores_its_icon_and_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            contents = root / "Elaris.app/Contents"
+            for channel in ("stable", "canary"):
+                (root / channel).mkdir()
+                for name in ("Info.plist", "Icon.icns", "Assets.car"):
+                    source = root / channel / name
+                    source.write_text(channel)
+                    os.utime(source, (1, 1))
+
+            with patch.object(project.packaging, "_macos_app_icon", lambda channel: root / channel), \
+                    patch.object(project.packaging, "_macos_info_plist", lambda channel: root / channel / "Info.plist"):
+                for channel in ("stable", "canary", "stable"):
+                    self.assertTrue(project.packaging._macos_bundle_metadata(contents, channel))
+                    self.assertFalse(project.packaging._macos_bundle_metadata(contents, channel))
+                    for name in ("Info.plist", "Resources/Icon.icns", "Resources/Assets.car"):
+                        self.assertEqual((contents / name).read_text(), channel)
+
+
 class ExactReleaseEngine(unittest.TestCase):
     def setUp(self):
         self.context = contextlib.ExitStack()
@@ -136,7 +157,7 @@ class ExactReleaseEngine(unittest.TestCase):
             self.assertEqual(args[-2:], ("--features", "ladybird-bridge"))
             trace.append("cargo")
 
-        def bundle(_binary, _prefix, *, fresh):
+        def bundle(_binary, _prefix, _channel, *, fresh):
             self.assertTrue(fresh)
             self.assertTrue((native.CPP_BUILD_DIR / "lib" / "libelaris_ladybird.so").is_file())
             trace.append("package")
@@ -365,7 +386,7 @@ class ExactReleaseEngine(unittest.TestCase):
                 build.assert_called_once_with(
                     argparse.Namespace(ui=False, rust=False, ladybird=False, release=True, jobs=None, sparkle=False),
                 )
-                package.assert_called_once_with(executable, project.ROOT / "build/linux/Elaris", fresh=True)
+                package.assert_called_once_with(executable, project.ROOT / "build/linux/Elaris", project.packaging.macos_release_channel(), fresh=True)
 
     def test_both_exact_hits_still_package_and_invalid_app_only_rebuilds_rust(self):
         trace = []
@@ -386,7 +407,7 @@ class ExactReleaseEngine(unittest.TestCase):
             executable.write_bytes(ELF[:16] + b"\x03\x00" + ELF[18:] + b"elaris")
             executable.chmod(0o755)
 
-        def package(binary, _prefix, *, fresh):
+        def package(binary, _prefix, _channel, *, fresh):
             trace.append(("package", binary, fresh))
             self.assertTrue((native.CPP_BUILD_DIR / "lib/libelaris_ladybird.so").is_file())
 

@@ -8,6 +8,7 @@ pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 
+pub(crate) mod app_icon;
 pub(crate) mod default_browser;
 pub(crate) mod desktop_drag;
 pub(crate) mod haptics;
