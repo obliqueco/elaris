@@ -308,12 +308,11 @@ impl AppState {
                             .iter()
                             .any(|profile| *profile != self.browser.active_profile());
                     if transfer.window_index {
-                        // Extensions address only windows that use the Default profile, which
+                        // Extensions address only windows that use the profile of the tab, which
                         // this one may have stopped using since they asked.
-                        if self
-                            .browser
-                            .profile_by_raw(elaris_core::context::ProfileId::DEFAULT.raw())
-                            .is_none()
+                        if profiles
+                            .iter()
+                            .any(|profile| self.browser.profile_by_raw(profile.raw()).is_none())
                         {
                             super::cross_window_drag::clear(id);
                             retire = true;

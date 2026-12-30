@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use elaris_core::context::ProfileId;
+use crate::tab::Site;
 use elaris_ui::{Key, KeyEvent, Tx};
 
 use super::AppState;
@@ -115,7 +115,7 @@ fn start_engine(state: &mut AppState) {
             state
                 .storage_error
                 .clone()
-                .unwrap_or_else(|| "Cannot locate the browser profile directory".to_owned()),
+                .unwrap_or_else(|| "Cannot locate the browser data folder".to_owned()),
         );
         return;
     };
@@ -146,6 +146,7 @@ pub(super) fn connect_engine(state: &mut AppState, engine: Engine) {
     let lease = state._profile.as_ref().map(|profile| profile.lease());
     let engine = engine.owned_by(owner).leased_by(lease);
     state.with_shared_preferences(|state| {
+        state.sync_extension_access();
         let pending = state.send_all_preferences(&engine);
         state
             .browser
@@ -185,7 +186,6 @@ pub(crate) fn submit_omnibox(state: &mut AppState, tx: &mut Tx) {
 /// The sidebar launcher edits the current address.
 pub(crate) fn open_from_launcher(state: &mut AppState, tx: &mut Tx) {
     state.open_omnibox(omnibox::Mode::Current);
-    state.omnibox.from_compact_launcher = state.compact_toolbar();
     tx.focus("omnibox-input", false);
 }
 
@@ -194,7 +194,11 @@ pub(crate) fn open_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
     if state.mini {
         return;
     }
-    if state.horizontal_tabs() || state.browser.extension_new_tab().is_some() {
+    // The omnibox reuses a blank tab on screen, which may have been opened with other containers.
+    let foreign_blank = state.browser.active_tab().is_some_and(|tab| {
+        tab.url == InternalPage::NewTab.address() && state.browser.differs_from_space(tab)
+    });
+    if state.horizontal_tabs() || foreign_blank || state.browser.extension_new_tab().is_some() {
         new_tab(state, tx);
         return;
     }
@@ -203,6 +207,7 @@ pub(crate) fn open_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
 }
 
 pub(crate) fn search_bookmarks(state: &mut AppState, tx: &mut Tx) {
+    tx.animated();
     state.open_bookmark_search();
     tx.focus("omnibox-input", false);
 }
@@ -212,52 +217,17 @@ pub(crate) fn new_tab(state: &mut AppState, tx: &mut Tx) {
     new_tab_as(state, None, tx);
 }
 
-/// The New Tab button of the sidebar and the toolbar: asks which profile when the setting says so
-/// and there is a choice, else a New Tab like Cmd+T.
-pub(crate) fn press_new_tab(state: &mut AppState, tx: &mut Tx) {
-    if !asks_new_tab_profile(state, tx) {
-        open_new_tab_omnibox(state, tx);
-    }
-}
-
-/// The horizontal strip's New Tab button: asks as [`press_new_tab`] does, else opens the tab at
-/// once.
-pub(crate) fn press_strip_new_tab(state: &mut AppState, tx: &mut Tx) {
-    if !asks_new_tab_profile(state, tx) {
-        new_tab(state, tx);
-    }
-}
-
-/// Shows the profiles to choose from at the press when the setting asks for one and there is a
-/// choice. Activated from the keyboard a button has no point to show the menu at, so nothing is
-/// asked; Shift+F10 shows the menu.
-fn asks_new_tab_profile(state: &mut AppState, tx: &Tx) -> bool {
-    let Some(point) = tx.press_point() else {
-        return false;
-    };
-    let asks = state.app_setting(|settings| settings.ask_new_tab_profile)
-        && state.offers_new_tab_profiles();
-    if asks {
-        state.open_new_tab_menu(elaris_ui::PointerPress {
-            x: point.window_x,
-            y: point.window_y,
-        });
-    }
-    asks
-}
-
-/// A New Tab button's secondary press: the profiles a New Tab can browse with, or the tab list's
-/// own menu when there is no choice.
+/// A secondary press offers containers and destinations in regular windows.
 pub(crate) fn open_new_tab_menu(state: &mut AppState, point: elaris_ui::PointerPress, _: &mut Tx) {
-    if state.offers_new_tab_profiles() {
+    if state.has_spaces() {
         state.open_new_tab_menu(point);
     } else {
         state.open_context_menu(None, point);
     }
 }
 
-/// A new tab browsing with `profile`, or with its space's when None.
-pub(crate) fn new_tab_as(state: &mut AppState, profile: Option<ProfileId>, tx: &mut Tx) {
+/// Opens a New Tab with the chosen container, defaulting to the active Space’s.
+pub(super) fn new_tab_as(state: &mut AppState, site: Option<Site>, tx: &mut Tx) {
     if state.mini {
         return;
     }
@@ -266,8 +236,8 @@ pub(crate) fn new_tab_as(state: &mut AppState, profile: Option<ProfileId>, tx: &
         tx.motion(crate::ui::TAB_REORDER_MOTION);
     }
     let address = InternalPage::NewTab.address();
-    let opened = match profile {
-        Some(profile) => state.open_tab_in_front_as(address, profile),
+    let opened = match site {
+        Some(site) => state.open_tab_in_front_as(address, site),
         None => state.open_tab_in_front(address),
     };
     if let Err(error) = opened {
@@ -351,6 +321,9 @@ pub(crate) fn omnibox_input_change(state: &mut AppState, tx: &mut Tx) {
     state.omnibox.selection_moved = false;
     tx.scroll_to_instant(crate::ui::OMNIBOX_RESULTS, 0.0, 0.0);
     state.omnibox_edited();
+    if !state.inline_omnibox() && state.omnibox_list_shrinks() {
+        tx.animated();
+    }
     state.request_history_search();
 }
 
@@ -446,6 +419,8 @@ pub(crate) fn on_window_focus(state: &mut AppState, focused: bool, tx: &mut Tx) 
                 setup.progress = 1.;
             }
         }
+        // The window can return before Rune delivers the queued focus loss to the page.
+        state.cancel_pending_key_menu(tx);
         state.spaces_ui.cancel_swipe();
         crate::ui::dismiss_tab_preview(state);
         crate::ui::tab_switcher::finish(state, None, tx);
@@ -603,15 +578,9 @@ pub(crate) fn window_closed(state: &mut AppState, _: &mut Tx) {
         && let Some(storage) = state.session_storage()
     {
         let shared = state.session_shared();
-        // A profile switch that closed this window keeps its tabs for the next launch.
-        let kept = state.replaced_by_window
-            && state
-                .last_saved_session
-                .as_ref()
-                .is_some_and(elaris_session::Session::has_restorable_tabs);
         if super::open_ordinary_windows() == 0 {
             super::save_closed_final_session(&shared, state.window_id, &storage);
-        } else if !kept {
+        } else {
             super::remove_window_session(&shared, state.window_id, &storage);
         }
     }

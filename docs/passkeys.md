@@ -79,19 +79,19 @@ This is from memory of Apple's rules, not checked against their documentation. V
 - `signing.py` rejects every entitlement outside `ENTITLEMENTS_ALLOWED` and the per-helper device grants. It must change
   deliberately before the passkey entitlement can ship.
 
-## Profiles and shared credential services
+## Spaces and shared credential services
 
-Audited against the merged profile work. Elaris has no password manager or autofill of its own, and the Passport is a membership card, not a credential store.
+Choosing **New Profile** or deleting a Space leaves platform passkeys intact. Elaris has no password manager of its own. Passport holds membership data.
 
 **Requests and answers stay with their view.** A passkey step is created by the `PasskeyPrompter` of the view whose page asked. Its step numbers belong to that view, a step that is replaced is answered with nothing, and the prompter abandons its step when its view goes away, and an answer must carry the number of the step now showing. On the Rust side every answer is a `ViewCommand` for one tab, and the engine host drops a command for a tab of another profile before it is queued. `prompt_replies_stay_with_the_profile_that_owns_the_view` checks passkey, permission, dialog, picker and external-link answers from the wrong profile (and the owner's own as a positive control). Permission answers also check the live document and decision generation (see `browsing-contexts.md`).
 
-**The credentials themselves are not isolated.** These are operating-system services, shared by every profile, container and private window of the same OS user:
+**Spaces share credentials.** The operating system provides the same credential services to all Spaces under one operating system account.
 
 | Service | What is shared |
 |---|---|
-| macOS keychain, service "Ladybird Passkeys" | Every Ladybird passkey, keyed only by credential. Nothing in the item or its lookup names a profile, so a passkey made in one profile should be offered to a page of the same site in another, after Touch ID or the login password. Not exercised on a real keychain. |
+| macOS keychain, service "Ladybird Passkeys" | Ladybird keys each item by credential. A site should see the same passkeys across Spaces after Touch ID or password confirmation. This remains unverified on a real keychain. |
 | Linux Secret Service | The backend stores through the user's keyring. Reading it showed no profile component in what it stores or looks up. |
 | Security keys and phones | Hardware and paired devices, not Elaris state. |
 | iCloud Keychain, system password managers | Not used by Elaris. |
 
-Elaris does not hide, namespace or copy these. Do not describe a profile's passkeys as separate from another's. Whether private windows are kept from platform passkeys was not checked. Isolating them needs a per-profile credential namespace in Ladybird's authenticator backend or a platform authenticator that is scoped to a profile, and is not done.
+Elaris does not copy credentials or isolate them by Space. Access to platform passkeys in private windows remains unverified.

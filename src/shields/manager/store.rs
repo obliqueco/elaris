@@ -163,7 +163,7 @@ pub(super) fn save(
                 total = total.saturating_add(entry.metadata()?.len());
                 if total > MAX_PROFILE_BYTES {
                     return Err(io::Error::other(
-                        "Saved filter lists must not exceed 128 MiB per profile.",
+                        "Saved filter lists can use up to 128 MiB across Spaces that share history.",
                     ));
                 }
             }

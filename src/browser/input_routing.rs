@@ -507,11 +507,12 @@ impl Browser {
                 }
         });
         if pressed {
-            if held.is_none() {
-                if repeat {
-                    return false;
-                }
-                self.input.keys.push((id, physical, key.key));
+            match held {
+                // The release of the last press may have gone elsewhere, and F10 names another key with Shift.
+                Some(index) if !repeat => self.input.keys[index].2 = key.key,
+                None if repeat => return false,
+                None => self.input.keys.push((id, physical, key.key)),
+                Some(_) => {}
             }
         } else if let Some(index) = held {
             key.key = self.input.keys.swap_remove(index).2;

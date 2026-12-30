@@ -9,6 +9,245 @@ use elaris_core::paths::Paths;
 const MAIL: &str = "https://mail.example.test/";
 
 #[test]
+fn containers_group_spaces_by_site_and_use_profile_names_for_defaults() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let lease = host.services(home).unwrap().lease();
+    let work = lease.create_container("Work", "green").unwrap();
+    let other = host.create("Client").unwrap();
+    host.services(other)
+        .unwrap()
+        .lease()
+        .create_container("Old Gmail", "pink")
+        .unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    let first = state.browser.active_space();
+    state.browser.rename_space(first, "Personal");
+    let reading = state
+        .browser
+        .create_space("Reading", None, None, home)
+        .unwrap();
+    state
+        .browser
+        .set_space_container(reading, Some(ContainerId::DEFAULT.raw()));
+    let university = state
+        .browser
+        .create_space("University", None, None, home)
+        .unwrap();
+    state
+        .browser
+        .set_space_container(university, Some(work.raw()));
+    state.publish_spaces();
+    state.browser.move_space(reading, 0);
+    state.browser.rename_space(first, "Home");
+    state.sync_profile_directory();
+    let list = state.containers();
+    assert_eq!(
+        list.iter().map(|s| s.label).collect::<Vec<_>>(),
+        [
+            host.list().unwrap()[0].name.as_str(),
+            "Work",
+            "Client",
+            "Old Gmail"
+        ]
+    );
+    assert_eq!(list[0].space, Some(first));
+    assert_eq!((list[1].profile, list[1].container), (home, work));
+    assert_eq!(list[1].color, elaris_core::appearance::AccentColor::Green);
+    assert!(list[2..].iter().all(|s| s.space.is_none()));
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn a_lone_space_can_join_a_profile_and_use_one_without_spaces() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let other = host.create("School").unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    let first = state.browser.active_space();
+    let mut tx = Tx::default();
+    state.open_space_editor(Some(first), &mut tx);
+    state.pick_space_profile(Some(other));
+    state.save_space_editor(&mut tx);
+    assert!(matches!(
+        state.spaces_ui.editor.as_ref().unwrap().confirm,
+        Some(crate::app::space_actions::SpaceConfirm::Reload)
+    ));
+    state.answer_space_reload(false, &mut tx);
+    assert_eq!(state.browser.space_profile(first), other);
+    state
+        .browser
+        .create_space("Reading", None, None, home)
+        .unwrap();
+    state.open_space_editor(Some(first), &mut tx);
+    state.pick_space_profile(Some(home));
+    state.save_space_editor(&mut tx);
+    assert_eq!(
+        state.browser.space_container_key(first),
+        Some((home, ContainerId::DEFAULT))
+    );
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn a_saved_space_without_a_container_starts_new_tabs_with_its_own_container() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let named = host
+        .services(home)
+        .unwrap()
+        .lease()
+        .create_container("Work", "blue")
+        .unwrap();
+    for stored in [None, Some(ContainerId::DEFAULT.raw())] {
+        let mut state = AppState::new(Some(MAIL));
+        state
+            .browser
+            .set_space_container(state.browser.active_space(), stored);
+        state.open_in_container(home, named, MAIL, &mut Tx::default());
+        let saved = elaris_session::encode(&[state.session_snapshot()], true).unwrap();
+        let mut restored = AppState::new(None);
+        restored.restore_session(&elaris_session::decode(&saved).unwrap().unwrap()[0]);
+        assert_eq!(restored.browser.active_tab().unwrap().container_id(), named);
+        let tab = restored.browser.open_tab(MAIL).unwrap();
+        assert_eq!(
+            restored.browser.tab(tab).unwrap().container_id(),
+            ContainerId::DEFAULT
+        );
+        for window in [restored, state] {
+            crate::app::unregister_window(window.window_id);
+        }
+    }
+}
+
+#[test]
+fn new_spaces_share_separate_or_isolate_data_and_editing_preserves_the_choice() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let lease = host.services(home).unwrap().lease();
+    let mut state = AppState::new(Some(MAIL));
+    let mut tx = Tx::default();
+    let first = state.browser.active_space();
+    state.browser.rename_space(first, "Personal");
+    for name in ["Reading", "University", "Client"] {
+        state.switch_space(first, &mut tx);
+        state.open_space_editor(None, &mut tx);
+        let editor = state.spaces_ui.editor.as_mut().unwrap();
+        assert_eq!(editor.profile, Some(home));
+        editor.name = elaris_ui::TextEdit::new(name);
+        editor.icon = Some("planet".into());
+        if name == "Client" {
+            state.pick_space_profile(None);
+        } else if name == "University" {
+            state.pick_space_container(None);
+            let draft = state.container_editor.as_mut().unwrap();
+            draft.name = elaris_ui::TextEdit::new("School");
+            draft.icon = Some("graduation".into());
+            state.save_container(&mut tx);
+            let editor = state.spaces_ui.editor.as_ref().unwrap();
+            assert_eq!(editor.name.text, name);
+            assert_eq!(editor.icon.as_deref(), Some("planet"));
+            assert_eq!(editor.container, lease.containers().unwrap()[0].id);
+        }
+        state.save_space_editor(&mut tx);
+        let id = state.browser.active_space();
+        let key = state.browser.space_container_key(id).unwrap();
+        match name {
+            "Reading" => assert_eq!(key, (home, ContainerId::DEFAULT)),
+            "University" => {
+                let entries = lease.containers().unwrap();
+                assert_eq!(entries[0].name, "School");
+                assert_eq!(key, (home, entries[0].id));
+            }
+            _ => {
+                assert_ne!(key.0, home);
+                assert_eq!(key.1, ContainerId::DEFAULT);
+            }
+        }
+        let page = state.browser.open_tab(MAIL).unwrap();
+        state.open_space_editor(Some(id), &mut tx);
+        state.pick_space_profile(None);
+        let editor = state.spaces_ui.editor.as_ref().unwrap();
+        assert_eq!(editor.profile, Some(key.0));
+        assert_eq!(editor.container, key.1);
+        state.save_space_editor(&mut tx);
+        assert!(state.spaces_ui.editor.is_none());
+        assert_eq!(state.browser.tab(page).unwrap().site().key(), key);
+    }
+    assert_eq!(lease.containers().unwrap().len(), 1);
+    assert_eq!(host.list().unwrap().len(), 2);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn make_a_space_reuses_named_and_whole_containers_without_creating_storage() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let lease = host.services(home).unwrap().lease();
+    let mail = lease.create_container("Old Gmail", "blue").unwrap();
+    let client = host.create("Client").unwrap();
+    let mut state = AppState::new(None);
+    for (profile, container, name) in [
+        (home, mail, "Old Gmail"),
+        (client, ContainerId::DEFAULT, "Client"),
+    ] {
+        state.make_space(profile, container, &mut Tx::default());
+        let space = state.browser.active_space();
+        assert_eq!(state.browser.spaces().get(space).unwrap().name, name);
+        assert_eq!(
+            state.browser.space_container_key(space),
+            Some((profile, container))
+        );
+        assert_eq!(
+            state.container_info(profile, container).unwrap().space,
+            Some(space)
+        );
+        let window = state.window_for_space(space).unwrap();
+        assert_eq!(
+            window.browser.active_tab().unwrap().site().key(),
+            (profile, container)
+        );
+        crate::app::unregister_window(window.window_id);
+    }
+    assert_eq!(host.list().unwrap().len(), 2);
+    assert_eq!(lease.containers().unwrap().len(), 1);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn failed_container_creation_leaves_no_partial_space_or_storage() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
+    let mut state = AppState::new(Some(MAIL));
+    let mut tx = Tx::default();
+    for separate in [false, true] {
+        state.open_space_editor(None, &mut tx);
+        if separate {
+            state.pick_space_profile(None);
+            state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("bad\nname");
+            state.save_space_editor(&mut tx);
+            assert!(state.spaces_ui.editor.as_ref().unwrap().error.is_some());
+        } else {
+            state.pick_space_container(None);
+            state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("bad\nname");
+            state.save_container(&mut tx);
+            assert!(state.profile_error.is_some());
+            state.close_container_editor();
+        }
+        assert_eq!(state.browser.spaces().len(), 1);
+        assert!(lease.containers().unwrap().is_empty());
+        assert_eq!(host.list().unwrap().len(), 1);
+    }
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn a_space_default_applies_to_new_tabs_only_and_survives_a_restart() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
@@ -20,15 +259,15 @@ fn a_space_default_applies_to_new_tabs_only_and_survives_a_restart() {
     let mut tx = Tx::default();
     let first = state.browser.active_space();
     state.open_space_editor(None, &mut tx);
-    state.toggle_separate_profile();
     state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Projects");
-    state.pick_space_container((profile, Some(work)));
+    state.pick_space_profile(Some(profile));
+    state.pick_space_container(Some(work));
     state.save_space_editor(&mut tx);
     let projects = state.browser.active_space();
     assert_ne!(first, projects);
     assert_eq!(state.browser.space_container(), Some(work));
     state.container_delete = Some((profile, work));
-    state.delete_container(profile, work, &mut tx);
+    state.delete_container(&mut tx);
     assert!(state.profile_error.is_some());
     assert!(lease.in_container(work).is_ok());
     state.open_in_container(profile, personal, MAIL, &mut tx);
@@ -62,17 +301,16 @@ fn a_space_default_applies_to_new_tabs_only_and_survives_a_restart() {
 }
 
 #[test]
-fn the_space_editor_only_offers_to_reopen_tabs_after_a_container_is_chosen() {
+fn creating_a_container_returns_to_the_space_and_reloads_only_on_request() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
     let home = ProfileId::DEFAULT;
-    let work = host
-        .services(home)
-        .unwrap()
-        .lease()
-        .create_container("Work", "blue")
-        .unwrap();
+    let lease = host.services(home).unwrap().lease();
     let mut state = AppState::new(Some(MAIL));
+    state
+        .browser
+        .create_space("Personal", None, None, home)
+        .unwrap();
     let tab = state.browser.active_tab().unwrap().id();
     state
         .browser
@@ -94,12 +332,35 @@ fn the_space_editor_only_offers_to_reopen_tabs_after_a_container_is_chosen() {
         window.pointer_up(x, y);
         window.frame(1.0);
     };
-    assert!(window.presented("space-reopen-tabs").is_none());
+    click(&mut window, "space-icon-button");
     click(&mut window, "space-container-field");
-    click(&mut window, "space-container-item2");
-    assert!(!window.state.spaces_ui.editor.as_ref().unwrap().reopen_tabs);
-    click(&mut window, "space-reopen-tabs");
+    click(&mut window, "space-container-item1");
+    window.state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Work");
+    assert!(window.presented("space-icon-folder").is_none());
+    window.update(|_, tx| tx.focus("space-icon-planet", true));
+    window.frame(1.0);
+    for key in [elaris_ui::Key::Right, elaris_ui::Key::Enter] {
+        window.key(elaris_ui::KeyEvent {
+            key,
+            mods: Default::default(),
+        });
+        super::settle(&mut window);
+    }
+    assert!(window.state.open_dropdown.is_none());
+    window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-flask")));
+    assert!(lease.containers().unwrap().is_empty());
+    click(&mut window, "container-save");
+    assert!(window.presented("space-icon-folder").is_some());
+    assert_eq!(
+        lease.containers().unwrap()[0].icon.as_deref(),
+        Some("flask")
+    );
+    assert_eq!(lease.containers().unwrap().len(), 1);
     click(&mut window, "space-save");
+    assert!(window.presented("space-reload-question").is_some());
+    assert_eq!(lease.containers().unwrap().len(), 1);
+    click(&mut window, "space-reload");
+    let work = lease.containers().unwrap()[0].id;
     let page = window.state.browser.active_tab().unwrap();
     assert_eq!(
         (page.section(), page.container_id()),
@@ -127,19 +388,20 @@ fn a_space_never_reuses_another_profiles_container_number() {
     let mut tx = Tx::default();
     let space = state.browser.active_space();
     state.open_space_editor(Some(space), &mut tx);
-    state.pick_space_container((home, Some(personal)));
+    state.pick_space_profile(Some(home));
+    state.pick_space_container(Some(personal));
     state.save_space_editor(&mut tx);
+    state.answer_space_reload(false, &mut tx);
     assert!(state.browser.active_tab().unwrap().container().is_none());
     state.open_space_editor(Some(space), &mut tx);
-    state.pick_space_profile(work);
-    state.pick_space_container((home, Some(personal)));
-    assert_eq!(state.spaces_ui.editor.as_ref().unwrap().container, None);
-    assert_eq!(state.containers_of(work).unwrap()[0].id, office);
+    state.pick_space_profile(Some(work));
     state.save_space_editor(&mut tx);
+    state.answer_space_reload(false, &mut tx);
     assert_eq!(state.browser.space_container(), None);
     assert_eq!(state.browser.active_profile(), work);
     state.open_space_editor(Some(space), &mut tx);
-    state.pick_space_container((work, Some(office)));
+    state.pick_space_profile(Some(work));
+    state.pick_space_container(Some(office));
     host.services(work)
         .unwrap()
         .lease()
@@ -191,9 +453,10 @@ fn applying_a_container_reopens_web_tabs_in_place_and_keeps_pin_folders_and_spli
         .map(|tab| (tab.url.clone(), tab.section()))
         .collect();
     state.open_space_editor(Some(space), &mut tx);
-    state.pick_space_container((profile, Some(work)));
-    state.toggle_reopen_space_tabs();
+    state.pick_space_profile(Some(profile));
+    state.pick_space_container(Some(work));
     state.save_space_editor(&mut tx);
+    state.answer_space_reload(true, &mut tx);
     let browser = &state.browser;
     assert_eq!(browser.space_container(), Some(work));
     assert_eq!(
@@ -221,9 +484,9 @@ fn applying_a_container_reopens_web_tabs_in_place_and_keeps_pin_folders_and_spli
         );
     }
     state.open_space_editor(Some(space), &mut tx);
-    state.pick_space_container((profile, Some(ContainerId::DEFAULT)));
-    state.toggle_reopen_space_tabs();
+    state.pick_space_container(Some(ContainerId::DEFAULT));
     state.save_space_editor(&mut tx);
+    state.answer_space_reload(true, &mut tx);
     assert!(
         state
             .browser
@@ -256,9 +519,10 @@ fn a_cancelled_container_change_keeps_the_default_and_every_tab() {
     state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
     let mut tx = Tx::default();
     state.open_space_editor(Some(state.browser.active_space()), &mut tx);
-    state.pick_space_container((profile, Some(work)));
-    state.toggle_reopen_space_tabs();
+    state.pick_space_profile(Some(profile));
+    state.pick_space_container(Some(work));
     state.save_space_editor(&mut tx);
+    state.answer_space_reload(true, &mut tx);
     assert!(
         fake.commands
             .try_iter()
@@ -275,6 +539,191 @@ fn a_cancelled_container_change_keeps_the_default_and_every_tab() {
 }
 
 #[test]
+fn links_open_in_the_preferred_space_but_keep_their_source_login() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let personal = lease.create_container("Personal", "green").unwrap();
+    let work = lease.create_container("Work", "blue").unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    let plain = state.browser.active_tab().unwrap().id();
+    state.open_in_container(profile, personal, MAIL, &mut Tx::default());
+    let named = state.browser.active_tab().unwrap().id();
+    let id = state
+        .browser
+        .create_space("Office", None, None, profile)
+        .unwrap();
+    state.browser.set_space_container(id, Some(work.raw()));
+    state.switch_space(id, &mut Tx::default());
+    state.persist_session_if_changed();
+    for (source, expected) in [(plain, ContainerId::DEFAULT), (named, personal)] {
+        let mut window = state.link_window(source, MAIL, false).unwrap();
+        assert_eq!(
+            window.browser.active_tab().unwrap().container_id(),
+            expected
+        );
+        assert_eq!(window.browser.space_container(), Some(work));
+        crate::app::new_tab(&mut window, &mut Tx::default());
+        assert_eq!(window.browser.active_tab().unwrap().container_id(), work);
+        crate::app::unregister_window(window.window_id);
+    }
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn opening_here_or_in_another_space_preserves_the_source_and_uses_the_requested_site() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let mut state = AppState::new(Some(MAIL));
+    let mut tx = Tx::default();
+    let home = state.browser.active_space();
+    let source = state.browser.active_tab().unwrap().id();
+    let university = state
+        .browser
+        .create_space("University", None, None, profile)
+        .unwrap();
+    let id = lease.create_container("Campus", "pink").unwrap();
+    state
+        .browser
+        .set_space_container(university, Some(id.raw()));
+    state.open_in_container(profile, id, MAIL, &mut tx);
+    let here = state.browser.active_tab().unwrap();
+    assert_eq!((here.space(), here.container_id()), (home, id));
+    let mut other = state.window_for_space(university).unwrap();
+    assert_eq!(other.browser.active_tab().unwrap().container_id(), id);
+    assert_eq!(other.browser.tabs().len(), 1);
+    state.open_in_space(university, MAIL, &mut tx);
+    let there = state.browser.active_tab().unwrap();
+    assert_eq!((there.space(), there.container_id()), (university, id));
+    assert_eq!(
+        state.browser.tab(source).unwrap().container_id(),
+        ContainerId::DEFAULT
+    );
+    other.sync_space_catalog();
+    for window in [other, state] {
+        crate::app::unregister_window(window.window_id);
+    }
+}
+
+#[test]
+fn moving_a_tab_only_changes_its_mark_and_reload_as_replaces_just_that_tab() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let university = lease.create_container("Campus", "green").unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    state.sync_profile_directory();
+    let home = state.browser.active_space();
+    state.browser.rename_space(home, "Personal");
+    let campus = state
+        .browser
+        .create_space("University", None, None, profile)
+        .unwrap();
+    state
+        .browser
+        .set_space_container(campus, Some(university.raw()));
+    let untouched = state.browser.active_tab().unwrap().id();
+    state.browser.focus_space(campus);
+    let page = state.browser.open_tab(MAIL).unwrap();
+    let marked = |state: &AppState| {
+        state
+            .tab_container(state.browser.tab(page).unwrap())
+            .map(|s| s.label.to_owned())
+    };
+    assert_eq!(marked(&state), None);
+    assert!(state.browser.move_tab_to_space(page, home));
+    assert_eq!(marked(&state).as_deref(), Some("Campus"));
+    assert!(state.browser.move_tab_to_space(page, campus));
+    assert_eq!(marked(&state), None);
+    assert_eq!(state.browser.tab(page).unwrap().container_id(), university);
+    state.browser.move_tab_to_space(page, home);
+    state.browser.focus_space(home);
+    state.browser.activate_tab(page);
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.browser.tab_mut(page).unwrap().engine.pending_load = None;
+    for allow in [false, true] {
+        state.reload_as_space(page, home);
+        assert!(
+            fake.commands
+                .try_iter()
+                .any(|command| command == Command::PreflightClose(page))
+        );
+        fake.updates
+            .send(crate::engine::Update::CloseDecision(page, allow))
+            .unwrap();
+        let polled = state.browser.poll();
+        state.poll_tab_close(&polled, &mut Tx::default());
+        assert_eq!(state.browser.tab(page).is_none(), allow);
+    }
+    assert!(state.browser.tab(untouched).is_some());
+    let copy = state.browser.active_tab().unwrap();
+    assert_eq!(copy.url, MAIL);
+    assert_eq!(copy.container_id(), ContainerId::DEFAULT);
+    assert!(state.tab_container(copy).is_none());
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn editing_containers_keeps_their_identity_and_updates_open_windows() {
+    use elaris_core::appearance::AccentColor;
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let named = lease
+        .create_styled_container("Old name", "blue", Some("folder"))
+        .unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    let mut other = AppState::new(Some(MAIL));
+    state.sync_profile_directory();
+    assert_eq!(state.container_info(profile, named).unwrap().icon, None);
+    for (id, name) in [(ContainerId::DEFAULT, "Personal"), (named, "School")] {
+        state.edit_existing_container(profile, id);
+        let draft = state.container_editor.as_mut().unwrap();
+        assert_eq!(draft.icon.as_deref(), Some("person"));
+        draft.name = elaris_ui::TextEdit::new(name);
+        draft.icon = Some("graduation".into());
+        draft.color = AccentColor::Orange;
+        state.save_container(&mut Tx::default());
+        assert!(state.profile_error.is_none(), "{:?}", state.profile_error);
+        other.sync_profile_directory();
+        let info = other.container_info(profile, id).unwrap();
+        assert_eq!(
+            (info.label, info.icon, info.color),
+            (name, Some("graduation"), AccentColor::Orange)
+        );
+    }
+    assert_eq!(lease.containers().unwrap().len(), 1);
+    for window in [state, other] {
+        crate::app::unregister_window(window.window_id);
+    }
+}
+
+#[test]
+fn a_new_container_opens_the_address_and_remains_available_as_an_extra() {
+    let root = tempfile::tempdir().unwrap();
+    let _host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    let original = state.browser.active_tab().unwrap().id();
+    state.new_container(MAIL);
+    state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Old Gmail");
+    state.save_container(&mut Tx::default());
+    let tab = state.browser.active_tab().unwrap();
+    assert_ne!(tab.id(), original);
+    assert_eq!(tab.url, MAIL);
+    let entries = state.containers();
+    let extra = entries.iter().find(|s| s.label == "Old Gmail").unwrap();
+    assert_eq!(extra.space, None);
+    assert_eq!(extra.container, tab.container_id());
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
     let root = tempfile::tempdir().unwrap();
     let _host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
@@ -283,11 +732,15 @@ fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
     let ordinary = state.browser.active_tab().unwrap().id();
     let (engine, fake) = Engine::fake();
     state.browser.connect(engine.clone());
-    state.edit_container(profile);
-    state.profile_name = elaris_ui::TextEdit::new("Office");
+    state.edit_container(profile, None);
+    state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Office");
     let mut tx = Tx::default();
-    state.save_profile(&mut tx);
-    assert!(!state.profile_editor, "{:?}", state.profile_error);
+    state.save_container(&mut tx);
+    assert!(
+        state.container_editor.is_none(),
+        "{:?}",
+        state.profile_error
+    );
     let id = state.containers_of(profile).unwrap()[0].id;
     let key = ContextKey::Persistent(profile, id);
     state.open_in_container(profile, id, MAIL, &mut tx);
@@ -297,9 +750,21 @@ fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
     assert!(!state.extensions_manageable());
     assert!(!state.extension_actions_allowed());
     assert!(state.extension_source_tab().is_none());
+    // Once an extension is turned on for this container, its button shows, but nothing there
+    // manages the installed extensions.
+    let access = &mut state.browser.extension_access;
+    assert!(access.set("notes@example.org", profile, id, true));
+    assert!(state.extension_actions_allowed());
+    assert_eq!(state.extension_source_tab().unwrap().id(), tab);
+    assert!(!state.extensions_manageable());
+    assert!(!state.extension_controls_allowed());
+    state.browser.extension_access = Default::default();
     let blank = state.browser.open_tab("elaris://newtab").unwrap();
     state.browser.navigate(blank, MAIL).unwrap();
-    assert_eq!(state.browser.tab_engine(blank).unwrap().context(), key);
+    assert_eq!(
+        state.browser.tab_engine(blank).unwrap().context(),
+        ContextKey::Persistent(profile, ContainerId::DEFAULT)
+    );
     state
         .browser
         .navigate_internal(
@@ -315,7 +780,7 @@ fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
         .unwrap();
     state.browser.insert_popup(tab, 9, true);
     let popup = state.browser.active_tab().unwrap().id();
-    for page in [tab, blank, copy, link, popup] {
+    for page in [tab, copy, link, popup] {
         assert_eq!(state.browser.tab_engine(page).unwrap().context(), key);
     }
     state.browser.reload_clearing_cache(tab);
@@ -376,13 +841,11 @@ fn moving_to_a_space_with_the_same_container_number_keeps_the_original_login() {
     crate::app::new_tab(&mut state, &mut tx);
     let child = state.browser.active_tab().unwrap();
     assert_ne!(child.id(), tab);
-    assert_eq!((child.profile(), child.container_id()), (home, personal));
-    state.new_tab_in_profile(work, &mut tx);
-    let explicit = state.browser.active_tab().unwrap();
     assert_eq!(
-        (explicit.profile(), explicit.container_id()),
+        (child.profile(), child.container_id()),
         (work, ContainerId::DEFAULT)
     );
+    assert_eq!(state.browser.tab(tab).unwrap().container_id(), personal);
     let saved = state.session_snapshot();
     assert!(saved.is_supported());
     let mut restored = AppState::new(None);
@@ -429,11 +892,8 @@ fn opening_a_container_tab_in_a_profile_uses_the_default_container() {
         elaris_ui::Env::new(true, 1.0),
     );
     runtime.frame(0.0);
-    let rows = crate::ui::components::menu::open_submenu(
-        &mut runtime,
-        "sidebar-context-menu",
-        "Open in Profile",
-    );
+    let rows =
+        crate::ui::components::menu::open_submenu(&mut runtime, "sidebar-context-menu", "Open in");
     runtime.frame(0.1);
     let choices: Vec<_> = runtime
         .elements()
@@ -446,11 +906,12 @@ fn opening_a_container_tab_in_a_profile_uses_the_default_container() {
                     .is_some_and(|key| key.starts_with(&rows))
         })
         .collect();
-    assert_eq!(choices.len(), 2);
+    assert_eq!(choices.len(), 4);
     assert!(choices.iter().all(|choice| choice.focusable));
 
     for profile in [home, work] {
-        runtime.update(|state, tx| state.open_in_profile(source, profile, MAIL, tx));
+        runtime
+            .update(|state, tx| state.open_in_container(profile, ContainerId::DEFAULT, MAIL, tx));
         let browser = &runtime.state.browser;
         let copy = browser.active_tab().unwrap();
         assert_ne!(copy.id(), source);
@@ -512,13 +973,14 @@ fn changing_a_space_profile_leaves_container_tabs_with_their_owner() {
     fake.commands.try_iter().for_each(drop);
 
     state.open_space_editor(Some(space), &mut tx);
-    state.pick_space_profile(work);
+    state.pick_space_profile(Some(work));
     state.save_space_editor(&mut tx);
+    state.answer_space_reload(false, &mut tx);
 
     let browser = &state.browser;
     assert_eq!(browser.space_profile(space), work);
     assert_eq!(browser.active_tab().unwrap().id(), pinned_mail);
-    assert!(browser.tab(ordinary).is_none() && browser.tab(pinned).is_none());
+    assert!(browser.tab(ordinary).is_some() && browser.tab(pinned).is_some());
     assert_eq!(browser.tab(existing).unwrap().profile(), work);
     for (tab, section) in [
         (regular_mail, TabSection::Regular),
@@ -532,12 +994,7 @@ fn changing_a_space_profile_leaves_container_tabs_with_their_owner() {
             ContextKey::Persistent(home, id)
         );
     }
-    assert!(
-        browser
-            .tabs()
-            .iter()
-            .all(|tab| { tab.container().is_some() || (tab.profile() == work && tab.url != MAIL) })
-    );
+    assert_eq!(browser.tab(ordinary).unwrap().profile(), home);
     for command in fake.commands.try_iter() {
         assert!(
             !matches!(command, Command::PreflightClose(tab) | Command::Close(tab)
@@ -641,7 +1098,7 @@ fn container_session_restores_favourites_and_refuses_deleted_owners() {
             .any(|tab| tab.section() == TabSection::Favourite && tab.container_id() == id)
     );
     state.container_delete = Some((profile, id));
-    state.delete_container(profile, id, &mut Tx::default());
+    state.delete_container(&mut Tx::default());
     assert!(state.profile_error.is_some());
     for window in [state, restored] {
         crate::app::unregister_window(window.window_id);
@@ -681,7 +1138,7 @@ fn deleting_a_container_waits_for_the_last_tab_close_to_reach_disk() {
     assert!((0..saved.tabs.len()).any(|i| saved.tab_container(i) == Some(id.raw())));
     state.browser.close_tab(tab);
     state.container_delete = Some((profile, id));
-    state.delete_container(profile, id, &mut Tx::default());
+    state.delete_container(&mut Tx::default());
     assert_eq!(state.profile_error, None);
     assert!(lease.in_container(id).is_err());
     let saved = disk();
@@ -857,7 +1314,7 @@ fn a_closed_window_that_blocks_a_container_deletion_can_be_reopened() {
     let mut state = AppState::new(Some(MAIL));
     let delete = |state: &mut AppState| {
         state.container_delete = Some((profile, id));
-        state.delete_container(profile, id, &mut Tx::default());
+        state.delete_container(&mut Tx::default());
     };
     state.open_in_container(profile, id, MAIL, &mut Tx::default());
     let tab = state.browser.active_tab().unwrap().id();
@@ -988,81 +1445,7 @@ fn a_favourite_shown_in_another_space_says_where_it_went() {
 }
 
 #[test]
-fn the_address_field_ends_with_its_tabs_container() {
-    use crate::ui::theme;
-    use elaris_core::settings::{AddressBarPosition, TabLayout};
-    type Setup = fn(&mut AppState);
-    let layouts: [(Setup, &str, &str); 3] = [
-        (
-            |state| state.set_tab_layout(TabLayout::Horizontal),
-            "site-controls",
-            "bookmark-star",
-        ),
-        (
-            |state| state.set_address_bar(AddressBarPosition::Toolbar),
-            "site-controls",
-            "copy-link",
-        ),
-        (
-            |state| state.set_address_bar(AddressBarPosition::CompactToolbar),
-            "toolbar-navigation",
-            "toolbar-actions",
-        ),
-    ];
-    for (setup, leading, trailing) in layouts {
-        let root = tempfile::tempdir().unwrap();
-        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
-        let home = ProfileId::DEFAULT;
-        let lease = host.services(home).unwrap().lease();
-        let mail = lease.create_container("Mail", "blue").unwrap();
-        let mut state = AppState::new(Some(MAIL));
-        let ordinary = state.browser.active_tab().unwrap().id();
-        setup(&mut state);
-        state.open_in_container(home, mail, MAIL, &mut Tx::default());
-        let mut window = elaris_ui::Runtime::new(
-            state,
-            crate::ui::view,
-            (1040.0, 760.0),
-            elaris_ui::Env::new(true, 1.0),
-        );
-        super::settle(&mut window);
-        let find = |window: &elaris_ui::Runtime<AppState>, key: &str| {
-            window
-                .elements()
-                .into_iter()
-                .find(|element| element.key.as_deref() == Some(key))
-                .map(|element| element.rect)
-        };
-        let field = find(&window, "toolbar-address-bar").unwrap();
-        let chip = find(&window, "address-container").unwrap();
-        let first = find(&window, leading).unwrap();
-        let last = find(&window, trailing).unwrap();
-        let launcher = find(&window, "omnibox-launcher").unwrap();
-        assert!(first[0] - field[0] <= theme::ROW_PADDING, "{leading} leads");
-        assert!(launcher[0] >= first[0] + first[2]);
-        assert!(chip[0] >= last[0] + last[2], "the chip follows {trailing}");
-        let inset = field[0] + field[2] - chip[0] - chip[2];
-        assert!((inset - theme::NAV_GAP).abs() < 0.5, "{inset}");
-        assert!((chip[1] + chip[3] / 2.0 - field[1] - field[3] / 2.0).abs() <= 0.5);
-
-        if window.state.inline_omnibox() {
-            window.update(crate::app::open_from_launcher);
-            super::settle(&mut window);
-            let input = find(&window, "omnibox-input").unwrap();
-            assert_eq!(find(&window, "address-container").unwrap(), chip);
-            assert!(input[0] + input[2] <= chip[0]);
-            window.update(|state, _| state.omnibox.close());
-        }
-        window.update(|state, _| state.activate(ordinary));
-        super::settle(&mut window);
-        assert!(find(&window, "address-container").is_none());
-        crate::app::unregister_window(window.state.window_id);
-    }
-}
-
-#[test]
-fn only_the_address_field_shows_a_tabs_container() {
-    use crate::ui::theme;
+fn container_tabs_keep_their_title_width_and_accessible_name() {
     use elaris_core::settings::{AddressBarPosition, TabLayout};
     const TITLE: &str = "Quarterly";
     const HOST: &str = "inbox.accounts.mail.example.test";
@@ -1085,28 +1468,6 @@ fn only_the_address_field_shows_a_tabs_container() {
             && inner[1] >= outer[1] - 0.5
             && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5
             && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
-    };
-    // The container's name and dot show once each, in the chip of a contained active tab.
-    let assert_marks = |window: &Window, case: &str| {
-        let dot = theme::accent_color(elaris_core::appearance::AccentColor::Pink);
-        let marks: Vec<_> = window
-            .elements()
-            .into_iter()
-            .filter(|element| {
-                !element.exiting
-                    && (element.text.as_deref() == Some("Mail")
-                        || element.fill == dot && element.rect[2] <= theme::ICON)
-            })
-            .map(|element| element.rect)
-            .collect();
-        let chip = find(window, "address-container").map(|chip| chip.rect);
-        let contained = window.state.browser.active_tab().unwrap().container();
-        assert_eq!(chip.is_some(), contained.is_some(), "{case}");
-        assert_eq!(marks.len(), if chip.is_some() { 2 } else { 0 }, "{case}");
-        assert!(
-            marks.iter().all(|mark| inside(chip.unwrap(), *mark)),
-            "{case}"
-        );
     };
     for (layout, setup) in layouts.into_iter().enumerate() {
         let root = tempfile::tempdir().unwrap();
@@ -1132,7 +1493,6 @@ fn only_the_address_field_shows_a_tabs_container() {
             elaris_ui::Env::new(true, 1.0),
         );
         super::settle(&mut window);
-        assert_marks(&window, &format!("layout {layout}, regular"));
 
         let prefix = if layout == 0 { "horizontal-tab" } else { "tab" };
         // The tab's width, and its title's place and width in it.
@@ -1152,148 +1512,47 @@ fn only_the_address_field_shows_a_tabs_container() {
             )
         };
         let (name, room) = look(contained);
-        assert_eq!(name, format!("Mail container, {TITLE}"));
+        assert_eq!(name, format!("{TITLE}, Mail container"));
+        assert!(find(&window, &format!("tab-container-{}", contained.raw())).is_some());
+        assert!(find(&window, &format!("tab-container-{}", ordinary.raw())).is_none());
         let plain = look(ordinary).1;
-        for (room, plain) in room.into_iter().zip(plain) {
-            assert!((room - plain).abs() < 0.5, "layout {layout}");
-        }
+        assert_eq!(room[..2], plain[..2]);
+        assert_eq!(room[2], plain[2]);
+        assert!(find(&window, &format!("tab-container-{}", shown.raw())).is_none());
 
-        if layout == 1 {
-            let chip = find(&window, "address-container").unwrap();
-            assert_eq!(chip.label.as_deref(), Some("Mail container"));
-            let [x, y, width, height] = find(&window, "omnibox-launcher").unwrap().rect;
-            window.pointer_move(x + width / 2.0, y + height / 2.0);
-            super::settle(&mut window);
-            assert_eq!(find(&window, "address-container").unwrap().rect, chip.rect);
-            let field = find(&window, "omnibox-launcher").unwrap().rect;
-            let inset = field[0] + field[2] - chip.rect[0] - chip.rect[2];
-            assert!((inset - theme::NAV_GAP).abs() < 0.5, "{inset}");
-            let actions = find(&window, "omnibox-buttons").unwrap().rect;
-            assert!(actions[0] + actions[2] <= chip.rect[0]);
-            let address = window
-                .elements()
-                .into_iter()
-                .find(|element| element.text.as_deref() == Some(HOST))
-                .unwrap()
-                .rect;
-            assert!(address[2] > 0.0 && address[0] + address[2] <= actions[0]);
-        }
-
-        for section in [
-            TabSection::Pinned,
-            TabSection::Favourite,
-            TabSection::Regular,
-        ] {
-            window.update(|state, _| state.browser.move_tab_to(contained, section, 0).unwrap());
-            super::settle(&mut window);
-            assert_marks(&window, &format!("layout {layout}, {section:?}"));
-        }
-        window.update(|state, _| state.place_split_tab(contained, 1));
-        super::settle(&mut window);
-        assert_marks(&window, &format!("layout {layout}, split"));
-        window.update(|state, _| state.activate(ordinary));
-        super::settle(&mut window);
-        assert_marks(&window, &format!("layout {layout}, split at rest"));
         crate::app::unregister_window(window.state.window_id);
     }
 }
 
 #[test]
-fn a_long_container_name_leaves_the_sidebar_address_room() {
-    use crate::ui::theme;
-    const HOST: &str = "inbox.accounts.mail.example.test";
-    const LONG: &str = "Corporate email account";
-    for (name, sidebar, zoom) in [
-        ("Mail", theme::SIDEBAR_WIDTH, None),
-        ("Mail", theme::SIDEBAR_MIN_WIDTH, None),
-        (LONG, theme::SIDEBAR_MIN_WIDTH, None),
-        ("Mail", theme::SIDEBAR_WIDTH, Some(110)),
-        ("Mail", theme::SIDEBAR_MIN_WIDTH, Some(110)),
-        (LONG, theme::SIDEBAR_MIN_WIDTH, Some(110)),
-        (LONG, theme::SIDEBAR_MIN_WIDTH, Some(400)),
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
-        let home = ProfileId::DEFAULT;
-        let lease = host.services(home).unwrap().lease();
-        let container = lease.create_container(name, "pink").unwrap();
-        let mut state = AppState::new(Some(MAIL));
-        state.sidebar.width = sidebar;
-        let url = format!("https://{HOST}/");
-        state.open_in_container(home, container, &url, &mut Tx::default());
-        if let Some(zoom) = zoom {
-            let tab = state.browser.active_tab().unwrap().id();
-            state.change_page_zoom(tab, zoom);
-        }
-        let mut window = elaris_ui::Runtime::new(
-            state,
-            crate::ui::view,
-            (1040.0, 760.0),
-            elaris_ui::Env::new(true, 1.0),
-        );
-        super::settle(&mut window);
-        let find = |window: &elaris_ui::Runtime<AppState>, key: &str| {
-            window
-                .elements()
-                .into_iter()
-                .find(|element| !element.exiting && element.key.as_deref() == Some(key))
-                .map(|element| element.rect)
-        };
-        let resting = find(&window, "address-container").unwrap();
-        let resting_zoom = find(&window, "zoom-indicator");
-        assert_eq!(resting_zoom.is_some(), zoom.is_some());
-        let field = find(&window, "omnibox-launcher").unwrap();
-        window.pointer_move(field[0] + field[2] / 2.0, field[1] + field[3] / 2.0);
-        super::settle(&mut window);
+fn pending_space_container_changes_guard_deletion_before_the_next_save() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let mut one = AppState::new(Some(MAIL));
+    one.browser
+        .create_space("Reading", None, None, profile)
+        .unwrap();
+    let mut two = AppState::new_window();
+    let mut tx = Tx::default();
+    let space = one.browser.active_space();
+    one.open_space_editor(Some(space), &mut tx);
+    one.pick_space_container(Some(lease.create_container("Work", "blue").unwrap()));
+    one.save_space_editor(&mut tx);
+    one.answer_space_reload(false, &mut tx);
+    let work = lease.containers().unwrap()[0].id;
+    two.container_delete = Some((profile, work));
+    two.delete_container(&mut tx);
+    assert!(two.profile_error.is_some());
+    assert!(lease.in_container(work).is_ok());
 
-        let chip = find(&window, "address-container").unwrap();
-        let actions = find(&window, "omnibox-buttons").unwrap();
-        let dot = theme::accent_color(elaris_core::appearance::AccentColor::Pink);
-        let elements = window.elements();
-        let dot = elements
-            .iter()
-            .find(|element| element.fill == dot && element.rect[2] <= theme::ICON)
-            .unwrap()
-            .rect;
-        // The page's title is its address too, so look inside the field.
-        let address = elements
-            .iter()
-            .find(|element| {
-                element.text.as_deref() == Some(HOST)
-                    && element.rect[1] >= field[1]
-                    && element.rect[1] < field[1] + field[3]
-            })
-            .unwrap()
-            .rect;
-        let indicator = find(&window, "zoom-indicator");
-        let case = format!(
-            "{name} at {sidebar}, zoom {zoom:?}: {address:?} {indicator:?} {actions:?} {chip:?} \
-             {dot:?} in {field:?}"
-        );
-        let readable = theme::ICON_BUTTON * if zoom.is_some() { 1.0 } else { 1.5 };
-        assert!(address[2] >= readable - 0.5, "{case}");
-        let before_actions = indicator.unwrap_or(address);
-        if let Some(indicator) = indicator {
-            assert!(address[0] + address[2] <= indicator[0], "{case}");
-            assert_eq!(indicator[2], resting_zoom.unwrap()[2], "{case}");
-        }
-        assert!(
-            before_actions[0] + before_actions[2] <= actions[0],
-            "{case}"
-        );
-        for key in ["bookmark-star", "copy-link", "site-controls"] {
-            assert_eq!(find(&window, key).unwrap()[2], theme::ICON_BUTTON, "{case}");
-        }
-        assert!(actions[0] + actions[2] <= chip[0], "{case}");
-        assert!(chip[0] + chip[2] <= field[0] + field[2], "{case}");
-        assert_eq!(dot[2], elaris_ui::tok::space::S2, "{case}");
-        assert!(
-            dot[0] >= chip[0] && dot[0] + dot[2] <= chip[0] + chip[2],
-            "{case}"
-        );
-        if name == "Mail" && (zoom.is_none() || sidebar == theme::SIDEBAR_WIDTH) {
-            assert_eq!(chip, resting, "{case}");
-        }
-        crate::app::unregister_window(window.state.window_id);
+    one.browser.set_space_container(space, None);
+    one.container_delete = Some((profile, work));
+    one.delete_container(&mut tx);
+    assert_eq!(one.profile_error, None);
+    assert!(lease.in_container(work).is_err());
+    for window in [one, two] {
+        crate::app::unregister_window(window.window_id);
     }
 }

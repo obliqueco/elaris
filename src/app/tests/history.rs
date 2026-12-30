@@ -1439,8 +1439,9 @@ fn with_a_container_page_left_behind(
     state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
     let space = state.browser.active_space();
     state.open_space_editor(Some(space), &mut tx);
-    state.pick_space_profile(work);
+    state.pick_space_profile(Some(work));
     state.save_space_editor(&mut tx);
+    state.answer_space_reload(false, &mut tx);
     state.follow_space_profile();
     assert_eq!(state.browser.active_profile(), work);
     assert_eq!(state.browser.active_tab().unwrap().id(), tab);

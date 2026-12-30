@@ -327,9 +327,18 @@ impl Ladybird {
     }
 
     pub fn report_window(&mut self, report: &crate::ladybird::WindowReport) -> Result<(), String> {
+        let session = match report.container {
+            // A session that has closed took its extensions with it.
+            Some(key) => match self.native_of(key) {
+                Ok(session) => session.0.get(),
+                Err(_) => return Ok(()),
+            },
+            None => 0,
+        };
         status_result(unsafe {
             elaris_ladybird_report_window(
                 self.owner.raw.as_ptr(),
+                session,
                 report.key,
                 report.tabs.as_ptr(),
                 report.tabs.len(),

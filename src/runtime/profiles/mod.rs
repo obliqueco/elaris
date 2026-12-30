@@ -135,7 +135,7 @@ impl Slot {
 fn still_saving() -> io::Error {
     io::Error::new(
         io::ErrorKind::WouldBlock,
-        "This profile is still saving. Try again in a moment.",
+        "Elaris is still saving your data. Try again in a moment.",
     )
 }
 
@@ -242,6 +242,7 @@ impl Profiles {
         )?;
         let shared =
             ProfileShared::starting_with(unsaved.take_last_seen(), Arc::clone(&self.sharing));
+        shared.sessions().catalog = Arc::clone(&storage.space_catalog);
         let services = self.handle(Arc::new(OpenProfile {
             lease,
             storage: Arc::new(storage),
@@ -324,24 +325,17 @@ impl Profiles {
         Ok(id)
     }
 
-    /// Makes a profile, or changes `id`. When that works but the settings it shares can't be saved,
-    /// [`Self::take_sharing_issue`] says why.
-    pub(crate) fn save_details(
+    pub(crate) fn update_default_container(
         &self,
-        id: Option<ProfileId>,
+        id: ProfileId,
         name: &str,
-        color: Option<&str>,
+        color: elaris_core::appearance::AccentColor,
         icon: Option<&str>,
     ) -> io::Result<()> {
-        let changed = match id {
-            Some(id) => self.registry.update_details(id, Some(name), color, icon),
-            None => self.registry.create_styled(name, color, icon).map(|_| ()),
-        };
-        if changed.is_ok() {
-            self.share_by_default();
-        }
+        self.registry
+            .update_details(id, Some(name), Some(color.config_key()), icon)?;
         directory_changed();
-        changed
+        Ok(())
     }
 
     /// See [`Sharing::take_issue`].
@@ -397,7 +391,7 @@ pub(crate) fn host(default_paths: Paths) -> io::Result<&'static Profiles> {
     match HOST.get_or_init(|| Profiles::open(default_paths.clone()).map_err(|e| e.to_string())) {
         Ok(profiles) if profiles.default_paths == default_paths => Ok(profiles),
         Ok(_) => Err(io::Error::other(
-            "profiles already bound to different storage paths",
+            "Elaris is already using a different data folder",
         )),
         Err(error) => Err(io::Error::other(error.clone())),
     }

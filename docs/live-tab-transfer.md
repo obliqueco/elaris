@@ -27,8 +27,8 @@ snapshot in its next poll before routine saving resumes, and then saves anything
 that changed in the source after the snapshot. A crash before the
 snapshot is written can restore the previous layout.
 
-Until the tab lands, no profile can be deleted, and a participant cannot delete a
-Space or change its profile, since the tab may have to return to it. An extension cannot
+Until the tab lands, Elaris blocks container erasure. Neither window can delete a
+Space or change its container because the tab may need to return to it. An extension cannot
 close either window, and a mini window whose only tab is moving stays open.
 
 A move an extension asked for is refused if the destination stopped using the default

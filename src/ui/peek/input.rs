@@ -73,6 +73,7 @@ pub(in crate::ui) fn page_input(id: TabId, key: &'static str) -> El {
             state.browser.pinch_page(id, magnify, tx.mods());
             true
         })
+        .on_focus_lost(AppState::cancel_pending_key_menu)
         .on_key(viewport::page_key)
         .on_key_up(|state: &mut AppState, key, tx| {
             tx.live_only();

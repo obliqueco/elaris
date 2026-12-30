@@ -184,7 +184,7 @@ Subsystems are `storage`, `engine`, `browser`, `lifecycle`, `platform`, `command
 
 Pass `--jobs N` to `setup --build`, `setup --run`, `engine build`, `build`, `run`, or a `linux-*` command. Otherwise Cargo chooses its own default and Ladybird uses `ELARIS_JOBS` if set. Native builds default to one job per available CPU, capped at one per 3 GiB of memory and 12 jobs total. Docker commands default to four jobs. Native builds also cap the default at four when resource detection fails or Linux uses legacy cgroups. Use `./elaris --verbose build` to stream full output. Interactive build steps save their output to `build/logs/`.
 
-For an isolated full-browser test, keep Elaris's data and Ladybird's profile in the same temporary directory. The explicit profile override protects the test even if your shell already points Ladybird elsewhere:
+For an isolated full-browser test, keep the [Space catalog and container data](docs/profiles-spaces-containers-plan.md) and Ladybird's storage in the same temporary directory. The explicit Ladybird directory override protects the test even if your shell already points Ladybird elsewhere:
 
 ```sh
 data_dir="$(cd "$(mktemp -d)" && pwd -P)"

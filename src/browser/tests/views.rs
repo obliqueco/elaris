@@ -23,6 +23,69 @@ fn asynchronous_viewport_changes_reach_the_page_without_waiting_for_poll() {
 }
 
 #[test]
+fn sidebar_deadline_applies_the_latest_layout_once() {
+    let (mut browser, fake) = ready();
+    let tab = browser.open_tab("example.com").unwrap();
+    browser.poll();
+    sent(&fake);
+
+    browser.hold_sidebar_resize(1.0);
+    browser.resize_viewport_async([90.0, 55.0]);
+    browser.resize_viewport_async([80.0, 60.0]);
+    browser.expire_sidebar_resize(0.9);
+    browser.poll();
+    assert!(sent(&fake).is_empty());
+    browser.expire_sidebar_resize(1.0);
+    assert_eq!(sent(&fake), [view(tab, resize(80, 60, 1.0))]);
+    browser.release_sidebar_resize();
+    browser.poll();
+    assert!(sent(&fake).is_empty());
+}
+
+#[test]
+fn only_a_changed_divider_releases_the_sidebar_hold() {
+    let (mut browser, fake) = ready();
+    browser.set_viewport([1208.0, 500.0]);
+    let left = browser.open_tab("one.example").unwrap();
+    let right = browser.open_tab("two.example").unwrap();
+    browser.begin_split(left, 0);
+    browser.place_split(right, 1);
+    browser.poll();
+    sent(&fake);
+    let before = browser.displayed_split().unwrap();
+
+    browser.hold_sidebar_resize(1.0);
+    browser.resize_viewport_async([1008.0, 540.0]);
+    browser.resize_split(0, 500.0);
+    browser.restore_split_divider(&before, 0);
+    browser.poll();
+    assert!(sent(&fake).is_empty());
+
+    browser.resize_split(0, 400.0);
+    assert_eq!(
+        sent(&fake),
+        [
+            view(left, resize(400, 540, 1.0)),
+            view(right, resize(600, 540, 1.0)),
+        ]
+    );
+
+    browser.hold_sidebar_resize(2.0);
+    browser.resize_viewport_async([908.0, 560.0]);
+    browser.restore_split_divider(&before, 0);
+    assert_eq!(
+        sent(&fake),
+        [
+            view(left, resize(450, 560, 1.0)),
+            view(right, resize(450, 560, 1.0)),
+        ]
+    );
+    browser.expire_sidebar_resize(2.0);
+    browser.poll();
+    assert!(sent(&fake).is_empty());
+}
+
+#[test]
 fn only_the_active_tab_is_shown_resized_and_focused() {
     let (mut browser, fake) = ready();
     browser.set_viewport_focus(true);

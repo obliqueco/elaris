@@ -20,7 +20,10 @@ use elaris_ui_kit::{Button, ButtonVariant, Switch};
 pub(in crate::ui) fn page_hover(page: El, tab: &crate::tab::Tab, theme: &Theme) -> El {
     use elaris_ui::tok::{radius, space, type_};
 
-    let page = page.cursor(tab.page_cursor).help(tab.tooltip.as_str());
+    let page = page
+        .cursor(tab.page_cursor)
+        .help(tab.tooltip.as_str())
+        .help_at_pointer();
     if tab.hovered_link.is_empty() {
         return page;
     }
@@ -528,7 +531,7 @@ pub(super) fn page(
                 return;
             }
             let press = state.browser.press_page_menu(id, [p.x, p.y], tx.mods());
-            state.page_menu.anchor = Some((id, p.window(), press));
+            state.page_menu.pending = Some((id, super::menu::Opener::Pointer(p.window(), press)));
             state.page_menu.point_in_page = [p.x, p.y];
         })
         .on_pointer_move_local(move |state: &mut AppState, pointer, tx| {
@@ -599,6 +602,7 @@ pub(super) fn page(
                 );
             }
         })
+        .on_focus_lost(AppState::cancel_pending_key_menu)
         .on_key(move |state: &mut AppState, key, tx| {
             if state.browser.focused_side() == side {
                 page_key(state, key, tx)

@@ -1252,6 +1252,7 @@ fn a_change_of_page_closes_what_the_last_one_left_open() {
         ("the space being deleted", |state, tx| {
             let space = state.browser.active_space();
             state.open_space_editor(Some(space), tx);
+            state.ask_delete_space(tx);
             state.delete_space_confirmed(tx);
         }),
     ];

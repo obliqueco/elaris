@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{Browser, Command, Tab, TabId};
+use elaris_core::context::{ContainerId, ProfileId};
 
 pub(crate) struct ExtensionSidebar {
     pub(crate) page: Box<Tab>,
@@ -11,22 +12,48 @@ pub(crate) struct ExtensionSidebar {
     pub(crate) bounds: Option<[f32; 4]>,
 }
 
+fn container(page: &Tab) -> (ProfileId, ContainerId) {
+    (page.profile(), page.container_id())
+}
+
 impl Browser {
-    /// The open sidebar, while a page of its own profile is on screen. Another profile's pages
+    /// The open sidebar, while a page of its own container is on screen. Another container's pages
     /// never show it, and it comes back with its own.
     pub(crate) fn shown_sidebar(&self) -> Option<&ExtensionSidebar> {
-        if self
-            .active_tab()
-            .is_some_and(|page| page.container().is_some())
-        {
-            return None;
-        }
-        let profile = self
-            .active_tab()
-            .map_or_else(|| self.active_profile(), Tab::profile);
         self.extension_sidebar
             .as_ref()
-            .filter(|panel| panel.visible && panel.page.profile() == profile)
+            .filter(|panel| self.sidebar_matches(panel))
+    }
+
+    fn sidebar_matches(&self, panel: &ExtensionSidebar) -> bool {
+        panel.visible
+            && self.extensions_run_in(&panel.page)
+            && self.container_on_screen() == Some(container(&panel.page))
+    }
+
+    pub(crate) fn container_on_screen(&self) -> Option<(ProfileId, ContainerId)> {
+        self.active_tab()
+            .map(container)
+            .or_else(|| self.space_container_key(self.active_space()))
+    }
+
+    /// Ladybird keeps a separate open sidebar for each container. Switching containers alone
+    /// does not cause it to send a visibility change.
+    pub(super) fn select_extension_sidebar(&mut self) {
+        if self.hidden_sidebars.is_empty() || self.shown_sidebar().is_some() {
+            return;
+        }
+        if let Some(index) = self
+            .hidden_sidebars
+            .iter()
+            .position(|p| self.sidebar_matches(p))
+        {
+            let panel = self.hidden_sidebars.swap_remove(index);
+            if let Some(mut old) = self.extension_sidebar.replace(panel) {
+                old.focused = false;
+                self.hidden_sidebars.push(old);
+            }
+        }
     }
 
     /// Every extension sidebar page this window holds, on screen or not.
@@ -38,14 +65,11 @@ impl Browser {
     }
 
     pub(super) fn open_extension_sidebar(&mut self, source: TabId, request: u64, name: String) {
-        let Some(profile) = self
+        let Some((site, engine)) = self
             .tab(source)
-            .filter(|page| page.default_context())
-            .map(Tab::profile)
+            .filter(|page| self.extensions_run_in(page))
+            .and_then(|page| Some((page.site(), page.handle(&self.engines)?)))
         else {
-            return;
-        };
-        let Some(engine) = self.engines.get(&profile) else {
             return;
         };
         let id = TabId::next_in(self.window.id);
@@ -53,7 +77,7 @@ impl Browser {
         page.engine.pending_load = None;
         page.engine.opened = true;
         page.zoom_override = Some(100);
-        page.set_profile(profile);
+        page.set_site(site);
         page.set_space(self.active_space);
         engine.send(Command::AdoptExtensionSidebar {
             source,
@@ -74,10 +98,15 @@ impl Browser {
     }
 
     fn show_sidebar(&mut self, panel: ExtensionSidebar) {
+        let owner = container(&panel.page);
         if let Some(mut old) = self.extension_sidebar.replace(panel) {
-            old.visible = false;
             old.focused = false;
             self.hidden_sidebars.push(old);
+        }
+        for old in &mut self.hidden_sidebars {
+            if container(&old.page) == owner {
+                old.visible = false;
+            }
         }
         self.sync_engine();
     }
@@ -91,12 +120,12 @@ impl Browser {
             panel.visible = visible;
             panel.focused &= visible;
             self.sync_engine();
-        } else if visible
-            && let Some(index) = self.hidden_sidebars.iter().position(|p| p.page.id() == id)
-        {
-            let mut panel = self.hidden_sidebars.swap_remove(index);
-            panel.visible = true;
-            self.show_sidebar(panel);
+        } else if let Some(index) = self.hidden_sidebars.iter().position(|p| p.page.id() == id) {
+            self.hidden_sidebars[index].visible = visible;
+            if visible {
+                let panel = self.hidden_sidebars.swap_remove(index);
+                self.show_sidebar(panel);
+            }
         }
     }
 
@@ -162,7 +191,7 @@ impl Browser {
 
     fn release_sidebar(&self, panel: ExtensionSidebar) {
         let id = panel.page.id();
-        if let Some(engine) = self.engines.get(&panel.page.profile()) {
+        if let Some(engine) = panel.page.handle(&self.engines) {
             engine.send(Command::Close(id));
             engine.discard_tab_updates(id);
         }

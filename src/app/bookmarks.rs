@@ -181,7 +181,7 @@ impl std::ops::DerefMut for BookmarkGuard<'_> {
 
 const BOOKMARKS_LOADING: &str = "Bookmarks are still loading.";
 const BOOKMARKS_BUSY: &str = "A bookmark save is in progress. Try again.";
-const PROFILE_UNAVAILABLE: &str = "This profile cannot be opened.";
+const PROFILE_UNAVAILABLE: &str = "These bookmarks are unavailable.";
 
 #[derive(Default)]
 struct Details {
@@ -524,7 +524,7 @@ impl AppState {
         if let Some(owner) = owner {
             let list = owner.shared().bookmarks(true);
             if list.lock().find_url(&url).is_some() {
-                return Err("This page is already bookmarked in its profile.".to_owned());
+                return Err("This page is already bookmarked.".to_owned());
             }
             return self
                 .edit_list(list, Some(owner.storage().clone()), |tree, _| add(tree))

@@ -136,7 +136,8 @@ fn profiles_are_created_renamed_and_deleted_while_another_stays_live() {
     let work = profiles.create("Work").unwrap();
     let home = profiles.create("Home").unwrap();
     profiles
-        .save_details(Some(work), "Office", None, None)
+        .registry()
+        .update_details(work, Some("Office"), None, None)
         .unwrap();
     let names: Vec<_> = profiles
         .list()
@@ -192,7 +193,8 @@ fn history_and_saved_tabs_belong_to_the_profile_that_made_them_across_a_restart(
         }
         // Renaming shows at once, to anything that lists, and moves no data.
         profiles
-            .save_details(Some(work), "Office", None, None)
+            .registry()
+            .update_details(work, Some("Office"), None, None)
             .unwrap();
         assert!(profiles.list().unwrap().iter().any(|p| p.name == "Office"));
         (work, home)
@@ -260,7 +262,8 @@ fn profile_details_are_saved_together_and_survive_restart() {
     let dir = tempfile::tempdir().unwrap();
     let profiles = host_in(dir.path());
     profiles
-        .save_details(None, " Work ", Some("green"), Some("star"))
+        .registry()
+        .create_styled(" Work ", Some("green"), Some("star"))
         .unwrap();
     let work = profiles.list().unwrap().pop().unwrap();
     assert_eq!(work.name, "Work");
@@ -268,12 +271,14 @@ fn profile_details_are_saved_together_and_survive_restart() {
     assert_eq!(work.icon.as_deref(), Some("star"));
     assert!(
         profiles
-            .save_details(Some(work.id), " ", Some("blue"), Some("camera"))
+            .registry()
+            .update_details(work.id, Some(" "), Some("blue"), Some("camera"))
             .is_err()
     );
     assert_eq!(profiles.list().unwrap().last(), Some(&work));
     profiles
-        .save_details(Some(work.id), "Studio", Some("blue"), Some("camera"))
+        .registry()
+        .update_details(work.id, Some("Studio"), Some("blue"), Some("camera"))
         .unwrap();
     drop(profiles);
     let saved = host_in(dir.path()).list().unwrap().pop().unwrap();
@@ -532,8 +537,7 @@ fn a_second_profile_starts_with_the_default_ones_controls_as_they_are_now() {
     default.shared().publish_settings(&own);
     assert!(!shared_file(dir.path()).exists(), "nothing to share");
 
-    profiles.save_details(None, "Work", None, None).unwrap();
-    let work = profiles.list().unwrap().pop().unwrap().id;
+    let work = profiles.create("Work").unwrap();
     let theirs = seen_by(&profiles, work);
     assert_eq!(theirs.compact_tabs, own.compact_tabs);
     assert_ne!(theirs.search_engine, own.search_engine);
@@ -627,13 +631,11 @@ fn profiles_share_by_default_only_once_that_is_saved() {
     std::fs::create_dir_all(&file).unwrap();
     let revision = profiles.sharing.revision();
 
-    let work = profiles.create("Work").unwrap();
+    profiles.create("Work").unwrap();
     assert!(profiles.sharing.take_issue().is_some());
-    profiles
-        .save_details(Some(work), "Studio", None, None)
-        .unwrap();
+    profiles.create("Studio").unwrap();
     assert!(profiles.sharing.take_issue().is_some());
-    assert!(profiles.save_details(Some(work), " ", None, None).is_err());
+    assert!(profiles.create(" ").is_err());
     assert_eq!(profiles.sharing.take_issue(), None, "not tried");
     assert!(!profiles.sharing.chosen());
     assert!(profiles.sharing.groups().is_empty());

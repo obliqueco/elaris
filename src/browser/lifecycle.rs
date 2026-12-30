@@ -5,7 +5,7 @@
 use super::Browser;
 use super::Error;
 
-use crate::engine::{Command, Engine, ViewCommand};
+use crate::engine::{Command, Engine, Owner, ViewCommand};
 use crate::tab::{ExtensionPageWait, Site, Tab, TabId, TabSection};
 use elaris_core::address::url_for_address;
 use elaris_core::context::{ContainerId, ProfileId};
@@ -45,11 +45,9 @@ pub(crate) fn restores_web_page(session: &Session, profile: ProfileId, restore_h
 }
 
 impl Browser {
-    /// Whether an extension may still give `profile` its New Tab page. Only the default profile
-    /// has one, whichever space it is used in.
+    /// Whether the engine has yet to say which extensions can supply a New Tab page.
     pub(crate) fn awaiting_extension_bindings(&self, profile: ProfileId) -> bool {
         !self.private
-            && profile == ProfileId::DEFAULT
             && self.engine_error.is_none()
             && self
                 .engines
@@ -59,48 +57,78 @@ impl Browser {
 
     /// The extension page a New Tab of the active space opens on.
     pub(crate) fn extension_new_tab(&self) -> Option<String> {
-        if self.space_container().map_or_else(
-            || {
-                self.active_tab()
-                    .is_some_and(|tab| tab.container().is_some())
-            },
-            |id| id != ContainerId::DEFAULT,
-        ) {
-            return None;
-        }
-        self.extension_new_tab_of(self.active_profile())
+        let (profile, container) = self.space_container_key(self.active_space)?;
+        self.extension_new_tab_in(profile, container)
     }
 
-    /// The extension page a New Tab browsing with `profile` opens on.
-    pub(crate) fn extension_new_tab_of(&self, profile: ProfileId) -> Option<String> {
+    /// The extension page a New Tab of a container opens on.
+    pub(crate) fn extension_new_tab_in(
+        &self,
+        profile: ProfileId,
+        container: ContainerId,
+    ) -> Option<String> {
         self.engines
             .get(&profile)
             .filter(|_| !self.private && self.engine_error.is_none())?
-            .extension_new_tab()
+            .owned_by(Owner {
+                profile,
+                container,
+                private: false,
+            })
+            .extension_new_tab(&self.extension_access)
+    }
+
+    /// Whether any extension may run in `tab`.
+    pub(crate) fn extensions_run_in(&self, tab: &Tab) -> bool {
+        self.extensions_allowed_for((tab.profile(), tab.container_id()))
+    }
+
+    pub(crate) fn extensions_allowed_for(
+        &self,
+        (profile, container): (ProfileId, ContainerId),
+    ) -> bool {
+        if self.private {
+            (profile, container) == (ProfileId::DEFAULT, ContainerId::DEFAULT)
+        } else {
+            self.extension_access.any(profile, container)
+        }
+    }
+
+    /// Drop revoked buttons immediately, even before the engine publishes its new list.
+    pub(crate) fn extension_buttons<'a>(
+        &'a self,
+        tab: &'a Tab,
+    ) -> impl Iterator<Item = &'a std::sync::Arc<crate::tab::TabExtensionButton>> {
+        tab.extensions.iter().flatten().filter(move |button| {
+            tab.default_context()
+                || (!self.private
+                    && self
+                        .extension_access
+                        .allows(&button.id, tab.profile(), tab.container_id()))
+        })
     }
 
     /// Replaces the waiting New Tab on screen with the extension's page, if its wait led to one.
     pub(crate) fn finish_initial_new_tab(&mut self) -> bool {
-        let Some(url) = self.extension_new_tab_of(ProfileId::DEFAULT) else {
+        let Some(tab) = self.active_tab().filter(|tab| tab.is_fresh_new_tab()) else {
             return false;
         };
-        let Some(tab) = self
-            .active_tab()
-            .filter(|tab| tab.is_fresh_default_new_tab())
-        else {
+        let Some(url) = self.extension_new_tab_in(tab.profile(), tab.container_id()) else {
             return false;
         };
         if tab.extension_page_wait == ExtensionPageWait::FirstAnswer
-            && !self
-                .engines
-                .get(&ProfileId::DEFAULT)
-                .is_some_and(Engine::first_bindings_had_new_tab)
+            && !(tab.default_context()
+                && self
+                    .engines
+                    .get(&ProfileId::DEFAULT)
+                    .is_some_and(Engine::first_bindings_had_new_tab))
         {
             return false;
         }
         let id = tab.id();
         self.decline_pending_install(tab);
         let mut page = Tab::new(id, url);
+        page.set_site(tab.site());
         page.set_space(tab.space());
         page.set_favourite_space(tab.favourite_space());
         page.set_folder(tab.folder());
@@ -117,58 +145,46 @@ impl Browser {
 
     /// Opens a tab at the end of the list loading `address`, and makes it active if no tab is.
     pub(crate) fn open_tab(&mut self, address: &str) -> Result<TabId, Error> {
-        let container = self.space_container();
         if let Some(route) = InternalRoute::parse(address) {
             if let Some(id) = self.settings_for_route(&route) {
                 self.navigate_internal(id, route)?;
                 return Ok(id);
             }
-            if container.is_some() && !route.is_new_tab() {
+            if !route.is_new_tab() {
                 return self.open_tab_as(address, self.active_profile());
             }
         }
-        let profile = self.active_profile();
-        let site = match container {
-            Some(ContainerId::DEFAULT) => None,
-            Some(id) => Some(self.site(profile, id).ok_or(Error::Address(
-                "This space’s container is unavailable. Choose another in Edit Space.",
-            ))?),
-            None => self
-                .active_tab()
-                .filter(|page| page.container().is_some())
-                .map(Tab::site),
-        };
-        match site {
-            Some(site) => self.restore_tab_into(
-                address,
-                "",
-                false,
-                TabSection::Regular,
-                self.active_space,
-                site,
-            ),
-            None => self.open_tab_as(address, profile),
-        }
+        let site = self.space_site(self.active_space).ok_or(Error::Address(
+            "This Space’s container is unavailable. Choose another in Edit Space.",
+        ))?;
+        self.open_tab_as(address, site)
     }
 
-    /// Opens `address` in a new tab of the active space, browsing with `profile`.
+    /// Opens a tab in the active Space with the selected container.
     pub(crate) fn open_tab_as(
         &mut self,
         address: &str,
-        profile: ProfileId,
+        site: impl Into<Site>,
     ) -> Result<TabId, Error> {
+        let site = site.into();
         if address == InternalPage::NewTab.address()
-            && let Some(url) = self.extension_new_tab_of(profile)
+            && let Some(url) = self.extension_new_tab_in(site.profile, site.container_id())
         {
-            return Ok(self.insert_tab(url, profile));
+            return Ok(self.insert_tab(url, site));
         }
-        let (space, section) = (self.active_space, TabSection::Regular);
-        self.restore_tab_into(address, "", false, section, space, profile)
+        self.restore_tab_into(
+            address,
+            "",
+            false,
+            TabSection::Regular,
+            self.active_space,
+            site,
+        )
     }
 
-    /// Opens `url` exactly as given in a new tab of the active space, browsing with `profile`.
-    pub(crate) fn insert_tab(&mut self, url: String, profile: ProfileId) -> TabId {
-        let owner = (self.active_space, profile.into());
+    /// Opens `url` exactly as given in a new tab of the active space, browsing with `site`.
+    pub(crate) fn insert_tab(&mut self, url: String, site: impl Into<Site>) -> TabId {
+        let owner = (self.active_space, site.into());
         self.insert_tab_in(url, String::new(), false, TabSection::Regular, owner, None)
     }
 
@@ -576,6 +592,7 @@ impl Browser {
             landing: pinned.landing.clone(),
         }));
         page.set_section(old.section());
+        page.set_favourite_space(old.favourite_space());
         page.set_folder(old.folder());
         page.set_custom_title(old.custom_title());
         page.muted = old.muted;

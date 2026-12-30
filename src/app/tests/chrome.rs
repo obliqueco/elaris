@@ -368,7 +368,7 @@ fn hiding_the_sidebar_moves_its_address_bar_into_the_toolbar() {
     for key in ["toggle-sidebar", "back", "site-controls", "copy-link"] {
         assert!(runtime.presented(key).is_some(), "{key}");
     }
-    for key in ["horizontal-extensions", "toolbar-profile", "toolbar-menu"] {
+    for key in ["horizontal-extensions", "toolbar-menu"] {
         assert!(rect(&runtime, key)[0] >= address[0] + address[2], "{key}");
     }
 

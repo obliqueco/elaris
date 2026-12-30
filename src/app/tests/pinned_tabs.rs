@@ -1309,7 +1309,10 @@ fn answered_leave_prompt(
     state.browser.connect(engine);
     state.browser.tab_mut(asking).unwrap().engine.pending_load = None;
     if profile {
-        state.switch_to_profile(work, &mut Tx::default());
+        state.open_space_editor(Some(state.browser.active_space()), &mut Tx::default());
+        state.pick_space_profile(Some(work));
+        state.save_space_editor(&mut Tx::default());
+        state.answer_space_reload(true, &mut Tx::default());
     } else {
         state.close_now(asking);
     }

@@ -254,18 +254,24 @@ impl Browser {
     /// until then take what it names now instead of its first answer.
     #[cfg(any(feature = "ladybird-bridge", test))]
     fn settle_extension_page_waits(&mut self) {
-        if self.awaiting_extension_bindings(ProfileId::DEFAULT) {
-            return;
-        }
-        let wait = if self.extension_new_tab_of(ProfileId::DEFAULT).is_some() {
-            ExtensionPageWait::Named
-        } else {
-            ExtensionPageWait::None
-        };
-        for tab in &mut self.tabs {
-            if tab.extension_page_wait != ExtensionPageWait::None {
-                tab.extension_page_wait = wait;
+        for index in 0..self.tabs.len() {
+            let tab = &self.tabs[index];
+            if tab.extension_page_wait == ExtensionPageWait::None {
+                continue;
             }
+            // Only the default session is started with the engine. A copy can name a page
+            // here if another window already has that container open.
+            if tab.default_context() && self.awaiting_extension_bindings(tab.profile()) {
+                continue;
+            }
+            self.tabs[index].extension_page_wait = if self
+                .extension_new_tab_in(tab.profile(), tab.container_id())
+                .is_some()
+            {
+                ExtensionPageWait::Named
+            } else {
+                ExtensionPageWait::None
+            };
         }
     }
 

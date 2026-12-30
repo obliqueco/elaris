@@ -48,6 +48,12 @@ impl Owner {
         self.is_engine_default() && !self.private
     }
 
+    /// Whether extensions run here only when a person turns them on: every container but the
+    /// default one, and never another profile's private windows.
+    pub(crate) fn runs_granted_extensions(self) -> bool {
+        !self.private && !self.is_engine_default()
+    }
+
     #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
     pub(crate) const DEFAULT: Self = Self {
         profile: ProfileId::DEFAULT,
@@ -62,7 +68,8 @@ impl Owner {
 enum Scope {
     /// Looks of the whole application, such as the colour scheme. Any window may send it.
     Appearance,
-    #[cfg(feature = "ladybird-bridge")]
+    /// Work for every profile, which any ordinary window may ask for with the application's
+    /// authority.
     Application,
     /// Reads or ends engine processes, or stops the engine. Needs the
     /// application's authority; a private window may hold it, since nothing here is stored.
@@ -86,6 +93,7 @@ impl Command {
             Self::ColorScheme(_) => Scope::Appearance,
             #[cfg(feature = "ladybird-bridge")]
             Self::ClearOnQuit(..) => Scope::Application,
+            Self::SetExtensionAccess(_) => Scope::Application,
             #[cfg(any(test, feature = "ladybird-bridge"))]
             Self::Shutdown => Scope::Diagnostic,
             Self::Processes(_) | Self::MeasureMemory(_) | Self::EndProcess(..) => Scope::Diagnostic,
@@ -208,9 +216,15 @@ impl Ownership {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match command {
-            // Extensions, which run only in the default profile, see and change windows through it.
+            // The extensions of the default container see windows through it, and those a person
+            // turned on elsewhere through their own.
             Command::ReportWindow(report) => {
-                application && owner.is_engine_default() && owner.private == report.private
+                application
+                    && owner.private == report.private
+                    && match report.container {
+                        None => owner.is_engine_default(),
+                        Some(key) => owner.runs_granted_extensions() && key == owner.key(),
+                    }
             }
             Command::WindowRequestDone(..) => application && owner.is_engine_default(),
             Command::Open(tab, _, context, ..) => {
@@ -245,7 +259,7 @@ impl Ownership {
                 admitted
             }
             Command::View(tab, super::ViewCommand::ExtensionShortcut(key)) => {
-                owner.is_engine_default()
+                (owner.is_engine_default() || owner.runs_granted_extensions())
                     && registry.owners.get(tab) == Some(&owner)
                     && !key.is_empty()
             }
@@ -255,10 +269,16 @@ impl Ownership {
             }
             Command::SetDisplay(many, _) => many.iter().all(|tab| registry.owns(owner, tab)),
             Command::View(tab, super::ViewCommand::Extension(action)) => {
-                owner.is_engine_default()
-                    && registry.owns(owner, tab)
-                    && (!owner.private
-                        || matches!(action, elaris::ladybird::ExtensionCommand::Click(_)))
+                // The bridge refuses an extension that was not turned on for the page's container.
+                use elaris::ladybird::ExtensionCommand;
+                registry.owns(owner, tab)
+                    && match action {
+                        ExtensionCommand::Click(_) => {
+                            owner.is_engine_default() || owner.runs_granted_extensions()
+                        }
+                        ExtensionCommand::Answer(..) => !owner.private,
+                        ExtensionCommand::Remove(_) => owner.default_session(),
+                    }
             }
             _ => match command.scope() {
                 Scope::Appearance => true,
@@ -266,7 +286,6 @@ impl Ownership {
                 Scope::Diagnostic => {
                     application && command.tab().is_none_or(|tab| registry.owns(owner, &tab))
                 }
-                #[cfg(feature = "ladybird-bridge")]
                 Scope::Application => application && !owner.private,
                 Scope::DefaultApplication => {
                     application

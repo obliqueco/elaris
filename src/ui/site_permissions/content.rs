@@ -484,7 +484,7 @@ pub(crate) fn height(site: &SiteControlPresentation, page: SiteControlsPage) -> 
         count as f32 * row_height + count.saturating_sub(1) as f32 * design::ROW_GAP
     };
     let extensions = site.extensions.as_ref().map_or(0.0, |buttons| {
-        let count = buttons.len() + usize::from(!site.private);
+        let count = buttons.len() + usize::from(site.extension_controls);
         let rows = count.div_ceil(design::EXTENSION_COLUMNS);
         design::SECTION_GAP / 2.0
             + design::CAPTION_HEIGHT
@@ -975,7 +975,7 @@ fn confirm_extension_removal<S: 'static>(
         .extensions
         .iter()
         .flatten()
-        .find(|button| button.serial == serial && !site.private);
+        .find(|button| button.serial == serial && site.extension_controls);
     let name = target.map_or("Extension no longer available", |button| {
         button.name.as_str()
     });
@@ -1055,7 +1055,7 @@ fn extensions<S: 'static>(
             }
         };
         let item = tile(&button.name).key(key.clone()).child(glyph);
-        let item = if site.private {
+        let item = if !site.extension_controls {
             item
         } else {
             let page = if installed {
@@ -1079,13 +1079,13 @@ fn extensions<S: 'static>(
             item.opacity(theme.disabled_opacity)
         });
         if (index + 1).is_multiple_of(design::EXTENSION_COLUMNS)
-            && (!site.private || index + 1 < buttons.len())
+            && (site.extension_controls || index + 1 < buttons.len())
         {
             section = section.child(tiles);
             tiles = row().gap(design::ACTION_GAP).mt(design::ACTION_GAP);
         }
     }
-    if site.private {
+    if !site.extension_controls {
         return section.child(tiles);
     }
     let remaining = design::EXTENSION_COLUMNS - buttons.len() % design::EXTENSION_COLUMNS;

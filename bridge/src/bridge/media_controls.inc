@@ -1,10 +1,10 @@
-static void forget_media_session([[maybe_unused]] ElarisLadybirdView& handle,
+static void forget_media_session(ElarisLadybirdView& handle,
                                  [[maybe_unused]] Optional<Web::HTML::CrossProcessId> active_document = {}) {
 #if defined(AK_OS_MACOS)
     handle.bridge->media_keys.forget(handle.view->view_id(), active_document);
+#endif
     if (handle.playback.has_value())
         handle.bridge->playback_dirty = true;
-#endif
 }
 
 #if defined(AK_OS_MACOS)

@@ -324,7 +324,7 @@ class ElarisWebView final : public WebView::HeadlessWebView {
     // Elaris decides which tabs sleep; Ladybird saves and restores what they hold.
     Function<void()> on_discard_requested;
 
-    // Sends a press or key that can open a page menu, so that `menu_press` can name the press when its menu arrives.
+    // Sends a press or key that can open a page menu, so that `menu_opener` can name it when its menu arrives.
     // `press` is 0 for a key or an unnamed press. A page asks for the menu of an input before it finishes handling
     // that input, and asks for none if it cancels the input.
     void enqueue_menu_input(Web::InputEvent event, u64 press) {
@@ -353,12 +353,18 @@ class ElarisWebView final : public WebView::HeadlessWebView {
         });
     }
 
-    // The press that opened the menu `on_menu` is reporting, or 0 when it is not known. Pages in different processes
-    // finish inputs in any order, so a menu asked for while several were in flight is not credited to one of them.
-    u64 menu_press() const {
+    struct MenuOpener {
+        u64 press{}; // 0 when it is not known.
+        bool is_key{};
+    };
+
+    // What opened the menu `on_menu` is reporting. Pages in different processes finish inputs in any order, so a menu
+    // asked for while several were in flight is not credited to one press. Keys alone still mean a key opened it.
+    MenuOpener menu_opener() const {
         if (m_context_menu_request_id == m_settled_menu_request)
-            return m_settled_menu_press;
-        return m_menu_inputs.size() == 1 ? m_menu_inputs.front().press : 0;
+            return m_settled_menu_opener;
+        return {m_menu_inputs.size() == 1 ? m_menu_inputs.front().press : 0,
+                !m_menu_inputs.empty() && std::ranges::all_of(m_menu_inputs, &MenuInput::is_key)};
     }
 
   private:
@@ -381,18 +387,18 @@ class ElarisWebView final : public WebView::HeadlessWebView {
     };
     // The inputs that may still ask for a menu.
     std::vector<MenuInput> m_menu_inputs;
-    // The newest menu request whose press is decided. Its menu can still be on its way.
+    // The newest menu request whose opener is decided. Its menu can still be on its way.
     u64 m_settled_menu_request{};
-    u64 m_settled_menu_press{};
+    MenuOpener m_settled_menu_opener;
 
     bool is_pending(MenuInput const& sent) const {
         return m_pending_input_events.contains(
             [&](auto const& pending) { return Web::input_event_id(pending.event) == sent.event_id; });
     }
 
-    // Decides the press of the newest menu request from the inputs in flight, before that set changes.
+    // Decides the opener of the newest menu request from the inputs in flight, before that set changes.
     void settle_menu_request() {
-        m_settled_menu_press = menu_press();
+        m_settled_menu_opener = menu_opener();
         m_settled_menu_request = m_context_menu_request_id;
         // Ladybird does not report a finished Menu key, which only leaves the queue.
         std::erase_if(m_menu_inputs, [&](auto const& sent) { return sent.is_key && !is_pending(sent); });

@@ -12,6 +12,7 @@ A future command-line interface could let external tools, including AI agents, c
 | --- | --- |
 | Try the public beta | [Download Elaris](https://github.com/obliqueco/elaris/releases) · [Installation instructions](install.md) |
 | Switch from another browser | [Import tabs, bookmarks and history](browser-import.md) |
+| Choose a profile and container for a Space | [Spaces and containers](browsing-contexts.md) |
 | Change settings or shortcuts | [Configuration](configuration.md) |
 | Add filters or check supported rule syntax | [Content blocking](content-blocking.md) |
 | Build or run from source | [Development setup](../SETUP.md) |

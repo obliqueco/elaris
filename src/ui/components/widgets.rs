@@ -120,7 +120,7 @@ pub(crate) fn section_frame(theme: &Theme) -> El {
         .pb(space::S1)
 }
 
-fn heading_row() -> El {
+pub(crate) fn heading_row() -> El {
     row()
         .key("section-heading")
         .w_full()
@@ -177,6 +177,7 @@ pub(crate) fn section_heading_with(
         .role("heading")
         .shrink();
     heading_row()
+        .py(space::S2)
         .flex_wrap()
         .justify_between()
         .child(
@@ -188,6 +189,41 @@ pub(crate) fn section_heading_with(
                 .child(title),
         )
         .child(action)
+}
+
+/// [`section_heading`] with `caption` under it and `action` beside both, laid out as a
+/// [`setting_with`] row is. The title and caption sit where they do without an action.
+pub(crate) fn section_heading_captioned(
+    cx: &PageContext,
+    glyph: &'static Icon,
+    title: &str,
+    caption: El,
+    action: El,
+) -> El {
+    let copy = col()
+        .min_w(0.0)
+        .child(section_heading(glyph, title, "", cx.theme))
+        .child(caption.px(theme::PAGE_GROUP_PADDING));
+    if cx.compact {
+        col()
+            .w_full()
+            .pb(theme::PAGE_ROW_PADDING)
+            .gap(theme::PAGE_ROW_PADDING)
+            .child(copy.w_full())
+            .child(
+                row()
+                    .w_full()
+                    .px(theme::PAGE_GROUP_PADDING)
+                    .child(action.shrink()),
+            )
+    } else {
+        row()
+            .w_full()
+            .center_y()
+            .pr(theme::PAGE_GROUP_PADDING)
+            .child(copy.grow(1.0).pb(theme::PAGE_ROW_PADDING))
+            .child(action)
+    }
 }
 
 /// The rounded surface that groups a native page's rows.
@@ -250,7 +286,12 @@ pub(crate) fn separator(theme: &Theme) -> El {
 
 /// A labelled control: title and wrapping description, with the control trailing.
 pub(crate) fn setting(cx: &PageContext, title: &str, description: &str, control: El) -> El {
-    setting_with(cx, title, row_description(description, cx.theme), control)
+    let copy = if description.is_empty() {
+        row_title(title, cx.theme).grow(1.0).min_w(0.0).wrap()
+    } else {
+        setting_copy(cx, title, row_description(description, cx.theme))
+    };
+    setting_layout(cx, copy, control)
 }
 
 fn row_description(description: &str, theme: &Theme) -> El {
@@ -311,7 +352,10 @@ fn setting_copy(cx: &PageContext, title: &str, detail: El) -> El {
 ///
 /// In a compact pane the control drops under the copy, on the same leading edge.
 pub(crate) fn setting_with(cx: &PageContext, title: &str, detail: El, control: El) -> El {
-    let copy = setting_copy(cx, title, detail);
+    setting_layout(cx, setting_copy(cx, title, detail), control)
+}
+
+fn setting_layout(cx: &PageContext, copy: El, control: El) -> El {
     if cx.compact {
         col()
             .w_full()

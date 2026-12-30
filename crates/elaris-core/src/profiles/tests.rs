@@ -407,6 +407,39 @@ fn a_replaced_root_cannot_be_opened_or_deleted() {
 }
 
 #[test]
+fn container_icons_round_trip_alongside_records_without_icons() {
+    use crate::appearance::AccentColor;
+    let dir = tempfile::tempdir().unwrap();
+    let registry = registry(dir.path());
+    let lease = registry.acquire(ProfileId::DEFAULT).unwrap();
+    let old = lease.create_container("Mail", "blue").unwrap();
+    let new = lease
+        .create_styled_container("Lab", "green", Some("flask"))
+        .unwrap();
+    let entries = lease.containers().unwrap();
+    assert_eq!(entries[0].icon, None);
+    assert_eq!(entries[1].icon.as_deref(), Some("flask"));
+    assert!(
+        lease
+            .update_container(old, " lab ", AccentColor::Pink, None)
+            .is_err()
+    );
+    lease
+        .update_container(old, "School", AccentColor::Orange, Some("graduation"))
+        .unwrap();
+    let edited = lease.in_container(old).unwrap();
+    let info = edited.container().unwrap();
+    assert_eq!(info.name, "School");
+    assert_eq!(info.icon.as_deref(), Some("graduation"));
+    assert_eq!(info.color, AccentColor::Orange);
+    assert!(
+        lease
+            .update_container(new, "Lab", AccentColor::Green, Some("../invalid"))
+            .is_err()
+    );
+}
+
+#[test]
 fn every_container_of_every_profile_has_native_roots_of_its_own() {
     use crate::context::ContainerId;
     let dir = tempfile::tempdir().unwrap();

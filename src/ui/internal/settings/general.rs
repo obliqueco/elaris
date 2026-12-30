@@ -12,7 +12,7 @@ use crate::app::AppState;
 use crate::ui::components::menu::Dropdown;
 use crate::ui::components::widgets::actions;
 use crate::ui::internal::PageContext;
-use elaris_core::settings::{DownloadDirectory, ProfileSwitchMode, StartupMode};
+use elaris_core::settings::{DownloadDirectory, StartupMode};
 
 use super::entry::Entry;
 use super::row::{described, page_link, preference, with_detail};
@@ -49,19 +49,6 @@ const DOWNLOADS: Entry = Entry::new(
     "Choose the folder where Elaris saves downloads.",
 )
 .keywords(&["download location", "directory", "save"]);
-const PROFILE_SWITCH: Entry = Entry::new(
-    "profile-switch",
-    "When switching profiles",
-    "Apply the profile to this space or open it in a new window.",
-)
-.keywords(&["profiles", "window", "personal", "work"]);
-const CLOSE_PREVIOUS: Entry = Entry::new(
-    "close-previous-window",
-    "Close previous window",
-    "Close this window when the new profile opens.",
-)
-.when(|state| state.settings.profile_switch_mode == ProfileSwitchMode::NewWindow);
-
 const FEEDBACK_BAR: Entry = Entry::new(
     "feedback-button",
     "Show the feedback button in the sidebar",
@@ -95,14 +82,10 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &DOWNLOADS,
     &ASK_DOWNLOAD_LOCATION,
     &HIDE_IDLE_DOWNLOADS,
-    &super::profiles::PROFILES,
-    &super::profiles::DEFAULT_PROFILE,
-    &PROFILE_SWITCH,
-    &CLOSE_PREVIOUS,
-    &super::profiles::ASK_NEW_TAB_PROFILE,
-    &super::profiles::PROFILE_TABS_IN_OWN_SPACE,
+    &super::profiles::SPACES,
+    &super::profiles::START_IN,
     &super::profiles::SHARE_SETTINGS,
-    &super::profiles::SITE_CONTAINERS,
+    &super::profiles::CONTAINERS,
     &FEEDBACK_BAR,
 ];
 
@@ -130,26 +113,25 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
             ),
         ],
     );
-    vec![
-        browser,
-        launch,
-        downloads(cx),
-        super::profiles::profiles(cx),
-        section(
-            "Help & feedback",
-            "Updates and support",
-            cx.theme,
-            [
-                page_link(cx, super::ABOUT_CATEGORY, Some("About Elaris")),
-                preference(
-                    cx,
-                    &FEEDBACK_BAR,
-                    |s| s.settings.show_feedback_bar,
-                    AppState::set_show_feedback_bar,
-                ),
-            ],
-        ),
-    ]
+    let mut sections = vec![browser, launch, downloads(cx)];
+    if (super::profiles::SPACES.visible)(cx.state) {
+        sections.push(super::profiles::section(cx));
+    }
+    sections.push(section(
+        "Help & feedback",
+        "Updates and support",
+        cx.theme,
+        [
+            page_link(cx, super::ABOUT_CATEGORY, Some("About Elaris")),
+            preference(
+                cx,
+                &FEEDBACK_BAR,
+                |s| s.settings.show_feedback_bar,
+                AppState::set_show_feedback_bar,
+            ),
+        ],
+    ));
+    sections
 }
 
 fn startup(cx: &mut PageContext) -> El {
@@ -168,32 +150,6 @@ fn startup(cx: &mut PageContext) -> El {
         .on_choose(AppState::set_startup)
         .build(cx.state, cx.theme, cx.overlays);
     described(cx, &STARTUP, description, select)
-}
-
-pub(super) fn profile_switch(cx: &mut PageContext) -> Vec<El> {
-    let mode = cx.state.settings.profile_switch_mode;
-    let description = match mode {
-        ProfileSwitchMode::SameWindow => {
-            "Tabs in this space reopen in the new profile, using its sign-ins."
-        }
-        ProfileSwitchMode::NewWindow => "Open the new profile in a separate window.",
-    };
-    let select = Dropdown::setting("settings-profile-switch", PROFILE_SWITCH.title)
-        .width(super::shell::control_width(cx))
-        .options(ProfileSwitchMode::ALL.map(|mode| (mode, mode.label())))
-        .current(mode)
-        .on_choose(AppState::set_profile_switch_mode)
-        .build(cx.state, cx.theme, cx.overlays);
-    let mut rows = vec![described(cx, &PROFILE_SWITCH, description, select)];
-    if (CLOSE_PREVIOUS.visible)(cx.state) {
-        rows.push(preference(
-            cx,
-            &CLOSE_PREVIOUS,
-            |state| state.settings.close_previous_window,
-            AppState::set_close_previous_window,
-        ));
-    }
-    rows
 }
 
 fn default_browser(cx: &PageContext) -> El {

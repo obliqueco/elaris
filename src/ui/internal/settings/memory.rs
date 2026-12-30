@@ -80,7 +80,7 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
         );
         sections.push(section(
             "New tabs",
-            "Default profile only",
+            "",
             cx.theme,
             [marked(
                 cx,

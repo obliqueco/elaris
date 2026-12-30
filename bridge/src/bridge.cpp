@@ -141,6 +141,7 @@
 
 #include "external_url_handler.h"
 #include "link_click.h"
+#include "media_keys.h"
 #include "passkey/passkey_prompter.h"
 #include "peek_disposition.h"
 #include "snapshot.h"
@@ -149,7 +150,6 @@
 #include <memory>
 #include <vector>
 
-#include "media_keys.h"
 #include "picture_in_picture.h"
 #endif
 #include <LibCompositing/PictureInPictureControls.h>
@@ -288,6 +288,9 @@ struct ElarisLadybirdView {
     uint64_t id{};
     AK::NonnullOwnPtr<ElarisWebView> view;
     Optional<WebView::NowPlayingState> playback{};
+    Elaris::MediaKeys::PlaybackSource playback_source{};
+    Optional<MonotonicTime> resume_until{};
+    u64 playback_activation{};
     double playback_second{-1};
     Gfx::IntSize copied_size{};
     uint64_t menu_request{};
@@ -765,6 +768,7 @@ extern "C" void elaris_ladybird_destroy(ElarisLadybird* bridge) {
     while (!s_discarded_tabs.empty())
         elaris_ladybird_forget_discarded(s_discarded_tabs.begin()->first);
     for (auto const& item : bridge->sessions) {
+        s_application->unload_extension_copies_of(*item.second);
         auto& downloader = item.second->file_downloader();
         downloader.cancel_unresumable_downloads();
         downloader.pause_active_downloads();

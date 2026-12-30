@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use elaris_core::bookmarks::Bookmarks;
 use elaris_core::config::{ConfigChange, ConfigLoad, ResetScope};
+use elaris_core::context::ProfileId;
 use elaris_core::downloads::Download;
 use elaris_core::passport::{Passport, PassportId};
 use elaris_core::paths::{Paths, display_path};
@@ -43,6 +44,7 @@ pub(crate) struct Storage {
     #[cfg(test)]
     pub(super) join_on_drop: bool,
     skipped_windows: Mutex<Vec<Session>>,
+    pub(crate) space_catalog: Arc<elaris_session::SpaceCatalog>,
     session: Mutex<Option<Vec<Session>>>,
     session_migration: SessionMigration,
     /// Exists once a session file holding every profile's windows has been saved.
@@ -175,32 +177,38 @@ impl Storage {
             (false, true) => SessionMigration::Unrecorded,
             (false, false) => SessionMigration::Pending,
         };
-        let (session, skipped_windows, session_migration, session_writable) =
-            match crate::startup_perf::measure_once("session_deserialization", || {
-                session::load_sessions(&paths.session_file)
-            }) {
-                Ok(Some(saved)) if !saved.restore_on_launch => {
-                    let mut skipped = saved.windows;
-                    skipped.extend(saved.skipped);
-                    (None, skipped, migration(saved.merged), true)
-                }
-                Ok(Some(saved)) => (
-                    (!saved.windows.is_empty()).then_some(saved.windows),
-                    saved.skipped,
-                    migration(saved.merged),
-                    true,
-                ),
-                Ok(None) if migrated => (None, Vec::new(), SessionMigration::SnapshotLost, true),
-                Ok(None) => (None, Vec::new(), SessionMigration::Pending, true),
-                Err(error) => {
-                    elaris_core::log::warn!(
-                        "storage",
-                        "leaving unreadable session untouched {}: {error}",
-                        display_path(&paths.session_file)
-                    );
-                    (None, Vec::new(), SessionMigration::Done, false)
-                }
-            };
+        let saved = crate::startup_perf::measure_once("session_deserialization", || {
+            session::load_sessions(&paths.session_file)
+        });
+        let space_catalog = saved
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .map(|windows| Arc::clone(&windows.catalog))
+            .unwrap_or_default();
+        let (session, skipped_windows, session_migration, session_writable) = match saved {
+            Ok(Some(saved)) if !saved.restore_on_launch => {
+                let mut skipped = saved.windows;
+                skipped.extend(saved.skipped);
+                (None, skipped, migration(saved.merged), true)
+            }
+            Ok(Some(saved)) => (
+                (!saved.windows.is_empty()).then_some(saved.windows),
+                saved.skipped,
+                migration(saved.merged),
+                true,
+            ),
+            Ok(None) if migrated => (None, Vec::new(), SessionMigration::SnapshotLost, true),
+            Ok(None) => (None, Vec::new(), SessionMigration::Pending, true),
+            Err(error) => {
+                elaris_core::log::warn!(
+                    "storage",
+                    "leaving unreadable session untouched {}: {error}",
+                    display_path(&paths.session_file)
+                );
+                (None, Vec::new(), SessionMigration::Done, false)
+            }
+        };
         let session_writable = Arc::new(AtomicBool::new(session_writable));
         let worker_session_writable = Arc::clone(&session_writable);
         let (commands, receiver) = mpsc::channel();
@@ -251,6 +259,7 @@ impl Storage {
             #[cfg(test)]
             join_on_drop: true,
             skipped_windows: Mutex::new(skipped_windows),
+            space_catalog,
             session: Mutex::new(session),
             session_migration,
             session_migration_marker,
@@ -480,6 +489,32 @@ impl Storage {
             .lock()
             .expect("configuration load lock poisoned")
             .clone()
+    }
+
+    /// The default profile an older version saved, until its starting Space is on disk.
+    pub(crate) fn legacy_default_profile(&self) -> Option<ProfileId> {
+        self.config_load
+            .lock()
+            .expect("configuration load lock poisoned")
+            .as_ref()?
+            .as_ref()
+            .ok()?
+            .legacy_default_profile
+    }
+
+    /// Order the cleanup with other settings writes, including any awaiting a retry.
+    pub(crate) fn retire_legacy_default_profile(&self) -> Result<(), String> {
+        let mut loaded = self
+            .config_load
+            .lock()
+            .expect("configuration load lock poisoned");
+        if let Some(Ok(load)) = loaded.as_mut()
+            && let Some(profile) = load.legacy_default_profile
+        {
+            self.save_configuration(ConfigChange::RetireDefaultProfile(profile))?;
+            load.legacy_default_profile = None;
+        }
+        Ok(())
     }
 
     pub(crate) fn save_setting(&self, change: SettingsChange) -> Result<(), String> {

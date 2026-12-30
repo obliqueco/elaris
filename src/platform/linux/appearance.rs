@@ -11,10 +11,28 @@ use elaris_core::settings::Settings;
 use elaris_ui::{DesktopSetting, DesktopSettingWatch, desktop_setting};
 use tokio::sync::watch;
 
-/// Hyprland advertises Wayland blur even when its global blur switch is off.
-pub(crate) struct Blur {
-    changes: Option<watch::Receiver<Backdrop>>,
-    desktop: Backdrop,
+/// What the compositor says about how it draws windows. No Wayland protocol tells a window its
+/// corner radius, and Hyprland advertises blur even when its global blur switch is off.
+pub(crate) struct Compositor {
+    changes: Option<watch::Receiver<WindowLook>>,
+    look: WindowLook,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct WindowLook {
+    pub(crate) backdrop: Backdrop,
+    /// How round it cuts a window's corners, in logical points. `None` when it can't be asked.
+    pub(crate) corner_radius: Option<f32>,
+}
+
+/// A compositor that answers questions about its settings.
+#[derive(Clone, Debug, PartialEq)]
+enum Ipc {
+    Hyprland {
+        socket: PathBuf,
+        query_rounding: bool,
+    },
+    Umbriel(PathBuf),
 }
 
 /// What the desktop says about blur, beyond the support it advertises.
@@ -33,60 +51,82 @@ pub(crate) enum Backdrop {
     },
 }
 
-fn hyprland_socket(
+fn hyprland_ipc(
     desktop: &str,
     runtime: Option<&OsStr>,
     instance: Option<&OsStr>,
-) -> Result<PathBuf, Backdrop> {
+) -> Result<Ipc, Backdrop> {
+    let running = desktop
+        .split(':')
+        .any(|name| name.eq_ignore_ascii_case("Hyprland"));
     if let (Some(runtime), Some(instance)) = (runtime, instance)
         && Path::new(runtime).is_absolute()
         && Path::new(instance).file_name() == Some(instance)
     {
-        return Ok(Path::new(runtime)
-            .join("hypr")
-            .join(instance)
-            .join(".socket.sock"));
+        return Ok(Ipc::Hyprland {
+            socket: Path::new(runtime)
+                .join("hypr")
+                .join(instance)
+                .join(".socket.sock"),
+            // A nested desktop can inherit the outer compositor's socket.
+            query_rounding: desktop.is_empty() || running,
+        });
     }
-    if desktop
-        .split(':')
-        .any(|name| name.eq_ignore_ascii_case("Hyprland"))
-    {
+    if running {
         Err(Backdrop::Unknown)
     } else {
         Err(Backdrop::Unasked)
     }
 }
 
-impl Default for Blur {
+fn umbriel_socket(desktop: &str, socket: Option<&OsStr>) -> Option<PathBuf> {
+    let socket = Path::new(socket?);
+    // A nested session inherits the outer one's socket.
+    let running = desktop
+        .split(':')
+        .any(|name| name.eq_ignore_ascii_case("umbriel"));
+    (running && socket.is_absolute()).then(|| socket.to_owned())
+}
+
+impl Default for Compositor {
     fn default() -> Self {
         // The first frame can request a backdrop before the native ready hook runs.
-        static WATCH: OnceLock<Result<watch::Receiver<Backdrop>, Backdrop>> = OnceLock::new();
+        static WATCH: OnceLock<Result<watch::Receiver<WindowLook>, Backdrop>> = OnceLock::new();
         match WATCH.get_or_init(|| {
             if cfg!(test) || elaris_ui::is_headless() {
                 return Err(Backdrop::Unasked);
             }
-            hyprland_socket(
-                &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+            let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+            if let Some(socket) =
+                umbriel_socket(&desktop, std::env::var_os("UMBRIEL_SOCKET").as_deref())
+            {
+                return Ok(watch_compositor(Ipc::Umbriel(socket)));
+            }
+            hyprland_ipc(
+                &desktop,
                 std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
                 std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").as_deref(),
             )
-            .map(watch_hyprland)
+            .map(watch_compositor)
         }) {
             Ok(changes) => Self::subscribe(changes.clone()),
-            Err(desktop) => Self {
+            Err(backdrop) => Self {
                 changes: None,
-                desktop: *desktop,
+                look: WindowLook {
+                    backdrop: *backdrop,
+                    corner_radius: None,
+                },
             },
         }
     }
 }
 
-impl Blur {
-    pub(crate) fn subscribe(mut changes: watch::Receiver<Backdrop>) -> Self {
-        let desktop = *changes.borrow_and_update();
+impl Compositor {
+    pub(crate) fn subscribe(mut changes: watch::Receiver<WindowLook>) -> Self {
+        let look = *changes.borrow_and_update();
         Self {
             changes: Some(changes),
-            desktop,
+            look,
         }
     }
 
@@ -94,28 +134,44 @@ impl Blur {
         let Some(changes) = &mut self.changes else {
             return false;
         };
-        let backdrop = match changes.has_changed() {
+        let look = match changes.has_changed() {
             Ok(false) => return false,
             Ok(true) => *changes.borrow_and_update(),
-            Err(_) => Backdrop::Unknown,
+            Err(_) => WindowLook {
+                backdrop: match self.look.backdrop {
+                    Backdrop::Unasked => Backdrop::Unasked,
+                    _ => Backdrop::Unknown,
+                },
+                corner_radius: None,
+            },
         };
-        std::mem::replace(&mut self.desktop, backdrop) != backdrop
+        std::mem::replace(&mut self.look, look) != look
     }
 
     /// Whether the window should stay solid without asking the compositor for blur.
-    pub(crate) fn disabled(&self) -> bool {
-        matches!(self.desktop, Backdrop::Unknown | Backdrop::Off)
+    pub(crate) fn blur_disabled(&self) -> bool {
+        matches!(self.look.backdrop, Backdrop::Unknown | Backdrop::Off)
     }
 
     pub(crate) fn srgb(&self) -> bool {
-        self.desktop == Backdrop::On { srgb: true }
+        self.look.backdrop == Backdrop::On { srgb: true }
+    }
+
+    pub(crate) fn corner_radius(&self) -> Option<f32> {
+        self.look.corner_radius
     }
 }
 
-/// Live blur toggles need not emit a Hyprland event. A single worker checks for all windows
-/// and wakes them only when the switch or the display blending mode changes.
-fn watch_hyprland(socket: PathBuf) -> watch::Receiver<Backdrop> {
-    let (sender, changes) = watch::channel(Backdrop::Unknown);
+/// Live setting changes need not emit an event. A single worker checks for all windows and wakes
+/// them only when the answers change.
+fn watch_compositor(ipc: Ipc) -> watch::Receiver<WindowLook> {
+    let (sender, changes) = watch::channel(WindowLook {
+        backdrop: match ipc {
+            Ipc::Hyprland { .. } => Backdrop::Unknown,
+            Ipc::Umbriel(_) => Backdrop::Unasked,
+        },
+        corner_radius: None,
+    });
     std::thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -124,14 +180,46 @@ fn watch_hyprland(socket: PathBuf) -> watch::Receiver<Backdrop> {
             return;
         };
         while !sender.is_closed() {
-            let backdrop = hyprland_backdrop(|request| hyprland(&runtime, &socket, request));
-            if sender.send_if_modified(|old| std::mem::replace(old, backdrop) != backdrop) {
+            let look = ipc.look(|socket, request| ask(&runtime, socket, request));
+            if sender.send_if_modified(|old| std::mem::replace(old, look) != look) {
                 crate::engine::wake_all_windows();
             }
             std::thread::sleep(Duration::from_secs(1));
         }
     });
     changes
+}
+
+impl Ipc {
+    fn look(&self, ask: impl Fn(&Path, &str) -> Option<serde_json::Value>) -> WindowLook {
+        match self {
+            Self::Hyprland {
+                socket,
+                query_rounding,
+            } => WindowLook {
+                backdrop: hyprland_backdrop(|request| ask(socket, request)),
+                corner_radius: if *query_rounding {
+                    ask(socket, "j/getoption decoration:rounding")
+                        .and_then(|option| corner_radius(&option["int"]))
+                } else {
+                    None
+                },
+            },
+            Self::Umbriel(socket) => WindowLook {
+                backdrop: Backdrop::Unasked,
+                corner_radius: ask(
+                    socket,
+                    "{\"cmd\":\"config-get\",\"args\":[\"appearance.corner_radius\"]}\n",
+                )
+                .and_then(|answer| corner_radius(&answer["ok"]["value"])),
+            },
+        }
+    }
+}
+
+fn corner_radius(value: &serde_json::Value) -> Option<f32> {
+    let radius = value.as_f64()? as f32;
+    (0.0..=1000.0).contains(&radius).then_some(radius)
 }
 
 fn hyprland_backdrop(ask: impl Fn(&str) -> Option<serde_json::Value>) -> Backdrop {
@@ -166,7 +254,7 @@ fn all_sdr(monitors: &serde_json::Value) -> bool {
     })
 }
 
-fn hyprland(
+fn ask(
     runtime: &tokio::runtime::Runtime,
     socket: &Path,
     request: &str,
@@ -349,15 +437,40 @@ mod tests {
             (runtime, Some(OsStr::new("other/instance"))),
         ] {
             assert_eq!(
-                hyprland_socket("wlroots:hYpRlAnD:other", dir, name),
+                hyprland_ipc("wlroots:hYpRlAnD:other", dir, name),
                 Err(Backdrop::Unknown)
             );
-            assert_eq!(hyprland_socket("KDE", dir, name), Err(Backdrop::Unasked));
+            assert_eq!(hyprland_ipc("KDE", dir, name), Err(Backdrop::Unasked));
         }
-        assert_eq!(
-            hyprland_socket("", runtime, instance).unwrap(),
-            Path::new("/run/user/1000/hypr/instance/.socket.sock")
-        );
+    }
+
+    #[test]
+    fn an_inherited_hyprland_socket_still_answers_blur_but_not_rounding() {
+        use serde_json::json;
+        let runtime = Some(OsStr::new("/run/user/1000"));
+        let instance = Some(OsStr::new("instance"));
+        for (desktop, expected) in [
+            ("KDE", None),
+            ("", Some(12.0)),
+            ("wlroots:hYpRlAnD", Some(12.0)),
+        ] {
+            let ipc = hyprland_ipc(desktop, runtime, instance).unwrap();
+            let look = ipc.look(|socket, request| {
+                assert_eq!(
+                    socket,
+                    Path::new("/run/user/1000/hypr/instance/.socket.sock")
+                );
+                match request {
+                    "j/getoption decoration:blur:enabled" => Some(json!({ "bool": false })),
+                    "j/getoption decoration:rounding" if expected.is_some() => {
+                        Some(json!({ "int": 12 }))
+                    }
+                    _ => panic!("unexpected request for {desktop}: {request}"),
+                }
+            });
+            assert_eq!(look.backdrop, Backdrop::Off);
+            assert_eq!(look.corner_radius, expected);
+        }
     }
 
     #[test]
@@ -403,6 +516,51 @@ mod tests {
     }
 
     #[test]
+    fn window_corners_come_from_the_compositor_that_draws_them() {
+        use serde_json::{Value, json};
+        let radius = |ipc: Ipc, answer: Value| {
+            ipc.look(|socket, request| {
+                assert_eq!(socket, Path::new("/run/socket"));
+                (request.contains("rounding") || request.contains("corner_radius"))
+                    .then(|| answer.clone())
+            })
+            .corner_radius
+        };
+        let hyprland = || Ipc::Hyprland {
+            socket: "/run/socket".into(),
+            query_rounding: true,
+        };
+        let umbriel = || Ipc::Umbriel("/run/socket".into());
+        let reply = |value: Value| json!({ "ok": { "override": false, "value": value } });
+        assert_eq!(radius(hyprland(), json!({ "int": 12 })), Some(12.0));
+        assert_eq!(radius(hyprland(), json!({ "int": 0 })), Some(0.0));
+        assert_eq!(radius(umbriel(), reply(json!(20))), Some(20.0));
+        for unusable in [json!(-1), json!("20"), json!(1e9), json!(null)] {
+            assert_eq!(radius(hyprland(), json!({ "int": unusable })), None);
+            assert_eq!(radius(umbriel(), reply(unusable)), None);
+        }
+        let error = json!({ "err": "unknown config key: appearance.corner_radius" });
+        assert_eq!(radius(umbriel(), error), None);
+        // Its advertised blur support stands.
+        assert_eq!(umbriel().look(|_, _| None), WindowLook::default());
+    }
+
+    #[test]
+    fn umbriel_is_asked_only_in_its_own_session() {
+        let socket = Some(OsStr::new("/run/user/1000/umbriel.sock"));
+        assert_eq!(
+            umbriel_socket("wlroots:Umbriel", socket).as_deref(),
+            socket.map(Path::new)
+        );
+        assert_eq!(umbriel_socket("Hyprland", socket), None);
+        assert_eq!(umbriel_socket("umbriel", None), None);
+        assert_eq!(
+            umbriel_socket("umbriel", Some(OsStr::new("umbriel.sock"))),
+            None
+        );
+    }
+
+    #[test]
     fn one_watcher_updates_multiple_windows_when_the_socket_disappears() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::UnixListener;
@@ -411,10 +569,13 @@ mod tests {
             let directory = tempfile::tempdir().unwrap();
             let socket = directory.path().join("hypr.sock");
             let listener = UnixListener::bind(&socket).unwrap();
-            let mut changes = watch_hyprland(socket);
+            let mut changes = watch_compositor(Ipc::Hyprland {
+                socket,
+                query_rounding: true,
+            });
             let mut windows = [
-                Blur::subscribe(changes.clone()),
-                Blur::subscribe(changes.clone()),
+                Compositor::subscribe(changes.clone()),
+                Compositor::subscribe(changes.clone()),
             ];
             let (mut stream, _) = listener.accept().await.unwrap();
             drop(listener);
@@ -428,7 +589,7 @@ mod tests {
                 changes.changed().await.unwrap();
                 for window in &mut windows {
                     assert!(window.poll());
-                    assert_eq!(window.desktop, expected);
+                    assert_eq!(window.look.backdrop, expected);
                     assert!(!window.poll());
                 }
             }

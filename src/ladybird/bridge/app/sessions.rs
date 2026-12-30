@@ -31,6 +31,11 @@ unsafe extern "C" {
         default_policy: i32,
         json: *const std::ffi::c_char,
     ) -> i32;
+    fn elaris_ladybird_set_session_extensions(
+        bridge: *mut RawBridge,
+        session: u64,
+        extensions: *const std::ffi::c_char,
+    ) -> i32;
     fn elaris_ladybird_set_session_content_blocking(
         bridge: *mut RawBridge,
         session: u64,
@@ -155,7 +160,7 @@ impl Ladybird {
         }
     }
 
-    fn native_of(&self, key: ContextKey) -> Result<NativeSessionId, String> {
+    pub(super) fn native_of(&self, key: ContextKey) -> Result<NativeSessionId, String> {
         let ContextKey::Persistent(profile, container) = key else {
             return Err("only persistent contexts have downloads of their own".into());
         };
@@ -297,6 +302,25 @@ impl Ladybird {
                 session,
                 default_policy,
                 json.as_ptr(),
+            )
+        })
+    }
+
+    /// The installed extensions that run in one session, by ID. One left out stops there at once
+    /// and keeps its data.
+    pub fn set_context_extensions(
+        &mut self,
+        key: ContextKey,
+        extensions: &[&str],
+    ) -> Result<(), String> {
+        let session = self.native_of(key)?.0.get();
+        let extensions = CString::new(extensions.join("\n")).map_err(|error| error.to_string())?;
+        // SAFETY: Owner thread, live bridge and a borrowed string.
+        status_result(unsafe {
+            elaris_ladybird_set_session_extensions(
+                self.owner.raw.as_ptr(),
+                session,
+                extensions.as_ptr(),
             )
         })
     }

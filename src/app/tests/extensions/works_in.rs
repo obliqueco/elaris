@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use elaris_core::context::{ContainerId, ProfileId};
+use elaris_core::extension_access::ExtensionAccess;
+
+const NOTES: &str = "notes@example.org";
+
+struct Containers {
+    page: Page,
+    host: std::sync::Arc<crate::profiles::Profiles>,
+    office: ContainerId,
+    work: ProfileId,
+    _root: tempfile::TempDir,
+}
+
+/// The Extensions page with a container in the default profile and a second profile.
+fn containers() -> Containers {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths).unwrap();
+    let work = host.create("Work").unwrap();
+    let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
+    let office = lease.create_container("Office", "blue").unwrap();
+    let mut page = Page::open();
+    page.answer(list(vec![extension(NOTES, true), extension("other", true)]));
+    page.frame();
+    Containers {
+        page,
+        host,
+        office,
+        work,
+        _root: root,
+    }
+}
+
+impl Containers {
+    fn close(self) {
+        crate::app::unregister_window(self.page.runtime.state.window_id);
+    }
+
+    fn saved(&self) -> ExtensionAccess {
+        let state = &self.page.runtime.state;
+        state.app_setting(|settings| settings.extension_access.clone())
+    }
+
+    /// The lists sent to the engine since the last call.
+    fn applied(&self) -> Vec<ExtensionAccess> {
+        let commands = self.page.fake.commands.try_iter();
+        commands
+            .filter_map(|command| match command {
+                Command::SetExtensionAccess(access) => Some(access),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn each_container_has_a_switch_that_turns_one_extension_on_there() {
+    let mut signed = containers();
+    let labels = signed.page.runtime.state.containers();
+    assert_eq!(labels[0].key(), (ProfileId::DEFAULT, ContainerId::DEFAULT));
+    assert_eq!(
+        labels[1..]
+            .iter()
+            .map(|container| (container.profile, container.container, container.label))
+            .collect::<Vec<_>>(),
+        [
+            (ProfileId::DEFAULT, signed.office, "Office"),
+            (signed.work, ContainerId::DEFAULT, "Work"),
+        ]
+    );
+    let labels: Vec<_> = labels.iter().map(|site| site.key()).collect();
+    signed
+        .page
+        .runtime
+        .update(|state, _| state.toggle_extension_permissions(NOTES));
+    signed.page.frame();
+    let key = |(profile, container): (ProfileId, ContainerId)| {
+        let (profile, container) = (profile.raw(), container.raw());
+        format!("page-switch-0-extension-works-in-{NOTES}-{profile}-{container}")
+    };
+    signed
+        .page
+        .runtime
+        .update(|_, tx| tx.scroll_into_view(key(labels[1])));
+    signed.page.frame();
+    signed.page.runtime.settle_all();
+    assert!(signed.page.runtime.find(&key(labels[0])).is_none());
+    signed.applied();
+
+    let mut expected = ExtensionAccess::default();
+    for on in [true, false] {
+        expected.set(NOTES, ProfileId::DEFAULT, signed.office, on);
+        signed.page.press(&key(labels[1]));
+        assert_eq!(signed.saved(), expected);
+        assert_eq!(signed.applied(), [expected.clone()]);
+        let state = &signed.page.runtime.state;
+        assert_eq!(state.extension_works_in(NOTES, labels[1]), on);
+        assert!(!state.extension_works_in(NOTES, labels[2]));
+        assert!(!state.extension_works_in("other", labels[1]));
+    }
+    signed.close();
+}
+
+#[test]
+fn saving_an_unrelated_setting_cannot_restore_a_grant_revoked_in_another_window() {
+    let mut signed = containers();
+    let site = (ProfileId::DEFAULT, signed.office);
+    let state = &mut signed.page.runtime.state;
+    state.set_extension_works_in(NOTES, site, true);
+    let mut other = AppState::new_window();
+    assert!(other.extension_works_in(NOTES, site));
+    state.set_extension_works_in(NOTES, site, false);
+
+    other.set_archive_hours(48);
+    state.sync_shared_settings();
+    assert_eq!(state.settings.archive_hours, 48);
+    assert!(!state.extension_works_in(NOTES, site));
+    other.sync_shared_settings();
+    assert!(!other.extension_works_in(NOTES, site));
+    crate::app::unregister_window(other.window_id);
+    signed.close();
+}
+
+#[test]
+fn a_window_with_an_old_extension_list_cannot_grant_access_after_removal() {
+    let mut signed = containers();
+    let site = (ProfileId::DEFAULT, signed.office);
+    let mut other = Page::open();
+    let page = &mut signed.page;
+    page.sent();
+    page.runtime.state.retry_extensions();
+    assert_eq!(page.sent(), [ExtensionManagement::List]);
+    other
+        .fake
+        .updates
+        .send(Update::Extensions(
+            other.tab,
+            other.engine.restarts(),
+            ExtensionTarget::Removal {
+                id: NOTES.into(),
+                visit: None,
+            },
+            list(Vec::new()),
+        ))
+        .unwrap();
+    other.frame();
+
+    // The switch can still be on screen before the next poll.
+    page.runtime.state.set_extension_works_in(NOTES, site, true);
+    assert!(!page.runtime.state.extension_works_in(NOTES, site));
+    // The list requested before removal also still named the old installation.
+    page.answer(list(vec![extension(NOTES, true)]));
+    assert!(page.runtime.state.extensions_page.list.is_none());
+    assert_eq!(page.sent(), [ExtensionManagement::List]);
+    page.answer(list(Vec::new()));
+    assert!(
+        page.runtime
+            .state
+            .extensions_page
+            .list
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    );
+    page.runtime.state.set_extension_works_in(NOTES, site, true);
+    assert!(!page.runtime.state.extension_works_in(NOTES, site));
+    crate::app::unregister_window(other.runtime.state.window_id);
+    signed.close();
+}
+
+#[test]
+fn another_container_shows_only_its_own_buttons_without_management_controls() {
+    let mut signed = containers();
+    let office = signed.page.runtime.state.containers()[1].key();
+    signed.page.runtime.update(move |state, tx| {
+        state.set_extension_works_in(NOTES, office, true);
+        state.set_extension_pinned(NOTES, true);
+        state.set_extension_pinned("other", true);
+        state.open_in_container(office.0, office.1, "https://example.org/", tx);
+        let tab = state.browser.active_tab().unwrap().id();
+        // Another container's stale button must not survive a revocation.
+        state.browser.tab_mut(tab).unwrap().extensions =
+            Some(vec![button(7, NOTES), button(9, "other")]);
+        state.site_permissions_open = true;
+    });
+    signed.page.frame();
+    signed.page.runtime.settle_all();
+    let ui = &signed.page.runtime;
+    assert!(
+        ui.find(&format!("toolbar-pinned-extension-{NOTES}"))
+            .is_some()
+    );
+    assert!(ui.find("toolbar-pinned-extension-other").is_none());
+    let site = crate::site_controls::SiteControlPresentation::from_state(&ui.state);
+    assert!(!site.extension_controls);
+    let buttons = site.extensions.unwrap();
+    assert_eq!(buttons.len(), 1);
+    assert_eq!(buttons[0].id, NOTES);
+    signed.close();
+}
+
+#[test]
+fn each_containers_sidebar_returns_with_its_tabs() {
+    let mut signed = containers();
+    let page = &mut signed.page;
+    let state = &mut page.runtime.state;
+    let office = state.containers()[1].key();
+    state.set_extension_works_in(NOTES, office, true);
+    let url = "https://example.org/";
+    let ordinary = state.browser.open_tab(url).unwrap();
+    state.browser.activate_tab(ordinary);
+    page.fake
+        .updates
+        .send(Update::ExtensionSidebarOpen(ordinary, 1, NOTES.into()))
+        .unwrap();
+    state.browser.poll();
+    let first = state.browser.shown_sidebar().unwrap().page.id();
+    state.open_in_container(office.0, office.1, url, &mut Tx::default());
+    let work = state.browser.active_tab().unwrap().id();
+    assert!(state.browser.shown_sidebar().is_none());
+    page.fake
+        .updates
+        .send(Update::ExtensionSidebarOpen(work, 2, NOTES.into()))
+        .unwrap();
+    state.browser.poll();
+    let second = state.browser.shown_sidebar().unwrap().page.id();
+    assert_ne!(first, second);
+    for (tab, sidebar) in [(ordinary, first), (work, second)] {
+        state.browser.activate_tab(tab);
+        assert_eq!(state.browser.shown_sidebar().unwrap().page.id(), sidebar);
+    }
+    signed.close();
+}
+
+#[test]
+fn removing_an_extension_on_the_page_forgets_grants_even_when_deletion_is_pending() {
+    let mut signed = containers();
+    let office = signed.page.runtime.state.containers()[1].key();
+    signed.page.runtime.update(move |state, _| {
+        state.set_extension_works_in(NOTES, office, true);
+        state.set_extension_works_in("other", office, true);
+        state.remove_extension(NOTES);
+    });
+    let (tab, generation, target) = signed
+        .page
+        .fake
+        .commands
+        .try_iter()
+        .find_map(|command| match command {
+            Command::Extensions(tab, generation, target, ExtensionManagement::Remove(id))
+                if id == NOTES =>
+            {
+                Some((tab, generation, target))
+            }
+            _ => None,
+        })
+        .expect("remove notes");
+    signed.applied();
+    let mut removed = extension(NOTES, false);
+    removed.removal_pending = true;
+    signed
+        .page
+        .fake
+        .updates
+        .send(Update::Extensions(
+            tab,
+            generation,
+            target,
+            list(vec![removed, extension("other", false)]),
+        ))
+        .unwrap();
+    signed.page.frame();
+    assert!(
+        signed
+            .page
+            .runtime
+            .state
+            .extensions_page
+            .list
+            .as_ref()
+            .unwrap()[0]
+            .removal_pending
+    );
+    let mut left = ExtensionAccess::default();
+    left.set("other", ProfileId::DEFAULT, signed.office, true);
+    assert_eq!(signed.saved(), left);
+    assert_eq!(signed.applied(), [left]);
+    signed.close();
+}
+
+#[test]
+fn removing_an_extension_from_site_controls_forgets_where_it_works() {
+    let mut signed = containers();
+    let list: Vec<_> = signed
+        .page
+        .runtime
+        .state
+        .containers()
+        .iter()
+        .map(|site| site.key())
+        .collect();
+    signed.page.runtime.update(move |state, _| {
+        for &container in &list[1..] {
+            state.set_extension_works_in(NOTES, container, true);
+        }
+        state.set_extension_works_in("other", list[1], true);
+    });
+    let answer = Update::Extensions(
+        signed.page.tab,
+        signed.page.engine.restarts(),
+        ExtensionTarget::Removal {
+            id: NOTES.into(),
+            visit: None,
+        },
+        super::list(vec![extension("other", true)]),
+    );
+    signed.page.fake.updates.send(answer).unwrap();
+    signed.page.frame();
+    let mut left = ExtensionAccess::default();
+    left.set("other", ProfileId::DEFAULT, signed.office, true);
+    assert_eq!(signed.saved(), left);
+    assert_eq!(signed.applied().last(), Some(&left));
+    signed.close();
+}
+
+#[test]
+fn deleting_a_container_forgets_the_extensions_turned_on_there() {
+    let mut signed = containers();
+    let list: Vec<_> = signed
+        .page
+        .runtime
+        .state
+        .containers()
+        .iter()
+        .map(|site| site.key())
+        .collect();
+    let (office, work) = (signed.office, signed.work);
+    signed.page.runtime.update(move |state, tx| {
+        for &container in &list[1..] {
+            state.set_extension_works_in(NOTES, container, true);
+        }
+        state.container_delete = Some((ProfileId::DEFAULT, office));
+        state.delete_container(tx);
+        assert_eq!(state.profile_error, None);
+    });
+    let mut left = ExtensionAccess::default();
+    left.set(NOTES, work, ContainerId::DEFAULT, true);
+    assert_eq!(signed.saved(), left);
+
+    signed.page.runtime.update(move |state, tx| {
+        state.container_delete = Some((work, ContainerId::DEFAULT));
+        state.delete_container(tx);
+        assert_eq!(state.profile_error, None);
+    });
+    assert_eq!(signed.saved(), ExtensionAccess::default());
+    signed.page.frame();
+    assert_eq!(signed.page.runtime.state.containers().len(), 1);
+    assert_eq!(signed.host.list().unwrap().len(), 1);
+    signed.close();
+}

@@ -13,16 +13,7 @@
 @@ -2074,5 +2075,5 @@
          send_content_blockers(*client);
 -    if (auto observed_urls = ExtensionWebRequests::urls_that_extensions_observe(client->is_private()); !observed_urls.is_empty())
-+    if (auto observed_urls = ExtensionWebRequests::urls_that_extensions_observe(client->is_private()); client->session().extensions_enabled() && !observed_urls.is_empty())
++    if (auto observed_urls = ExtensionWebRequests::urls_that_extensions_observe(client->session()); client->session().extensions_enabled() && !observed_urls.is_empty())
          client->async_set_urls_that_extensions_observe(Vector<String> { observed_urls });
 
      m_web_content_clients.set(client);
-@@ -2123,7 +2124,7 @@
-     //     replaced keeps its views until they are gone, and its cookies are none of the current private session.
-     session->cookie_jar->set_on_cookie_change([jar = session->cookie_jar.ptr()](HTTP::Cookie::Cookie const& cookie, CookieChange change) {
-         auto current = the().m_private_session.ptr();
--        if (!current || current->cookie_jar.ptr() != jar)
-+        if (!current || !current->extensions_enabled() || current->cookie_jar.ptr() != jar)
-             return;
-         ExtensionCookies::cookie_did_change(cookie, change, IsPrivate::Yes);
-     });

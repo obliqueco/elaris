@@ -1,110 +1,68 @@
-# Profiles, Spaces and Containers: implementation plan
+# How Elaris stores containers
 
-Steps 0 and 1 passed macOS and Linux x86_64 CI at `8770f36a4`. The host now supports
-profiles per Space and per-tab ownership. See [current behavior and historical test
-limits](browsing-contexts.md). The starting point below describes Stage 4.
+[Spaces and containers](browsing-contexts.md) describes the controls. A Space is the
+unit users see. The pair `(profile, container)` identifies its container in storage.
+Several Spaces can use the same pair. A tab stores its own pair so a move, a restore,
+or an edit to its Space cannot silently change the tab's website data.
 
-## Starting point
+## Storage boundaries
 
-What Stage 4 leaves in place, so this plan builds on it and does not redo it:
-
-| Piece | State |
+| Owner | Data |
 | --- | --- |
-| Profile registry, leases, deletion fence, `Identity-<container>` native roots | Done and tested. Default profile keeps the legacy layout. |
-| Profile-owned services (storage, settings, permissions, downloads, bookmarks, Passport, window sessions) | Done. No process-global profile state. |
-| Engine boundary | Every command is authorised (`Owner`, scope, application handle). A tab binds once. Download updates and actions stay with their context. |
-| Native sessions | The runtime opens one per `ContextKey`, on demand, holds the profile lease and retires idle ones. The session calls are in the shipped library behind an admission switch that is off in every shipped build, so only the probe library opens one. |
-| Session restore | Records profile and container, refuses any other identity whole, preserves the file. No Space identity. |
-| Measured cost | An active extra session adds about three processes and 140 MiB RSS. A dormant one adds no processes. Retiring returns the tree to its prior size. |
+| Space catalog | Stable IDs, order, names, appearance, search choices, default containers, and the optional starting Space |
+| Window | Tabs, folders, splits, and active Space, saved in the shared window collection for ordinary windows |
+| Profile | History, bookmarks, extensions, settings, permissions, Shields rules, and download records |
+| Container within a profile | A Ladybird session with cookies, website storage, and cache |
 
-## Scope and non-goals
+A Space stores `profile` and `default_container`. Both `None` and `Some(1)` select
+the profile's default container. Older Spaces with no recorded choice need no data
+move. A named container holds leases on both registries. Ladybird uses its own
+`data/Identity-N` and `cache/Identity-N` directories for that container. The first
+profile's default session keeps the original layout.
 
-In scope: user-visible profiles, per-profile containers, and Spaces as tab organisation. Out of scope: syncing, sharing data between profiles, a process per Space, extensions per profile, enterprise policy, and anything that would let a Space or container loosen a profile's security setting.
+The Space editor lists active profiles by name. Switching profiles selects
+the profile's ordinary session. Creating a container writes its record
+immediately. **New Profile** allocates a profile only when the new Space
+is saved. Editing any Space can change its profile and container.
 
-A Space owns layout and appearance and selects the default profile for new tabs. A future container may only tighten what its profile allows. Private windows never save a window session.
+## Names and tab ownership
 
-## Order of work
+`AppState::containers` lists distinct pairs in Space order, then the remaining
+profile defaults and named containers. It skips profiles being deleted.
+`AppState::container_info` reads a named container's name, colour and optional
+icon from its registry record. The default container uses the profile record.
+The picker calls the default **None**. Tab menus call it **No Container** for
+the current profile and use profile names for other profiles. Missing icons use the person glyph.
 
-Each step ships behind the closed gate and has its own tests. Do not start a step until the one before it is green on macOS and Linux x86_64 CI.
+`Browser::space_tab_targets` selects the regular and pinned tabs eligible for an
+explicit reload. It skips tabs already using the target pair. Moving a tab keeps
+its live view. The tab mark and accessible name use the same comparison
+between the tab and its Space. The engine checks the tab's owner for every view
+command. Only the original ordinary context can manage extensions. The tab
+archive stores no container ID, so it skips tabs in named containers.
 
-### 0. Clear what blocks everything (done)
+## Deletion checks
 
-- Linux x86_64 bridge job green. It has crashed in `native_session_leases` (SIGSEGV) on several commits, before the two-profile tests run. Fix the cause first.
-- Tag `ContentBlockerRulesRejected` with its origin context, as downloads are, save the answer to a permission prompt to the profile of the page that asked, and audit that neither can reach another profile's window.
-- Bound the download updates held for windows that never poll.
+`src/app/space_delete.rs` plans the [confirmed action](browsing-contexts.md#delete-a-space)
+from the current catalog and live tabs. A named container can be removed on its own.
+Erasing a default container removes its whole profile, so the check covers every
+container in that profile. The first profile's default container cannot be removed.
 
-### 1. A production bridge that can open a second session, closed by default (done)
+Before confirmation and again before committing, other regular windows publish
+pending edits. Elaris checks the catalog, live and saved windows, favourites,
+active downloads, and sibling containers. A transfer can block deletion. A changed
+plan invalidates the confirmation. For a move, `Browser::space_successor` prefers
+a Space using the same pair, then a neighbour.
 
-Move `open_context`, `persistent_view`, `close_context` and the per-session commands out of the probe library into the runtime bridge, behind one admission switch that production leaves off and that no preference or environment variable can turn on. Keep the export check (`elaris_ladybird_admission`) and extend it to assert the switch is off. Re-run the native two-profile suite with the switch on in test builds only.
+Erasure waits for normal tab close approval and the session write. If the engine
+still holds a lease, Elaris retries for up to ten seconds and checks for new users
+on every attempt. Once the registry blocks access, Elaris invalidates recently
+closed entries and their undo actions across windows. A failure before that
+point leaves the containers available. A later failure leaves the remaining
+files for cleanup on startup.
 
-Done when: tests pass with the switch on, the shipped binary's exports show it off, and the probe library is no longer needed for ordinary behaviour tests.
+## Verification
 
-### 2. Profile management
-
-- Split configuration into application and profile settings. Application owns platform preferences. Profile owns history, downloads and security defaults.
-- Create, rename and delete (registry already supports them). Deletion goes through the lease fence and the runtime's retirement.
-- The profile switcher changes the current Space's profile, as Edit Space does. The Space's pinned and regular tabs reopen in that profile, except those in a named container. Favourites stay with theirs, hidden while no Space has it. Only ordinary Default tabs can manage extensions through the connected engine.
-- Save Link As uses the source tab's profile. Retry uses the owner of the download record.
-- Task Manager shows each process's contexts (already carried, not displayed).
-
-Done when: two profiles run side by side with separate history, settings, downloads, bookmarks and website storage, survive a restart, and delete cleanly while another profile is live.
-
-### 3. Containers
-
-- A container registry per profile, with immutable numeric IDs, names and an icon token. Container 1 is the default. Allocation is transactional like profiles.
-- A tab opens in a container. A new tab inherits its opener's. Popups already adopt only within their owner.
-- One native session per (profile, container). Roots are the existing `Identity-<container>` directories.
-- Restore already records the container. Add the UI that shows which container a tab is in.
-
-Done when: the same site in two containers has separate cookies, storage and cache, and restore returns each tab to its container with storage intact.
-
-### 4. Spaces
-
-- A Space groups tabs and sets their default profile. Its layout does not need its own engine process.
-- Version 7 saves Space profiles and tab owners together in the application's window collection. [Startup and restore](multi-window.md#startup-and-restore) covers older sessions and unavailable profiles.
-- Switching Spaces changes which tabs are shown. It never changes a tab's owner.
-
-Done when: Space layouts and mixed-profile tabs round-trip, missing owners cannot redirect tabs to another profile, and switching Spaces preserves existing tabs.
-
-### 5. Lifecycle and budgets
-
-- Retire idle sessions on a timer, not only at command boundaries, and reopen on demand.
-- A budget for live sessions per machine, with a clear message when it is reached. Use the benchmark harness for the numbers: dormant sessions should stay free, active ones near 140 MiB each.
-- Interrupted creation, deletion and session writes recover on restart (already tested for profiles, extend to containers and Spaces).
-
-### 6. Disclosure and hardening
-
-- Passkeys and system credential stores are shared by every profile, container and private window. Show this where a user would expect isolation. Do not describe it as isolation anywhere.
-- Elaris Shields manages filter lists per profile. Enforcement is per session.
-- DNS, proxy and TLS client certificates have no per-session support upstream. Document, do not fake.
-- Re-run the Ladybird patch compatibility check at the pinned revision and for any pin change.
-
-## Test plan
-
-Every isolation claim needs a positive same-context control beside its negative cross-context probe.
-
-| Area | Tests |
-| --- | --- |
-| Storage | Cookies, Web Storage, IndexedDB, OPFS, HTTP cache, permissions, downloads: independent across profiles and across containers, survive restart, clear independently. |
-| Lifecycle | Retire, reopen, delete under load, interrupted creation and deletion, stale callbacks after retirement. |
-| Restore | Restore mixed-owner tabs in their original Spaces. Skip unavailable owners without overwriting the file. Refuse a foreign container. Check legacy sessions and exclude private windows. |
-| Authority | Every new command has a scope. Tabs bind once. Switching Spaces must not redirect pending actions to another profile's views, downloads or processes. |
-| Platform | All of the above on macOS and Linux x86_64 in CI, plus fmt, clippy and the full test suite. |
-| Performance | Dormant, active and many-container runs with the benchmark harness on both platforms. |
-
-## Admission gate
-
-Production admission opens only when all of these hold, recorded in the admission matrix:
-
-1. Linux x86_64 and macOS bridge jobs green on the commit that flips the switch.
-2. The native two-profile and container suites pass with the switch on, and the shipped binary shows it off until the flip.
-3. No open item in the "Blockers before Profiles can be admitted" table except those explicitly accepted in writing.
-4. A security review of the commits since Stage 4, against the commits themselves.
-5. Benchmarks recorded on both platforms.
-6. The disclosure text in step 6 shipped and reviewed.
-
-## Open questions
-
-- Whether a container may live under more than one Space, or exactly one (this plan assumes a Space selects one container, containers can serve several Spaces).
-- Whether deleting a profile with a live private generation waits or is refused.
-- The limit on live sessions per machine, to be set from the Linux benchmark.
+- `src/app/tests/containers.rs` covers creation, failed creation, older sessions, tab moves, marks, and explicit reloads.
+- `src/app/tests/space_delete.rs` covers the deletion guards, cancellation, retries, and failed writes.
+- [Native session probes](browsing-contexts.md#verifying-site-containers) check website storage with Ladybird. Host tests alone cannot establish native isolation.

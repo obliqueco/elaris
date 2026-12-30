@@ -33,7 +33,8 @@ fn fill(state: &mut AppState, name: &str) -> Vec<TabId> {
 
 /// A window on the first of two spaces with long lists, and both spaces' tabs.
 fn two_spaces() -> (Runtime<AppState>, [(SpaceId, Vec<TabId>); 2]) {
-    let mut state = AppState::new(Some("tab-0.example"));
+    let shared = crate::profiles::ProfileShared::detached();
+    let mut state = AppState::new_in(&shared, Some("tab-0.example"));
     let home = state.browser.spaces().first();
     let work = state
         .browser

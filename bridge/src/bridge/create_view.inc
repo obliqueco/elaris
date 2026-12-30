@@ -8,6 +8,31 @@ static void show_restored_source(ElarisLadybirdView* handle) {
         elaris_ladybird_view_source(handle);
 }
 
+// Ladybird falls back to the focused document's viewport origin when no focused element is visible.
+static bool use_selection_for_keyboard_menu(WebView::ViewImplementation const& view,
+                                            WebView::ContextMenuRequest const& menu) {
+    if (!menu.dictionary_lookup.has_value() || !menu.dictionary_lookup->baseline_origin.has_value() ||
+        !view.has_traversable())
+        return false;
+    Gfx::IntRect viewport{{}, view.viewport_size().to_type<int>()};
+    if (!viewport.contains(menu.dictionary_lookup_position))
+        return false;
+
+    auto const& traversable = view.traversable();
+    auto const& id = traversable.focused_navigable_id();
+    if (!id.has_value() || *id == traversable.id())
+        return menu.widget_position.is_zero();
+
+    auto frame = traversable.find(*id);
+    if (!frame.has_value() || !frame->parent() || !frame->viewport_rect().has_value())
+        return false;
+    // The frame rect already includes local ancestors. Only its parent's local root needs translating.
+    auto origin = (frame->viewport_rect()->location() + traversable.local_root_offset(*frame->parent())).to_type<int>();
+    auto visible = frame->viewport_intersection().to_type<int>();
+    return menu.widget_position == view.to_widget_position(origin) &&
+           visible.contains(*menu.dictionary_lookup->baseline_origin - origin);
+}
+
 static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::BrowsingSession& session,
                            ElarisLadybirdView** out_view, WebView::CanonicalTraversable* popup = nullptr,
                            WebView::ViewImplementation* owner = nullptr, Optional<u64> sidebar_window = {}) {
@@ -110,10 +135,8 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
             emit(handle, ELARIS_LADYBIRD_PERMISSION_USE, "camera", visible);
             break;
         case WebView::TabIndicator::PlayingAudio:
-#if defined(AK_OS_MACOS)
             // A change in a background session may leave Ladybird's global Now Playing state unchanged.
             handle->bridge->playback_dirty = true;
-#endif
             emit(handle, ELARIS_LADYBIRD_PLAYING_AUDIO, {}, visible);
             break;
         }
@@ -428,6 +451,9 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
         event.clipboard = &copy;
         handle->bridge->callback(handle->bridge->context, &event);
     };
+    // Ladybird only includes the selection baseline in page menus when the view accepts dictionary lookups.
+    if (!handle->view->on_request_dictionary_lookup)
+        handle->view->on_request_dictionary_lookup = [](WebView::DictionaryLookup const&, Gfx::IntPoint) {};
     handle->view->on_menu = [handle](WebView::ContextMenuRequest menu, Optional<URL::URL> highlight) {
         if (!handle->bridge->callback)
             return;
@@ -466,13 +492,19 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
         event.kind = ELARIS_LADYBIRD_CONTEXT_MENU;
         event.view_id = handle->id;
         event.request_id = handle->menu_request = ++handle->bridge->next_request;
-        event.press = handle->view->menu_press();
+        auto opener = handle->view->menu_opener();
+        event.press = opener.press;
+        if (opener.is_key && menu.kind == WebView::ContextMenuKind::Page &&
+            use_selection_for_keyboard_menu(*handle->view, menu))
+            menu.widget_position = menu.dictionary_lookup_position;
+        event.caret[0] = menu.widget_position.x();
+        event.caret[1] = menu.widget_position.y();
         event.text = url.c_str();
         event.selection = selection.characters();
         event.destination = highlight_url.empty() ? nullptr : highlight_url.c_str();
         event.value = (menu.kind == WebView::ContextMenuKind::Image ? 1 : 0) | (menu.is_editable ? 2 : 0) |
                       (handle->menu_image_copyable ? 128 : 0) | (menu.can_inspect_element ? 256 : 0) |
-                      (menu.makes_link_to_highlight ? 512 : 0);
+                      (menu.makes_link_to_highlight ? 512 : 0) | (opener.is_key ? 1024 : 0);
         if (menu.kind == WebView::ContextMenuKind::Media && menu.media.has_value()) {
             // Bits 4 to 64: the menu is for media, and what state that media is in.
             event.value |= 4;

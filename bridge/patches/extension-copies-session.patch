@@ -1,0 +1,239 @@
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -936,7 +936,7 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
+ void Application::initialize_extensions(ProfileOwnership ownership)
+ {
+     auto ui_locale = m_settings->languages().is_empty() ? "en-US"_string : m_settings->languages().first();
+-    auto uuids_path = LexicalPath::join(profile().paths().data, "Extensions"sv, "ExtensionUUIDs.json"sv).string();
++    auto uuids_path = LexicalPath::join(profile().paths().data, "Extensions"sv, ExtensionRegistry::uuids_file_name).string();
+     m_extension_registry = make<ExtensionRegistry>(move(uuids_path), ui_locale);
+     m_extension_registry->reserve_browser_shortcuts(browser_shortcuts());
+     m_extension_registry->set_allow_unsigned(settings().config_variable_as_bool(ConfigVariableID::AllowUnsignedExtensions));
+@@ -1010,11 +1010,22 @@ ErrorOr<NonnullRefPtr<Extension>, String> Application::load_extension_with_new_i
+     return extension;
+ }
+
++// NB: The user is told what went wrong in one short sentence. The details, which may name paths and IDs, go to the
++//     terminal.
++static void show_extension_error(Application& application, String const& title, ExtensionError const& error)
++{
++    warnln("{}: {}", title, error.detail);
++    application.show_extension_notice(title, error.message);
++}
++
+ ErrorOr<void, String> Application::unload_extension(StringView id)
+ {
+     auto extension = m_extension_registry->find_by_id(id);
+     if (!extension)
+         return MUST(String::formatted("No extension with the ID {} is loaded", id));
++    // NB: The copies for other sessions follow the installed extension, as it stops, updates or goes away.
++    if (extension->realm() == 0)
++        unload_extension_copies([&](Extension const& copy) { return copy.installed_id() == extension->id(); });
+     auto uuid = extension->uuid();
+     m_extensions_held_from_start_for_testing.remove(extension->id());
+
+@@ -1076,6 +1087,49 @@ ErrorOr<void, String> Application::unload_extension(StringView id)
+     return {};
+ }
+
++void Application::unload_extension_copies(Function<bool(Extension const&)> const& matches)
++{
++    Vector<String> ids;
++    for (auto const& extension : m_extension_registry->extensions()) {
++        if (extension->realm() != 0 && matches(*extension))
++            ids.append(extension->id());
++    }
++    for (auto const& id : ids)
++        (void)unload_extension(id);
++}
++
++void Application::unload_extension_copies_of(BrowsingSession const& session)
++{
++    unload_extension_copies([&](Extension const& copy) { return copy.realm() == session.extension_realm(); });
++}
++
++void Application::load_extension_copies(BrowsingSession& session)
++{
++    for (auto const& installed : m_extension_registry->installed()) {
++        // NB: One that is loaded from a folder has no package to install in the session.
++        if (!installed.is_loaded || installed.is_folder_copy_loaded || !session.granted_extensions.contains(installed.id) || m_extension_registry->find_for(session, installed.id))
++            continue;
++        if (auto copy = m_extension_registry->load_copy(session, installed.id); copy.is_error())
++            show_extension_error(*this, "Couldn’t start extension"_string, copy.error());
++        else
++            did_load_extension(copy.value());
++    }
++}
++
++void Application::set_granted_extensions(BrowsingSession& session, HashTable<String> granted)
++{
++    VERIFY(session.extension_realm() != 0);
++    unload_extension_copies([&](Extension const& copy) { return copy.realm() == session.extension_realm() && !granted.contains(copy.installed_id()); });
++    auto were_enabled = session.extensions_enabled();
++    session.granted_extensions = move(granted);
++    clear_site_data_of_extension_origins(m_extension_registry->delete_copies_of_removed_extensions(session.extensions_directory), &session);
++    // NB: One that ran here before starts as with the browser: the requests that it blocked wait for it.
++    TemporaryChange loads_at_start { m_loads_extensions_at_start, true };
++    load_extension_copies(session);
++    if (session.extensions_enabled() && !were_enabled)
++        ExtensionTabs::session_did_enable_extensions(session);
++}
++
+ // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_manifests#manifest_location
+ // The directories in which Firefox looks for the manifests of native messaging hosts.
+ //
+@@ -1131,6 +1185,12 @@ Vector<ByteString> Application::native_messaging_host_directories() const
+ ErrorOr<void, String> Application::reload_extension(StringView id)
+ {
+     ScopeGuard update_pages = [] { ExtensionsUI::installed_extensions_changed(); };
++    if (auto copy = m_extension_registry->find_by_id(id); copy && copy->realm() != 0) {
++        TRY(unload_extension(id));
++        if (auto session = copy->session())
++            load_extension_copies(*session);
++        return {};
++    }
+     TRY(unload_extension(id));
+     auto extension = m_extension_registry->load_again(id);
+     if (extension.is_error()) {
+@@ -1208,17 +1268,15 @@ void Application::did_load_extension(NonnullRefPtr<Extension> const& extension)
+         // NB: An extension without a background page has nothing to tell of its install or update.
+         m_extension_registry->did_deliver_install_event(*extension);
+     }
++    if (extension->realm() == 0) {
++        for (auto const& weak : m_additional_sessions) {
++            if (auto session = weak.strong_ref(); session && !session->retired())
++                load_extension_copies(*session);
++        }
++    }
+     extensions_did_change();
+ }
+
+-// NB: The user is told what went wrong in one short sentence. The details, which may name paths and IDs, go to the
+-//     terminal.
+-static void show_extension_error(Application& application, String const& title, ExtensionError const& error)
+-{
+-    warnln("{}: {}", title, error.detail);
+-    application.show_extension_notice(title, error.message);
+-}
+-
+ void Application::begin_extension_install(StringView source, ExtensionInstallSource type)
+ {
+     auto prompt = m_extension_registry->begin_install(source, type == ExtensionInstallSource::Installed);
+@@ -1526,6 +1584,14 @@ void Application::remove_installed_extension(StringView id)
+         show_extension_error(*this, "Couldn’t remove extension"_string, { "Some files couldn’t be deleted."_string, change.release_error() });
+         return;
+     }
++    for (auto const& weak : m_additional_sessions) {
++        auto session = weak.strong_ref();
++        if (!session || session->retired() || session->extension_realm() == 0)
++            continue;
++        auto granted = session->granted_extensions;
++        granted.remove(id);
++        set_granted_extensions(*session, move(granted));
++    }
+     auto uninstall_url = m_uninstall_urls_of_removed_extensions.take(id);
+     // NB: A removal that waits for the next start, as in a browser that does not own the profile, opens nothing.
+     if (change.value() != InstalledExtensionChange::Done)
+@@ -1543,7 +1609,12 @@ void Application::remove_installed_extension(StringView id)
+ //     stays in a page of another origin loses its connections as on any clearing of site data.
+ void Application::clear_site_data_of_forgotten_extensions()
+ {
+-    for (auto const& origin_string : m_extension_registry->take_forgotten_origins()) {
++    clear_site_data_of_extension_origins(m_extension_registry->take_forgotten_origins());
++}
++
++void Application::clear_site_data_of_extension_origins(Vector<String> const& origins, BrowsingSession* copy_session)
++{
++    for (auto const& origin_string : origins) {
+         auto url = URL::Parser::basic_parse(origin_string);
+         if (!url.has_value())
+             continue;
+@@ -1561,6 +1632,10 @@ void Application::clear_site_data_of_forgotten_extensions()
+             IndexedDBRegistry::the().clear_site_data_of(session, storage_key_string);
+             session.service_worker_registry->clear_site_data_of(storage_key);
+         };
++        if (copy_session) {
++            clear_session(*copy_session);
++            continue;
++        }
+         clear_session(*m_default_session);
+         if (auto private_session = m_private_session.strong_ref())
+             clear_session(*private_session);
+@@ -2123,9 +2198,9 @@ NonnullRefPtr<BrowsingSession> Application::session_for_new_view(IsPrivate is_pr
+     //     replaced keeps its views until they are gone, and its cookies are none of the current private session.
+     session->cookie_jar->set_on_cookie_change([jar = session->cookie_jar.ptr()](HTTP::Cookie::Cookie const& cookie, CookieChange change) {
+         auto current = the().m_private_session.ptr();
+-        if (!current || current->cookie_jar.ptr() != jar)
++        if (!current || !current->extensions_enabled() || current->cookie_jar.ptr() != jar)
+             return;
+-        ExtensionCookies::cookie_did_change(cookie, change, IsPrivate::Yes);
++        ExtensionCookies::cookie_did_change(*current, cookie, change);
+     });
+     session->permission_manager = PermissionManager::create_for_private_session(*the().m_default_session->permission_manager);
+     session->permission_manager->register_observer(*the().m_permission_manager_observer);
+@@ -3111,7 +3186,7 @@ ErrorOr<void> Application::launch_services()
+     }
+
+     m_default_session->cookie_jar->set_on_cookie_change([](HTTP::Cookie::Cookie const& cookie, CookieChange change) {
+-        ExtensionCookies::cookie_did_change(cookie, change, IsPrivate::No);
++        ExtensionCookies::cookie_did_change(default_session(), cookie, change);
+     });
+
+     m_default_session->blob_url_store = make<BlobURLStore>();
+@@ -4977,7 +5052,7 @@ Optional<String> Application::extension_id_for_source(StringView source) const
+     if (!url.has_value() || !url->host().has_value())
+         return {};
+     if (auto extension = m_extension_registry->find_by_uuid(url->serialized_host()))
+-        return extension->id();
++        return extension->installed_id();
+     return {};
+ }
+
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -146,6 +146,11 @@ public:
+     // extension that is not loaded. Its pages in frames of other pages stay, as do its content scripts in their
+     // documents, but none of them can use its API any more. Its UUID and the storage it keeps stay.
+     ErrorOr<void, String> unload_extension(StringView id);
++    // Runs a copy of each installed extension with one of the IDs in the session, and of no other. A copy starts and
++    // stops along with the installed extension. What it keeps is deleted once that is removed.
++    void set_granted_extensions(BrowsingSession&, HashTable<String>);
++    // Stops the copies of the session, which closes, but keeps what they stored.
++    void unload_extension_copies_of(BrowsingSession const&);
+     ErrorOr<NonnullRefPtr<Extension>, String> forget_extension_and_load_again_for_testing(StringView id);
+     // Unloads the extension with the ID and loads it again from where it loaded, as runtime.reload() asks.
+     ErrorOr<void, String> reload_extension(StringView id);
+@@ -698,6 +703,9 @@ private:
+     void load_installed_extension(StringView id, String const& error_title);
+     ErrorOr<void, String> did_change_private_browsing_allowed(StringView id, ErrorOr<InstalledExtensionChange, String>);
+     void clear_site_data_of_forgotten_extensions();
++    void clear_site_data_of_extension_origins(Vector<String> const& origins, BrowsingSession* copy_session = nullptr);
++    void load_extension_copies(BrowsingSession&);
++    void unload_extension_copies(Function<bool(Extension const&)> const&);
+
+     void update_ui_process_loader_config();
+
+--- a/Libraries/LibWebView/RequestServerManager.cpp
++++ b/Libraries/LibWebView/RequestServerManager.cpp
+@@ -199,6 +199,12 @@ ErrorOr<void> RequestServerManager::launch_process(RequestServerInstance& instan
+     for (auto const& exception : instance.session().trusted_certificates)
+         control_client->async_trust_certificate(exception.host, exception.port, exception.fingerprint, exception.errors, exception.error_details);
+
++    // NB: The process started with what the extensions of the ordinary or the private session listen for.
++    if (instance.session().extension_realm() != 0) {
++        auto events = ExtensionWebRequests::observed_events(instance.session());
++        control_client->async_set_web_request_interception(events.before_request, events.before_send_headers, events.headers_received, events.finished, events.request_body_url_patterns);
++    }
++
+     instance.m_control_client = move(control_client);
+     // NB: The client that is replaced may not have heard yet that its process went away.
+     if (auto old_ui_client = move(instance.m_ui_client))
+@@ -412,7 +418,7 @@ void RequestServerManager::disk_cache_settings_changed()
+ void RequestServerManager::web_request_interception_changed()
+ {
+     for (auto& instance : m_instances) {
+-        auto events = ExtensionWebRequests::observed_events(instance->session().is_private());
++        auto events = ExtensionWebRequests::observed_events(instance->session());
+         instance->control_client().async_set_web_request_interception(events.before_request, events.before_send_headers, events.headers_received, events.finished, events.request_body_url_patterns);
+     }
+ }

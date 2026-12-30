@@ -34,12 +34,12 @@ fingerprinting service, you may still need to pause Shields for that site.
 Open the Site Control Center, then **Elaris Shields**. A permanent exception
 applies to the exact host, not its subdomains. Remove it here or in Settings.
 Pausing reloads the page and only changes this session; resume without editing
-the permanent exceptions. Private windows inherit the profile's filters but
+the permanent exceptions. Private windows inherit the filters of the Space they opened from and
 cannot edit them. Their pauses are separate and temporary.
 
-When a space shows a page of another profile, these controls act on the page's
-own profile. **Settings and rules** and a picked element open in a space of that
-profile, so picking needs one in the window.
+Shields follows the tab when you move it. **Settings and rules** and the element
+picker need a Space that shares the page's history. If none exists, choose
+**Make a Space** under [Containers](browsing-contexts.md#manage-spaces).
 
 - When Shields blocked something on a page that loaded, the Site Control Center
   shows **Page not working? Try disabling Shields**. It pauses Shields for the
@@ -70,8 +70,8 @@ profile, so picking needs one in the window.
 Use an HTTP(S) subscription, a local UTF-8 file (copied, not watched), or the
 manual rule editor. Prefer HTTPS and trusted publishers: a list can change
 which resources a site loads. Publishers receive ordinary download requests,
-not your browser cookies or the pages you visit. Subscription URLs are stored
-in the profile; do not put secrets in them. Credentials, HTTPS downgrades and
+not your browser cookies or the pages you visit. Elaris saves subscription URLs on disk.
+Keep secrets out of them. Credentials, HTTPS downgrades and
 non-web schemes are rejected. **Remove** deletes a custom source.
 
 Local imports and manual saves report the first unsupported line. Downloaded

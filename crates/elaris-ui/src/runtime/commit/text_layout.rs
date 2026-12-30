@@ -30,12 +30,12 @@ pub(crate) const FIT_SLACK: f32 = 1.0 / 256.0;
 
 /// How far a single-line field's text shifts left (device px) so its caret stays inside
 /// `visible` device px. Unfocused fields rest at their start, like a native text field.
-pub(in crate::runtime) fn single_line_scroll(scrolls: &mut HashMap<String, f32>, path: &str, inp: &crate::el::InputSpec, content: &str, layout: &Layout<Ink>, s: f32, visible: f32) -> f32 {
+pub(in crate::runtime) fn single_line_scroll(scrolls: &mut HashMap<String, f32>, path: &str, inp: &crate::el::InputSpec, spec: &TextSpec, layout: &Layout<Ink>, s: f32, visible: f32) -> f32 {
     if !inp.edit.focused {
         scrolls.remove(path);
         return 0.0;
     }
-    let scroll = single_line_offset(scrolls.get(path).copied().unwrap_or(0.0), inp, content, layout, s, visible);
+    let scroll = single_line_offset(scrolls.get(path).copied().unwrap_or(0.0), inp, spec, layout, s, visible);
     match scrolls.get_mut(path) {
         Some(v) => *v = scroll / s,
         None => {
@@ -46,20 +46,16 @@ pub(in crate::runtime) fn single_line_scroll(scrolls: &mut HashMap<String, f32>,
 }
 
 /// [`single_line_scroll`] for a focused field, from its previous shift `prev` in points.
-pub(in crate::runtime) fn single_line_offset(prev: f32, inp: &crate::el::InputSpec, content: &str, layout: &Layout<Ink>, s: f32, visible: f32) -> f32 {
-    let caret_w = (1.5 * s).round();
-    let caret = Cursor::from_byte_index(layout, caret_index(&inp.edit, content), Affinity::Downstream);
+pub(in crate::runtime) fn single_line_offset(prev: f32, inp: &crate::el::InputSpec, spec: &TextSpec, layout: &Layout<Ink>, s: f32, visible: f32) -> f32 {
+    let caret_w = (1.5 * s).round().max(1.0);
+    let caret = Cursor::from_byte_index(layout, caret_index(&inp.edit, &spec.content), Affinity::Downstream);
     let cx = crate::text::cursor_geometry(&caret, layout, 1.5 * s).x0 as f32;
-    // A right-to-left field runs from its right edge: measure from there and shift rightward.
-    let (cx, sign) = match crate::el::Flow::of_layout(layout) {
-        crate::el::Flow::Ltr => (cx, 1.0),
-        crate::el::Flow::Rtl => (layout.full_width() - cx, -1.0),
-    };
-    let mut scroll = prev * s * sign;
-    if cx - scroll > visible - caret_w {
-        scroll = cx - visible + caret_w;
-    }
-    sign * scroll.min(cx).clamp(0.0, (layout.full_width() + caret_w - visible).max(0.0))
+    // Clamp from the line's physical left edge. Centered and RTL lines can already start
+    // outside the viewport, and the caret extends rightward in either writing direction.
+    let width = text_width(layout.full_width());
+    let origin = text_x(spec, 0.0, visible, width, crate::el::Flow::of_layout(layout)).min(0.0);
+    let scroll = (prev * s - origin).max(cx - visible + caret_w).min(cx);
+    scroll.clamp(0.0, (width + caret_w - visible).max(0.0)) + origin
 }
 
 /// The display byte index the caret sits at, inside any IME preedit.

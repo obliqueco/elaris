@@ -257,7 +257,7 @@ impl AppState {
             let Some(space) = self.browser.last_space_of(profile) else {
                 self.toasts.show(
                     tx,
-                    "Create a space with this page’s profile to change its Shields",
+                    "Create a Space with this page’s containers to change its Shields",
                 );
                 return false;
             };

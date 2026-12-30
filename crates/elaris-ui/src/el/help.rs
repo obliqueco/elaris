@@ -318,4 +318,12 @@ impl El {
         }
         self
     }
+    /// Shows this element's [`El::help`] tooltip by the pointer instead of by the element, and
+    /// starts over when its text changes. For an element whose text describes only what is under
+    /// the pointer, such as a web page with a `title` on one link. A tooltip shown with the
+    /// pointer elsewhere, and AppKit's on macOS, are placed as usual.
+    pub fn help_at_pointer(mut self) -> Self {
+        self.cold_mut().help_at_pointer = true;
+        self
+    }
 }

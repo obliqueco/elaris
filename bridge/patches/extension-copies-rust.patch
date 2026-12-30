@@ -1,0 +1,217 @@
+--- a/Meta/CMake/rust_crate.cmake
++++ b/Meta/CMake/rust_crate.cmake
+@@ -411,2 +411,5 @@
+
++    if(ARG_CRATE_NAME STREQUAL "libwebview_rust")
++        set(manifest_path "${ELARIS_RUST_DIR}/compiled/Libraries/LibWebView/Rust/Cargo.toml")
++    endif()
+     # Find the workspace Cargo.lock to track as a dependency.
+--- a/Libraries/LibWebView/Rust/src/web_extensions/registry.rs
++++ b/Libraries/LibWebView/Rust/src/web_extensions/registry.rs
+@@ -949,9 +949,19 @@
+     signed: bool,
+ }
+
++/// The original install decides which package and content-script hosts a copy may use.
++#[derive(Debug)]
++pub(super) struct CopyApproval {
++    pub id: String,
++    pub digest: String,
++    pub hosts: Vec<String>,
++}
++
+ /// The extensions that are loaded, the UUIDs of the profile's extensions, and those that the user installed.
+ #[derive(Debug)]
+ pub struct ExtensionRegistry {
++    // Only the original installation controls browser settings.
++    pub(super) copy_of: Option<CopyApproval>,
+     pub commands: super::commands::Commands,
+     allow_unsigned: bool,
+     // NB: If the file of UUIDs cannot be read, no extension loads, so that nothing is written over what it holds.
+@@ -1170,6 +1180,7 @@
+         let extensions_directory = uuids_path.and_then(Path::parent);
+         let (installed, installed_warnings) = InstalledExtensions::open(extensions_directory);
+         Self {
++            copy_of: None,
+             uuids: ExtensionUuids::load(uuids_path),
+             commands: super::commands::Commands::default(),
+             loaded_versions: HashMap::new(),
+@@ -1275,7 +1286,9 @@
+                 self.new_tab_pages.push((extension.id.clone(), page));
+             }
+         }
+-        browser_settings::did_load(&extension.id);
++        if self.copy_of.is_none() {
++            browser_settings::did_load(&extension.id);
++        }
+         let path = self
+             .storage_directory(&extension.uuid)
+             .map(|directory| directory.join("commands.json"));
+@@ -1465,7 +1478,9 @@
+         if let Some((_, url)) = self.new_tab_pages.iter_mut().find(|(key, _)| key == id) {
+             *url = None;
+         }
+-        browser_settings::did_unload(id);
++        if self.copy_of.is_none() {
++            browser_settings::did_unload(id);
++        }
+         self.commands.unload(id);
+         self.private_browsing_refused.remove(id);
+         self.loaded_versions.remove(id);
+@@ -1776,6 +1791,9 @@
+             },
+         )?;
+         loaded.manifest.keep_approved_hosts(approved_hosts.as_deref());
++        if let Some(original) = &self.copy_of {
++            loaded.manifest.keep_approved_hosts(Some(&original.hosts));
++        }
+         // NB: A new version keeps only the grants that it still names as optional, and the list forgets the others, so
+         //     that a later version that names them again does not get them back unasked.
+         if grant_stored_permissions(&mut loaded, &granted_permissions) {
+@@ -1989,7 +2007,9 @@
+         let ExtensionFiles::Archive(archive) = &input.files else {
+             return Err(InstallError::NotAFile);
+         };
+-        if signature::digest(archive.bytes())? != digest {
++        if signature::digest(archive.bytes())? != digest
++            || self.copy_of.as_ref().is_some_and(|original| original.digest != digest)
++        {
+             return Err(LoadError::InvalidSignature.into());
+         }
+         if input.signer.is_none() && !self.allow_unsigned {
+@@ -1998,7 +2018,7 @@
+         let mut verified_id = input.signer.clone();
+         if let Some(entry) = retry {
+             verified_id = entry.verified_id.clone();
+-        } else if let Some(id) = selected {
++        } else if let Some(id) = selected.or_else(|| self.copy_of.as_ref().map(|original| original.id.as_str())) {
+             if id.ends_with(manifest::UNDECLARED_ID_SUFFIX) && matches!(manifest::declared_id(&input.object), Ok(None))
+             {
+                 input.id = id.to_owned();
+@@ -2065,6 +2085,9 @@
+         prompt.verified_id = verified_id;
+         prompt.signed = extension.signed;
+         prompt.package_digest = digest;
++        if let Some(original) = &self.copy_of {
++            prompt.hosts.clone_from(&original.hosts);
++        }
+         prompt.replaces_folder_copy = replaces_folder_copy;
+         Ok((prompt, uuid))
+     }
+--- a/Libraries/LibWebView/Rust/src/web_extensions/installed.rs
++++ b/Libraries/LibWebView/Rust/src/web_extensions/installed.rs
+@@ -456,6 +456,16 @@
+         let entries = Self::read(directory, warnings, &mut Vec::new())?;
+         self.entries = Ok(entries);
+         Ok(())
++    }
++
++    // The caller deletes data for any unlisted package, so require the whole list to be present and valid.
++    pub(super) fn packages_for_copy(directory: &Path) -> Option<Vec<InstalledExtension>> {
++        if !Self::list_path(directory).is_file() {
++            return None;
++        }
++        let mut warnings = Vec::new();
++        let entries = Self::read(directory, &mut warnings, &mut Vec::new()).ok()?;
++        warnings.is_empty().then_some(entries)
+     }
+
+     fn list_path(directory: &Path) -> PathBuf {
+--- a/Libraries/LibWebView/Rust/src/web_extensions/ffi.rs
++++ b/Libraries/LibWebView/Rust/src/web_extensions/ffi.rs
+@@ -95,6 +95,67 @@
+     report_bytes(ctx, on_string, string.as_bytes());
+ }
+
++/// # Safety
++/// `registry` must be exclusively borrowed before loading. The source, ID and digest must live for the call.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn web_extensions_registry_mark_copy(
++    registry: &mut ExtensionRegistry,
++    source: &ExtensionRegistry,
++    id: FfiBytes,
++    digest: FfiBytes,
++) -> bool {
++    abort_on_panic(|| {
++        // SAFETY: The caller lends the bytes.
++        let (id, digest) = unsafe { (id.to_string_lossy(), digest.to_string_lossy()) };
++        let Some(entry) = source.installed_entry(&id) else {
++            return false;
++        };
++        if !entry.enabled || entry.removed || entry.package_digest.as_ref() != Some(&digest) {
++            return false;
++        }
++        registry.copy_of = Some(registry::CopyApproval {
++            id,
++            digest,
++            hosts: entry.approved_hosts.clone().unwrap_or_default(),
++        });
++        true
++    })
++}
++
++type OnCopyPackage = unsafe extern "C" fn(ctx: *mut c_void, id: FfiBytes, uuid: FfiBytes, digest: FfiBytes);
++
++/// # Safety
++/// `directory` lends its bytes for the call. The callback must accept `ctx` and borrow each package for the call.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn web_extensions_installed_copy_packages(
++    directory: FfiBytes,
++    ctx: *mut c_void,
++    on_package: OnCopyPackage,
++) -> bool {
++    abort_on_panic(|| {
++        // SAFETY: The caller lends the bytes.
++        let directory = unsafe { path_of(directory) };
++        let Some(entries) = super::installed::InstalledExtensions::packages_for_copy(&directory) else {
++            return false;
++        };
++        let bytes = |text: &str| FfiBytes::from_slice(text.as_bytes());
++        for entry in entries.iter().filter(|entry| !entry.removed) {
++            let digest = entry.package_digest.as_deref().unwrap_or_default();
++            // SAFETY: The caller accepts the package for the duration of this call.
++            unsafe { on_package(ctx, bytes(&entry.id), bytes(&entry.uuid), bytes(digest)) };
++        }
++        true
++    })
++}
++
++/// # Safety
++/// `name` lends its bytes for the call.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn web_extensions_is_package_uuid(name: FfiBytes) -> bool {
++    // SAFETY: The caller lends the bytes.
++    abort_on_panic(|| super::extension_uuids::is_valid_uuid(&unsafe { name.to_string_lossy() }))
++}
++
+ /// An empty `uuids_path` keeps the UUIDs in memory.
+ ///
+ /// # Safety
+@@ -351,7 +412,9 @@
+             .get_or_insert_with(|| super::sidebar::Sidebar::new(extension));
+     }
+     ffi_extension.tabs.permissions_did_change(&extension.manifest);
+-    browser_settings::permissions_did_change(&extension.id, permissions);
++    if registry.copy_of.is_none() {
++        browser_settings::permissions_did_change(&extension.id, permissions);
++    }
+     // NB: The scripting API keeps the content scripts that persist across sessions. Those of contentScripts, of
+     //     Manifest V2, go away with their pages.
+     let has_scripting_permission = permissions.has("scripting");
+@@ -3399,6 +3462,16 @@
+     abort_on_panic(|| Box::into_raw(Box::new(WindowModel::new())))
+ }
+
++/// # Safety
++/// `model` must come from `web_extensions_window_model_create()` and not be used again.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn web_extensions_window_model_destroy(model: *mut WindowModel) {
++    abort_on_panic(|| {
++        // SAFETY: The caller passes a model it owns.
++        drop(unsafe { Box::from_raw(model) });
++    });
++}
++
+ /// Returns whether the model took the report.
+ ///
+ /// # Safety

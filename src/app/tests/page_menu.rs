@@ -101,10 +101,11 @@ fn choose(runtime: &mut Runtime<AppState>, label: &str) {
     runtime.frame(1.0);
 }
 
-fn link(url: &str) -> PageMenu {
+pub(super) fn link(url: &str) -> PageMenu {
     PageMenu {
         request: 7,
         press: 0,
+        key_point: None,
         url: url.to_owned(),
         image: false,
         copyable_image: false,
@@ -232,7 +233,7 @@ fn a_link_opens_in_another_profile_without_the_page_it_was_on() {
         let source_url = state.browser.tab(tab).unwrap().url.clone();
         open_menu(&mut runtime, &fake, tab, link(url));
         assert_eq!(
-            labels(&runtime).contains(&"Open in Profile".to_owned()),
+            labels(&runtime).contains(&"Open in".to_owned()),
             offered,
             "{url}"
         );
@@ -240,11 +241,7 @@ fn a_link_opens_in_another_profile_without_the_page_it_was_on() {
             continue;
         }
 
-        crate::ui::components::menu::open_submenu(
-            &mut runtime,
-            "page-context-menu",
-            "Open in Profile",
-        );
+        crate::ui::components::menu::open_submenu(&mut runtime, "page-context-menu", "Open in");
         runtime.frame(0.5);
         runtime.frame(0.9);
         choose(&mut runtime, "Work");
@@ -291,7 +288,7 @@ fn only_web_links_without_sign_in_details_open_in_a_container() {
         open_menu(&mut runtime, &fake, tab, link(url));
         let rows = labels(&runtime);
         let offers = |label: &str| rows.iter().any(|row| row == label);
-        assert_eq!(offers("Open in Container"), offered, "{url}");
+        assert_eq!(offers("Open in"), offered, "{url}");
         assert!(offers("Open Link in New Tab"), "{url}");
         assert_eq!(offers("Save Link As…"), url.starts_with("https:"), "{url}");
 
@@ -305,7 +302,7 @@ fn only_web_links_without_sign_in_details_open_in_a_container() {
                 assert_eq!(state.browser.active_tab().unwrap().id(), tab);
                 assert_eq!(
                     state.toasts.shown.last().unwrap().toast.message,
-                    "Could not open this page in the selected container"
+                    "Could not open this page with the selected container"
                 );
             }
         }
@@ -389,7 +386,7 @@ fn a_native_page_menu_answers_only_for_itself() {
         assert!(!opens(&fake, 7), "{answer:?}");
         let state = &runtime.state;
         assert!(state.page_menu_answers(tab, 8), "{answer:?}");
-        assert_eq!(state.container_editor, None, "{answer:?}");
+        assert!(state.container_editor.is_none(), "{answer:?}");
         assert_eq!(state.toasts.shown.is_empty(), answer.is_none());
 
         // The newer menu still answers for itself.
@@ -400,7 +397,7 @@ fn a_native_page_menu_answers_only_for_itself() {
         assert!(!state.page_menu.open(), "{answer:?}");
         let editing = state.container_editor.is_some();
         assert_eq!(editing, answer == Some("New Container…"));
-        runtime.update(|state, _| state.close_profile_editor());
+        runtime.update(|state, _| state.close_container_editor());
         runtime.frame(1.0);
     }
     crate::app::unregister_window(runtime.state.window_id);
@@ -660,6 +657,259 @@ fn a_page_menu_opens_only_for_the_newest_press() {
         }
         assert!(runtime.state.page_menu_answers(tab, 8), "{order:?}");
     }
+}
+
+/// A key opens the menu where a right-click at the point the engine gave would open it.
+#[test]
+fn a_key_opens_the_menu_where_the_engine_placed_it() {
+    let menu_rect = |runtime: &mut Runtime<AppState>| {
+        for step in 1..20 {
+            runtime.frame(1.0 + f64::from(step) * 0.016);
+        }
+        assert!(!labels(runtime).is_empty());
+        let menu = runtime.elements().into_iter();
+        let mut menu = menu.filter(|element| element.role == "menu" && !element.exiting);
+        menu.next().unwrap().rect
+    };
+    for (scale, split) in [(1.0, false), (2.0, false), (1.5, true)] {
+        let (mut runtime, fake, tab) = window(false);
+        if split {
+            let other = runtime.state.browser.open_tab("other.example").unwrap();
+            runtime.state.browser.split = crate::browser::split::Split::of(&[other, tab], 0.5);
+            runtime.state.activate(tab);
+        }
+        runtime.env = Env::new(false, scale);
+        runtime.update(|_, _| ());
+        runtime.frame(0.2);
+        runtime.frame(0.2);
+        let page = focus_page(&mut runtime);
+        assert_eq!(runtime.state.browser.scale(), scale);
+        fake.commands.try_iter().for_each(drop);
+
+        press_key(&mut runtime, Key::ContextMenu);
+        assert!(fake.commands.try_iter().any(|command| matches!(
+            command,
+            Command::View(id, ViewCommand::Key(key))
+                if id == tab && key.pressed && key.key == elaris::engine_api::Key::ContextMenu
+        )));
+        let point = [60.0, 90.0];
+        let menu = PageMenu {
+            key_point: Some(point.map(|at| (at * scale) as i32)),
+            ..link("https://target.example/a")
+        };
+        poll(&mut runtime, &fake, vec![Update::ContextMenu(tab, menu)]);
+        assert!(runtime.state.page_menu_answers(tab, 7), "{scale} {split}");
+        let opened = menu_rect(&mut runtime);
+
+        // The arrows move through the menu, and Escape gives the page its keyboard back.
+        assert_eq!(focused_label(&runtime), "Open Link in New Tab");
+        press_key(&mut runtime, Key::Down);
+        assert_eq!(focused_label(&runtime), "Open Link in New Window");
+        press_key(&mut runtime, Key::Escape);
+        runtime.frame(2.0);
+        assert!(!runtime.state.page_menu.open());
+        assert_eq!(focused_label(&runtime), "Web page");
+        fake.commands.try_iter().for_each(drop);
+        runtime.secondary_down(page[0] + point[0], page[1] + point[1]);
+        runtime.secondary_up(page[0] + point[0], page[1] + point[1]);
+        runtime.frame(2.1);
+        let press = fake.commands.try_iter().find_map(|command| match command {
+            Command::View(_, ViewCommand::Mouse(event)) if event.press != 0 => Some(event.press),
+            _ => None,
+        });
+        let menu = PageMenu {
+            press: press.unwrap(),
+            ..link("https://target.example/a")
+        };
+        poll(&mut runtime, &fake, vec![Update::ContextMenu(tab, menu)]);
+        assert_eq!(menu_rect(&mut runtime), opened, "{scale} {split}");
+        assert_eq!(focused_label(&runtime), "Web page");
+    }
+}
+
+fn key_menu(tab: TabId) -> Update {
+    let menu = PageMenu {
+        key_point: Some([60, 90]),
+        ..link("https://target.example/a")
+    };
+    Update::ContextMenu(tab, menu)
+}
+
+#[test]
+fn a_right_click_supersedes_a_key_even_if_the_page_cancels_the_click() {
+    let (mut runtime, fake, tab) = window(false);
+    focus_page(&mut runtime);
+    press_key(&mut runtime, Key::ContextMenu);
+    let press = right_click(&mut runtime, &fake);
+    runtime.repeat_key(KeyEvent {
+        key: Key::ContextMenu,
+        mods: Mods::default(),
+    });
+    runtime.frame(0.3);
+    assert!(fake.commands.try_iter().any(|command| matches!(
+        command,
+        Command::View(id, ViewCommand::Key(key))
+            if id == tab && key.repeat && key.key == elaris::engine_api::Key::ContextMenu
+    )));
+    poll(&mut runtime, &fake, vec![key_menu(tab)]);
+    assert!(!runtime.state.page_menu.open());
+
+    // If the page does answer, only the pointer's menu can open.
+    let pointer = PageMenu {
+        press,
+        request: 8,
+        ..link("https://target.example/b")
+    };
+    let answer = Update::ContextMenu(tab, pointer);
+    poll(&mut runtime, &fake, vec![answer, key_menu(tab)]);
+    assert!(runtime.state.page_menu_answers(tab, 8));
+}
+
+#[test]
+fn a_menu_key_replaces_a_pending_right_click() {
+    let (mut runtime, fake, tab) = window(false);
+    focus_page(&mut runtime);
+    let press = right_click(&mut runtime, &fake);
+    let pointer = PageMenu {
+        press,
+        ..link("https://target.example/b")
+    };
+    if cfg!(target_os = "macos") {
+        press_key(&mut runtime, Key::ContextMenu);
+    } else {
+        runtime.key(KeyEvent {
+            key: Key::Function(10),
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        });
+        runtime.frame(0.3);
+    }
+    poll(&mut runtime, &fake, vec![Update::ContextMenu(tab, pointer)]);
+    assert!(!runtime.state.page_menu.open());
+    poll(&mut runtime, &fake, vec![key_menu(tab)]);
+    assert!(runtime.state.page_menu_answers(tab, 7));
+}
+
+#[test]
+fn dismissing_a_pending_key_menu_discards_its_reply() {
+    let (mut runtime, fake, tab) = window(false);
+    focus_page(&mut runtime);
+    press_key(&mut runtime, Key::ContextMenu);
+    assert!(runtime.state.page_menu.belongs_to(tab));
+    runtime.state.dismiss_page_menu();
+    poll(&mut runtime, &fake, vec![key_menu(tab)]);
+    assert!(!runtime.state.page_menu.open());
+}
+
+#[test]
+fn a_late_key_menu_stays_closed_once_the_page_loses_the_keyboard() {
+    let (mut runtime, fake, tab) = window(false);
+    focus_page(&mut runtime);
+    press_key(&mut runtime, Key::ContextMenu);
+    runtime.update(|_, tx| tx.blur());
+    runtime.frame(0.3);
+    assert!(!runtime.state.page_menu.belongs_to(tab));
+
+    focus_page(&mut runtime);
+    poll(&mut runtime, &fake, vec![key_menu(tab)]);
+    assert!(!runtime.state.page_menu.open());
+    press_key(&mut runtime, Key::ContextMenu);
+    poll(&mut runtime, &fake, vec![key_menu(tab)]);
+    assert!(runtime.state.page_menu.open());
+}
+
+#[test]
+fn reactivating_the_window_before_the_first_reply_discards_the_key_menu() {
+    let (mut runtime, fake, tab) = window(false);
+    focus_page(&mut runtime);
+    press_key(&mut runtime, Key::ContextMenu);
+    assert!(runtime.state.page_menu.belongs_to(tab));
+    for focused in [false, true] {
+        runtime.window_focus(focused);
+        runtime.update(|state, tx| crate::app::on_window_focus(state, focused, tx));
+    }
+    poll(&mut runtime, &fake, vec![key_menu(tab)]);
+    assert!(runtime.state.browser.page_focused());
+    assert!(!runtime.state.page_menu.open());
+}
+
+#[test]
+fn losing_page_focus_preserves_a_pending_right_click() {
+    let (mut runtime, fake, tab) = window(false);
+    focus_page(&mut runtime);
+    let press = right_click(&mut runtime, &fake);
+    runtime.update(|_, tx| tx.blur());
+    runtime.frame(0.3);
+    let pointer = PageMenu {
+        press,
+        ..link("https://target.example/b")
+    };
+    poll(&mut runtime, &fake, vec![Update::ContextMenu(tab, pointer)]);
+    assert!(runtime.state.page_menu_answers(tab, 7));
+}
+
+#[test]
+fn a_late_key_menu_stays_closed_in_an_inactive_window() {
+    let (mut runtime, fake, tab) = window(false);
+    focus_page(&mut runtime);
+    press_key(&mut runtime, Key::ContextMenu);
+    runtime.window_focus(false);
+    runtime.update(|state, tx| crate::app::on_window_focus(state, false, tx));
+    runtime.frame(0.3);
+    assert_eq!(focused_label(&runtime), "Web page");
+
+    poll(&mut runtime, &fake, vec![key_menu(tab)]);
+    assert!(!runtime.state.browser.page_focused());
+    assert!(!runtime.state.page_menu.open());
+}
+
+/// The menu takes the keyboard, so the page can miss the release of the F10 that opened it.
+#[test]
+fn f10_is_released_as_the_key_it_was_last_pressed_as() {
+    let (mut runtime, fake, _) = window(false);
+    focus_page(&mut runtime);
+    fake.commands.try_iter().for_each(drop);
+    let mut f10 = |shift, pressed| {
+        let mods = Mods {
+            shift,
+            ..Mods::default()
+        };
+        let key = Key::Function(10);
+        let code = Some(elaris_ui::PhysicalKeyCode::F10);
+        let event = KeyEvent { key, mods };
+        assert!(runtime.state.browser.key(&event, pressed, false, code));
+        fake.commands.try_iter().find_map(|command| match command {
+            Command::View(_, ViewCommand::Key(key)) => Some(key.key),
+            _ => None,
+        })
+    };
+    f10(true, true);
+    let pressed = f10(false, true);
+    assert_eq!(pressed, Some(elaris::engine_api::Key::Function(10)));
+    assert_eq!(f10(false, false), pressed);
+}
+
+/// Gives the active page the keyboard. Returns its rect in the window.
+fn focus_page(runtime: &mut Runtime<AppState>) -> [f32; 4] {
+    let key = crate::ui::viewport::page_focus_key(&runtime.state.browser);
+    runtime.update(|_, tx| tx.focus(key, false));
+    runtime.frame(0.25);
+    let page = runtime.elements().into_iter();
+    let mut page = page.filter(|element| element.key.as_deref() == Some(key));
+    page.next().unwrap().rect
+}
+
+fn focused_label(runtime: &Runtime<AppState>) -> String {
+    let focused = runtime.elements().into_iter().find(|it| it.focused);
+    focused.and_then(|it| it.label).unwrap_or_default()
+}
+
+fn press_key(runtime: &mut Runtime<AppState>, key: Key) {
+    let mods = Mods::default();
+    runtime.key(KeyEvent { key, mods });
+    runtime.frame(0.3);
 }
 
 #[test]

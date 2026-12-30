@@ -668,15 +668,15 @@ fn wayland_starts_solid_and_restores_frosted_when_blur_returns() {
 
 #[cfg(elaris_ui = "macos")]
 #[test]
-fn window_glass_does_not_change_control_tints() {
+fn window_glass_does_not_change_light_control_tints() {
     let mut settings = Settings {
         glass_enabled: true,
         tint_opacity: 20,
         ..Settings::default()
     };
-    let on = for_settings(&settings, true);
+    let on = for_settings(&settings, false);
     settings.glass_enabled = false;
-    let off = for_settings(&settings, true);
+    let off = for_settings(&settings, false);
     assert!(on.window.a < off.window.a);
     assert_eq!(off.window.a, 1.0);
     assert_eq!(on.address_field, off.address_field);
@@ -962,6 +962,175 @@ fn increased_contrast_keeps_menus_and_panels_solid() {
             follow_system_contrast(increased);
             assert_eq!(menu_panel_glass(&state), !increased);
             assert_eq!(window_panel_glass(&state), !increased);
+        }
+    }
+}
+
+fn frosted(tint_opacity: u8, dark: bool) -> Theme {
+    for_settings(
+        &Settings {
+            glass_enabled: true,
+            tint_opacity,
+            ..Settings::default()
+        },
+        dark,
+    )
+}
+
+#[test]
+fn dark_glass_fills_lighten_the_backdrop_without_greying_it() {
+    let _guard = SystemPrefsGuard;
+    follow_compositor_blur(true);
+    let encoded = |color: Color| [color.r, color.g, color.b].map(elaris_ui::color::srgb_encode);
+    for tint in [0, 15, 37, 60, 100] {
+        let t = frosted(tint, true);
+        for wallpaper in ["#226b9c", "#e15f3c", "#1ea896", "#783cbe", "#0a0c16"] {
+            let window = srgb_over(t.window, elaris_ui::color::hex(wallpaper).unwrap());
+            let mut last = window;
+            // Each step is lighter than the one before, in every channel.
+            for fill in [t.address_field, t.tab_drag, t.tab_active] {
+                let shown = srgb_over(fill, window);
+                for (lit, below) in encoded(shown).into_iter().zip(encoded(last)) {
+                    assert!(lit > below, "{wallpaper} at {tint}: {shown:?} on {last:?}");
+                }
+                last = shown;
+            }
+            // The current tab's title is at least as clear as those of the tabs beside it.
+            assert!(contrast(t.text, last) >= contrast(t.text_muted, window));
+        }
+    }
+}
+
+// macOS also draws its own glass material behind the tint, which these colours can't model.
+#[cfg(elaris_ui = "linux")]
+#[test]
+fn dark_glass_labels_stay_readable_over_dark_and_mid_wallpapers() {
+    let _guard = SystemPrefsGuard;
+    follow_compositor_blur(true);
+    // Lightening alone can't keep labels readable over bright wallpapers at low opacity.
+    for (tint, wallpaper) in [
+        (15, "#0a0c16"),
+        (15, "#226b9c"),
+        (37, "#1ea896"),
+        (60, "#e15f3c"),
+        (100, "#fdcb47"),
+    ] {
+        let t = frosted(tint, true);
+        assert_eq!(t.tab_text(false, false), t.text_muted);
+        assert_eq!(t.tab_text(false, true), t.control_muted());
+        assert_ne!(t.control_muted(), t.text);
+        let window = srgb_over(t.window, elaris_ui::color::hex(wallpaper).unwrap());
+        for fill in [t.address_field, t.tab_drag, t.tab_active] {
+            let shown = srgb_over(fill, window);
+            for (ink, minimum) in [(t.text, 4.5), (t.control_muted(), 4.5), (t.icon, 3.0)] {
+                let ratio = contrast(ink, shown);
+                assert!(ratio >= minimum, "{wallpaper} at {tint}: {ink:?} = {ratio}");
+            }
+        }
+        // The field must not vanish into a dark window.
+        assert!(contrast(srgb_over(t.address_field, window), window) >= 1.02);
+    }
+}
+
+#[cfg(elaris_ui = "linux")]
+#[test]
+fn address_zoom_strengthens_its_label_only_on_glass() {
+    use crate::ui::sidebar::header::zoom_indicator;
+    use elaris_ui::{Env, Runtime};
+
+    let _guard = SystemPrefsGuard;
+    follow_compositor_blur(true);
+    let t = frosted(15, true);
+    for (connected, ink) in [(false, t.control_muted()), (true, t.text_muted)] {
+        let mut state = crate::app::AppState::new(Some("https://example.org"));
+        state.settings.tab_layout = elaris_core::settings::TabLayout::Horizontal;
+        state.settings.compact_tabs = false;
+        state.settings.horizontal_connected_tabs = connected;
+        let id = state.browser.active_tab().unwrap().id();
+        state.browser.tab_mut(id).unwrap().zoom_override = Some(125);
+        let mut ui = Runtime::new(
+            state,
+            |state, _| zoom_indicator(state, &frosted(15, true), &mut Vec::new()).unwrap(),
+            (200.0, 40.0),
+            Env::new(true, 1.0),
+        );
+        ui.frame(0.0);
+        let label = ui
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref() == Some("125%"))
+            .unwrap();
+        assert_eq!(label.text_color, Some(ink));
+    }
+}
+
+#[test]
+fn a_toolbar_over_a_page_keeps_its_grey_under_glass() {
+    let _guard = SystemPrefsGuard;
+    follow_compositor_blur(true);
+    let mut state = crate::app::AppState::new(Some("https://example.com/"));
+    state.settings.glass_enabled = true;
+    state.settings.tint_opacity = 20;
+    let page = elaris_ui::color::hex("#2563eb").unwrap();
+    let toolbar = toolbar_theme(&state, page);
+    assert!(toolbar.dark);
+    assert_eq!(toolbar.address_field.alpha(1.0), dark_field());
+    assert_eq!(toolbar.control_muted(), toolbar.text_muted);
+    assert_ne!(
+        toolbar.address_field,
+        for_window(&state, true).address_field
+    );
+}
+
+#[test]
+fn only_dark_glass_uses_the_translucent_highlights() {
+    let _guard = SystemPrefsGuard;
+    follow_compositor_blur(true);
+    let glass = frosted(20, true);
+    assert!(glass.lifts_glass());
+    assert!(!frosted(20, false).lifts_glass());
+    let is_white = |t: &Theme| t.address_field.alpha(1.0) == Color::WHITE;
+    assert!(is_white(&glass));
+    let greys = solid(true);
+    // Opaque and carried surfaces keep a grey, never the white itself.
+    assert_eq!(glass.opaque_field(), greys.address_field.alpha(1.0));
+    assert_eq!(glass.opaque_tab(), greys.tab_active.alpha(1.0));
+    assert_eq!(glass.carried(glass.tab_drag), glass.opaque_field());
+
+    assert!(!is_white(&greys));
+    assert_eq!(greys.carried(greys.tab_drag), greys.tab_drag);
+    REDUCED_TRANSPARENCY.set(true);
+    let reduced = frosted(20, true);
+    REDUCED_TRANSPARENCY.set(false);
+    assert_eq!(reduced.address_field, dark_field());
+    assert_eq!(reduced.tab_active, dark_tab());
+    follow_system_contrast(true);
+    let increased = frosted(20, true);
+    let expected = tinted(
+        true,
+        increased.window.a,
+        true,
+        Accent::Named(AccentColor::Blue),
+    );
+    assert_eq!(increased.address_field, expected.address_field);
+    assert_eq!(increased.tab_active, expected.tab_active);
+    assert_eq!(increased.tab_drag, expected.tab_drag);
+}
+
+#[test]
+fn dark_glass_drag_titles_stay_readable_over_white() {
+    let _guard = SystemPrefsGuard;
+    follow_compositor_blur(true);
+    let t = frosted(60, true);
+    for over in [paint as fn(Color, Color) -> Color, srgb_over] {
+        let drag = over(t.carried(t.tab_drag), Color::WHITE);
+        let active = over(t.carried(t.tab_active), Color::WHITE);
+        let pane = over(t.address_field, active);
+        for background in [drag, active, pane] {
+            for ink in [t.text, t.text_muted] {
+                let ratio = contrast(ink, background);
+                assert!(ratio >= 4.5, "{ink:?} on {background:?}: {ratio}");
+            }
         }
     }
 }

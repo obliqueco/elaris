@@ -1570,8 +1570,7 @@ fn a_profile_is_not_deleted_while_a_tab_moves() {
 
     for state in [&mut source, &mut destination] {
         for profile in [unused, work] {
-            state.delete_profile(profile);
-            assert_eq!(state.profile_error.take().as_deref(), Some(WAIT));
+            assert_eq!(state.remove_profile(profile).unwrap_err().to_string(), WAIT);
             assert!(host.registry().get(profile).is_ok());
         }
     }
@@ -1580,8 +1579,7 @@ fn a_profile_is_not_deleted_while_a_tab_moves() {
     assert!(saved.uses_profile(work.raw()), "the moving tab stays saved");
 
     assert!(source.cancel_tab_transfer());
-    source.delete_profile(unused);
-    assert_eq!(source.profile_error, None);
+    source.remove_profile(unused).unwrap();
     assert!(host.registry().get(unused).is_err());
 }
 
@@ -1605,10 +1603,11 @@ fn a_space_keeps_its_profile_while_its_favourite_moves() {
     assert!(source.advance_tab_transfer(tx));
 
     source.open_space_editor(Some(space), tx);
-    source.pick_space_profile(ProfileId::DEFAULT);
+    source.pick_space_profile(Some(source.browser.space_profile(home)));
     source.save_space_editor(tx);
     let editor = source.spaces_ui.editor.as_ref().unwrap();
     assert_eq!(editor.error.as_deref(), Some(WAIT));
+    source.ask_delete_space(tx);
     source.delete_space_confirmed(tx);
     let editor = source.spaces_ui.editor.as_ref().unwrap();
     assert_eq!(editor.error.as_deref(), Some(WAIT));
@@ -1619,9 +1618,10 @@ fn a_space_keeps_its_profile_while_its_favourite_moves() {
         source.browser.tab(tab).unwrap().section(),
         TabSection::Favourite
     );
+    source.ask_delete_space(tx);
     source.delete_space_confirmed(tx);
     let editor = source.spaces_ui.editor.as_ref().unwrap();
-    assert!(editor.error.as_ref().unwrap().contains("No other space"));
+    assert!(editor.error.as_ref().unwrap().contains("No other Space"));
     assert!(source.browser.spaces().contains(home) && source.browser.spaces().contains(space));
 }
 

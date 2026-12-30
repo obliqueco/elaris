@@ -69,7 +69,8 @@ fn view(picker: &Option<Picker>, cx: &mut Cx<Option<Picker>>) -> El {
         .child(icon_picker::panel(
             picker.selected.as_deref(),
             &picker.appearance.palette(cx.system_dark()),
-            move |_: &mut Option<Picker>, choice| answer(owner, Answer::Pick(choice)),
+            icon_picker::Grid::Still,
+            move |_: &mut Option<Picker>, choice, _| answer(owner, Answer::Pick(choice)),
         ))
 }
 

@@ -4,6 +4,7 @@
 //! last told about it. The browser owns every tab and is the only one to change them.
 
 mod favicon_colors;
+mod player;
 mod surface;
 
 use crate::engine::{TabUpdate, Thumbnail};
@@ -108,7 +109,8 @@ impl Eq for TabExtensionButton {}
 
 pub(crate) struct ExtensionReview {
     pub(crate) visit: u64,
-    pub(crate) pending: usize,
+    /// Installation list revision for each request, in engine reply order.
+    pub(crate) pending: std::collections::VecDeque<u64>,
     pub(crate) packages: std::collections::VecDeque<std::path::PathBuf>,
     pub(crate) download: Option<tempfile::TempPath>,
     pub(crate) prompts: std::collections::VecDeque<elaris::ladybird::ExtensionPrompt>,
@@ -120,7 +122,7 @@ impl Default for ExtensionReview {
         static NEXT_VISIT: AtomicU64 = AtomicU64::new(1);
         Self {
             visit: NEXT_VISIT.fetch_add(1, Ordering::Relaxed),
-            pending: 0,
+            pending: Default::default(),
             packages: Default::default(),
             download: None,
             prompts: Default::default(),
@@ -145,6 +147,18 @@ pub(crate) enum ExtensionPageWait {
 pub(crate) struct Site {
     pub(crate) profile: ProfileId,
     pub(crate) container: Option<std::sync::Arc<ProfileLease>>,
+}
+
+impl Site {
+    pub(crate) fn key(&self) -> (ProfileId, ContainerId) {
+        (self.profile, self.container_id())
+    }
+
+    pub(crate) fn container_id(&self) -> ContainerId {
+        self.container
+            .as_ref()
+            .map_or(ContainerId::DEFAULT, |lease| lease.container_id())
+    }
 }
 
 impl From<ProfileId> for Site {
@@ -244,6 +258,7 @@ pub(crate) struct Tab {
     pub(crate) playing_audio: bool,
     pub(crate) screen_wake_lock: bool,
     pub(crate) playback: Option<elaris::engine_api::Playback>,
+    player: player::Standing,
     pub(crate) artwork: Option<Pixels>,
     /// The user muted the tab. The engine forgets it with the view, so each new view gets it again.
     pub(crate) muted: bool,
@@ -542,6 +557,7 @@ impl Tab {
             playing_audio: false,
             screen_wake_lock: false,
             playback: None,
+            player: Default::default(),
             artwork: None,
             muted: false,
             crash: None,
@@ -596,14 +612,12 @@ impl Tab {
         self.id
     }
 
-    /// Whether this is still a New Tab of the default profile that has gone nowhere else, which an
+    /// Whether this is still a New Tab that has gone nowhere else, which an
     /// extension's page can replace.
-    pub(crate) fn is_fresh_default_new_tab(&self) -> bool {
-        self.default_context()
-            && self
-                .internal
-                .as_ref()
-                .is_some_and(InternalRoute::is_new_tab)
+    pub(crate) fn is_fresh_new_tab(&self) -> bool {
+        self.internal
+            .as_ref()
+            .is_some_and(InternalRoute::is_new_tab)
             && self.section() == TabSection::Regular
             && !self.can_go_back
             && !self.can_go_forward
@@ -642,8 +656,7 @@ impl Tab {
     }
 
     pub(crate) fn container_id(&self) -> ContainerId {
-        self.container()
-            .map_or(ContainerId::DEFAULT, |info| info.id)
+        self.site.container_id()
     }
 
     pub(crate) fn default_context(&self) -> bool {
@@ -973,12 +986,7 @@ impl Tab {
             TabUpdate::PlayingAudio(playing) => {
                 return std::mem::replace(&mut self.playing_audio, playing) != playing;
             }
-            TabUpdate::Playback(playback) => {
-                if playback.is_none() {
-                    self.artwork = None;
-                }
-                self.playback = playback;
-            }
+            TabUpdate::Playback(playback) => self.set_playback(playback),
             TabUpdate::Artwork(artwork) => {
                 self.artwork =
                     artwork.map(|image| Pixels::from_rgba(image.width, image.height, image.rgba));
@@ -997,8 +1005,7 @@ impl Tab {
                 self.playing_audio = false;
                 self.screen_wake_lock = false;
                 self.permissions_in_use = [false; PermissionKind::ALL.len()];
-                self.playback = None;
-                self.artwork = None;
+                self.set_playback(None);
                 self.crash = crash;
             }
             // The browser's swipe tracking takes these before they reach a tab.

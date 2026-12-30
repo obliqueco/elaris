@@ -139,6 +139,9 @@ the main Metal layer, and the hosted AppKit view sits above both. When the kit d
 higher overlay (such as a menu or prompt), keep the panel in the parent pass so the higher
 overlay stays visible. Glass off and Reduce Transparency also use the themed parent pass.
 This does not change inline address editing or allow a surface inside the captured subtree.
+The omnibox slides its host in and fades only the content over it. It never scales the host, which
+would rebuild the swapchain in every frame, or fades the glass view. It releases the host at once
+on close, while the dim fades.
 
 Check on a physical Mac before shipping:
 

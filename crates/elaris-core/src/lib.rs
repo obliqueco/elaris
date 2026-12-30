@@ -12,6 +12,7 @@ pub mod context;
 pub mod dev;
 pub mod download_history;
 pub mod downloads;
+pub mod extension_access;
 pub mod history;
 pub mod keybindings;
 pub mod log;

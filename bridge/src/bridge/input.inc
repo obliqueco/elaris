@@ -329,7 +329,7 @@ extern "C" int32_t elaris_ladybird_key_event(ElarisLadybirdView* handle, ElarisL
     auto is_shortcut = (event->modifiers & (ELARIS_LADYBIRD_MOD_CTRL | ELARIS_LADYBIRD_MOD_SUPER)) != 0;
     auto should_insert_text = type == Web::KeyEvent::Type::KeyDown && code_point != 0 && !is_shortcut;
     auto input = Web::KeyEvent{type, key, modifiers, code_point, event->repeat != 0, should_insert_text, nullptr};
-    if (type == Web::KeyEvent::Type::KeyDown && key == Web::UIEvents::KeyCode::Key_Menu)
+    if (type == Web::KeyEvent::Type::KeyDown && key == Web::UIEvents::KeyCode::Key_Menu && !event->repeat)
         handle->view->enqueue_menu_input(AK::move(input), 0);
     else
         handle->view->enqueue_input_event(AK::move(input));

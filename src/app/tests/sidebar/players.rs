@@ -22,10 +22,11 @@ fn window(pages: usize) -> (Runtime<AppState>, Vec<TabId>, TabId) {
     for (age, id) in playing.iter().enumerate() {
         let tab = state.browser.tab_mut(*id).unwrap();
         tab.last_seen = seen - std::time::Duration::from_secs(age as u64);
-        tab.playback = Some(Playback {
+        tab.set_playback(Some(Playback {
+            artist: "Someone".into(),
             playing: true,
             ..Default::default()
-        });
+        }));
     }
     let mut ui = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::default());
     ui.poll = Some(crate::app::poll);
@@ -125,15 +126,72 @@ fn a_tab_cut_off_while_the_players_are_open_shows_once_they_close() {
     assert!(top(&ui, &row) + element_rect(&ui, &row).unwrap()[3] <= y + h + 0.5);
 }
 
+/// The tooltip that resting on the front player's title shows, once its tab and what it plays
+/// have these titles.
+fn title_tooltip(tab_title: &str, media_title: &str) -> Option<String> {
+    let (mut ui, playing, _) = window(1);
+    ui.update(|state, _| {
+        for id in &playing[1..] {
+            state.browser.tab_mut(*id).unwrap().playback = None;
+        }
+        let tab = state.browser.tab_mut(playing[0]).unwrap();
+        tab.title = tab_title.into();
+        let playback = tab.playback.as_mut().unwrap();
+        playback.title = media_title.into();
+        playback.artist = "Someone".into();
+    });
+    settle(&mut ui);
+    let [x, y, _, h] = element_rect(&ui, "player-source").unwrap();
+    ui.pointer_move(x + theme::ICON_BUTTON + 16.0, y + h * 0.3);
+    settle(&mut ui);
+    ui.frame(ui.help_delay + 0.1);
+    ui.help_tooltip().map(|(text, _)| text.to_owned())
+}
+
+#[test]
+fn a_players_tooltip_never_repeats_the_title_it_shows() {
+    assert_eq!(title_tooltip("Lounge", ""), None);
+    assert_eq!(title_tooltip("Song | Radio", "Song"), None);
+    // Cut off, or from a tab with another name, it says something new.
+    let long = "A very long evening of music from the hideout, part one of many";
+    assert_eq!(title_tooltip(long, "").as_deref(), Some(long));
+    assert_eq!(title_tooltip("Radio", "Song").as_deref(), Some("Radio"));
+    for label in ["Lovely Day FM", "Songs I Love"] {
+        assert_eq!(title_tooltip(label, "Love").as_deref(), Some(label));
+    }
+}
+
 #[test]
 fn players_that_end_while_open_leave_nothing_open() {
     let (mut ui, playing, _) = window(1);
     rest_on(&mut ui, playing[0]);
     ui.update(|state, _| {
         for id in &playing {
-            state.browser.tab_mut(*id).unwrap().playback = None;
+            state.browser.tab_mut(*id).unwrap().set_playback(None);
         }
     });
     settle(&mut ui);
     assert!(!ui.state.sidebar.players_open());
+}
+
+#[test]
+fn a_live_stream_wakes_an_idle_window_for_its_player() {
+    use crate::engine::{Engine, TabUpdate, Update};
+
+    let (mut ui, playing, _) = window(1);
+    let idle = ui.wake_deadline();
+    assert!(idle.is_none_or(|at| at - ui.clock > 11.0));
+    let (engine, fake) = Engine::fake();
+    ui.update(|state, _| state.browser.connect(engine));
+    let stream = Playback {
+        activation: 1,
+        playing: true,
+        ..Default::default()
+    };
+    fake.updates
+        .send(Update::Tab(playing[0], TabUpdate::Playback(Some(stream))))
+        .unwrap();
+    settle(&mut ui);
+    assert!(element_rect(&ui, &card(playing[0])).is_none());
+    assert!(ui.wake_deadline().is_some_and(|at| at - ui.clock <= 10.0));
 }

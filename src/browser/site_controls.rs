@@ -115,6 +115,7 @@ pub(crate) struct SiteControlPresentation {
     pub(crate) horizontal: bool,
     pub(crate) tab: Option<TabId>,
     pub(crate) extensions: Option<Vec<std::sync::Arc<crate::tab::TabExtensionButton>>>,
+    pub(crate) extension_controls: bool,
     /// The pinned extensions the window's tab layout has a button for.
     pub(crate) pins: PinnedExtensions,
     pub(crate) url: Option<String>,
@@ -207,18 +208,27 @@ impl SiteControlPresentation {
                 .unwrap_or(SiteForceDark::FollowGlobal)
         };
         let permissions_ready = origin.is_some() && (!private || private_permissions.is_some());
+        let extension_controls = state.extension_controls_allowed();
         Self {
             autoplay,
             autoplay_default: settings.autoplay,
             force_dark,
             horizontal: state.horizontal_tabs(),
             pins: state.shown_extension_pins(),
+            extension_controls,
             extensions: state
                 .extension_actions_allowed()
                 .then(|| {
                     state
                         .extension_source_tab()
-                        .and_then(|tab| tab.extensions.clone())
+                        .filter(|tab| tab.extensions.is_some())
+                        .map(|tab| {
+                            state
+                                .browser
+                                .extension_buttons(tab)
+                                .cloned()
+                                .collect::<Vec<_>>()
+                        })
                         .or_else(|| {
                             // An Elaris page has no web view whose buttons to show, so it names the
                             // installed extensions, which a website runs, and the manager is always
@@ -252,7 +262,7 @@ impl SiteControlPresentation {
                         })
                 })
                 .flatten()
-                .filter(|buttons| !private || !buttons.is_empty()),
+                .filter(|buttons| extension_controls || !buttons.is_empty()),
             tab: state.browser.active_tab().map(|tab| tab.id()),
             url,
             reader: crate::ui::reader::action(state).map(|(_, label)| label),
@@ -268,11 +278,11 @@ impl SiteControlPresentation {
 
 impl AppState {
     /// The tab whose extension buttons the site controls show: the active tab, or on a native
-    /// page, which has no web view of its own, the first website tab of its profile that has
+    /// page, which has no web view of its own, the first website tab of its container that has
     /// them.
     pub(crate) fn extension_source_tab(&self) -> Option<&crate::tab::Tab> {
         let active = self.browser.active_tab()?;
-        if active.container().is_some() {
+        if !self.browser.extensions_run_in(active) {
             return None;
         }
         if !active.is_internal() {
@@ -283,7 +293,7 @@ impl AppState {
         }
         self.browser.tabs().iter().find(|tab| {
             tab.profile() == active.profile()
-                && tab.container().is_none()
+                && tab.container_id() == active.container_id()
                 && !tab.is_internal()
                 && tab.extensions.is_some()
         })
@@ -370,7 +380,10 @@ impl AppState {
                 let Some(tab) = self.extension_source_tab() else {
                     return;
                 };
-                let Some(button) = tab.extensions.iter().flatten().find(|b| b.serial == serial)
+                let Some(button) = self
+                    .browser
+                    .extension_buttons(tab)
+                    .find(|b| b.serial == serial)
                 else {
                     return;
                 };
@@ -384,7 +397,10 @@ impl AppState {
                     // The view reports only running extensions. Pins also belong to disabled ones.
                     self.browser.manage_extensions(
                         id,
-                        ExtensionTarget::Removal(button.id.clone()),
+                        ExtensionTarget::Removal {
+                            id: button.id.clone(),
+                            visit: None,
+                        },
                         ExtensionManagement::List,
                     );
                 } else if button.enabled {

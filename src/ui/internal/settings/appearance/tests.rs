@@ -364,3 +364,47 @@ fn cancelling_a_grain_drag_keeps_the_strength_to_turn_back_on_at() {
     ui.update(|state, _| state.set_space_grain_enabled(true));
     assert_eq!(ui.state.space_grain(), (true, 70));
 }
+
+#[test]
+fn the_space_theme_button_sits_level_with_its_heading_and_caption() {
+    for width in [1280.0, 420.0] {
+        let mut ui = appearance(width, true);
+        let names = |e: &elaris_ui::ElementInfo, name| {
+            e.label.as_deref().or(e.text.as_deref()) == Some(name)
+        };
+        let title = |ui: &Runtime<AppState>| {
+            let elements = ui.elements();
+            let found = elements
+                .iter()
+                .find(|e| e.role == "heading" && names(e, "Window effects"));
+            let card = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some("settings-section-Window effects"));
+            (found.unwrap().rect, card.unwrap().rect)
+        };
+        let (plain, plain_card) = title(&ui);
+        ui.update(|state, _| state.set_space_theme(themed(30, false)));
+        for _ in 0..5 {
+            ui.frame(0.016);
+        }
+        let (heading, card) = title(&ui);
+        let moved = (heading[1] - card[1]) - (plain[1] - plain_card[1]);
+        assert!(moved.abs() <= 1.0, "{width}: the heading moved {moved}");
+
+        let header = rect(&ui, "setting-space-theme");
+        let elements = ui.elements();
+        let [x, y, w, h] = elements
+            .iter()
+            .find(|e| e.role == "button" && e.label.as_deref() == Some("Remove Space Theme"))
+            .unwrap()
+            .rect;
+        let (above, below) = (y - header[1], header[1] + header[3] - (y + h));
+        assert!(below >= 12.0 && above >= 12.0, "{width}: {above} {below}");
+        assert!(x + w <= header[0] + header[2] - 12.0, "{width}");
+        if width > 1000.0 {
+            assert!((above - below).abs() <= 1.0, "{above} {below}");
+        } else {
+            assert!(y > heading[1] + heading[3] + 12.0, "under the caption");
+        }
+    }
+}

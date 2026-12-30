@@ -17,6 +17,7 @@ use elaris_core::settings::{Settings, SettingsChange};
 use elaris_session::Session;
 
 use super::AppState;
+use super::space_delete::EraseRefusal;
 use crate::engine::Command;
 #[cfg(any(test, feature = "ladybird-bridge"))]
 use crate::engine::Engine;
@@ -27,6 +28,7 @@ use crate::tab::{Tab, TabId, TabSection};
 #[derive(Clone, Copy)]
 pub(crate) enum CopySource {
     NewTab,
+    Bookmark(elaris_core::bookmarks::BookmarkId),
     Tab(TabId),
     /// `request` matches the engine page-menu reply so stale menu callbacks are ignored.
     Link {
@@ -38,7 +40,7 @@ pub(crate) enum CopySource {
 impl CopySource {
     pub(crate) fn tab(self) -> Option<TabId> {
         match self {
-            Self::NewTab => None,
+            Self::NewTab | Self::Bookmark(_) => None,
             Self::Tab(tab) | Self::Link { tab, .. } => Some(tab),
         }
     }
@@ -56,6 +58,9 @@ impl AppState {
     ) {
         let current = match source {
             CopySource::NewTab => true,
+            CopySource::Bookmark(id) => {
+                self.bookmarks().get(id).and_then(|item| item.url()) == Some(url)
+            }
             CopySource::Tab(tab) => self.browser.tab(tab).is_some_and(|tab| tab.url == url),
             CopySource::Link { tab, request } => self.page_menu_answers(tab, request),
         };
@@ -80,71 +85,6 @@ impl AppState {
         self.profile_list()
             .iter()
             .filter(|profile| profile.state == ProfileState::Active)
-    }
-
-    pub(crate) fn offers_new_tab_profiles(&self) -> bool {
-        self.has_spaces() && self.openable_profiles().count() > 1
-    }
-
-    pub(crate) fn new_tab_in_profile(&mut self, profile: ProfileId, tx: &mut elaris_ui::Tx) {
-        let Some(profile) = self.represent_profile(profile.raw()) else {
-            self.address_error = Some("This profile cannot be opened.".into());
-            return;
-        };
-        self.show_space_for(profile, tx);
-        super::lifecycle::new_tab_as(self, Some(profile), tx);
-    }
-
-    /// Only the URL travels to the destination profile's default container. Matching
-    /// container IDs can refer to different sessions across profiles.
-    pub(crate) fn open_in_profile(
-        &mut self,
-        source: TabId,
-        profile: ProfileId,
-        url: &str,
-        tx: &mut elaris_ui::Tx,
-    ) {
-        self.dismiss_context_menu();
-        self.dismiss_page_menu();
-        if self.copy_to_profile(source, profile, url, tx).is_some() {
-            super::lifecycle::focus_opened_tab(self, tx);
-        } else {
-            self.toasts
-                .show(tx, "Could not open this page in the selected profile");
-        }
-    }
-
-    /// The tab [`Self::open_in_profile`] opens. The menu can outlive what it was drawn from, so
-    /// everything it offered is checked again before the space on screen changes.
-    fn copy_to_profile(
-        &mut self,
-        source: TabId,
-        profile: ProfileId,
-        url: &str,
-        tx: &mut elaris_ui::Tx,
-    ) -> Option<TabId> {
-        if !self.has_spaces() || self.browser.tab(source).is_none() {
-            return None;
-        }
-        let address = crate::browser::web_address(url)?;
-        self.sync_profile_directory();
-        self.openable_profiles().find(|info| info.id == profile)?;
-        let profile = self.represent_profile(profile.raw())?;
-        self.show_space_for(profile, tx);
-        self.open_tab_in_front_as(address.as_str(), profile).ok()
-    }
-
-    /// Shows the space a new tab of `profile` opens in: the one on screen, or with
-    /// `profile_tabs_in_own_space` the space of `profile` last on screen when there is one. The
-    /// window follows that space's profile at once, whose settings then place the tab.
-    fn show_space_for(&mut self, profile: ProfileId, tx: &mut elaris_ui::Tx) {
-        if self.app_setting(|settings| settings.profile_tabs_in_own_space)
-            && let Some(space) = self.browser.last_space_of(profile)
-            && space != self.browser.active_space()
-        {
-            self.switch_space(space, tx);
-            self.follow_space_profile();
-        }
     }
 
     /// The default profile's services, which hold every window's saved session. None before
@@ -253,7 +193,7 @@ impl AppState {
                     .spaces_ui
                     .editor
                     .as_ref()
-                    .is_some_and(|editor| editor.profile == profile)
+                    .is_some_and(|editor| editor.profile == Some(profile))
                 || self.closing_tabs.iter().any(|close| {
                     close
                         .space_edit()
@@ -305,6 +245,12 @@ impl AppState {
             }
             ordinary.send(Command::SetPermissions(self.permission_store.clone()));
             return pending;
+        }
+        let access = self.app_setting(|settings| settings.extension_access.clone());
+        if access != Default::default() {
+            engine
+                .application()
+                .send(Command::SetExtensionAccess(access));
         }
         let set_up = |engine: &Engine,
                       settings: &Settings,
@@ -427,20 +373,7 @@ impl AppState {
         url: &str,
         owner: ProfileId,
     ) -> Result<TabId, crate::browser::Error> {
-        if self.browser.private {
-            return self.browser.open_tab(url);
-        }
-        if let Some(tab) = self
-            .browser
-            .active_tab()
-            .filter(|tab| tab.container().is_some() && self.browser.space_container().is_none())
-        {
-            if owner == tab.profile() {
-                return self.browser.open_tab(url);
-            }
-            return self.browser.open_tab_as(url, owner);
-        }
-        if owner == self.browser.active_profile() {
+        if self.browser.private || owner == self.browser.active_profile() {
             return self.browser.open_tab(url);
         }
         let space = self.browser.active_space();
@@ -804,10 +737,10 @@ impl AppState {
     pub(super) fn delete_unused_profile(
         &self,
         profile: ProfileId,
-        delete: impl FnOnce() -> Result<(), String>,
-    ) -> Result<(), String> {
+        delete: impl FnOnce() -> Result<(), EraseRefusal>,
+    ) -> Result<(), EraseRefusal> {
         if super::transfer::in_progress() {
-            return Err(super::transfer::WAIT.into());
+            return Err(EraseRefusal::Transfer);
         }
         let shared = self.session_shared();
         let mut windows = shared.sessions();
@@ -815,6 +748,14 @@ impl AppState {
             windows.store(self.window_id, self.session_snapshot());
         }
         let mut users = ProfileUsers::of(windows.open(), profile);
+        users.spaces.extend(
+            windows
+                .catalog
+                .entries()
+                .iter()
+                .filter(|space| space.profile == profile.raw())
+                .map(|space| space.name.clone()),
+        );
         // A window that saves no session still opens tabs with the profiles of its spaces.
         if !self.browser.private {
             let spaces = self.browser.spaces().all().iter();
@@ -844,13 +785,15 @@ impl AppState {
         users.saved = [saved.spaces, saved.tabs, saved.favourites].concat();
         users.dedup();
         if let Some(message) = users.message() {
-            return Err(message);
+            return Err(EraseRefusal::ProfileUsers(message));
         }
         let mut staged = windows.clone();
         staged.forget_profile(profile.raw());
         // A saved owner without its profile would keep the next launch from saving anything.
         if let Some(storage) = self.session_storage() {
-            storage.commit_merged_session(&staged)?;
+            storage
+                .commit_merged_session(&staged)
+                .map_err(EraseRefusal::Failed)?;
         }
         *windows = staged;
         delete()
@@ -944,13 +887,7 @@ impl ProfileUsers {
         .into_iter()
         .flatten()
         .collect();
-        (!parts.is_empty()).then(|| {
-            format!(
-                "This profile is still in use. {} Give those spaces another profile and close \
-                 those tabs first.",
-                parts.join(" ")
-            )
-        })
+        (!parts.is_empty()).then(|| format!("This container is still in use. {}", parts.join(" ")))
     }
 }
 

@@ -104,12 +104,12 @@ pub(super) fn content_blocking(cx: &mut PageContext) -> El {
     if cx.state.browser.private {
         return section(
             "Elaris Shields",
-            "This profile",
+            "Private windows",
             cx.theme,
             [described(
                 cx,
                 &BLOCKING,
-                "Private windows use this profile’s filters. Change them in a regular window.",
+                "Private windows use the same filters as the Space they opened from. Change them in a regular window.",
                 text(if cx.state.settings.content_blocking.enabled {
                     "On"
                 } else {
@@ -154,7 +154,12 @@ pub(super) fn content_blocking(cx: &mut PageContext) -> El {
         };
         rows.push(described(cx, &UPDATES, status, update));
     }
-    section("Elaris Shields", "This profile", cx.theme, rows)
+    section(
+        "Elaris Shields",
+        "Spaces that share this history",
+        cx.theme,
+        rows,
+    )
 }
 
 pub(super) fn filter_lists(cx: &mut PageContext) -> Vec<El> {
@@ -338,7 +343,7 @@ fn subscription_dialog(cx: &mut PageContext) {
         cx,
         Dialog::new("content-blocker-subscription", SUBSCRIPTION.title)
             .width(theme::PAGE_DIALOG_WIDTH),
-        "Paste the address of a trusted filter list. Use HTTPS when possible. Shields saves the list in this profile and updates it automatically.",
+        "Paste the address of a trusted filter list. Use HTTPS when possible. Shields saves the list and updates it automatically.",
         field,
         submit,
     );

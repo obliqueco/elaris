@@ -94,13 +94,12 @@ pub(crate) fn extension_shortcut(browser: &Browser, event: &KeyEvent, tx: &Tx) -
     let Some((id, page)) = browser
         .input_page()
         .and_then(|id| Some((id, browser.page(id)?)))
-        .filter(|(_, page)| page.engine.opened && page.default_context())
+        .filter(|(_, page)| page.engine.opened && browser.extensions_run_in(page))
     else {
         return false;
     };
-    let Some(engine) = browser
-        .engines
-        .get(&page.profile())
+    let Some(engine) = page
+        .handle(&browser.engines)
         .filter(|_| browser.engine_error().is_none())
     else {
         return false;
@@ -391,11 +390,9 @@ pub(crate) fn dispatch_with_repeat(
             app::open_history(state, tx);
             state.open_clear_data();
         }
-        Shortcut::CustomizeToolbar | Shortcut::CustomizeAppearance | Shortcut::NewProfile
-            if state.is_mini() => {}
+        Shortcut::CustomizeToolbar | Shortcut::CustomizeAppearance if state.is_mini() => {}
         Shortcut::CustomizeToolbar => state.open_toolbar_customize(tx),
         Shortcut::CustomizeAppearance => state.open_customize(),
-        Shortcut::NewProfile => state.edit_profile(None),
         Shortcut::DuplicateTab
         | Shortcut::CloseOtherTabs
         | Shortcut::ExitSplit
@@ -674,6 +671,8 @@ fn target(browser: &Browser, shortcut: Shortcut) -> Option<TabId> {
 
 /// Cmd+T toggles only the vertical layout's native omnibox.
 fn toggle_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
+    // A menu command isn't input to the window, and would otherwise apply without motion.
+    tx.animated();
     if !state.horizontal_tabs() && state.omnibox.open && state.browser.extension_new_tab().is_none()
     {
         state.omnibox.close();
@@ -685,6 +684,7 @@ fn toggle_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
 
 /// Opens the omnibox over the active page, whether or not the sidebar is shown.
 fn focus_omnibox(state: &mut AppState, tx: &mut Tx) {
+    tx.animated();
     state.open_omnibox(crate::omnibox::Mode::Current);
     tx.focus("omnibox-input", false);
 }

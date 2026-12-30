@@ -49,6 +49,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
+#[cfg(any(test, feature = "ladybird-bridge"))]
+use elaris::ladybird::{ExtensionList, ExtensionManagement};
 use elaris_core::context::{ContextKey, ProfileId};
 use elaris_ui::Pixels;
 
@@ -542,7 +544,7 @@ impl Engine {
                 generation: Arc::new(AtomicU64::new(engine.restarts())),
                 ..engine.clone()
             }),
-            Ok(_) => Err("engine already bound to another profile directory".into()),
+            Ok(_) => Err("engine already using another data folder".into()),
             Err(error) => Err(error.clone()),
         }
     }
@@ -726,23 +728,42 @@ impl Engine {
         self.updates.first_new_tab.get() == Some(&true)
     }
 
-    pub(crate) fn extension_new_tab(&self) -> Option<String> {
-        if !self.owner.default_session() {
+    /// The New Tab page of the extensions running in this handle's container.
+    pub(crate) fn extension_new_tab(
+        &self,
+        access: &elaris_core::extension_access::ExtensionAccess,
+    ) -> Option<String> {
+        if self.owner.private {
             return None;
         }
-        self.updates
+        let bindings = self
+            .updates
             .extension_bindings
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()?
-            .new_tab
-            .clone()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bindings = bindings.as_ref()?;
+        if self.owner.is_engine_default() {
+            return bindings.new_tab.clone();
+        }
+        let session = self.session_bindings(bindings)?;
+        let id = session.new_tab_owner.as_deref()?;
+        if !access.allows(id, self.owner.profile, self.owner.container) {
+            return None;
+        }
+        session.new_tab.clone()
+    }
+
+    /// What extensions turned on for this handle's container bind, when it is not the default one.
+    fn session_bindings<'a>(
+        &self,
+        bindings: &'a elaris::ladybird::ExtensionBindings,
+    ) -> Option<&'a elaris::ladybird::SessionBindings> {
+        bindings.sessions.iter().find(|bound| {
+            self.owner.runs_granted_extensions() && bound.container == Some(self.owner.key())
+        })
     }
 
     pub(crate) fn has_extension_shortcut(&self, key: &str) -> bool {
-        if !self.owner.is_engine_default() {
-            return false;
-        }
         let bindings = self
             .updates
             .extension_bindings
@@ -751,10 +772,13 @@ impl Engine {
         let Some(bindings) = bindings.as_ref() else {
             return false;
         };
-        let keys = if self.owner.private {
-            &bindings.private
-        } else {
-            &bindings.normal
+        let keys = match self.owner.is_engine_default() {
+            true if self.owner.private => &bindings.private,
+            true => &bindings.normal,
+            false => match self.session_bindings(bindings) {
+                Some(bound) => &bound.keys,
+                None => return false,
+            },
         };
         keys.iter().any(|shortcut| shortcut == key)
     }
@@ -995,6 +1019,23 @@ impl Engine {
                     continue;
                 }
             }
+            // Deliver once per window with a view that was open at install time.
+            if let Update::ExtensionInstalled(generation, name, tabs) = update {
+                let (here, elsewhere): (Vec<_>, Vec<_>) = tabs
+                    .into_iter()
+                    .filter(|id| id.is_live())
+                    .partition(|&id| window == ContextKey::DEFAULT && owns(id));
+                if !elsewhere.is_empty() {
+                    hold(
+                        &mut retained,
+                        Update::ExtensionInstalled(generation, name.clone(), elsewhere),
+                    );
+                }
+                if !here.is_empty() {
+                    owned.push(Update::ExtensionInstalled(generation, name, here));
+                }
+                continue;
+            }
             match update_tab(&update) {
                 Some(id) if last_owned == Some(id) || owns(id) => {
                     last_owned = Some(id);
@@ -1055,7 +1096,14 @@ impl Engine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.extend(receiver.try_iter());
-        pending.retain(|update| update_tab(update) != Some(tab));
+        pending.retain_mut(|update| {
+            if let Update::Extensions(id, _, ExtensionTarget::Removal { visit, .. }, _) = update
+                && *id == tab
+            {
+                *visit = None;
+            }
+            update_tab(update) != Some(tab)
+        });
     }
 
     /// Drops what is queued of this private window's profile's private session, and whatever the
@@ -1129,6 +1177,45 @@ impl Engine {
     pub(crate) fn shut_down(&self) {
         self.application().send(Command::Shutdown);
     }
+}
+
+/// Read the registry on the engine thread immediately before accepting. Lists cached by a
+/// window can predate installs in other windows. A failed read must not block the answer.
+#[cfg(any(test, feature = "ladybird-bridge"))]
+pub(crate) fn manage_extensions(
+    action: ExtensionManagement,
+    mut manage: impl FnMut(ExtensionManagement) -> Result<ExtensionList, String>,
+) -> (Result<ExtensionList, String>, Option<String>) {
+    use ExtensionManagement::{Answer, List};
+    let before = if matches!(action, Answer(_, true)) {
+        manage(List).ok()
+    } else {
+        None
+    };
+    let result = manage(action);
+    let installed = before.and_then(|before| {
+        let after = result.as_ref().ok()?;
+        if after.prompt.is_some() {
+            return None;
+        }
+        let mut added = after.extensions.iter().filter(|new| {
+            !new.removal_pending
+                && !before
+                    .extensions
+                    .iter()
+                    .any(|old| old.id == new.id && !old.removal_pending)
+        });
+        let new = added.next()?;
+        if added.next().is_some() || !new.loaded || new.load_error.is_some() {
+            return None;
+        }
+        new.permissions
+            .as_ref()?
+            .iter()
+            .any(|group| group.heading == "Websites")
+            .then(|| new.name.clone())
+    });
+    (result, installed)
 }
 
 /// Install request numbers start over in each registry. A window can still send

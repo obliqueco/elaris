@@ -256,11 +256,12 @@ impl ProfileShared {
         &self.sharing
     }
 
-    /// Makes `settings`, as a window sees them, this profile's own. What is shared stays as it was,
-    /// both here and for every profile.
+    /// An unrelated change in a window that hasn't polled yet must not restore revoked grants.
     pub(crate) fn publish_settings(&self, settings: &Settings) {
         self.set_own_settings(settings, |own| {
-            self.sharing.read().without_shared(settings, own)
+            let mut next = self.sharing.read().without_shared(settings, own);
+            next.extension_access.clone_from(&own.extension_access);
+            next
         });
     }
 
@@ -314,7 +315,15 @@ impl ProfileShared {
         {
             return self.save_sharing(storage);
         }
-        self.publish_settings(settings);
+        if let SettingsChange::ExtensionAccess(access) = &change {
+            self.set_own_settings(settings, |own| {
+                let mut next = own.clone();
+                next.extension_access.clone_from(access);
+                next
+            });
+        } else {
+            self.publish_settings(settings);
+        }
         storage.map_or(Ok(()), |storage| storage.save_setting(change))
     }
 

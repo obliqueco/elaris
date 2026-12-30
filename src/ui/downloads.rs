@@ -24,7 +24,7 @@ pub(crate) use panel::{reconcile, toggle, view};
 
 pub(super) fn empty_detail(private: bool) -> &'static str {
     if private {
-        "Closing the last private window for this profile clears this list, not the files you downloaded."
+        "Closing the last private window that shares this list clears it. Downloaded files stay on your device."
     } else {
         "Files you download appear here."
     }

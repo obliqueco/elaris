@@ -146,13 +146,6 @@ type BookmarkHintCache = ((ProfileId, u64, Option<u64>), Rc<[omnibox::BookmarkHi
 pub(crate) struct AppState {
     pub(crate) window_id: u64,
     pub(super) extension_window: super::extension_windows::Window,
-    /// The window a profile switch opened, and since when this one waits for it to be ready
-    /// before it closes.
-    pub(super) profile_switch: Option<(elaris_ui::WindowHandle, std::time::Instant)>,
-    /// The profile the user confirmed deleting, and when, until its last writes finish.
-    pub(super) profile_deletion: Option<(ProfileId, std::time::Instant)>,
-    /// A profile switch asked this window to close once its replacement was ready.
-    pub(super) replaced_by_window: bool,
     pub(crate) omnibox: omnibox::State,
     pub(crate) gallery: crate::ui::internal::Gallery,
     pub(super) bookmark_hint_cache: RefCell<Option<BookmarkHintCache>>,
@@ -196,7 +189,7 @@ pub(crate) struct AppState {
     #[cfg(target_os = "linux")]
     pub(super) requested_backdrop: Option<elaris_ui::WindowBackdrop>,
     #[cfg(target_os = "linux")]
-    pub(crate) blur: crate::platform::linux::appearance::Blur,
+    pub(crate) compositor: crate::platform::linux::appearance::Compositor,
     /// Whether the floating Find in Page bar is mounted.
     pub(crate) find_open: bool,
     pub(crate) tab_switcher: Option<crate::ui::tab_switcher::Switcher>,
@@ -324,6 +317,7 @@ pub(crate) struct AppState {
     pub(crate) tab_drag: crate::ui::TabDragState,
     /// The query typed into Settings' search field.
     pub(crate) settings_search: TextEdit,
+    pub(crate) layout_preview: crate::ui::internal::LayoutPreview,
     pub(crate) expanded_search_groups: Vec<&'static str>,
     pub(crate) clear_on_quit_expanded: bool,
     pub(crate) route_editor: super::link_routes::RouteEditor,
@@ -331,26 +325,20 @@ pub(crate) struct AppState {
     /// The host filter above Settings' list of saved site settings.
     pub(crate) site_filter: TextEdit,
     pub(crate) spaces_ui: super::space_actions::SpaceUi,
-    pub(crate) profile_editor: bool,
-    pub(crate) container_editor: Option<elaris_core::context::ProfileId>,
+    pub(crate) container_editor: Option<super::containers::ContainerEditor>,
+    /// The extra container Settings is asking whether to erase.
     pub(crate) container_delete: Option<(
         elaris_core::context::ProfileId,
         elaris_core::context::ContainerId,
     )>,
+    /// The Space whose menu is open in Settings.
+    pub(crate) space_actions_menu: Option<elaris_session::spaces::SpaceId>,
     pub(super) containers: super::containers::Directory,
-    pub(crate) profile_picker_open: bool,
-    pub(crate) profile_target: Option<elaris_core::context::ProfileId>,
-    pub(crate) profile_color: Option<String>,
-    pub(crate) profile_icon: Option<String>,
-    pub(crate) profile_actions_menu: Option<elaris_core::context::ProfileId>,
-    pub(crate) profile_name: TextEdit,
-    /// The profile whose deletion the settings page is asking to confirm.
-    pub(crate) profile_delete_confirm: Option<elaris_core::context::ProfileId>,
     /// The profiles as last read, for the switcher and the window's own identity. Reading them is
     /// a read of the registry file and opens no profile.
     pub(crate) profile_directory: Vec<elaris_core::profiles::ProfileInfo>,
     pub(super) profile_directory_revision: u64,
-    /// Why the last profile operation failed, until the next one.
+    /// Why the last change to a container failed, until the next one.
     pub(crate) profile_error: Option<String>,
     /// The filter above Settings' list of keyboard shortcuts.
     pub(crate) shortcut_filter: TextEdit,

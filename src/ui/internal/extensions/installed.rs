@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use elaris::ladybird::{ExtensionPermissions, InstalledExtension};
+use elaris_core::context::{ContainerId, ProfileId};
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{El, GrowthSpec, ScrollSpec, Transition, col, el, row, text};
 use elaris_ui_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant};
@@ -280,6 +281,8 @@ fn details(cx: &mut PageContext, item: &InstalledExtension) -> El {
         .key(format!("extension-permissions-list-{}", item.id))
         .children((!item.removal_pending).then(|| private_access(cx, item)))
         .children((!item.removal_pending).then(|| hairline(theme.separator)))
+        .children((!item.removal_pending).then(|| works_in(cx, item)))
+        .children((!item.removal_pending).then(|| hairline(theme.separator)))
         .child(permissions)
         .child(
             text(format!("ID: {}", item.id))
@@ -340,6 +343,67 @@ fn private_access(cx: &mut PageContext, item: &InstalledExtension) -> El {
         "This extension may read and change pages you visit in private windows.",
         switch,
     )
+}
+
+/// The containers this extension runs in, with a switch for each but the ordinary one.
+fn works_in(cx: &mut PageContext, item: &InstalledExtension) -> El {
+    let theme = cx.theme;
+    let mut section = col()
+        .w_full()
+        .gap(space::S3)
+        .key(format!("extension-works-in-{}", item.id))
+        .child(
+            text("Works in")
+                .font(theme::PAGE_SECTION_TITLE)
+                .role("heading")
+                .color(theme.text),
+        );
+    let containers = cx.state.containers();
+    let revision = cx.state.extensions_page.list_revision;
+    let others = containers.len() > 1;
+    for container in containers {
+        let site = container.key();
+        if site == (ProfileId::DEFAULT, ContainerId::DEFAULT) {
+            let always = text("Always allowed")
+                .font(type_::BODY)
+                .color(theme.text_muted);
+            let label = widgets::row_title(container.label, theme)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap();
+            section = section.child(widgets::inline_setting(cx, label, always));
+            continue;
+        }
+        let label = container.label;
+        let on = cx.state.extension_works_in(&item.id, site);
+        let id = item.id.clone();
+        let switch = cx.switch(
+            &format!(
+                "extension-works-in-{id}-{}-{}",
+                container.profile.raw(),
+                container.container.raw()
+            ),
+            &format!("Use {} in {label}", item.name),
+            move |_| on,
+            move |state, next, _| {
+                if state.extensions_page.list_revision == revision {
+                    state.set_extension_works_in(&id, site, next);
+                }
+            },
+        );
+        section = section.child(widgets::switch_setting(cx, label, "", switch));
+    }
+    section.child(hint(
+        theme,
+        if others {
+            "Each container keeps its own extension data, so you may need to log in to the \
+             extension again. Reload open pages after you turn access on. Turning it off stops \
+             the extension there at once, but pages it already changed stay that way until you \
+             reload them."
+        } else {
+            "Containers you add appear here."
+        },
+    ))
 }
 
 fn permission_group(group: &ExtensionPermissions, cx: &PageContext) -> El {

@@ -363,17 +363,16 @@ impl AppState {
                 self.bookmark_import.status = Some(Status {
                     from_file: self.bookmark_import.from_file,
                     message: if partial {
-                        "Some items were imported into the original profile. Switch back to import the rest."
+                        "Some items were imported. Return to the Space where you started to import the rest."
                     } else {
-                        "The import finished in the original profile."
+                        "The import finished in the Space where you started."
                     }.to_owned(),
                     partial,
                     ..Default::default()
                 });
             } else {
                 self.bookmark_import.fail(
-                    "The space on screen changed profile before the import finished. Import again."
-                        .to_owned(),
+                    "The import destination changed. Start the import again.".to_owned(),
                     false,
                 );
             }

@@ -5,6 +5,7 @@ use crate::engine::{TabUpdate, Update};
 use crate::tab::TabSection;
 use elaris::engine_api::{FileDragStage, MouseEvent, MouseKind, PinchEvent};
 use elaris_ui::{GesturePhase, Key as RuneKey, KeyEvent, MagnifyEvent, Mods, PointerButton};
+use std::time::{Duration, Instant};
 
 #[test]
 fn sidebar_player_prefers_playing_tabs_and_excludes_visible_panes() {
@@ -17,6 +18,7 @@ fn sidebar_player_prefers_playing_tabs_and_excludes_visible_panes() {
             .tab_mut(id)
             .unwrap()
             .update(TabUpdate::Playback(Some(elaris::engine_api::Playback {
+                artist: "Someone".into(),
                 playing,
                 ..Default::default()
             })));
@@ -31,6 +33,279 @@ fn sidebar_player_prefers_playing_tabs_and_excludes_visible_panes() {
     assert_eq!(source(&browser), None);
     browser.activate_tab(music);
     assert_eq!(source(&browser), None);
+}
+
+/// Reports `steps` from a background tab, and says after each whether it has a player.
+fn listed_players(steps: impl IntoIterator<Item = elaris::engine_api::Playback>) -> Vec<bool> {
+    let (mut browser, _fake) = ready();
+    let tab = browser.open_tab("sound.test").unwrap();
+    let active = browser.open_tab("notes.test").unwrap();
+    browser.activate_tab(active);
+    let mut listed = |playback| {
+        let update = TabUpdate::Playback(Some(playback));
+        browser.tab_mut(tab).unwrap().update(update);
+        browser.background_player().is_some()
+    };
+    steps.into_iter().map(&mut listed).collect()
+}
+
+/// What Ladybird reports for a page that names no artist and no other tracks.
+fn sound(playing: bool, duration: Option<f64>) -> elaris::engine_api::Playback {
+    elaris::engine_api::Playback {
+        title: "(1) Chat".into(),
+        playing,
+        elapsed: duration.map(|_| 0.0),
+        duration,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_short_sound_never_gets_a_player() {
+    // A ringtone, up to where the page drops it.
+    let ringtone = [(true, Some(5.4)), (false, Some(5.4)), (false, None)];
+    // One whose length is unknown until it has downloaded.
+    let streamed = [(true, None), (true, Some(1.2)), (false, Some(1.2))];
+    for steps in [ringtone, streamed] {
+        let steps = steps.map(|(playing, duration)| sound(playing, duration));
+        assert_eq!(listed_players(steps), [false; 3]);
+    }
+}
+
+#[test]
+fn media_gets_a_player_at_once_and_keeps_it_while_paused() {
+    let track = |playing| elaris::engine_api::Playback {
+        next: true,
+        ..sound(playing, Some(3.0))
+    };
+    let artist = |playing| elaris::engine_api::Playback {
+        artist: "Someone".into(),
+        ..sound(playing, None)
+    };
+    let long = |playing| sound(playing, Some(120.0));
+    for steps in [
+        [track(true), track(false)],
+        [artist(true), artist(false)],
+        [long(true), long(false)],
+        // A second sound on the page leaves the position unknown.
+        [long(true), sound(false, None)],
+    ] {
+        assert_eq!(listed_players(steps), [true; 2]);
+    }
+}
+
+#[test]
+fn a_live_stream_gets_a_player_once_it_plays_on() {
+    let (mut browser, fake) = ready();
+    let tab = browser.open_tab("radio.test").unwrap();
+    let active = browser.open_tab("notes.test").unwrap();
+    browser.activate_tab(active);
+    let report = |browser: &mut Browser, playback| {
+        fake.updates
+            .send(Update::Tab(tab, TabUpdate::Playback(playback)))
+            .unwrap();
+        browser.poll();
+    };
+    let deadline = |browser: &Browser| browser.tab(tab).unwrap().player_deadline().unwrap();
+
+    // Playing again starts the wait over.
+    report(&mut browser, Some(sound(true, None)));
+    let due = deadline(&browser);
+    let wait = Duration::from_secs(6);
+    assert_eq!(browser.poll_players(due - wait, 1.0), (false, Some(wait)));
+    assert_eq!(browser.poll_players(due - wait, 1.1), (false, None));
+    report(&mut browser, Some(sound(false, None)));
+    assert_eq!(browser.poll_players(due, 7.0), (false, None));
+    report(&mut browser, Some(sound(true, None)));
+    let due = deadline(&browser);
+    assert_eq!(browser.poll_players(due - wait, 8.0), (false, Some(wait)));
+    let early = Duration::from_millis(2);
+    assert_eq!(
+        browser.poll_players(due - early, 14.0),
+        (false, Some(early))
+    );
+    assert!(browser.background_player().is_none());
+
+    assert_eq!(browser.poll_players(due, 14.002), (true, None));
+    assert!(browser.background_player().is_some());
+    report(&mut browser, Some(sound(false, None)));
+    assert!(browser.background_player().is_some());
+
+    // The next page starts afresh.
+    report(&mut browser, None);
+    report(&mut browser, Some(sound(true, None)));
+    assert!(browser.background_player().is_none());
+}
+
+/// Reports `on_screen` from a tab in view, leaves it, then reports `after`. Says whether the tab
+/// has a player on leaving and after each later report.
+fn players_after_leaving(
+    on_screen: &[elaris::engine_api::Playback],
+    after: &[elaris::engine_api::Playback],
+) -> Vec<bool> {
+    let (mut browser, _fake) = ready();
+    let notes = browser.open_tab("notes.test").unwrap();
+    let tab = browser.open_tab("sound.test").unwrap();
+    browser.activate_tab(tab);
+    let report = |browser: &mut Browser, playback: &elaris::engine_api::Playback| {
+        let update = TabUpdate::Playback(Some(playback.clone()));
+        browser.tab_mut(tab).unwrap().update(update);
+        browser.poll_players(Instant::now(), 0.0);
+    };
+    for playback in on_screen {
+        report(&mut browser, playback);
+        assert!(browser.background_player().is_none());
+    }
+    browser.activate_tab(notes);
+    browser.poll_players(Instant::now(), 0.0);
+    let mut listed = vec![browser.background_player().is_some()];
+    for playback in after {
+        report(&mut browser, playback);
+        listed.push(browser.background_player().is_some());
+    }
+    listed
+}
+
+/// A sound without labels, `elapsed` seconds into its 5.4.
+fn clip(playing: bool, elapsed: f64) -> elaris::engine_api::Playback {
+    elaris::engine_api::Playback {
+        elapsed: Some(elapsed),
+        ..sound(playing, Some(5.4))
+    }
+}
+
+#[test]
+fn a_clip_gets_a_player_only_if_it_played_before_the_new_tab_opened() {
+    for play_first in [true, false] {
+        let (mut browser, fake) = ready();
+        let tab = browser.open_tab("clip.test").unwrap();
+        browser.activate_tab(tab);
+        let play = Update::Tab(tab, TabUpdate::Playback(Some(clip(true, 1.0))));
+        let open = Update::NewTab(tab, "https://notes.test/".into(), 1, true);
+        let batch = if play_first {
+            [play, open]
+        } else {
+            [open, play]
+        };
+        for update in batch {
+            fake.updates.send(update).unwrap();
+        }
+        browser.poll();
+        browser.poll_players(Instant::now(), 0.0);
+        assert_ne!(browser.active_tab().unwrap().id(), tab);
+        assert_eq!(browser.background_player().is_some(), play_first);
+    }
+}
+
+#[test]
+fn a_clip_paused_in_the_same_batch_keeps_its_player_after_leaving_a_split() {
+    let (mut browser, fake) = ready();
+    let [notes, tab, other] =
+        ["notes.test", "clip.test", "other.test"].map(|url| browser.open_tab(url).unwrap());
+    browser.begin_split(notes, 0);
+    browser.place_split(tab, 1);
+    browser.activate_tab(notes);
+    for playback in [clip(true, 1.0), clip(false, 2.0)] {
+        fake.updates
+            .send(Update::Tab(tab, TabUpdate::Playback(Some(playback))))
+            .unwrap();
+    }
+    browser.poll();
+    browser.poll_players(Instant::now(), 0.0);
+    browser.activate_tab(other);
+    let (player, playback) = browser.background_player().unwrap();
+    assert_eq!(player.id(), tab);
+    assert!(!playback.playing);
+}
+
+#[test]
+fn a_clip_left_on_screen_keeps_its_player_until_it_ends() {
+    let steps = [clip(true, 3.0), clip(false, 3.0), clip(true, 3.0)];
+    let listed = players_after_leaving(&[clip(true, 1.0)], &steps);
+    assert_eq!(listed, [true; 4], "playing, paused partway and playing on");
+    for end in [clip(false, 5.4), sound(false, None)] {
+        let listed = players_after_leaving(&[clip(true, 1.0)], &[end, clip(true, 0.0)]);
+        assert_eq!(
+            listed,
+            [true, false, false],
+            "gone, and not back for the next"
+        );
+    }
+    let listed = players_after_leaving(&[clip(true, 1.0), clip(false, 5.4)], &[]);
+    assert_eq!(listed, [false], "ended before the tab was left");
+    // Its length arrives once it has downloaded.
+    let listed = players_after_leaving(&[sound(true, None)], &[clip(true, 1.0), clip(false, 5.4)]);
+    assert_eq!(listed, [true, true, false]);
+    let listed = players_after_leaving(
+        &[sound(true, None)],
+        &[sound(false, None), clip(false, 1.0)],
+    );
+    assert_eq!(listed, [true; 3], "its length arrives while paused");
+}
+
+#[test]
+fn a_second_sound_does_not_take_over_the_first_ones_player() {
+    // Paused partway, with another sound starting beside it.
+    let listed = players_after_leaving(&[clip(true, 1.0)], &[clip(false, 2.0), sound(true, None)]);
+    assert_eq!(listed, [true, true, false]);
+    // One that started on screen before Ladybird let go of the last goes when it stops.
+    let second = [clip(true, 0.0), sound(false, None), sound(true, None)];
+    let listed = players_after_leaving(&second, &[sound(true, None), sound(false, None)]);
+    assert_eq!(listed, [true, true, false]);
+}
+
+#[test]
+fn a_live_stream_left_on_screen_has_a_player_at_once() {
+    let steps = [sound(false, None), sound(true, None)];
+    assert_eq!(
+        players_after_leaving(&[sound(true, None)], &steps),
+        [true; 3]
+    );
+    // A ring after the page dropped the stream is something else.
+    let listed =
+        players_after_leaving(&[sound(true, None)], &[sound(false, None), clip(true, 0.0)]);
+    assert_eq!(listed, [true, true, false]);
+}
+
+#[test]
+fn media_in_a_split_pane_counts_as_on_screen() {
+    let (mut browser, _fake) = ready();
+    let [notes, clip_tab, other] =
+        ["notes.test", "clip.test", "other.test"].map(|url| browser.open_tab(url).unwrap());
+    browser.activate_tab(notes);
+    browser.begin_split(notes, 0);
+    browser.place_split(clip_tab, 1);
+    browser.activate_tab(notes);
+    let update = TabUpdate::Playback(Some(clip(true, 1.0)));
+    browser.tab_mut(clip_tab).unwrap().update(update);
+    browser.poll_players(Instant::now(), 0.0);
+    assert!(browser.background_player().is_none());
+    browser.activate_tab(other);
+    assert!(browser.background_player().is_some());
+}
+
+#[test]
+fn a_pending_player_follows_its_tab_between_windows() {
+    let (mut source, fake) = ready();
+    let mut target = Browser::default();
+    target.connect(source.engine.clone().unwrap());
+    let tab = source.open_tab("radio.test").unwrap();
+    let active = source.open_tab("notes.test").unwrap();
+    source.activate_tab(active);
+    let update = TabUpdate::Playback(Some(sound(true, None)));
+    fake.updates.send(Update::Tab(tab, update)).unwrap();
+    source.poll();
+    let due = source.tab(tab).unwrap().player_deadline().unwrap();
+    let wait = Duration::from_secs(3);
+    assert_eq!(source.poll_players(due - wait, 20.0), (false, Some(wait)));
+    source
+        .hand_over_tab(&mut target, tab, TabSection::Regular, 0)
+        .unwrap();
+    assert_eq!(target.poll_players(due - wait, 1.0), (false, Some(wait)));
+    assert!(target.tab(tab).unwrap().player().is_none());
+    assert_eq!(source.poll_players(due, 23.0), (false, None));
+    assert_eq!(target.poll_players(due, 4.0), (true, None));
+    assert!(target.tab(tab).unwrap().player().is_some());
 }
 
 #[test]

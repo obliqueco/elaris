@@ -244,7 +244,7 @@ fn a_full_compact_toolbar_keeps_the_active_tab_and_a_pin_visible() {
         state.edit_toolbar(|toolbar| {
             toolbar.start = vec![Back, Forward, Reload];
             toolbar.end = vec![
-                Downloads, Bookmarks, Settings, History, Spaces, Profile, Menu,
+                Downloads, Bookmarks, Settings, History, Spaces, NewTab, Menu,
             ];
         });
         for i in 1..tabs {
@@ -278,7 +278,7 @@ fn a_full_compact_toolbar_keeps_the_active_tab_and_a_pin_visible() {
     }
 }
 
-/// Fill the compact toolbar, using spacers for the room left by absent window controls.
+/// Leave one button’s worth of gaps and make up for window controls missing on this platform.
 fn crowded_window(mut state: AppState) -> Runtime<AppState> {
     use elaris_core::settings::ToolbarItem::*;
     let tab = state.browser.active_tab().unwrap().id();
@@ -288,7 +288,7 @@ fn crowded_window(mut state: AppState) -> Runtime<AppState> {
     state.edit_toolbar(|toolbar| {
         toolbar.start = vec![Back, Forward, Reload];
         toolbar.end = vec![
-            Extensions, Downloads, Bookmarks, Settings, History, Spaces, Profile, Menu,
+            Extensions, Downloads, Bookmarks, Settings, History, Spaces, Menu,
         ];
     });
     for i in 1..12 {
@@ -301,23 +301,21 @@ fn crowded_window(mut state: AppState) -> Runtime<AppState> {
         .iter()
         .filter(|key| window.presented(key).is_none())
         .count();
-    if missing > 0 {
-        let mut space = missing as f32 * (theme::ICON_BUTTON + theme::NAV_GAP);
-        window.update(|state, _| {
-            state.edit_toolbar(|toolbar| {
-                for area in [&mut toolbar.start, &mut toolbar.end] {
-                    for at in (1..area.len()).rev() {
-                        if space <= 0.0 {
-                            return;
-                        }
-                        area.insert(at, Spacer);
-                        space -= theme::HEADER_GROUP_GAP;
+    let mut space = (missing + 1) as f32 * (theme::ICON_BUTTON + theme::NAV_GAP);
+    window.update(|state, _| {
+        state.edit_toolbar(|toolbar| {
+            for area in [&mut toolbar.start, &mut toolbar.end] {
+                for at in (1..area.len()).rev() {
+                    if space <= 0.0 {
+                        return;
                     }
+                    area.insert(at, Spacer);
+                    space -= theme::HEADER_GROUP_GAP;
                 }
-            });
+            }
         });
-        settle(&mut window);
-    }
+    });
+    settle(&mut window);
     window
 }
 
@@ -333,10 +331,10 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
     let mut window = crowded_window(state);
     let activity = ["Microphone in use", "Camera in use"];
     for (width, squeezed, used, roomy) in [
+        (1600.0, false, 0, true),
         (theme::WINDOW_MIN_SIZE.0, false, 0, false),
         (theme::WINDOW_MIN_SIZE.0, true, 0, false),
         (theme::WINDOW_MIN_SIZE.0, true, 2, false),
-        (1600.0, false, 0, true),
     ] {
         window.set_viewport((width, 640.0), 1.0);
         window.update(|state, _| {
@@ -366,7 +364,11 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
             assert!(x >= left + field && x + w <= width);
         }
         // The star leaves before the URL does.
-        assert_eq!(window.presented("bookmark-star").is_some(), !squeezed);
+        assert_eq!(
+            window.presented("bookmark-star").is_some(),
+            !squeezed,
+            "field {field} at {width} with {used} active permissions"
+        );
         let mut controls = vec!["site-controls"];
         if !squeezed {
             controls.push("bookmark-star");
@@ -431,10 +433,10 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
     let profile = elaris_core::context::ProfileId::DEFAULT;
     let (engine, _fake) = crate::engine::Engine::fake();
     state.browser.connect(engine);
-    state.edit_container(profile);
-    state.profile_name = elaris_ui::TextEdit::new("Office");
+    state.edit_container(profile, None);
+    state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Office");
     let mut tx = Tx::default();
-    state.save_profile(&mut tx);
+    state.save_container(&mut tx);
     let id = state.containers_of(profile).unwrap()[0].id;
     state.open_in_container(profile, id, URL, &mut tx);
     let tab = state.browser.active_tab().unwrap().id();
@@ -472,7 +474,10 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
         settle(&mut window);
         let [left, _, field, _] = rect(&window, "toolbar-address-bar");
         if width == 770.0 {
-            assert!(window.presented("new-tab").is_none());
+            assert!(
+                window.presented("new-tab").is_none(),
+                "field {field} at {width}"
+            );
             assert!(window.presented("toolbar-new-tab").is_some());
             assert!((field - theme::TOOLBAR_ADDRESS_MIN).abs() <= theme::NAV_GAP);
         } else if width == 900.0 {
@@ -509,9 +514,8 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
         }
         for (key, shown) in [
             ("translate-button", roomy),
-            ("bookmark-star", roomy),
+            ("bookmark-star", roomy || used == 0),
             ("zoom-indicator", roomy || zoom_open),
-            ("address-container", roomy || used == 0),
         ] {
             assert_eq!(window.presented(key).is_some(), shown, "{key} at {width}");
             if shown {
@@ -522,7 +526,7 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
         }
         assert_eq!(window.presented("page-zoom-out").is_some(), zoom_open);
         assert!(rect(&window, &horizontal_tabs::key(tab))[0] >= left + field);
-        // Extensions never run in a container, so their pins leave with it.
+        // This container has no extension grants.
         assert!(window.presented("toolbar-pinned-extension-a").is_none());
     }
 }
@@ -1344,13 +1348,15 @@ fn new_tab_only_bookmarks_bar_follows_selection_and_navigation() {
     let mut window = runtime(state, 960.0);
     window.update(|_, tx| tx.scroll_into_view("setting-bookmarks-bar"));
     settle(&mut window);
-    click(&mut window, "settings-bookmarks-bar-field");
-    let choice = window
-        .elements()
-        .into_iter()
-        .find(|row| row.role == "menuitem" && row.label.as_deref() == Some("New Tab page only"))
-        .unwrap();
-    click(&mut window, &choice.key.unwrap());
+    let [x, y] = center(
+        window
+            .presented("setting-bookmarks-bar/segment1")
+            .unwrap()
+            .0,
+    );
+    window.pointer_down(x, y);
+    window.pointer_up(x, y);
+    settle(&mut window);
     assert_eq!(window.state.settings.bookmarks_bar, BookmarksBar::NewTab);
     assert!(window.presented("bookmarks-bar").is_none());
     let without_bar = rect(&window, "page-layout")[1];
@@ -1774,10 +1780,27 @@ fn empty_horizontal_header_does_not_double_the_bottom_padding() {
     settle(&mut window);
     let field = rect(&window, "toolbar-address-bar");
     let page = rect(&window, "page-layout");
+    assert!(field[2] > theme::COMPACT_ADDRESS_WIDTH);
     assert_eq!(page[1] - field[1] - field[3], field[1]);
     assert_eq!(page[1], theme::HORIZONTAL_STRIP_HEIGHT);
     assert_eq!(page[..2], crate::ui::viewport::page_origin(&window.state));
     assert_eq!(page[0], theme::HORIZONTAL_VIEWPORT_INSET);
+}
+
+#[test]
+fn compact_empty_windows_ignore_the_strip_preference_until_tabs_move_back() {
+    let mut state = AppState::new(Some("one.example"));
+    state.set_layout_preset(elaris_core::settings::LayoutPresetId::Horizontal);
+    state.set_compact_tabs(true);
+    let id = state.browser.active_tab().unwrap().id();
+    state.browser.close_tab(id);
+    let mut window = runtime(state, 960.0);
+    settle(&mut window);
+    assert!(window.presented("horizontal-tab-strip").is_none());
+    assert!(rect(&window, "toolbar-address-bar")[2] > theme::COMPACT_ADDRESS_WIDTH);
+    window.update(|state, _| state.set_compact_tabs(false));
+    settle(&mut window);
+    assert!(window.presented("horizontal-tab-strip").is_some());
 }
 
 #[test]
@@ -2202,24 +2225,19 @@ fn horizontal_spaces_switch_reorder_and_open_the_editor() {
             .editor
             .as_ref()
             .unwrap()
-            .confirm_delete
+            .confirm
+            .is_some()
     );
     assert_eq!(window.state.browser.spaces().len(), 2);
 }
 
 #[test]
 fn horizontal_spaces_fit_before_window_controls_even_with_a_long_name() {
-    for (compact, empty, full) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (false, true, true),
-    ] {
+    for (compact, empty) in [(false, false), (true, false), (false, true)] {
         let mut state = AppState::new(Some("one.example"));
         state.set_tab_layout(TabLayout::Horizontal);
         state.set_compact_tabs(compact);
         state.set_show_tab_strip_when_empty(false);
-        state.set_horizontal_address_bar_full_width(full);
         state
             .browser
             .rename_space(state.browser.active_space(), &"W".repeat(60));
@@ -2251,7 +2269,7 @@ fn horizontal_spaces_fit_before_window_controls_even_with_a_long_name() {
             let [mx, my, mw, _] = rect(&window, "toolbar-spaces-menu");
             assert!(
                 my >= y + h && mx >= 0.0 && mx + mw <= x + w + 0.5,
-                "{width}, compact={compact}, empty={empty}, full={full}: menu {mx}+{mw} at {my}, trigger {x}+{w} at {y}+{h}, controls {controls}"
+                "{width}, compact={compact}, empty={empty}: menu {mx}+{mw} at {my}, trigger {x}+{w} at {y}+{h}, controls {controls}"
             );
             click(&mut window, "toolbar-spaces-item0");
         }

@@ -963,3 +963,50 @@ fn reader_wheel_scrolls_the_article_in_wide_and_narrow_panes() {
         assert!(after < before, "{viewport:?}: {before} -> {after}");
     }
 }
+
+/// Lands on something the page says has `title`, rests there, and returns the tooltip's box.
+fn page_tooltip(
+    window: &mut Runtime<AppState>,
+    tab: TabId,
+    title: &str,
+    (x, y): (f32, f32),
+) -> [f32; 4] {
+    window.pointer_move(x, y);
+    window.update(|state, _| {
+        let tab = state.browser.tab_mut(tab).unwrap();
+        tab.update(crate::engine::TabUpdate::Tooltip(title.into()));
+    });
+    window.frame(0.016);
+    window.frame(window.help_delay + 0.1);
+    let (text, rect) = window.help_tooltip().expect("the page's tooltip");
+    assert_eq!(text, title);
+    rect
+}
+
+#[test]
+fn a_page_tooltip_shows_by_the_pointer_in_each_pane() {
+    let (mut window, _fake) = page_window();
+    let left = window.state.browser.active_tab().unwrap().id();
+    let mut right = left;
+    window.update(|state, _| {
+        right = state.browser.open_tab("other.example").unwrap();
+        state.browser.place_split(left, 0);
+    });
+    settle(&mut window);
+    // One link straight after another, then a link in the other pane.
+    for (tab, title, at) in [
+        (left, "First", (500.0, 120.0)),
+        (left, "Second", (560.0, 300.0)),
+        (right, "Third", (1100.0, 200.0)),
+        (right, "Fourth", (1270.0, 780.0)),
+    ] {
+        let [x, y, w, h] = page_tooltip(&mut window, tab, title, at);
+        assert!(x >= 0.0 && x + w <= 1280.0 && y >= 0.0 && y + h <= 800.0);
+        assert!(
+            x <= at.0 && at.0 <= x + w + 12.0,
+            "{title} at {x} for {at:?}"
+        );
+        let gap = (y - at.1).max(at.1 - (y + h));
+        assert!((0.0..=24.0).contains(&gap), "{title} is {gap} from {at:?}");
+    }
+}

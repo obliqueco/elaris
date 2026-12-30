@@ -409,7 +409,12 @@ fn a_favourite_no_space_can_show_stays_in_the_closed_list() {
 }
 
 /// A window with a "Clients" container, and its storage, which must outlive it.
-fn window_with_container() -> (tempfile::TempDir, AppState, ContainerId) {
+fn window_with_container() -> (
+    tempfile::TempDir,
+    Arc<crate::profiles::Profiles>,
+    AppState,
+    ContainerId,
+) {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(crate::storage::Paths::for_profile_root(root.path())).unwrap();
     let id = host
@@ -418,7 +423,7 @@ fn window_with_container() -> (tempfile::TempDir, AppState, ContainerId) {
         .lease()
         .create_container("Clients", "blue")
         .unwrap();
-    (root, AppState::new(Some("home.test")), id)
+    (root, host, AppState::new(Some("home.test")), id)
 }
 
 fn open_client(state: &mut AppState, id: ContainerId, url: &str) -> TabId {
@@ -428,7 +433,7 @@ fn open_client(state: &mut AppState, id: ContainerId, url: &str) -> TabId {
 
 fn delete_container(state: &mut AppState, id: ContainerId) {
     state.container_delete = Some((ProfileId::DEFAULT, id));
-    state.delete_container(ProfileId::DEFAULT, id, &mut Tx::default());
+    state.delete_container(&mut Tx::default());
     assert_eq!(state.profile_error, None);
 }
 
@@ -540,7 +545,7 @@ fn retrying_a_partial_reopen_respects_exit_split_view() {
 
 #[test]
 fn a_tab_of_a_deleted_container_does_not_block_older_closes() {
-    let (_root, mut state, id) = window_with_container();
+    let (_root, _host, mut state, id) = window_with_container();
     let docs = state.browser.open_tab("docs.test").unwrap();
     state.close(docs);
     let client = open_client(&mut state, id, "https://client.test");
@@ -550,17 +555,17 @@ fn a_tab_of_a_deleted_container_does_not_block_older_closes() {
     rescue(&mut state);
     assert_eq!(active_url(&state), "https://docs.test");
     let open = state.browser.tabs().len();
-    // The page never comes back with another login, and says why.
+    // Erased containers leave nothing behind for a second Undo.
     rescue(&mut state);
     assert_eq!(state.browser.tabs().len(), open);
-    assert_eq!(closed_urls(&state).len(), 1);
+    assert!(closed_urls(&state).is_empty());
     assert!(!state.toasts.shown.is_empty());
     crate::app::unregister_window(state.window_id);
 }
 
 #[test]
 fn a_group_reopens_without_its_tabs_of_a_deleted_container() {
-    let (_root, mut state, id) = window_with_container();
+    let (_root, _host, mut state, id) = window_with_container();
     let home = state.browser.active_tab().unwrap().id();
     let docs = state.browser.open_tab("docs.test").unwrap();
     state.close(docs);
@@ -584,13 +589,13 @@ fn a_group_reopens_without_its_tabs_of_a_deleted_container() {
     rescue(&mut state);
     assert_eq!(active_url(&state), "https://docs.test");
     assert_eq!(state.browser.tabs().len(), 3);
-    assert_eq!(closed_urls(&state).len(), 2);
+    assert!(closed_urls(&state).is_empty());
     crate::app::unregister_window(state.window_id);
 }
 
 #[test]
 fn a_folder_of_a_deleted_container_is_neither_rebuilt_empty_nor_in_the_way() {
-    let (_root, mut state, id) = window_with_container();
+    let (_root, _host, mut state, id) = window_with_container();
     let docs = state.browser.open_tab("docs.test").unwrap();
     state.close(docs);
     let client = open_client(&mut state, id, "https://client.test");
@@ -604,7 +609,7 @@ fn a_folder_of_a_deleted_container_is_neither_rebuilt_empty_nor_in_the_way() {
     rescue(&mut state);
     assert_eq!(active_url(&state), "https://docs.test");
     assert!(state.browser.folders().is_empty());
-    assert_eq!(closed_urls(&state).len(), 1);
+    assert!(closed_urls(&state).is_empty());
     crate::app::unregister_window(state.window_id);
 }
 
@@ -612,7 +617,7 @@ fn a_folder_of_a_deleted_container_is_neither_rebuilt_empty_nor_in_the_way() {
 /// when the group was larger than the list.
 #[test]
 fn pages_left_out_of_a_large_group_stay_in_the_closed_list() {
-    let (_root, mut state, id) = window_with_container();
+    let (_root, _host, mut state, id) = window_with_container();
     let home = state.browser.active_tab().unwrap().id();
     open_client(&mut state, id, "https://first.test");
     for _ in 0..RECENTLY_CLOSED_LIMIT {
@@ -1040,7 +1045,7 @@ fn undo_stays_put_when_no_closed_page_can_reopen() {
 
 #[test]
 fn undo_shows_the_tab_that_was_active_when_another_cannot_reopen() {
-    let (_root, mut state, id) = window_with_container();
+    let (_root, _host, mut state, id) = window_with_container();
     let home = state.browser.active_tab().unwrap().id();
     open_client(&mut state, id, "https://client.test");
     let active = state
@@ -1059,7 +1064,7 @@ fn undo_shows_the_tab_that_was_active_when_another_cannot_reopen() {
 
 #[test]
 fn a_page_a_large_undo_cannot_reopen_stays_ahead_of_older_history() {
-    let (_root, mut state, id) = window_with_container();
+    let (_root, _host, mut state, id) = window_with_container();
     let home = state.browser.active_tab().unwrap().id();
     for _ in 0..RECENTLY_CLOSED_LIMIT {
         let old = state
@@ -1114,10 +1119,7 @@ fn undo_stays_put_and_says_why_when_a_closed_address_cannot_reopen() {
     assert_eq!(state.browser.tabs().len(), 1);
     assert_eq!(state.recently_closed().len(), 4);
     let shown = &state.toasts.shown.last().unwrap().toast.message;
-    assert_ne!(
-        shown,
-        "The profile or container of the closed page is unavailable"
-    );
+    assert_ne!(shown, "The closed page’s containers are unavailable");
 }
 
 #[test]

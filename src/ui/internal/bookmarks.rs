@@ -498,6 +498,14 @@ fn row_menu(
                     state.open_bookmark(id, true, tx);
                 }),
         );
+        if let Some(url) = bookmark.url() {
+            menu = crate::ui::profiles::container_menu(
+                state,
+                menu,
+                crate::app::CopySource::Bookmark(id),
+                url,
+            );
+        }
         // Private windows keep no favourites.
         if !state.browser.private {
             menu = menu.item(MenuItem::new("Add to Favourites").on_select(

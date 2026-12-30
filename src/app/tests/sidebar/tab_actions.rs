@@ -157,12 +157,16 @@ fn sidebar_player_previews_a_drag_and_seeks_once_on_release() {
     let (engine, fake) = Engine::fake();
     state.browser.connect(engine);
     let source = state.browser.active_tab().unwrap().id();
-    state.browser.tab_mut(source).unwrap().playback = Some(Playback {
-        playing: true,
-        elapsed: Some(118.0),
-        duration: Some(120.0),
-        ..Default::default()
-    });
+    state
+        .browser
+        .tab_mut(source)
+        .unwrap()
+        .set_playback(Some(Playback {
+            playing: true,
+            elapsed: Some(118.0),
+            duration: Some(120.0),
+            ..Default::default()
+        }));
     let active = state.browser.open_tab("notes.example").unwrap();
     state.activate(active);
     let mut ui = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::default());
@@ -220,12 +224,16 @@ fn multiple_sidebar_players_stack_until_hovered() {
     let first = state.browser.open_tab("music.example").unwrap();
     let second = state.browser.open_tab("radio.example").unwrap();
     for id in [first, second] {
-        state.browser.tab_mut(id).unwrap().playback = Some(Playback {
-            playing: true,
-            elapsed: Some(5.0),
-            duration: Some(120.0),
-            ..Default::default()
-        });
+        state
+            .browser
+            .tab_mut(id)
+            .unwrap()
+            .set_playback(Some(Playback {
+                playing: true,
+                elapsed: Some(5.0),
+                duration: Some(120.0),
+                ..Default::default()
+            }));
     }
     state.activate(active);
     let mut runtime = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::default());
@@ -290,7 +298,14 @@ fn a_large_player_stack_scrolls_without_pushing_the_footer_away() {
     let mut ids = Vec::new();
     for _ in 0..10 {
         let id = state.browser.open_tab("music.example").unwrap();
-        state.browser.tab_mut(id).unwrap().playback = Some(Playback::default());
+        state
+            .browser
+            .tab_mut(id)
+            .unwrap()
+            .set_playback(Some(Playback {
+                artist: "Someone".into(),
+                ..Default::default()
+            }));
         ids.push(id);
     }
     let mut ui = Runtime::new(state, crate::ui::view, (720.0, 360.0), Env::default());

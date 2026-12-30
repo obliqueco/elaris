@@ -148,24 +148,27 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
             );
         }
     };
-    let work_tab = ("tab", "Work container, Inbox (12) – Mail");
+    let work_tab = ("tab", "Inbox (12) – Mail, Work container");
     for (key, expected) in [
         ("containers-tabs", &[work_tab][..]),
-        ("containers-horizontal", &[work_tab]),
+        (
+            "containers-horizontal",
+            &[("tab", "Pull requests, Work container")],
+        ),
         (
             "containers-editor",
             &[
-                ("dialog", "Create a new container"),
+                ("dialog", "New Container"),
                 ("text-input", "Container name"),
                 ("radio-group", "Container colour"),
                 ("radio-button", "Blue"),
-                ("button", "Create Container"),
+                ("button", "Create"),
             ],
         ),
         (
             "containers-settings",
             &[
-                ("button", "New Container"),
+                ("button", "Make a Space from Work"),
                 ("button", "Delete Work container"),
             ],
         ),
@@ -174,7 +177,7 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
         assert_names(key, &runtime, expected);
     }
 
-    for (on_tab, trigger) in [(true, "Open in Container"), (false, "New Tab in Container")] {
+    for (on_tab, trigger) in [(true, "Open in"), (false, "New Tab in")] {
         let mut state = super::settings_shots::fixture("containers-tabs");
         let tab = state.browser.active_tab().unwrap().id();
         let point = elaris_ui::PointerPress { x: 120.0, y: 160.0 };
@@ -193,13 +196,11 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
         assert_names(
             trigger,
             &runtime,
-            &[
-                ("menu-item", trigger),
-                ("menu-item", "New Container\u{2026}"),
-            ],
+            &[("menu-item", trigger), ("menu-item", "New Container…")],
         );
         let tree = runtime.accessibility_json();
-        for name in ["Default", "Personal", "Work"] {
+        let current = if on_tab { "Work" } else { "No Container" };
+        for name in ["No Container", "Personal", "Work"] {
             let mut found = false;
             walk(&tree, &mut |node| {
                 found |= node["name"] == name
@@ -207,9 +208,21 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
                         .as_str()
                         .is_some_and(|role| role.starts_with("menu-item"));
             });
-            assert!(found, "{trigger} does not offer {name}");
+            assert_eq!(found, name != current, "{trigger} choice {name}");
         }
     }
+}
+
+#[test]
+fn new_tab_button_offers_containers_without_space_destinations() {
+    let mut state = super::settings_shots::fixture("containers-new-tab-menu");
+    state.open_new_tab_menu(elaris_ui::PointerPress { x: 100.0, y: 120.0 });
+    let runtime = scene(state, (1280.0, 800.0));
+    assert_named("New Tab destinations", &runtime);
+    let tree = runtime.accessibility_json();
+    let items = nodes(&tree, "menu-item");
+    assert!(items.iter().any(|node| node["name"] == "Work"));
+    assert!(!items.iter().any(|node| node["name"] == "University"));
 }
 
 #[test]
@@ -440,6 +453,18 @@ fn the_folder_picker_is_a_named_dialog_of_radio_groups() {
 fn the_shared_settings_dialog_names_its_checkboxes_and_actions() {
     use elaris_core::shared_settings::SettingsGroup;
     let mut state = AppState::new(Some(InternalPage::Settings.address()));
+    let dir = tempfile::tempdir().unwrap();
+    let registry = elaris_core::profiles::ProfileRegistry::open(
+        elaris_core::paths::Paths::for_profile_root(dir.path()),
+    )
+    .unwrap();
+    let work = registry.create("Work").unwrap();
+    state.profile_directory = registry.list().unwrap();
+    state.browser.add_profile(work, None);
+    state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
     let groups = SettingsGroup::ALL.into_iter();
     state.sharing_editor = Some(groups.filter(|g| *g != SettingsGroup::Search).collect());
     let runtime = scene(state, (1280.0, 800.0));

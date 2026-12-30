@@ -182,7 +182,7 @@ impl AppState {
                     .ok()
             });
             if opened.is_none() {
-                self.toasts.show(tx, "This profile cannot be opened.");
+                self.toasts.show(tx, "This tab’s container is unavailable.");
                 return;
             }
             self.bind_history_page();

@@ -15,7 +15,7 @@ const SECTIONS: &[(&Icon, &str, &[&str])] = &[
         &icons::SYSTEM,
         "On this device",
         &[
-            "Elaris saves your history, open tabs, bookmarks, settings, site permissions and download records on this device. Ladybird, the web engine, stores cookies and cached files in your browser profile.",
+            "Elaris saves your history, open tabs, bookmarks, settings, site permissions and download records on this device. Ladybird, the web engine, keeps cookies and cached files separate for each container.",
             "In Settings → Privacy & security → Clear browsing data, you can remove visits, site data, cached files and download history. Clearing download history keeps the files you downloaded. You can remove bookmarks and reset settings separately.",
         ],
     ),
@@ -23,7 +23,7 @@ const SECTIONS: &[(&Icon, &str, &[&str])] = &[
         &icons::LOCK,
         "Private windows",
         &[
-            "Elaris doesn’t save private visits in History or reopen private tabs when you restart. Closing the last private window for a profile clears its private cookies, site storage and download list. Shields also forgets which parts of pages you chose to hide in private windows.",
+            "Elaris doesn’t save private visits in History or reopen private tabs when you restart. Spaces that share history also share a private session. Closing its last private window clears private cookies, site storage and the private download list. Shields also forgets which parts of pages you chose to hide in private windows.",
             "Bookmarks and downloaded files stay on your device. Private browsing doesn’t hide your activity from websites, your network or your internet provider.",
         ],
     ),
@@ -40,7 +40,7 @@ const SECTIONS: &[(&Icon, &str, &[&str])] = &[
         &icons::SHIELD,
         "Privacy controls",
         &[
-            "By default, Elaris sends the Global Privacy Control signal to ask websites not to sell or share your personal information. To turn it off, go to Settings → Privacy & security → Website privacy in the default profile. Restart Elaris to apply the change to all profiles and private windows.",
+            "By default, Elaris sends the Global Privacy Control signal to ask websites not to sell or share your personal information. To turn it off, go to Settings → Privacy & security → Website privacy in a regular window using the original container. Restart Elaris to apply the change to all Spaces and private windows.",
             "Elaris Shields updates enabled filter lists daily and checks requests on this device. The optional log of blocked hosts stays in memory for the current page only. It isn’t available in private windows.",
         ],
     ),

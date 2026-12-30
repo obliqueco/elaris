@@ -11,6 +11,7 @@ pub struct ContainerInfo {
     pub id: ContainerId,
     pub name: String,
     pub color: AccentColor,
+    pub icon: Option<String>,
 }
 
 impl ContainerInfo {
@@ -24,6 +25,7 @@ impl ContainerInfo {
             id: ContainerId::from_raw(record.id.raw())
                 .ok_or_else(|| invalid("invalid container"))?,
             name: record.name,
+            icon: record.icon,
             color,
         })
     }
@@ -69,6 +71,15 @@ impl ProfileLease {
     }
 
     pub fn create_container(&self, name: &str, color: &str) -> io::Result<ContainerId> {
+        self.create_styled_container(name, color, None)
+    }
+
+    pub fn create_styled_container(
+        &self,
+        name: &str,
+        color: &str,
+        icon: Option<&str>,
+    ) -> io::Result<ContainerId> {
         if AccentColor::from_config_key(color).is_none() {
             return Err(invalid("Choose a container colour."));
         }
@@ -76,8 +87,24 @@ impl ProfileLease {
             return Err(invalid("Enter a container name of 1 to 64 characters."));
         }
         let registry = self.container_registry()?;
-        let id = registry.create_record(name, Some(color), None, true, None)?;
+        let id = registry.create_record(name, Some(color), icon, true, None)?;
         ContainerId::from_raw(id.raw()).ok_or_else(|| invalid("invalid container"))
+    }
+
+    pub fn update_container(
+        &self,
+        id: ContainerId,
+        name: &str,
+        color: AccentColor,
+        icon: Option<&str>,
+    ) -> io::Result<()> {
+        self.container_registry()?.update_record(
+            named(id)?,
+            Some(name),
+            Some(color.config_key()),
+            icon,
+            true,
+        )
     }
 
     /// A lease on each container, or why that one cannot be opened. Fails only when the containers

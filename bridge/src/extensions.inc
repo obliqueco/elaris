@@ -16,11 +16,11 @@ void ElarisApplication::send_extensions(ElarisLadybirdView& handle) {
     handle.extensions_dirty = false;
     emit(&handle, ELARIS_LADYBIRD_EXTENSION);
     for (auto const& extension : extension_registry().extensions()) {
-        if (!extension->is_loaded() || !extension->may_run_in(handle.view->is_private()))
+        if (!extension->is_loaded() || !extension->may_run_in(handle.view->session()))
             continue;
         auto state = extension->action_state(handle.view->view_id());
         auto name = extension->name().to_byte_string();
-        auto extension_id = ByteString::formatted("{}", extension->id());
+        auto extension_id = ByteString::formatted("{}", extension->installed_id());
         auto serial = extension->load_serial();
         if (state.has_value() && state->icon_serial && state->icon_width <= 256 && state->icon_height <= 256 &&
             state->icon_rgba.size() == state->icon_width * state->icon_height * 4) {
@@ -49,7 +49,7 @@ void ElarisApplication::send_extensions(ElarisLadybirdView& handle) {
 void ElarisApplication::publish_extension_icons() {
     for (auto const& extension : extension_registry().extensions()) {
         auto serial = extension->load_serial();
-        if (!extension->is_loaded() || published_icons.contains_slow(serial))
+        if (!extension->is_loaded() || extension->realm() != 0 || published_icons.contains_slow(serial))
             continue;
         auto icon = extension_icons.icon_of(*extension);
         if (!icon.has_value() || !icon->bitmap())
@@ -70,13 +70,32 @@ void ElarisApplication::publish_extension_bindings() {
             array.must_append(key);
         return array;
     };
+    auto const& configured = settings().new_tab_page_url();
+    auto set_new_tab = [&](AK::JsonObject& bindings, WebView::BrowsingSession const& session) {
+        auto url = extension_registry().new_tab_page_url(session, configured);
+        if (url != configured) {
+            bindings.set("new_tab"sv, url.serialize());
+            if (session.extension_realm() != 0) {
+                if (auto extension = extension_registry().extension_for_url(url))
+                    bindings.set("new_tab_owner"sv, extension->installed_id());
+            }
+        }
+    };
     AK::JsonObject bindings;
     bindings.set("normal"sv, as_array(keys.normal));
     bindings.set("private"sv, as_array(keys.private_windows));
-    auto const& configured = settings().new_tab_page_url();
-    auto url = extension_registry().new_tab_page_url(WebView::IsPrivate::No, configured);
-    if (url != configured)
-        bindings.set("new_tab"sv, url.serialize());
+    set_new_tab(bindings, default_session());
+    AK::JsonArray sessions;
+    for (auto const& [id, session] : host->sessions) {
+        if (!session->extensions_enabled())
+            continue;
+        AK::JsonObject entry;
+        entry.set("session"sv, id);
+        entry.set("keys"sv, as_array(keys.copies.get(session->extension_realm()).value_or({})));
+        set_new_tab(entry, *session);
+        sessions.must_append(AK::move(entry));
+    }
+    bindings.set("sessions"sv, AK::move(sessions));
     auto json = bindings.serialized().to_byte_string();
     ElarisLadybirdEvent event{};
     event.kind = ELARIS_LADYBIRD_EXTENSION_BINDINGS;
@@ -136,6 +155,7 @@ extern "C" void elaris_ladybird_watch_extension_windows(ElarisLadybird* bridge) 
             data.set("kind"sv, "RemoveWindow"sv);
             break;
         }
+        data.set("session"sv, request.realm);
         data.set("private"sv, request.is_private);
         data.set("popup"sv, request.is_popup);
         data.set("pinned"sv, request.pinned);
@@ -165,14 +185,15 @@ extern "C" void elaris_ladybird_watch_extension_windows(ElarisLadybird* bridge) 
     });
 }
 
-extern "C" int32_t elaris_ladybird_report_window(ElarisLadybird* bridge, uint64_t key, uint64_t const* tabs,
-                                                 size_t count, size_t pinned, int32_t current, int32_t const bounds[4],
-                                                 uint8_t state, uint8_t popup, uint8_t focused, uint8_t closing,
-                                                 uint8_t is_private, uint64_t moved) {
+extern "C" int32_t elaris_ladybird_report_window(ElarisLadybird* bridge, uint64_t session, uint64_t key,
+                                                 uint64_t const* tabs, size_t count, size_t pinned, int32_t current,
+                                                 int32_t const bounds[4], uint8_t state, uint8_t popup, uint8_t focused,
+                                                 uint8_t closing, uint8_t is_private, uint64_t moved) {
     if (!bridge || !on_owner_thread(bridge) || !key || (count && !tabs) || !bounds ||
         state > to_underlying(WebView::WindowState::Fullscreen) || count > WebView::WindowReport::max_view_count)
         return fail("invalid extension window report");
     WebView::WindowReport report;
+    report.realm = session;
     report.window_key = key;
     report.is_popup = popup;
     report.is_focused = focused;
@@ -184,7 +205,8 @@ extern "C" int32_t elaris_ladybird_report_window(ElarisLadybird* bridge, uint64_
         report.current_index = current;
     AK::HashMap<u64, ElarisLadybirdView*> views;
     for (auto* handle : bridge->views) {
-        if (extension_eligible(handle) && (handle->view->is_private() == WebView::IsPrivate::Yes) == is_private)
+        if (extension_eligible(handle) && handle->view->session().extension_realm() == session &&
+            (handle->view->is_private() == WebView::IsPrivate::Yes) == is_private)
             views.set(handle->id, handle);
     }
     for (size_t i = 0; i < count; ++i) {
@@ -253,11 +275,25 @@ void ElarisApplication::extensions_did_change() {
     }
 }
 
-ElarisLadybirdView* ElarisApplication::extension_target() const {
+extern "C" int32_t elaris_ladybird_set_session_extensions(ElarisLadybird* bridge, uint64_t id, char const* extensions) {
+    if (!bridge || !on_owner_thread(bridge) || !s_application || !extensions || !bridge->sessions.contains(id))
+        return fail("unknown extension session");
+    auto& session = *bridge->sessions.at(id);
+    if (session.retired() || bridge->clearing.contains(id))
+        return fail("extension session is closing");
+    AK::HashTable<String> granted;
+    for (auto extension : StringView{extensions, strlen(extensions)}.split_view('\n'))
+        granted.set(String::from_utf8_with_replacement_character(extension));
+    s_application->set_granted_extensions(session, AK::move(granted));
+    return succeed();
+}
+
+ElarisLadybirdView* ElarisApplication::extension_target(u64 realm) const {
     if (!host)
         return nullptr;
-    auto ordinary = [](auto* handle) {
-        return extension_eligible(handle) && handle->view->is_private() == WebView::IsPrivate::No;
+    auto ordinary = [realm](auto* handle) {
+        return extension_eligible(handle) && handle->view->is_private() == WebView::IsPrivate::No &&
+               handle->view->session().extension_realm() == realm;
     };
     if (ordinary(host->focused_view))
         return host->focused_view;
@@ -271,14 +307,14 @@ ElarisLadybirdView* ElarisApplication::extension_target() const {
 
 // Permission requests and notices belong to the page the user is on. An install is answered only by the extensions
 // page, through elaris_ladybird_manage_extensions(), so a page of the web can never raise one.
-void ElarisApplication::prompt_extension(ElarisExtensionPrompt kind, u64 request, String const& message) {
-    extension_prompts.push_back({kind, request, message});
+void ElarisApplication::prompt_extension(ElarisExtensionPrompt kind, u64 request, String const& message, u64 realm) {
+    extension_prompts.push_back({kind, request, message, realm});
     show_next_extension_prompt();
 }
 
 void ElarisApplication::show_next_extension_prompt() {
     while (!extension_prompts.empty()) {
-        auto* handle = extension_target();
+        auto* handle = extension_target(extension_prompts.front().realm);
         if (handle && handle->extension_prompt)
             return;
         auto prompt = AK::move(extension_prompts.front());
@@ -333,7 +369,7 @@ void ElarisApplication::show_extension_permission_prompt(WebView::ExtensionPermi
     StringBuilder text;
     text.appendff("{}\n\n{}", prompt.title, prompt.intro);
     append_permissions(text, prompt.groups);
-    prompt_extension(ELARIS_EXTENSION_PERMISSION, prompt.request_id, text.to_string_without_validation());
+    prompt_extension(ELARIS_EXTENSION_PERMISSION, prompt.request_id, text.to_string_without_validation(), prompt.realm);
 }
 
 void ElarisApplication::close_extension_permission_prompt(u64 request) {
@@ -401,7 +437,7 @@ AK::OwnPtr<WebView::ExtensionPopup> ElarisApplication::create_extension_popup(We
     if (!host || !host->callback)
         return {};
     auto extension = extension_registry().find_by_id(id);
-    if (!extension || !extension->may_run_in(owner.is_private()))
+    if (!extension || !extension->may_run_in(owner.session()))
         return {};
     for (auto* handle : host->views) {
         if (handle->view.ptr() != &owner || !handle->id || !extension_session(*handle))
@@ -423,15 +459,18 @@ extern "C" int32_t elaris_ladybird_extension(ElarisLadybirdView* handle, int32_t
     if (handle->view->is_private() == WebView::IsPrivate::Yes && action != ELARIS_EXTENSION_CLICK)
         return fail("cannot manage extensions in private windows");
     auto& app = *s_application;
+    if (action == ELARIS_EXTENSION_REMOVE && &handle->view->session() != &app.default_session())
+        return fail("extensions can only be removed from the default session");
     if (action == ELARIS_EXTENSION_CLICK || action == ELARIS_EXTENSION_REMOVE) {
         for (auto const& extension : app.extension_registry().extensions()) {
             if (!extension->is_loaded() || extension->load_serial() != token)
                 continue;
-            if (!extension->may_run_in(handle->view->is_private()))
-                return fail("extension not allowed in private windows");
+            if (!extension->may_run_in(handle->view->session()))
+                return fail("extension not allowed in this session");
             auto id = extension->id();
             if (action == ELARIS_EXTENSION_REMOVE) {
-                app.remove_installed_extension(id);
+                auto installed_id = extension->installed_id();
+                app.remove_installed_extension(installed_id);
                 return succeed();
             }
             if (extension_eligible(handle))
@@ -442,7 +481,9 @@ extern "C" int32_t elaris_ladybird_extension(ElarisLadybirdView* handle, int32_t
                               ? WebView::ExtensionActions::toggle_sidebar(tab, id)
                               : WebView::ExtensionActions::open_options_page(tab, id);
             if (result.is_error())
-                app.show_extension_notice(extension->name(), result.error());
+                app.prompt_extension(ELARIS_EXTENSION_NOTICE, 0,
+                                     MUST(String::formatted("{}\n\n{}", extension->name(), result.error())),
+                                     extension->realm());
             return succeed();
         }
         return succeed();

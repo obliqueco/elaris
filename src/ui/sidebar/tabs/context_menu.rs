@@ -35,9 +35,14 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
     let window_height = crate::ui::window::size(state)[1];
     let menu = menu_at("sidebar-context-menu", el(), Some(point), window_height)
         .on_close(|state: &mut AppState| state.dismiss_context_menu());
-    // Drawn by Elaris rather than the system, so each profile shows its colour and icon.
     if state.new_tab_menu_open() {
-        new_tab_profiles(state, theme, menu).build(state, theme, layer);
+        crate::ui::profiles::container_menu(
+            state,
+            menu,
+            CopySource::NewTab,
+            elaris_session::internal::InternalPage::NewTab.address(),
+        )
+        .build(state, theme, layer);
         return;
     }
     let opening = state.context_menu_opening();
@@ -151,13 +156,28 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 .separator();
         }
         if let Some(page) = state.browser.tab(tab)
-            && (page.url.starts_with("http://")
-                || page.url.starts_with("https://")
-                || page.url == elaris_session::internal::InternalPage::NewTab.address())
+            && app::opens_in_containers(&page.url)
         {
             let source = CopySource::Tab(tab);
+            if state.tab_container(page).is_some()
+                && page
+                    .pinned_page()
+                    .is_none_or(|pin| app::opens_in_containers(&pin.url))
+                && let Some(space) = state.browser.spaces().get(state.browser.active_space())
+            {
+                let id = space.id;
+                let url = page.url.clone();
+                menu = menu.item(
+                    MenuItem::new(format!("Reload as {}", space.name)).on_select_tx(
+                        move |state: &mut AppState, tx| {
+                            state.copy_address(source, &url, tx, |state, _| {
+                                state.reload_as_space(tab, id)
+                            });
+                        },
+                    ),
+                );
+            }
             menu = crate::ui::profiles::container_menu(state, menu, source, &page.url);
-            menu = crate::ui::profiles::profile_menu(state, menu, source, &page.url);
         }
         // Private windows keep no favourites or pinned tabs.
         if !state.browser.private {
@@ -250,7 +270,6 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             CopySource::NewTab,
             elaris_session::internal::InternalPage::NewTab.address(),
         );
-        menu = profile_submenu(state, menu);
         menu = new_folder_items(state, menu);
         if state.has_spaces() {
             menu = menu.item(
@@ -601,70 +620,6 @@ fn folder_items(
     menu
 }
 
-/// "New Tab in" each profile that can open, the space's own first.
-fn new_tab_profiles(state: &AppState, theme: &Theme, mut menu: Menu) -> Menu {
-    let own = state.browser.active_profile();
-    let mut profiles: Vec<_> = state.openable_profiles().collect();
-    profiles.sort_by_key(|profile| profile.id != own);
-    for profile in profiles {
-        let id = profile.id;
-        menu = menu.item(
-            MenuItem::new(format!("New Tab in {}", profile.name))
-                .lead(crate::ui::profiles::disc(
-                    profile,
-                    false,
-                    theme,
-                    state.reduced_motion(),
-                    theme::ICON,
-                ))
-                .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
-                    state.dismiss_context_menu();
-                    state.new_tab_in_profile(id, tx);
-                }),
-        );
-    }
-    crate::ui::profiles::container_menu(
-        state,
-        menu,
-        CopySource::NewTab,
-        elaris_session::internal::InternalPage::NewTab.address(),
-    )
-}
-
-/// "Set Profile" for the space on screen, or "Switch Profile" where that opens a window.
-fn profile_submenu(state: &AppState, mut menu: Menu) -> Menu {
-    if let Some(current) = state.window_profile_info() {
-        let mut profiles = Submenu::new(if state.sets_space_profile() {
-            "Set Profile"
-        } else {
-            "Switch Profile"
-        });
-        for profile in state.profile_list() {
-            let id = profile.id;
-            profiles = profiles.item(
-                MenuItem::new(profile.name.clone())
-                    .checked(id == current.id)
-                    .disabled(profile.state != elaris_core::profiles::ProfileState::Active)
-                    .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
-                        state.dismiss_context_menu();
-                        state.switch_to_profile(id, tx);
-                    }),
-            );
-        }
-        menu = menu.nested(
-            profiles.separator().item(
-                MenuItem::new("New Profile…")
-                    .shortcut_of(Shortcut::NewProfile)
-                    .on_select(|state: &mut AppState| {
-                        state.dismiss_context_menu();
-                        state.edit_profile(None);
-                    }),
-            ),
-        );
-    }
-    menu
-}
-
 /// "Move to Space", listing every space with the tab's own checked, for a window with more than
 /// one.
 fn space_submenu(state: &AppState, menu: Menu, tab: TabId) -> Menu {
@@ -884,7 +839,6 @@ mod tests {
         assert!(tab_labels.iter().any(|label| label == "Close Tab"));
         assert!(tab_labels.iter().any(|label| label == "Split View"));
         for chrome_item in [
-            "Set Profile",
             "Browser Layout",
             "Customize…",
             "Customize Toolbar…",
@@ -1336,8 +1290,8 @@ mod tests {
         state.sync_profile_directory();
         let tab = state.browser.active_tab().unwrap().id();
         state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
-        let (focused, prefix) = keyboard_focus(state, "Open in Container", &[Key::Right]);
-        assert_eq!(focused, [Some(format!("{prefix}1"))]);
+        let (focused, prefix) = keyboard_focus(state, "Open in", &[Key::Right]);
+        assert_eq!(focused, [Some(format!("{prefix}0"))]);
     }
 
     #[test]
@@ -1358,8 +1312,8 @@ mod tests {
             .to_vec();
         let tab = state.browser.active_tab().unwrap().id();
         state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
-        let (focused, prefix) = keyboard_focus(state, "Open in Profile", &[Key::Right]);
-        assert_eq!(focused, [Some(format!("{prefix}1"))]);
+        let (focused, prefix) = keyboard_focus(state, "Open in", &[Key::Right]);
+        assert_eq!(focused, [Some(format!("{prefix}0"))]);
     }
 
     #[test]

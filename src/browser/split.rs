@@ -735,6 +735,7 @@ impl Browser {
         };
         let arrived = split.resize(width, index, left);
         if before != split.dividers[index] {
+            self.release_sidebar_resize();
             self.mark_session_changed();
         }
         arrived
@@ -747,6 +748,7 @@ impl Browser {
         if let Some(split) = &mut self.split
             && split.restore_divider(before, index)
         {
+            self.release_sidebar_resize();
             self.mark_session_changed();
         }
     }

@@ -202,7 +202,7 @@ pub(super) fn field<S: 'static>(mixer: Mixer, theme: &Theme, apply: Apply<S>) ->
         } else {
             elaris_ui::Cursor::Grab
         })
-        .help("Drag to mix colours. Right-click to restore the profile background.")
+        .help("Drag to mix colours. Right-click to restore the default background.")
         .on_secondary_press(move |s, _, tx| apply(s, Change::Reset, tx))
         .on_drag(move |state, drag, tx| {
             if drag.escaped() {

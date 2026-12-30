@@ -987,3 +987,105 @@ fn a_floating_sidebar_takes_no_split_drop() {
         "the same point takes the drop once the sidebar leaves"
     );
 }
+
+fn sidebar_with_engine(
+    toolbar: bool,
+    reduced: bool,
+) -> (elaris_ui::Runtime<AppState>, crate::engine::FakeEngine) {
+    let mut state = collapsed(SidebarSide::Left, toolbar);
+    state.settings.reduce_motion = reduced;
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    let mut runtime = peeking_runtime(state);
+    runtime.poll = Some(crate::app::poll);
+    runtime.frame(0.0);
+    page_resizes(&fake);
+    (runtime, fake)
+}
+
+fn page_resizes(fake: &crate::engine::FakeEngine) -> Vec<[i32; 2]> {
+    use crate::engine::{Command, ViewCommand};
+
+    fake.commands
+        .try_iter()
+        .filter_map(|cmd| match cmd {
+            Command::View(_, ViewCommand::Resize { width, height, .. }) => Some([width, height]),
+            _ => None,
+        })
+        .collect()
+}
+
+fn page_size(runtime: &elaris_ui::Runtime<AppState>) -> [i32; 2] {
+    let [_, _, width, height] = runtime.state.split_rect;
+    [width, height].map(|points| crate::input::device(points, 1.0))
+}
+
+#[test]
+fn opening_sidebar_holds_page_resize_until_settled() {
+    for toolbar in [false, true] {
+        let (mut runtime, fake) = sidebar_with_engine(toolbar, false);
+        let closed = page_size(&runtime);
+        runtime.update(crate::ui::toggle_sidebar);
+        runtime.frame(1.0 / 60.0);
+        runtime.frame(0.1);
+        assert!(page_resizes(&fake).is_empty(), "toolbar={toolbar}");
+        settle(&mut runtime);
+        let open = page_size(&runtime);
+        assert!(open[0] < closed[0]);
+        if toolbar {
+            assert!(open[1] > closed[1]);
+        }
+        assert_eq!(page_resizes(&fake), [open], "toolbar={toolbar}");
+
+        runtime.update(crate::ui::toggle_sidebar);
+        runtime.frame(1.0 / 60.0);
+        runtime.frame(0.0);
+        assert_eq!(page_resizes(&fake), [closed], "toolbar={toolbar}");
+        settle(&mut runtime);
+        assert!(page_resizes(&fake).is_empty(), "toolbar={toolbar}");
+    }
+}
+
+#[test]
+fn reversing_sidebar_open_mid_slide_sends_no_page_resize() {
+    for toolbar in [false, true] {
+        let (mut runtime, fake) = sidebar_with_engine(toolbar, false);
+        runtime.update(crate::ui::toggle_sidebar);
+        runtime.frame(1.0 / 60.0);
+        runtime.update(crate::ui::toggle_sidebar);
+        settle(&mut runtime);
+        assert!(page_resizes(&fake).is_empty(), "toolbar={toolbar}");
+    }
+}
+
+#[test]
+fn reduced_motion_sidebar_toggle_resizes_page_immediately() {
+    for toolbar in [false, true] {
+        let (mut runtime, fake) = sidebar_with_engine(toolbar, true);
+        for _ in 0..2 {
+            runtime.update(crate::ui::toggle_sidebar);
+            runtime.frame(1.0 / 60.0);
+            runtime.frame(0.0);
+            assert_eq!(
+                page_resizes(&fake),
+                [page_size(&runtime)],
+                "toolbar={toolbar}"
+            );
+        }
+    }
+}
+
+#[test]
+fn shrinking_the_window_during_docking_resizes_the_page_immediately() {
+    let (mut runtime, fake) = sidebar_with_engine(true, false);
+    runtime.update(crate::ui::toggle_sidebar);
+    runtime.frame(1.0 / 60.0);
+    assert!(page_resizes(&fake).is_empty());
+
+    runtime.set_viewport((880.0, 560.0), 1.0);
+    runtime.frame(1.0 / 60.0);
+    runtime.frame(0.0);
+    assert_eq!(page_resizes(&fake), [page_size(&runtime)]);
+    settle(&mut runtime);
+    assert!(page_resizes(&fake).is_empty());
+}

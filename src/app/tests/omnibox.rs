@@ -933,7 +933,7 @@ fn switching_profiles_from_a_new_tab_keeps_its_query_in_its_own_history_cache() 
         .id();
     state.activate(home_tab);
     let mut tx = Tx::default();
-    state.new_tab_in_profile(work.id(), &mut tx);
+    crate::app::lifecycle::new_tab_as(&mut state, Some(work.id().into()), &mut tx);
     assert!(state.omnibox.open);
     let query = "work-only query";
     state.omnibox.input.replace_text(query);

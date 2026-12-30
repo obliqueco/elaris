@@ -205,9 +205,13 @@ pub(in crate::ui) fn page_key(state: &mut AppState, key: &KeyEvent, tx: &mut Tx)
     if !unfolded && !datalist {
         tx.live_only();
     }
-    state
+    let sent = state
         .browser
-        .key(key, true, tx.key_repeat(), tx.physical_key())
+        .key(key, true, tx.key_repeat(), tx.physical_key());
+    if sent && !tx.key_repeat() && crate::runtime::input::opens_page_menu(key) {
+        state.page_menu.pending = Some((id, super::menu::Opener::Key));
+    }
+    sent
 }
 
 /// Redoes in the page's focused text field, as ⇧⌘Z does: the engine has no ⌘Y of its own.

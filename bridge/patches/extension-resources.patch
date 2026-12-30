@@ -5,7 +5,7 @@
      auto extension = Application::extension_registry().extension_for_url(url);
      // NB: A page of a private session loads only the files of extensions that run in private sessions.
 -    if (!extension || !HTTP::is_method(method) || !extension->may_run_in(client().is_private())) {
-+    if (!extension || !HTTP::is_method(method) || !client().session().extensions_enabled() || !extension->may_run_in(client().is_private())) {
++    if (!extension || !HTTP::is_method(method) || !extension->may_run_in(client().session())) {
          async_handle_extension_resource_return(request_id, {}, {});
          return;
      }
@@ -14,7 +14,7 @@
      // NB: The process of a page of an extension in a private session is private only for one that runs there. A page
      //     that claims otherwise speaks for no such extension.
 -    if (!extension->may_run_in(client().is_private())) {
-+    if (!client().session().extensions_enabled() || !extension->may_run_in(client().is_private())) {
++    if (!extension->may_run_in(client().session())) {
          async_deliver_extension_api_response(document_id, {}, request_id, "The extension does not run in private browsing"_string, {});
          return;
      }
@@ -48,7 +48,7 @@
      // NB: A worker of a private session loads only the files of extensions that run in private sessions.
 -    if (!extension || !HTTP::is_method(method) || !extension->may_run_in(is_private())) {
 +    auto owner = session();
-+    if (!extension || !HTTP::is_method(method) || !owner || !owner->extensions_enabled() || !extension->may_run_in(is_private())) {
++    if (!extension || !HTTP::is_method(method) || !owner || !extension->may_run_in(*owner)) {
          async_handle_extension_resource_return(request_id, {}, {});
          return;
      }

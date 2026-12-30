@@ -328,6 +328,63 @@ third line");
 }
 
 #[test]
+fn centered_placeholder_and_entered_text_have_the_same_origin() {
+    use crate::{Align, Color, TextEdit, col, text_input};
+
+    for scale in [1.0, 1.25, 2.0] {
+        for hint in ["iii", "Wide name…", "مساحة"] {
+            let positions = |value: &str| {
+                let mut edit = TextEdit::new(value);
+                edit.focused = true;
+                let mut rt = Runtime::new((edit, hint), |(edit, hint), _| {
+                    col().child(text_input(edit, TextStyle::new(15.0, 400.0))
+                        .size(240.0, 40.0).px(12.0).single_line().align(Align::Center)
+                        .caret_blink(false).caret_color(Color::WHITE)
+                        .label("Name").on_edit(|state: &mut (TextEdit, &'static str)| &mut state.0)
+                        .placeholder(*hint, Color::WHITE))
+                }, (320.0, 80.0), Env::new(true, scale));
+                rt.frame(0.0);
+                let glyphs: Vec<_> = rt.instances.iter().filter(|g| g.params[1] == crate::render::KIND_GLYPH)
+                    .map(|g| g.rect[0]).collect();
+                if value.is_empty() {
+                    let caret = rt.instances.iter().find(|g| g.params[1] == 0.0 && g.fill[0] > 0.99).expect("painted caret");
+                    assert!(glyphs.iter().all(|x| *x >= caret.rect[0] - 1.0) || glyphs.iter().all(|x| *x <= caret.rect[0]));
+                }
+                glyphs
+            };
+            let expected = positions(hint);
+            assert!(!expected.is_empty());
+            assert_eq!(positions(""), expected, "{hint} at {scale}");
+        }
+    }
+}
+
+#[test]
+fn centered_input_keeps_both_ends_of_a_long_value_reachable() {
+    use crate::{Align, Color, TextEdit, col, text_input};
+
+    for value in ["A name longer than the field", "اسم أطول من عرض الحقل"] {
+        let mut edit = TextEdit::new(value);
+        edit.focused = true;
+        let mut rt = Runtime::new(edit, |edit, _| {
+            col().child(text_input(edit, TextStyle::new(15.0, 400.0)).key("name").label("Name")
+                .size(94.0, 40.0).px(10.0).single_line().align(Align::Center)
+                .caret_blink(false).caret_color(Color::WHITE)
+                .on_edit(|s: &mut TextEdit| s))
+        }, (320.0, 80.0), Env::new(true, 1.25));
+        for pos in [0, value.len(), 0] {
+            rt.update(|edit, _| edit.set_selection(pos, pos));
+            rt.frame(0.0);
+            let field = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("name")).unwrap();
+            let x = field.caret.unwrap()[0] - field.rect[0];
+            assert!((9.0..=85.0).contains(&x), "{value} at {pos}: caret at {x}");
+            let caret = rt.instances.iter().find(|g| g.params[1] == 0.0 && g.fill[0] > 0.99).expect("painted caret");
+            assert!(caret.rect[0] >= caret.clip[0] - 0.5 && caret.rect[0] + caret.rect[2] <= caret.clip[2] + 0.5);
+        }
+    }
+}
+
+#[test]
 fn single_line_text_input_and_placeholder_never_shave_descenders_and_ignore_truncate_fade() {
     use crate::{Color, TextEdit, col, text_input};
 

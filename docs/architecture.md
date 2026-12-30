@@ -39,6 +39,7 @@ flowchart LR
 | Domain crates (`elaris-core`, `-session`, `-commands`, `-bookmark-import`, `-memory-saver`, `-migrator`, `-updater`) do not depend on Elaris UI or on windowing and graphics crates. | Browser behaviour builds and tests on any host without a window. |
 | Elaris UI crates (`elaris-ui*`) do not depend on a browser crate. | The framework knows nothing about tabs, history or permissions. |
 | Operating-system framework crates (`objc2*`, `wayland_*`, `x11rb`, ...) are used only under `src/platform/` and the engine's graphics code (`src/engine/gpu.rs`, `src/engine/wayland*`). | Shared browser logic reaches the OS through a facade in `src/platform/`. `cfg(target_os)` itself is not counted: a conditional that picks a facade is fine. The check has no application exceptions. |
+| No new `allow` or `expect` of `dead_code`, `deprecated`, `unused` or `warnings`. Only `dead_code` under a platform or feature `cfg_attr` predicate is exempt. Conditions on `test` or `debug_assertions` alone still count. | Unused code and old APIs get copied. After removing allowances, run `python3 tools/check_architecture.py --update`. It lowers the per-file counts in `tools/lint_allow_baseline.json` only when all checks pass. |
 
 The crate lists and the platform scopes are tables at the top of the script, so a new crate needs one line.
 
@@ -57,13 +58,14 @@ For the engine, `engine` logs the web engine's start, each restart and a page pr
 | Split layout and find requests | `elaris-session::split` and `find` | Split operations calculate pane membership and geometry. Find generations reject late results. The browser supplies live pages and sends commands. |
 | Restore and save | `elaris-session` and `src/app/session.rs` | `session/validation.rs` checks the saved tab positions and their owners. The app maps accepted positions to live IDs, retaining holes so a rejected page cannot redirect a folder or split to another tab. The storage worker handles paths, file permissions and atomic replacement. |
 | Window lifetime | `WindowSessions` and `src/app/registry.rs` | Launch snapshots and the last closed ordinary window share one lock. Handoffs stage both sides before publication. The native registry owns handles, focus and private-window lifetime. |
-| Downloads | `elaris_core::downloads::DownloadList` | One list per process tracks ordinary and private revisions separately. Windows read their own rows and retain a revision. Only finished ordinary transfers enter history. |
+| Downloads | `elaris_core::downloads::DownloadList` | Each profile tracks ordinary and private download lists separately. Windows read their own rows and retain a revision. Only finished ordinary transfers enter history. |
 | Settings, permissions, bookmarks and history | `elaris-core` and the app's shared services | Core owns data formats, validation and stores. The app coordinates revisions, user choices, startup and acknowledgements. The storage worker performs disk writes. |
 | Window presentation | `AppState` and `src/ui` | Text edits, drag state, overlays and focus stay with the window. Settings dropdowns use one open key. The component handles dismissal and sends the chosen value to a settings action. |
 
-The current profile paths and private browsing mode define the existing storage boundaries.
-There is no independent workspace or container model to persist. Private windows bypass launch
-snapshots. Bookmarks belong to the profile, while favourites are tabs with a saved pinned page.
+The [Space catalog](profiles-spaces-containers-plan.md) stores the defaults for
+new tabs. Each ordinary tab has its own profile and container. Private windows
+bypass launch snapshots. Bookmarks belong to the profile. Favourites are tabs
+with a saved pinned page.
 
 A key event enters `src/browser/shortcuts.rs`, which extracts the typed command chord. The command crate
 normalizes the key, resolves bindings and conflicts, and returns a shortcut. Keyboard and native
@@ -129,7 +131,7 @@ the [architecture review, captures and measurements](refinement/README.md).
 | `src/app/transfer.rs` and `transfer/transit.rs` | The window handoff state machine, then the pages, positions and split state needed for commit and rollback. |
 | `src/platform/desktop_drag.rs` | Window hit testing and placement. The app chooses eligible windows; only the platform layer knows native pointer coordinates. |
 | `src/ui/window.rs` | Assembles chrome and viewport, gathers transient overlays, then decides which foreground panel may host native glass. |
-| `src/ui/spaces/`, `src/ui/profiles/` and `src/ui/components/identity.rs` | The Space creator and editor share draft fields and search menus. Profiles and Spaces resolve the same badge tokens, with separate fallback glyphs. |
+| `src/ui/spaces/`, `src/ui/profiles/` and `src/ui/components/identity.rs` | The Space editor chooses a profile and container. The container editor takes an icon, name and colour. Menus and tab marks use the same container labels. |
 | `src/engine/commands.rs` and `src/engine/updates.rs` | Typed requests, events and bounded retention; the engine handle still enforces ownership. |
 | `src/platform/` | Operating-system integration. Shared facades (default browser, trackpad) select the implementation in `macos/` or `linux/`. |
 | `src/engine/` | The engine thread and everything it owns (see below). |
@@ -178,8 +180,9 @@ Elaris stores:
   Pages can change their title each second, so a new title waits until five seconds after the last
   title write, and only the latest one for each address is written. Waiting titles are written sooner
   when history is read or changed, and on close.
-- `session.json`: a versioned list of open tab URLs and titles plus the active tab index and the
-  indices classified as Favourite or Pinned. A tab the user named saves the name as
+- `session.json`: a shared Space catalog and [window snapshots](multi-window.md#startup-and-restore).
+  Each snapshot stores tab addresses, titles, owners, the active index, and the indices
+  of favourites and pinned tabs. A tab the user named saves the name as
   `custom_title`; the key is left out otherwise, and Elaris versions without tab names reject a
   session that has one. Favourites and pinned tabs also save the page they
   were pinned on; older sessions pin them where they were. `favourite_spaces` lists the
@@ -219,7 +222,7 @@ Elaris stores:
   others. A profile that opens before its file is mended puts these changes over what the file says
   and takes everything else from it. If the file can't be read at all, the profile starts with the
   settings and site decisions its windows last had.
-- `shared-settings.toml` ([guide](configuration.md#sharing-settings-across-profiles)): the setting
+- `shared-settings.toml` ([guide](configuration.md#share-settings)): the setting
   groups shared by every profile and their values, beside the default profile's `config.toml`. It is
   absent until there is a second profile or the user chooses what to share, and read once at startup.
   Once it exists its choice stands, an empty one included. Windows see these values over their
@@ -333,9 +336,9 @@ by profile and keeps the container ID for retries.
 
 Container 1 is the ordinary session. Named IDs are allocated inside the profile’s
 `containers` registry with the same lock, ownership marker, recovery and deletion
-fence used for profiles. A name or colour never selects a directory. The
-address field shows the active tab’s container; tabs carry it only in their
-accessible name.
+fence used for profiles. A name or colour never selects a directory. When a tab
+uses a different container from its Space, the tab’s icon, colour fade and
+accessible name identify the container in use.
 
 1. Elaris UI calls `app::poll`. The browser sends changed viewport, focus, visibility and first-load
    state to the engine without waiting for a reply.

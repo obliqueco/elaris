@@ -10,6 +10,8 @@ pub mod spaces;
 pub mod split;
 pub mod tabs;
 
+mod catalog;
+pub use catalog::SpaceCatalog;
 mod session;
 mod windows;
 

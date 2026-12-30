@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use super::{Browser, Error};
 use crate::engine::{ClearReply, Command, DownloadAction, Engine, SessionCommand, ViewCommand};
 use crate::tab::TabId;
-use elaris_core::context::ProfileId;
+use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::downloads::DownloadList;
 use elaris_core::downloads::{
     self, Download, DownloadId, Request as DownloadRequest, Status as DownloadStatus,
@@ -69,6 +69,17 @@ impl Browser {
     /// `profile`'s downloads for its storage: every ordinary one, finished or not.
     pub(crate) fn ordinary_downloads_of(&self, profile: ProfileId) -> Vec<Download> {
         self.downloads_of(profile).visible(false).cloned().collect()
+    }
+
+    /// Removing a profile also removes the state of its named containers.
+    pub(crate) fn downloading_with(&self, profile: ProfileId, container: ContainerId) -> bool {
+        if profile != self.downloads_owner && !self.profile_downloads.contains_key(&profile) {
+            return false;
+        }
+        self.downloads_of(profile).visible(false).any(|download| {
+            download.status.is_active()
+                && (container == ContainerId::DEFAULT || download.container == container)
+        })
     }
 
     pub(crate) fn has_unfinished_downloads(&self) -> bool {

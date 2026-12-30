@@ -1,0 +1,33 @@
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -1188,6 +1188,12 @@ void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation
+
+ Optional<ViewImplementation&> ViewImplementation::open_blank_new_tab_for_extension(Web::HTML::ActivateTab activate_tab, IsPrivate is_private)
+ {
++    // NB: The active window may show a tab of another session, so a background page of a session with a realm opens its
++    //     tabs from one of that session.
++    if (is_extension_background_page() && session().extension_realm() != 0) {
++        auto opener = is_private == IsPrivate::No ? ExtensionTabs::opener_in(session()) : Optional<ViewImplementation&> {};
++        return opener.has_value() ? opener->open_blank_new_tab_for_extension(activate_tab, is_private) : Optional<ViewImplementation&> {};
++    }
+     // NB: A background page is in no window, so the tabs it opens go to the active one, unless that is private. A tab
+     //     opens next to this view only if it is as private, and a private tab opens only next to a private view.
+     auto const* related_view = is_extension_background_page() || is_private != m_is_private ? nullptr : this;
+@@ -4952,13 +4958,13 @@ void ViewImplementation::prepare_page_for_tab(WebContentPage& page)
+     if (m_is_extension_background_page)
+         page.async_set_top_level_traversable_is_closable_by_script(false);
+     if (m_is_extension_background_page)
+-        page.async_set_extension_view(Web::WebExtensions::ExtensionViewType::BackgroundPage, {}, ExtensionTabs::window_id_of(*this));
++        page.async_set_extension_view(Web::WebExtensions::ExtensionViewType::BackgroundPage, {}, ExtensionTabs::script_window_id(ExtensionTabs::window_id_of(*this)));
+     else if (m_extension_sidebar_window.has_value())
+-        page.async_set_extension_view(Web::WebExtensions::ExtensionViewType::Sidebar, {}, m_extension_sidebar_window);
++        page.async_set_extension_view(Web::WebExtensions::ExtensionViewType::Sidebar, {}, ExtensionTabs::script_window_id(m_extension_sidebar_window));
+     else if (m_is_extension_popup)
+-        page.async_set_extension_view(Web::WebExtensions::ExtensionViewType::Popup, {}, ExtensionTabs::window_id_of(*this));
++        page.async_set_extension_view(Web::WebExtensions::ExtensionViewType::Popup, {}, ExtensionTabs::script_window_id(ExtensionTabs::window_id_of(*this)));
+     else if (ExtensionTabs::is_tab(*this))
+-        page.async_set_extension_view(Web::WebExtensions::ExtensionViewType::Tab, view_id(), ExtensionTabs::window_id_of(*this));
++        page.async_set_extension_view(Web::WebExtensions::ExtensionViewType::Tab, view_id(), ExtensionTabs::script_window_id(ExtensionTabs::window_id_of(*this)));
+     Application::the().update_compositor_context_scales_frames_to_fit(page.compositor_context_id(), m_scales_frames_to_fit);
+     if (m_page_host)
+         m_page_host->view_prepared_page({}, page);

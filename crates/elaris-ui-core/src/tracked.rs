@@ -139,7 +139,7 @@ impl<T: std::fmt::Debug> std::fmt::Debug for Tracked<T> {
 
 impl<T: PartialEq> PartialEq for Tracked<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.value == other.value
+        **self == **other
     }
 }
 
@@ -310,10 +310,18 @@ impl Reads {
 }
 
 /// Runs `f`, recording which [`Tracked`] values it reads. A region building around the call
-/// reads them too.
+/// reads them too, even if it catches a panic from `f`.
 pub fn tracked_reads<R>(f: impl FnOnce() -> R) -> (R, Reads) {
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            Reads(end()).read();
+        }
+    }
     begin();
+    let guard = Guard;
     let out = f();
+    std::mem::forget(guard);
     let reads = Reads(end());
     reads.read();
     (out, reads)

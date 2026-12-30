@@ -1,17 +1,3 @@
---- a/Libraries/LibWebView/Extension.cpp
-+++ b/Libraries/LibWebView/Extension.cpp
-@@ -93,7 +93,10 @@
-
- bool Extension::may_run_in(IsPrivate is_private) const
- {
--    return is_private == IsPrivate::No || m_private_browsing_allowed;
-+    if (is_private == IsPrivate::No)
-+        return true;
-+    auto session = Application::private_session_if_open();
-+    return m_private_browsing_allowed && (!session || session->extensions_enabled());
- }
-
- void Extension::permissions_did_change(Badge<ExtensionRegistry>)
 --- a/Libraries/LibWebView/ExtensionContentScripts.cpp
 +++ b/Libraries/LibWebView/ExtensionContentScripts.cpp
 @@ -45,7 +45,7 @@
@@ -19,7 +5,7 @@
  static bool may_put_content_into(Extension const& extension, WebContentPage const& page, CanonicalDocument const& document)
  {
 -    return extension.may_run_in(page.client().is_private()) && !document.is_the_browsers_own();
-+    return page.client().session().extensions_enabled() && extension.may_run_in(page.client().is_private()) && !document.is_the_browsers_own();
++    return extension.may_run_in(page.client().session()) && !document.is_the_browsers_own();
  }
 
  static String fallback_origin(NavigationLoader const& loader, Web::HTML::DocumentInitialization const& document)
@@ -43,53 +29,6 @@
  }
 
  bool is_tab_of(Extension const& extension, ViewImplementation const& view)
---- a/Libraries/LibWebView/ExtensionWebRequests.cpp
-+++ b/Libraries/LibWebView/ExtensionWebRequests.cpp
-@@ -182,7 +182,7 @@
-         return;
-     observed_urls(is_private) = move(unique_urls);
-     WebContentClient::for_each_client([&](WebContentClient& client) {
--        if (client.is_private() == is_private)
-+        if (client.session().extensions_enabled() && client.is_private() == is_private)
-             client.async_set_urls_that_extensions_observe(observed_urls(is_private));
-         return IterationDecision::Continue;
-     });
-@@ -858,7 +858,7 @@
-
- void will_start_request(RefPtr<BrowsingSession> const& session, int client_id, DecisionID web_request_id, u64 web_request_chain_id, ExtensionWebRequest request, Requests::RequestControlClient::DecideWebRequest decide_request)
- {
--    if (!session || !observed_events(session->is_private()).before_request) {
-+    if (!session || !session->extensions_enabled() || !observed_events(session->is_private()).before_request) {
-         decide_request({});
-         return;
-     }
-@@ -923,7 +923,7 @@
- // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/onSendHeaders
- void will_send_headers(RefPtr<BrowsingSession> const& session, DecisionID web_request_id, ExtensionWebRequest request, Requests::RequestControlClient::DecideWebRequest decide_request)
- {
--    if (!session || !observed_events(session->is_private()).before_send_headers) {
-+    if (!session || !session->extensions_enabled() || !observed_events(session->is_private()).before_send_headers) {
-         decide_request({});
-         return;
-     }
-@@ -941,7 +941,7 @@
- // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/onResponseStarted
- void headers_received(RefPtr<BrowsingSession> const& session, DecisionID web_request_id, ExtensionWebRequest request, bool takes_supplied_credentials, Requests::RequestControlClient::DecideWebRequest decide_request)
- {
--    if (!session || !observed_events(session->is_private()).headers_received) {
-+    if (!session || !session->extensions_enabled() || !observed_events(session->is_private()).headers_received) {
-         decide_request({});
-         return;
-     }
-@@ -1025,7 +1025,7 @@
-         for (auto token : tokens)
-             decide(token);
-     }
--    if (!session || !observed_events(session->is_private()).finished)
-+    if (!session || !session->extensions_enabled() || !observed_events(session->is_private()).finished)
-         return;
-     request.is_private = session->is_private() == IsPrivate::Yes;
-     if (request.id == 0)
 --- a/Libraries/LibWebView/WebUI/ExtensionsUI.cpp
 +++ b/Libraries/LibWebView/WebUI/ExtensionsUI.cpp
 @@ -50,6 +50,8 @@

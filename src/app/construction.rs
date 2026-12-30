@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
+pub(super) static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
 
 impl AppState {
     /// Opens the supplied page, or shows the omnibox in an empty window.
@@ -112,8 +112,8 @@ impl AppState {
             .as_ref()
             .and_then(|storage| storage.take_config_load());
         let LaunchSessions {
-            windows: sessions,
-            skipped: kept_windows,
+            windows: mut sessions,
+            skipped: mut kept_windows,
             recoverable: recoverable_windows,
             recovery_incomplete: session_recovery_incomplete,
             opened: _opened,
@@ -165,6 +165,16 @@ impl AppState {
             .filter(|_| restore && !settings.link_routes.is_empty())
             .and_then(super::mini::web_address);
         let start = start.filter(|_| launch_link.is_none());
+        if restore
+            && storage
+                .as_ref()
+                .is_some_and(|store| store.legacy_default_profile().is_some())
+        {
+            super::space_catalog::index_saved_spaces(
+                &mut shared.sessions().catalog,
+                sessions.iter_mut().chain(&mut kept_windows),
+            );
+        }
         let initial_session = sessions.first().cloned();
         let other_windows = sessions.into_iter().skip(1);
         let (restored_windows, skipped): (Vec<_>, Vec<_>) =
@@ -196,9 +206,6 @@ impl AppState {
         let mut state = Self {
             window_id,
             extension_window: Default::default(),
-            profile_switch: None,
-            profile_deletion: None,
-            replaced_by_window: false,
             omnibox: omnibox::State::new(owner),
             gallery: Default::default(),
             bookmark_hint_cache: std::cell::RefCell::new(None),
@@ -211,7 +218,7 @@ impl AppState {
             #[cfg(target_os = "linux")]
             requested_backdrop: None,
             #[cfg(target_os = "linux")]
-            blur: Default::default(),
+            compositor: Default::default(),
             clear_data: None,
             clear_data_failures: Default::default(),
             clear_data_answers: Vec::new(),
@@ -300,22 +307,16 @@ impl AppState {
             tab_selection: Vec::new(),
             tab_drag: crate::ui::TabDragState::default(),
             settings_search: TextEdit::default(),
+            layout_preview: Default::default(),
             expanded_search_groups: Vec::new(),
             clear_on_quit_expanded: false,
             route_editor: Default::default(),
             site_filter: TextEdit::default(),
             spaces_ui: Default::default(),
-            profile_editor: false,
             container_editor: None,
             container_delete: None,
+            space_actions_menu: None,
             containers: Default::default(),
-            profile_picker_open: false,
-            profile_target: None,
-            profile_color: None,
-            profile_icon: None,
-            profile_actions_menu: None,
-            profile_name: TextEdit::default(),
-            profile_delete_confirm: None,
             profile_directory: Vec::new(),
             profile_directory_revision: 0,
             profile_error: None,
@@ -430,11 +431,16 @@ impl AppState {
                 super::passport::PassportState::with_shared(state.shared.passport(has_storage));
         }
         state.adopt_window_profile();
+        state.browser.catalog = Arc::clone(&state.session_shared().sessions().catalog);
         state.sync_separate_favourites();
         if restore || start.is_some() {
             state.open_start_page(start, initial_session.as_ref());
         }
-        if restore && start.is_none() && state.launch_link.is_none() {
+        if restore
+            && start.is_none()
+            && state.launch_link.is_none()
+            && state.address_error.is_none()
+        {
             state.ensure_horizontal_start_tab();
         }
         if let Some(start) = start {
@@ -464,6 +470,9 @@ impl AppState {
         } else if let Some(session) = initial_session {
             seed_window_session(&state.session_shared(), state.window_id, session);
         }
+        if restore || start.is_some() {
+            state.retire_default_profile();
+        }
         #[cfg(any(test, feature = "ladybird-bridge"))]
         if restore {
             let restores = state.restores_own_default_cookies();
@@ -479,6 +488,7 @@ impl AppState {
 
     /// Restore the profile on first use. A missing, deleted or fenced profile never falls
     /// back to another profile's storage.
+    #[cfg(test)]
     pub(crate) fn new_window_for_profile(profile: ProfileId) -> Result<Self, String> {
         let mut state = crate::startup_perf::measure_once("application_state_construction", || {
             Self::build_inner(None, false, profile)
@@ -489,7 +499,7 @@ impl AppState {
             if let Some(error) = state.storage_error.take() {
                 return Err(error);
             }
-            return Err("the profile could not be opened".into());
+            return Err("the Space’s data could not be opened".into());
         }
         {
             // A closed window's pins stay saved for the next launch. Without this, the first
@@ -500,10 +510,12 @@ impl AppState {
                 windows.seed(NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed), closed);
             }
         }
+        state.enter_preferred_space(profile);
         if state.browser.active_tab().is_none() {
-            state
-                .open_tab_in_front(InternalPage::NewTab.address())
-                .expect("valid built-in New Tab route");
+            if let Err(error) = state.open_tab_in_front(InternalPage::NewTab.address()) {
+                super::unregister_window(state.window_id);
+                return Err(error.to_string());
+            }
             state.open_omnibox(omnibox::Mode::New);
         }
         Ok(state)
@@ -512,17 +524,19 @@ impl AppState {
     pub(crate) fn new_window() -> Self {
         let mut state = Self::build(None, false);
         state.adopt_closed_pins();
-        if let Err(error) = state.select_default_profile(false) {
-            state.address_error = Some(error.to_string());
-        } else if !state
-            .browser
-            .active_tab()
-            .is_some_and(|tab| tab.url == InternalPage::NewTab.address())
-            && let Err(error) = state.open_tab_in_front(InternalPage::NewTab.address())
-        {
-            state.address_error = Some(error.to_string());
-        }
+        let result = state.select_start_space(false).and_then(|()| {
+            let new_tab = InternalPage::NewTab.address();
+            if !state
+                .browser
+                .active_tab()
+                .is_some_and(|tab| tab.url == new_tab)
+            {
+                state.open_tab_in_front(new_tab)?;
+            }
+            Ok(())
+        });
         state.open_omnibox(omnibox::Mode::New);
+        state.address_error = result.err().map(|error| error.to_string());
         state
     }
 
@@ -578,8 +592,7 @@ impl AppState {
         if let Some(window) = window {
             crate::queue_browser_window(window, None);
         } else {
-            self.toasts
-                .show(tx, "Could not open a window in this profile");
+            self.toasts.show(tx, "Could not open a new window");
         }
     }
 
@@ -587,7 +600,12 @@ impl AppState {
         if url.is_none()
             && !private
             && !self.browser.private
-            && self.app_setting(|settings| settings.default_profile.is_some())
+            && self
+                .session_shared()
+                .sessions()
+                .catalog
+                .start_in()
+                .is_some()
         {
             return Some(Self::new_window());
         }
@@ -597,42 +615,49 @@ impl AppState {
     pub(super) fn link_window(&self, source: TabId, url: &str, private: bool) -> Option<Self> {
         let page = self.browser.page(source)?;
         let mut window = self.empty_window_in(page.profile())?;
-        if !private && page.container().is_some() {
+        if !private && !window.browser.private {
             window.adopt_closed_pins();
+            window.enter_preferred_space(page.profile());
             let space = window.browser.active_space();
-            let tab = window
-                .browser
-                .restore_tab_into(
-                    url,
-                    "",
-                    false,
-                    crate::tab::TabSection::Regular,
-                    space,
-                    page.site(),
-                )
-                .ok()?;
-            window.browser.activate_tab(tab);
+            match window.browser.restore_tab_into(
+                url,
+                "",
+                false,
+                crate::tab::TabSection::Regular,
+                space,
+                page.site(),
+            ) {
+                Ok(tab) => window.browser.activate_tab(tab),
+                Err(error) => {
+                    window.open_omnibox(omnibox::Mode::New);
+                    window.address_error = Some(error.to_string());
+                }
+            }
             return Some(window);
         }
         Some(window.start_related(Some(url), private))
     }
 
-    /// This window, just built empty, with `url` or a new tab open in it. That page browses with
-    /// the window's profile even if the pins it takes bring a space of another on screen.
+    /// An explicit URL keeps the window's profile. A blank tab uses the Space on screen
+    /// after restoring pins, even when those pins brought another Space with them.
     fn start_related(mut self, url: Option<&str>, private: bool) -> Self {
         if private && !self.browser.private {
             self.make_private();
         }
         let profile = self.browser.active_profile();
         self.adopt_closed_pins();
+        if !self.browser.private {
+            self.enter_preferred_space(profile);
+        }
         if let Some(url) = url {
             if let Err(error) = self.open_tab_as(url, profile) {
                 self.open_omnibox(omnibox::Mode::New);
                 self.address_error = Some(error.to_string());
             }
         } else {
-            self.open_tab_in_front_as(InternalPage::NewTab.address(), profile)
-                .expect("valid built-in New Tab route");
+            if let Err(error) = self.open_tab_in_front(InternalPage::NewTab.address()) {
+                self.address_error = Some(error.to_string());
+            }
             self.open_omnibox(omnibox::Mode::New);
         }
         self
@@ -683,6 +708,7 @@ impl AppState {
     pub(crate) fn make_private(&mut self) {
         debug_assert!(self.browser.tabs().is_empty());
         self.browser.enter_private_mode();
+        self.browser.catalog = Arc::default();
         mark_private_window(self.window_id);
     }
 
@@ -823,47 +849,6 @@ impl AppState {
         std::mem::take(&mut self.restored_windows)
     }
 
-    fn select_default_profile(&mut self, restore_tabs: bool) -> Result<(), crate::browser::Error> {
-        let Some(profile) = self.app_setting(|settings| settings.default_profile) else {
-            return Ok(());
-        };
-        if self.browser.private {
-            return Ok(());
-        }
-        if self.represent_profile(profile.raw()).is_none() {
-            return Err(crate::browser::Error::Address(
-                "The default profile is unavailable. Choose another in Settings → General → Profiles.",
-            ));
-        }
-        if let Some(space) = self.browser.last_space_of(profile) {
-            if restore_tabs {
-                self.browser.focus_space(space);
-            } else {
-                self.browser.enter_space(space);
-            }
-        } else if self.browser.tabs().is_empty()
-            && self.browser.spaces() == &elaris_session::spaces::Spaces::default()
-        {
-            self.browser
-                .set_space_profile(self.browser.active_space(), profile);
-        } else {
-            self.sync_profile_directory();
-            let name = self
-                .profile_directory
-                .iter()
-                .find(|info| info.id == profile)
-                .map_or("", |info| info.name.as_str());
-            let space = self.browser.create_space(name, None, None, profile).ok_or(
-                crate::browser::Error::Address(
-                    "No room for the default profile’s space in this window.",
-                ),
-            )?;
-            self.browser.focus_space(space);
-        }
-        self.follow_space_profile();
-        Ok(())
-    }
-
     pub(super) fn open_start_page(&mut self, start: Option<&str>, session: Option<&Session>) {
         let restore_tabs = start.is_none()
             && self.app_setting(|settings| settings.startup) == StartupMode::RestoreSession;
@@ -874,12 +859,17 @@ impl AppState {
                 self.restore_persistent_tabs(session);
             }
         }
-        let opened = self.select_default_profile(restore_tabs).and_then(|()| {
-            start
-                .map(|address| self.open_start_argument(address))
-                .transpose()
-        });
+        let opened = self
+            .adopt_default_profile()
+            .and_then(|()| self.select_start_space(restore_tabs))
+            .and_then(|()| {
+                start
+                    .map(|address| self.open_start_argument(address))
+                    .transpose()
+            });
         if let Err(error) = opened {
+            // A deferred external link must not retry in a mini window with other containers.
+            self.launch_link = None;
             if start.is_some()
                 && let Some(session) = session
             {
@@ -943,6 +933,7 @@ fn launch_sessions(
     let mut opened = Vec::new();
     let commit = |windows: &[Session], skipped: &[Session]| {
         let mut merged: WindowSessions = windows.iter().cloned().collect();
+        merged.catalog = Arc::clone(&storage.space_catalog);
         merged.guard_skipped(skipped.iter().cloned());
         storage.commit_merged_session(&merged)
     };

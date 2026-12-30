@@ -4,15 +4,19 @@
 
 use crate::session::{Session, encode_with_skipped};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 #[derive(Clone, Default)]
 pub struct WindowSessions {
+    pub catalog: Arc<crate::SpaceCatalog>,
     // A staged handoff shares every unaffected window until storage accepts the change.
     windows: BTreeMap<u64, Arc<Session>>,
     /// Saved apart from `windows`, so later launches keep these closed too.
     skipped: Vec<Arc<Session>>,
     last_closed: Option<u64>,
+    /// Windows a launch found in place of a lost session file, while it still offers to reopen
+    /// them. They are not saved.
+    pub offered: Weak<Vec<Session>>,
 }
 
 /// Windows to save as one session file, in order, under ids of their own.
@@ -31,6 +35,7 @@ impl WindowSessions {
         encode_with_skipped(
             &self.open().collect::<Vec<_>>(),
             &self.skipped().collect::<Vec<_>>(),
+            Arc::clone(&self.catalog),
         )
     }
 
@@ -40,7 +45,8 @@ impl WindowSessions {
 
     /// Changes to skipped windows must be saved immediately, even when the open tabs are unchanged.
     pub fn differs_only_in_labels_or_selection(&self, other: &Self) -> bool {
-        self.last_closed == other.last_closed
+        self.catalog == other.catalog
+            && self.last_closed == other.last_closed
             && self.skipped == other.skipped
             && self.windows.len() == other.windows.len()
             && std::iter::zip(&self.windows, &other.windows).all(|((id, a), (other_id, b))| {
@@ -113,6 +119,7 @@ impl WindowSessions {
 
     /// Drops `profile`'s tabs from every window. Its spaces fall back to the default profile.
     pub fn forget_profile(&mut self, profile: u64) {
+        Arc::make_mut(&mut self.catalog).forget_profile(profile);
         for window in self.windows.values_mut().chain(&mut self.skipped) {
             if window.uses_profile(profile) {
                 let window = Arc::make_mut(window);

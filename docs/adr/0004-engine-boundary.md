@@ -2,7 +2,7 @@
 
 Accepted for Phase 1. See the [audit](../engine-audit.md).
 
-Elaris owns windows, spaces, profiles, tabs and identifiers, chrome, commands, bookmarks, browser history, session metadata, preferences and permission decisions. An engine owns contexts, documents, scripting, networking, website storage, web permission enforcement and rendering. Ladybird remains the sole production implementation and default.
+Elaris owns windows, Spaces, tabs, and the [storage keys for containers](../profiles-spaces-containers-plan.md). It also owns chrome, commands, bookmarks, browser history, session metadata, preferences, and permission decisions. An engine owns contexts, documents, scripting, networking, website storage, web permission enforcement and rendering. Ladybird remains the sole production implementation and default.
 
 Reuse typed commands and updates as the internal contract. Statically select an owner-thread backend. Keep value types in the existing library so the bridge and binary share them. A separate crate would add a workspace boundary while commands still depend on host presentation and session types. Revisit extraction when another consumer needs independent builds. Avoid per-frame virtual calls and per-operation forwarding layers. Integrations consume host contracts and must never depend on private UI state.
 

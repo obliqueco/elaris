@@ -2,6 +2,8 @@
 
 //! Floating drag visuals for tabs: the overlay layer that follows the pointer and settles into place.
 
+use crate::ui::profiles::container_fade;
+use elaris_core::appearance::AccentColor;
 use elaris_ui::tok::type_;
 use elaris_ui::{Color, El, Spring, Transition, el, icon, row, text};
 
@@ -59,13 +61,16 @@ pub(in crate::ui) fn drag_overlay(
     {
         overlays.push(
             single_drag_visual(
-                &folder.name,
-                icon(
-                    folder.icon.map_or(&icons::FOLDER, icons::folder_icon),
-                    theme::ICON,
-                )
-                .color(theme.text_muted),
-                false,
+                (
+                    icon(
+                        folder.icon.map_or(&icons::FOLDER, icons::folder_icon),
+                        theme::ICON,
+                    )
+                    .color(theme.text_muted),
+                    &folder.name,
+                    false,
+                    None,
+                ),
                 visual,
                 theme,
                 reduced_motion,
@@ -106,9 +111,12 @@ pub(in crate::ui) fn drag_overlay(
             // Start with the floating card's colors, then settle to the active row's appearance.
             let active = visual.settling;
             overlays.push(single_drag_visual(
-                tab.sidebar_title(),
-                tab_icon(state, tab, active, icon_size, theme),
-                active,
+                (
+                    tab_icon(state, tab, active, icon_size, theme),
+                    tab.sidebar_title(),
+                    active,
+                    state.tab_container(tab).map(|c| c.color),
+                ),
                 visual,
                 theme,
                 reduced_motion,
@@ -152,6 +160,7 @@ fn tab_drag_visual(
                     tab_icon(state, member, active, icon_size, theme),
                     member.sidebar_title(),
                     active,
+                    state.tab_container(member).map(|c| c.color),
                 )
             })
             .collect();
@@ -180,9 +189,12 @@ fn tab_drag_visual(
     }
     let active = active_tab == Some(tab.id());
     single_drag_visual(
-        tab.sidebar_title(),
-        tab_icon(state, tab, active, icon_size, theme),
-        active,
+        (
+            tab_icon(state, tab, active, icon_size, theme),
+            tab.sidebar_title(),
+            active,
+            state.tab_container(tab).map(|c| c.color),
+        ),
         visual,
         theme,
         reduced_motion,
@@ -299,7 +311,7 @@ pub(crate) fn floating_drag_preview(
             appearance
                 .faces
                 .iter()
-                .map(|face| (icon(face), face.label.as_str(), false))
+                .map(|face| (icon(face), face.label.as_str(), false, face.color))
                 .collect(),
             visual,
             theme,
@@ -312,9 +324,12 @@ pub(crate) fn floating_drag_preview(
     }
     let face = appearance.faces.first();
     single_drag_visual(
-        face.map_or("", |face| face.label.as_str()),
-        face.map_or_else(page_icon, icon),
-        false,
+        (
+            face.map_or_else(page_icon, icon),
+            face.map_or("", |face| face.label.as_str()),
+            false,
+            face.and_then(|f| f.color),
+        ),
         visual,
         theme,
         reduced_motion,
@@ -334,7 +349,7 @@ fn captured_card(image: &elaris_ui::Pixels, visual: DragVisual, theme: &Theme) -
             el().key("tab-drag-visual")
                 .absolute(visual.to[0], visual.to[1])
                 .size(visual.to_size[0], visual.to_size[1])
-                .fill(theme.tab_drag)
+                .fill(theme.carried(theme.tab_drag))
                 .radius(if visual.horizontal {
                     theme::HORIZONTAL_TAB_RADIUS
                 } else if visual.tile {
@@ -366,10 +381,12 @@ struct SplitPresentation {
     border: Option<FaviconColors>,
 }
 
+type Face<'a> = (El, &'a str, bool, Option<AccentColor>);
+
 /// The joined card a split is dragged as: each face is a tab's icon, title and whether it is the
 /// active tab, in pane order. A favourite split shows its icons alone, as its tile does.
 fn split_drag_visual(
-    faces: Vec<(El, &str, bool)>,
+    faces: Vec<Face<'_>>,
     visual: DragVisual,
     theme: &Theme,
     reduced_motion: bool,
@@ -398,7 +415,13 @@ fn split_drag_visual(
         })
         .continuous_corners()
         .clip_soft(0.0)
-        .fill(flat.unwrap_or(theme.tab_active));
+        .fill(flat.unwrap_or_else(|| {
+            if visual.settling {
+                theme.tab_active
+            } else {
+                theme.carried(theme.tab_active)
+            }
+        }));
     if flat.is_none() {
         group = group.shadow(
             theme::TAB_DRAG_SHADOW_Y,
@@ -406,7 +429,7 @@ fn split_drag_visual(
             theme.tab_active_shadow,
         );
     }
-    for (index, (icon, label, active)) in faces.into_iter().enumerate() {
+    for (index, (icon, label, active, color)) in faces.into_iter().enumerate() {
         let pane = row()
             .key(format!("tab-drag-pane-{index}"))
             .w(0.0)
@@ -422,6 +445,7 @@ fn split_drag_visual(
             })
             .fill(theme.address_field)
             .child(icon);
+        let pane = container_fade(pane, color, tile, theme);
         group = group.child(if tile {
             pane.justify_center()
         } else {
@@ -477,9 +501,7 @@ fn should_observe_landing(settling: bool, presentation: &DragPresentation) -> bo
 }
 
 fn single_drag_visual(
-    label: &str,
-    icon: El,
-    active: bool,
+    (icon, label, active, color): Face<'_>,
     visual: DragVisual,
     theme: &Theme,
     reduced_motion: bool,
@@ -541,12 +563,19 @@ fn single_drag_visual(
     if tile {
         row = row.justify_center();
     }
-    if active {
-        row = row.fill(theme.tab_active);
+    let resting = if active {
+        Some(theme.tab_active)
     } else if tile {
-        row = row.fill(theme.address_field);
-    } else if selected || !visual.settling {
-        row = row.fill(theme.tab_drag);
+        Some(theme.address_field)
+    } else {
+        (selected || !visual.settling).then_some(theme.tab_drag)
+    };
+    if let Some(resting) = resting {
+        row = row.fill(if visual.settling {
+            resting
+        } else {
+            theme.carried(resting)
+        });
     }
     if !(incoming || selected) || !visual.settling {
         row = row.shadow(
@@ -555,6 +584,7 @@ fn single_drag_visual(
             theme.tab_active_shadow,
         );
     }
+    let row = container_fade(row, color, tile, theme);
     let row = follow_pointer(bordered(row, border, visual), visual, motion)
         .absolute(visual.to[0], visual.to[1]);
     el().key(format!("tab-drag-layer-{}", visual.tab.raw()))

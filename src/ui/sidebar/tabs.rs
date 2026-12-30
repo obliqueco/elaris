@@ -43,9 +43,7 @@ pub(crate) use overlay::floating_drag_preview;
 pub(in crate::ui) use placeholder::{
     clear_at_once, drop_boxes, measure_slot, outgoing_slot, slot_shows_box,
 };
-pub(in crate::ui) use row::{
-    activate_pressed, close_pressed, end_button, spoken_label, with_owner_badge, with_owner_mark,
-};
+pub(in crate::ui) use row::{activate_pressed, close_pressed, end_button, spoken_label};
 pub(in crate::ui) use sections::line_key;
 use sections::{divider, favourites, new_tab_button, section_rows, shows_pin_spot};
 

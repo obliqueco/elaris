@@ -297,6 +297,7 @@ extern "C" int32_t elaris_ladybird_close_session(ElarisLadybird* bridge, uint64_
     if (session.file_downloader().has_active_downloads() || !session.pending_download_fetches.is_empty())
         return fail("session still owns downloads");
     if (!session.retired()) {
+        s_application->unload_extension_copies_of(session);
         bridge->closing_children.emplace(id, network_children(session));
         WebView::Application::request_server_manager().retire_session(session);
         stop_retired_request_servers(bridge->closing_children.at(id));

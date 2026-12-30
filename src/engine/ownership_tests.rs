@@ -663,6 +663,91 @@ fn only_the_default_profiles_application_handle_reports_and_answers_for_windows(
     assert_eq!(queued(&fake).len(), 3);
 }
 
+/// Extensions of another container hear of windows only from its own handle, which speaks for no
+/// other, so none of them can be told of tabs of a container they were not turned on for.
+#[test]
+fn a_window_report_reaches_only_the_extensions_of_the_sender() {
+    let (_dir, first, second, fake) = two_profiles();
+    let container = first.owned_by(Owner {
+        container: ContainerId::from_raw(2).unwrap(),
+        ..Owner::DEFAULT
+    });
+    let other = second.owner.key();
+    let named = container.owner.key();
+    let report = |container, private| {
+        Command::ReportWindow(Box::new(elaris::ladybird::WindowReport {
+            container,
+            private,
+            ..Default::default()
+        }))
+    };
+    second.send(report(Some(other), false));
+    second.application().send(report(Some(named), false));
+    second.application().send(report(None, false));
+    container.application().send(report(Some(other), false));
+    container.application().send(report(None, false));
+    first.application().send(report(Some(named), false));
+    first
+        .application()
+        .send(report(Some(ContextKey::DEFAULT), false));
+    let private = second.in_mode(true);
+    private.application().send(report(Some(other), true));
+    assert!(queued(&fake).is_empty());
+    second.application().send(report(Some(other), false));
+    container.application().send(report(Some(named), false));
+    assert_eq!(queued(&fake).len(), 2);
+}
+
+#[test]
+fn only_an_ordinary_windows_application_handle_sets_where_extensions_work() {
+    let (_dir, first, second, fake) = two_profiles();
+    let set = || Command::SetExtensionAccess(Default::default());
+    first.send(set());
+    first.in_mode(true).application().send(set());
+    assert!(queued(&fake).is_empty());
+    first.application().send(set());
+    second.application().send(set());
+    assert_eq!(queued(&fake).len(), 2);
+}
+
+/// The bridge decides which extensions a page of another container has. A private window of
+/// another profile has none, and no handle reaches a tab that is not its own.
+#[test]
+fn extension_buttons_and_shortcuts_reach_the_senders_own_pages() {
+    let (_dir, first, second, fake) = two_profiles();
+    let private = second.in_mode(true);
+    let (a, b, p) = (TabId::next(), TabId::next(), TabId::next());
+    open(&first, a, false);
+    open(&second, b, false);
+    open(&private, p, true);
+    let _ = queued(&fake);
+    let commands = |tab| {
+        [
+            Command::View(tab, ViewCommand::ExtensionShortcut("Ctrl+Shift+Y".into())),
+            Command::View(
+                tab,
+                ViewCommand::Extension(elaris::ladybird::ExtensionCommand::Click(1)),
+            ),
+        ]
+    };
+    for (handle, tab) in [(&first, b), (&second, a), (&private, p)] {
+        for command in commands(tab) {
+            handle.send(command);
+        }
+    }
+    second.send(Command::View(
+        b,
+        ViewCommand::Extension(elaris::ladybird::ExtensionCommand::Remove(1)),
+    ));
+    assert!(queued(&fake).is_empty());
+    for (handle, tab) in [(&first, a), (&second, b)] {
+        for command in commands(tab) {
+            handle.send(command);
+        }
+    }
+    assert_eq!(queued(&fake).len(), 4);
+}
+
 /// Installing and removing extensions changes the default profile, so only the application's
 /// own interface in that profile's ordinary window may, for a tab it owns.
 #[test]
@@ -707,7 +792,10 @@ fn a_removal_reply_outlives_the_tab_only_in_the_default_ordinary_session() {
         .send(Update::Extensions(
             tab,
             0,
-            ExtensionTarget::Removal("example".into()),
+            ExtensionTarget::Removal {
+                id: "example".into(),
+                visit: Some(1),
+            },
             Ok(elaris::ladybird::ExtensionList {
                 extensions: vec![],
                 prompt: None,

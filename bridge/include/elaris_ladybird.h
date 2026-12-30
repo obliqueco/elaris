@@ -257,7 +257,9 @@ typedef struct {
     int32_t favicon_stride;
     uint64_t request_id;
     const char* selection;
-    int32_t caret[4]; /* Device pixels, relative to the viewport. */
+    /* Device pixels, relative to the viewport. CONTEXT_MENU: the first two are where the menu opens, which is beside
+     * the focused element when a key opened it (value bit 1024). */
+    int32_t caret[4];
     uint64_t download_id;
     uint64_t bytes_downloaded;
     uint64_t total_bytes;
@@ -467,9 +469,16 @@ void elaris_ladybird_set_dev_options(uint32_t options);
 void elaris_ladybird_set_browser_shortcuts(const char* shortcuts);
 void elaris_ladybird_watch_extension_bindings(ElarisLadybird* bridge);
 void elaris_ladybird_watch_extension_windows(ElarisLadybird*);
-int32_t elaris_ladybird_report_window(ElarisLadybird*, uint64_t key, uint64_t const* tabs, size_t count, size_t pinned,
-                                      int32_t current, int32_t const bounds[4], uint8_t state, uint8_t popup,
-                                      uint8_t focused, uint8_t closing, uint8_t is_private, uint64_t moved);
+/* What the extensions of a session see of a window. `session` is 0 for the default and the private session. Tabs of any
+ * other session are reported as 0 or left out. */
+int32_t elaris_ladybird_report_window(ElarisLadybird*, uint64_t session, uint64_t key, uint64_t const* tabs,
+                                      size_t count, size_t pinned, int32_t current, int32_t const bounds[4],
+                                      uint8_t state, uint8_t popup, uint8_t focused, uint8_t closing,
+                                      uint8_t is_private, uint64_t moved);
+/* Runs a copy of each installed extension with an ID in the newline-separated list in a persistent session, and stops
+ * the others. A copy has its own background page, storage and permissions. An unknown ID runs once it is installed.
+ * A stopped copy keeps its data. Deletes the data of copies whose extension is no longer installed. */
+int32_t elaris_ladybird_set_session_extensions(ElarisLadybird*, uint64_t session, const char* extensions);
 void elaris_ladybird_window_request_done(ElarisLadybird*, uint64_t request, char const* error, uint64_t new_window);
 /* Whether the host shows frames from GPU memory (Linux: as dmabufs it reads in place, or hands to the window system),
  * as ELARIS_LADYBIRD_DEV_GPU_FRAMES also asks. Call before elaris_ladybird_create. */

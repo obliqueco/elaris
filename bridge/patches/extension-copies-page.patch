@@ -1,0 +1,88 @@
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -1993,6 +1993,7 @@ void WebContentPage::did_request_extension_resource(URL::URL url, ByteString met
+         return;
+     }
+     web_request.is_private = client().is_private() == IsPrivate::Yes;
++    web_request.realm = client().session().extension_realm();
+     ExtensionWebRequests::will_load_extension_resource(move(web_request), m_resource_requester_id, [page = NonnullRefPtr { *this }, extension = extension.release_nonnull(), path = url.serialize_path(), access, requester, request_id](bool may_load) {
+         if (!page->is_open())
+             return;
+@@ -2018,7 +2019,7 @@ void WebContentPage::did_request_extension_resource(URL::URL url, ByteString met
+ static JsonObject extension_page_sender(Extension const& extension, WebContentPage const& page, ExtensionRequestSender const& sender)
+ {
+     JsonObject message_sender;
+-    message_sender.set("id"sv, extension.id());
++    message_sender.set("id"sv, extension.installed_id());
+     message_sender.set("url"sv, sender.url.serialize());
+     message_sender.set("origin"sv, sender.document.origin().serialize());
+     if (auto tab = ExtensionTabs::tab_json_of_page(extension, page); tab.has_value()) {
+@@ -2095,8 +2096,22 @@ void WebContentPage::did_send_extension_api_request(Web::HTML::CrossProcessId do
+         return;
+     }
+
++    // NB: The browser keeps these for all sessions together, and looks up names in the default one. A copy in another
++    //     session would tell and learn there what is not of its own.
++    if (extension->realm() != 0) {
++        if (namespace_name.is_one_of("bookmarks"sv, "dns"sv, "history"sv, "sessions"sv)) {
++            async_deliver_extension_api_response(document_id, {}, request_id, MUST(String::formatted("{} is not available in this session", namespace_name)), {});
++            return;
++        }
++        // NB: The settings of the browser follow the extension of the default session alone.
++        if ((namespace_name.starts_with_bytes("privacy."sv) || namespace_name.starts_with_bytes("browserSettings"sv)) && function_name.is_one_of("set"sv, "clear"sv)) {
++            async_deliver_extension_api_response(document_id, {}, request_id, {}, "false"_string);
++            return;
++        }
++    }
++
+     if (namespace_name == "commands"sv) {
+-        auto answer = Application::extension_registry().command_request(extension->id(), function_name, arguments_json);
++        auto answer = Application::extension_registry().command_request(*extension, function_name, arguments_json);
+         if (answer.is_error()) {
+             async_deliver_extension_api_response(document_id, {}, request_id, answer.release_error(), {});
+             return;
+@@ -2354,7 +2369,7 @@ void WebContentPage::did_send_content_script_api_request(Web::HTML::CrossProcess
+         // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/MessageSender
+         // NB: The Hub tells who sent the message from what it knows, never from what the process claims.
+         JsonObject message_sender;
+-        message_sender.set("id"sv, extension->id());
++        message_sender.set("id"sv, extension->installed_id());
+         message_sender.set("url"sv, sender->url.serialize());
+         message_sender.set("origin"sv, sender->document.origin().serialize());
+         message_sender.set("frameId"sv, sender->navigable.extension_frame_id());
+@@ -2425,7 +2440,7 @@ void WebContentPage::fire_alarm(Extension const& extension, String const& argume
+ void WebContentPage::for_each_extension_document(Extension const& extension, Function<void(WebContentPage&, Web::HTML::CrossProcessId)> const& callback, IncludeDocumentsToCommit include_documents_to_commit)
+ {
+     WebContentClient::for_each_client([&](WebContentClient& client) {
+-        if (!client.is_open() || !extension.may_run_in(client.is_private()) || client.hosted_extension().ptr() != &extension)
++        if (!client.is_open() || !extension.may_run_in(client.session()) || client.hosted_extension().ptr() != &extension)
+             return IterationDecision::Continue;
+         client.for_each_page([&](WebContentPage& page) {
+             // NB: A page that is not open never answers.
+@@ -2599,7 +2614,7 @@ void WebContentPage::send_extension_message_to_content_scripts(Extension const&
+
+     auto token = Extension::allocate_event_token();
+     JsonObject sender;
+-    sender.set("id"sv, extension.id());
++    sender.set("id"sv, extension.installed_id());
+     sender.set("url"sv, sender_url.serialize());
+     auto arguments_json = MUST(String::formatted("[{},{}]", message_json, sender.serialized()));
+
+@@ -4484,6 +4499,7 @@ RefPtr<NavigationParamsCreation> WebContentPage::start_creating_navigation_param
+     auto extension_access = extension_navigation_access(client(), started_in_browser_ui, source, held_extension_uuid);
+     extension_access.tab_id = ExtensionTabs::tab_of_page(*this);
+     extension_access.frame = navigable.navigation_frame();
++    extension_access.realm = client().session().extension_realm();
+     network_loader->set_extension_access(move(extension_access));
+     NavigationParamsCreation::OtherProcessSteps other_process_steps;
+     if (source.has_value()) {
+--- a/Libraries/LibWebView/WebWorkerClient.cpp
++++ b/Libraries/LibWebView/WebWorkerClient.cpp
+@@ -312,6 +312,7 @@ void WebWorkerClient::did_request_extension_resource(URL::URL url, ByteString me
+     //     its other requests.
+     ExtensionWebRequest web_request { .id = 0, .url = url, .method = move(method), .resource_type = move(web_request_type), .document_url = {}, .request_headers = {}, .status_code = {}, .response_headers = {}, .from_cache = false, .tab_id = {}, .redirect_url = {}, .error = {}, .frame_id = 0, .parent_frame_id = -1, .is_of_background_page = false };
+     web_request.is_private = is_private() == IsPrivate::Yes;
++    web_request.realm = owner->extension_realm();
+     ExtensionWebRequests::will_load_extension_resource(move(web_request), m_resource_requester_id, [client = NonnullRefPtr { *this }, extension = extension.release_nonnull(), path = url.serialize_path(), access, requester, request_id](bool may_load) {
+         if (!client->is_open())
+             return;

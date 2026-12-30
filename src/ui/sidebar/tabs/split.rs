@@ -39,7 +39,7 @@ fn pane_row(state: &AppState, tab: &Tab, look: &TabLook, pane: Pane, theme: &The
     let title = if renaming {
         tab_name::field(state, id, theme)
     } else {
-        look.name(theme)
+        look.name(theme, true)
     };
     let title = title
         .opacity(if pane.folded { 0.0 } else { 1.0 })

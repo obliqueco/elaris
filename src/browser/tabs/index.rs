@@ -40,6 +40,9 @@ impl Browser {
 
     fn note_incoming_tab(&mut self, tab: &Tab) {
         self.invalidate_tab_views();
+        if let Some(due) = tab.player_deadline() {
+            self.note_player_deadline(due);
+        }
         // A transferred tab or promoted Peek can arrive mid-load.
         if tab.load_progress.resetting {
             self.resetting_loads.insert(tab.id());

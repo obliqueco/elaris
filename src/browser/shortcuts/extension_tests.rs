@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::engine::{Command, Engine, Owner, Update, ViewCommand};
-use elaris::ladybird::ExtensionBindings;
+use elaris::ladybird::{ExtensionBindings, SessionBindings};
 use elaris_core::context::ContainerId;
 
 const NEW_TAB: &str = "moz-extension://00000000-0000-4000-8000-000000000001/tab.html?new#top";
@@ -38,6 +38,7 @@ fn bindings() -> Update {
         normal: vec!["Ctrl+Shift+Y".into(), "Ctrl+T".into()],
         private: vec!["Ctrl+Shift+Y".into()],
         new_tab: Some(NEW_TAB.into()),
+        ..Default::default()
     })
 }
 
@@ -87,19 +88,61 @@ fn extension_commands_target_the_current_view_and_leave_browser_chords_alone() {
 fn new_tab_override_is_ordinary_only_and_private_commands_require_permission() {
     let (engine, fake) = Engine::fake();
     fake.updates.send(bindings()).unwrap();
+    let access = Default::default();
     let private = engine.in_mode(true);
     assert!(private.updates_for(Vec::new, true).is_empty());
-    assert!(private.extension_new_tab().is_none());
+    assert!(private.extension_new_tab(&access).is_none());
     assert!(!private.has_extension_shortcut("Ctrl+T"));
     assert!(private.has_extension_shortcut("Ctrl+Shift+Y"));
     let other = engine.owned_by(Owner {
         container: ContainerId::from_raw(2).unwrap(),
         ..Owner::DEFAULT
     });
-    assert!(other.extension_new_tab().is_none());
+    assert!(other.extension_new_tab(&access).is_none());
     assert!(!other.has_extension_shortcut("Ctrl+Shift+Y"));
-    assert_eq!(engine.extension_new_tab().as_deref(), Some(NEW_TAB));
+    assert_eq!(engine.extension_new_tab(&access).as_deref(), Some(NEW_TAB));
     assert!(elaris_core::address::url_for_address(NEW_TAB).is_err());
+}
+
+#[test]
+fn a_container_uses_only_what_extensions_turned_on_for_it_bind() {
+    let (engine, fake) = Engine::fake();
+    let container = |id| Owner {
+        container: ContainerId::from_raw(id).unwrap(),
+        ..Owner::DEFAULT
+    };
+    let granted = engine.owned_by(container(2));
+    let mut access = elaris_core::extension_access::ExtensionAccess::default();
+    access.set("tabs", container(2).profile, container(2).container, true);
+    let page = "moz-extension://00000000-0000-4000-8000-000000000002/tab.html";
+    fake.updates
+        .send(Update::ExtensionBindings(ExtensionBindings {
+            normal: vec!["Ctrl+Shift+Y".into()],
+            sessions: vec![SessionBindings {
+                session: 9,
+                container: Some(container(2).key()),
+                keys: vec!["Ctrl+Shift+U".into()],
+                new_tab: Some(page.into()),
+                new_tab_owner: Some("tabs".into()),
+            }],
+            ..Default::default()
+        }))
+        .unwrap();
+    assert!(granted.updates_for(Vec::new, true).is_empty());
+    assert_eq!(granted.extension_new_tab(&access).as_deref(), Some(page));
+    assert!(granted.has_extension_shortcut("Ctrl+Shift+U"));
+    assert!(!granted.has_extension_shortcut("Ctrl+Shift+Y"));
+
+    // The ordinary container keeps its own, and private windows and other containers get nothing.
+    assert!(engine.has_extension_shortcut("Ctrl+Shift+Y"));
+    for other in [
+        engine.clone(),
+        granted.in_mode(true),
+        engine.owned_by(container(3)),
+    ] {
+        assert!(!other.has_extension_shortcut("Ctrl+Shift+U"));
+        assert!(other.extension_new_tab(&access).is_none());
+    }
 }
 
 #[test]

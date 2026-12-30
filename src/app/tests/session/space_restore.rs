@@ -197,8 +197,9 @@ fn a_launch_window_whose_space_got_another_profile_is_kept() {
         elaris_ui::Env::default(),
     );
     window.update(|state, tx| state.open_space_editor(Some(space), tx));
-    window.update(|state, _| state.pick_space_profile(other));
+    window.update(|state, _| state.pick_space_profile(Some(other)));
     window.update(|state, tx| state.save_space_editor(tx));
+    window.update(|state, tx| state.answer_space_reload(true, tx));
     assert_eq!(window.state.browser.space_profile(space), other);
     assert_eq!(window.state.session_snapshot().launched, None);
     let kept = relaunch_keeps(&window.state, link);
@@ -311,7 +312,7 @@ fn favourites_come_back_in_their_spaces_whether_or_not_they_are_separate() {
     }
 }
 
-/// One space switching between two profiles, each with a favourite of its own.
+/// Two profiles, each with a favourite of its own.
 #[test]
 fn hidden_favourites_survive_a_restart_and_come_back_with_their_profile() {
     let root = tempfile::tempdir().unwrap();
@@ -331,8 +332,13 @@ fn hidden_favourites_survive_a_restart_and_come_back_with_their_profile() {
         let mut tx = Tx::default();
         let home = state.browser.active_space();
         state.browser.set_separate_favourites(separate);
-        for (profile, url) in [(default, "ours.example"), (work, "theirs.example")] {
-            state.switch_to_profile(profile, &mut tx);
+        state.represent_profile(work.raw()).unwrap();
+        let office = state
+            .browser
+            .create_space("Office", None, None, work)
+            .unwrap();
+        for (space, url) in [(home, "ours.example"), (office, "theirs.example")] {
+            state.switch_space(space, &mut tx);
             state.follow_space_profile();
             let tab = state.browser.open_tab(url).unwrap();
             state
@@ -348,7 +354,8 @@ fn hidden_favourites_survive_a_restart_and_come_back_with_their_profile() {
         restored.browser.set_separate_favourites(separate);
         restored.restore_session(&session);
         restored.follow_space_profile();
-        assert_eq!(restored.browser.space_profile(home), work);
+        assert_eq!(restored.browser.space_profile(home), default);
+        assert_eq!(restored.browser.active_profile(), work);
         assert_eq!(shown(&restored), ["https://theirs.example"]);
         assert!(
             restored
@@ -357,11 +364,11 @@ fn hidden_favourites_survive_a_restart_and_come_back_with_their_profile() {
                 .is_none_or(|tab| tab.profile() == work)
         );
 
-        for (profile, url) in [
-            (default, "https://ours.example"),
-            (work, "https://theirs.example"),
+        for (space, url) in [
+            (home, "https://ours.example"),
+            (office, "https://theirs.example"),
         ] {
-            restored.switch_to_profile(profile, &mut tx);
+            restored.switch_space(space, &mut tx);
             restored.follow_space_profile();
             assert_eq!(shown(&restored), [url]);
         }

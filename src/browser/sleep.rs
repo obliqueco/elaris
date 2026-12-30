@@ -263,8 +263,7 @@ impl Tab {
         self.leave_fullscreen();
         self.playing_audio = false;
         self.screen_wake_lock = false;
-        self.playback = None;
-        self.artwork = None;
+        self.set_playback(None);
         self.page_dialog = None;
         self.authentication = None;
         self.page_covered = false;

@@ -17,7 +17,7 @@
  enum class IsPrivate : u8 {
      No,
      Yes,
-@@ -41,8 +44,21 @@
+@@ -41,8 +44,29 @@
      , public Weakable<BrowsingSession> {
  public:
      static NonnullRefPtr<BrowsingSession> create(IsPrivate);
@@ -28,6 +28,14 @@
 +    FileDownloader& file_downloader();
 +    bool private_extensions_enabled { false };
 +    bool extensions_enabled() const;
++    // The IDs of the installed extensions that also run here, each as a copy with its own pages, storage and window IDs.
++    // Only for sessions other than the ordinary one and the private one. See Application::set_granted_extensions().
++    HashTable<String> granted_extensions;
++    // Where the copies of this session keep what they own.
++    ByteString extensions_directory;
++    // The extensions of one realm see only each other's sessions: 0 for the ordinary and the private session, which
++    // share their extensions, and a number of its own for each other session.
++    u64 extension_realm() const;
 +    bool retired() const { return m_retired; }
 +    void retire() { m_retired = true; }
 +    void close_profile_stores();
@@ -39,7 +47,7 @@
      IsPrivate is_private() const { return m_is_private; }
 
      // No two sessions of the application share an ID.
-@@ -91,6 +107,10 @@
+@@ -91,6 +115,10 @@
 
      u64 m_id { 0 };
      IsPrivate m_is_private { IsPrivate::No };
@@ -52,7 +60,7 @@
  }
 --- a/Libraries/LibWebView/BrowsingSession.cpp
 +++ b/Libraries/LibWebView/BrowsingSession.cpp
-@@ -4,13 +4,17 @@
+@@ -4,13 +4,19 @@
   * SPDX-License-Identifier: BSD-2-Clause
   */
 
@@ -64,13 +72,24 @@
  #include <LibWebView/BrowsingSession.h>
  #include <LibWebView/CookieJar.h>
 +#include <LibWebView/DownloadStore.h>
++#include <LibWebView/ExtensionCookies.h>
  #include <LibWebView/ExtensionDownloads.h>
++#include <LibWebView/ExtensionTabs.h>
  #include <LibWebView/FetchController.h>
 +#include <LibWebView/FileDownloader.h>
  #include <LibWebView/FileSystemStore.h>
  #include <LibWebView/HSTSStore.h>
  #include <LibWebView/IndexedDBRegistry.h>
-@@ -45,6 +49,81 @@
+@@ -40,11 +46,100 @@
+             Application::settings().forget_private_host_settings();
+         ExtensionDownloads::private_session_did_end(m_id);
+     }
++    if (auto realm = extension_realm(); realm != 0) {
++        ExtensionDownloads::session_did_end(realm);
++        ExtensionTabs::session_did_end(realm);
++    }
+     if (fetch_executor)
+         fetch_executor->shutdown();
      IndexedDBRegistry::the().remove_session(m_id);
  }
 
@@ -89,6 +108,7 @@
 +ErrorOr<NonnullRefPtr<BrowsingSession>> BrowsingSession::create_persistent(ByteString const& data, ByteString const& cache, bool restore_session_cookies)
 +{
 +    auto session = create(IsPrivate::No);
++    session->extensions_directory = LexicalPath::join(data, "Extensions"sv).string();
 +    // The OPFS store holds an exclusive lock for the lifetime of this session.
 +    session->file_system_store = TRY(FileSystemStore::create(LexicalPath::join(data, "FileSystem"sv).string()));
 +    auto database = TRY(Database::Database::create(data, "Ladybird"sv));
@@ -116,6 +136,10 @@
 +    session->permission_manager = PermissionManager::create_for_ordinary_session(LexicalPath::join(data, "Permissions.json"sv).string());
 +    session->m_cache_root = cache;
 +    session->m_download_store = TRY(DownloadStore::create(database));
++    session->cookie_jar->set_on_cookie_change([weak_session = session->make_weak_ptr()](HTTP::Cookie::Cookie const& cookie, CookieChange change) {
++        if (auto session = weak_session.strong_ref(); session && session->extensions_enabled())
++            ExtensionCookies::cookie_did_change(*session, cookie, change);
++    });
 +    session->m_file_downloader = make<FileDownloader>(*session, *session->m_download_store);
 +    return session;
 +}
@@ -130,7 +154,12 @@
 +
 +bool BrowsingSession::extensions_enabled() const
 +{
-+    return !retired() && (this == &Application::default_session() || (is_private() == IsPrivate::Yes && private_extensions_enabled));
++    return !retired() && (this == &Application::default_session() || (is_private() == IsPrivate::Yes && private_extensions_enabled) || !granted_extensions.is_empty());
++}
++
++u64 BrowsingSession::extension_realm() const
++{
++    return extensions_directory.is_empty() ? 0 : id();
 +}
 +
 +bool BrowsingSession::clear_site_data_since(UnixDateTime since)

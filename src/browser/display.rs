@@ -68,6 +68,7 @@ impl Browser {
 
     pub(crate) fn defer_fullscreen_resize(&mut self, deadline: f64) {
         self.window.fullscreen_resize_deadline = Some(deadline);
+        self.window.sidebar_resize_hold = None;
     }
 
     #[cfg(target_os = "linux")]
@@ -101,11 +102,16 @@ impl Browser {
         self.window.size
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn window_resized(&mut self, size: [f32; 2]) {
-        self.window.size = size;
-        self.window.fullscreen_resize_deadline = None;
-        self.answer_fullscreen_resize();
+        if self.window.size != size {
+            self.window.size = size;
+            self.window.sidebar_resize_hold = None;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.window.fullscreen_resize_deadline = None;
+            self.answer_fullscreen_resize();
+        }
     }
 
     pub(crate) fn expire_fullscreen_resize(&mut self, clock: f64) {
@@ -115,6 +121,28 @@ impl Browser {
             .is_some_and(|deadline| clock >= deadline)
         {
             self.window.fullscreen_resize_deadline = None;
+        }
+    }
+
+    pub(crate) fn hold_sidebar_resize(&mut self, deadline: f64) {
+        let tabs = self.visible_tabs().into_iter().flatten().collect();
+        self.window.sidebar_resize_hold = Some(super::state::SidebarResizeHold { tabs, deadline });
+    }
+
+    pub(crate) fn release_sidebar_resize(&mut self) {
+        if self.window.sidebar_resize_hold.take().is_some() {
+            self.sync_engine_with_resize(false);
+        }
+    }
+
+    pub(crate) fn expire_sidebar_resize(&mut self, clock: f64) {
+        if self
+            .window
+            .sidebar_resize_hold
+            .as_ref()
+            .is_some_and(|hold| clock >= hold.deadline)
+        {
+            self.release_sidebar_resize();
         }
     }
 
@@ -128,6 +156,11 @@ impl Browser {
 
     fn update_viewport(&mut self, size: [f32; 2], wait_for_frame: bool) {
         let previous = std::mem::replace(&mut self.window.viewport, size);
+        // Wait for the wider layout on close. A poll before it can still see the
+        // narrower target of an opening that the user just reversed.
+        if size[0] > previous[0] {
+            self.window.sidebar_resize_hold = None;
+        }
         // Leave first loads to the normal poll. During a resize, let Ladybird
         // start layout before the host presents the new bounds.
         if previous != size && previous.into_iter().all(|extent| extent > 0.0) {

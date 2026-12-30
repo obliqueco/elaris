@@ -6,7 +6,7 @@ use crate::app::{self, AppState};
 use crate::omnibox::{Scope, Suggestion};
 use crate::ui::theme::{self, Theme};
 use elaris_ui::tok::type_;
-use elaris_ui::{El, SelectionStyle, Transition, icon, row, text, text_input};
+use elaris_ui::{Color, El, SelectionStyle, Transition, icon, row, text, text_input};
 
 /// Outside the default scope, a chip names the current scope and pops in before the input.
 pub(super) fn leading(state: &AppState, theme: &Theme, reduced: bool) -> Option<El> {
@@ -72,7 +72,12 @@ fn scope_transition(reduced: bool) -> Transition {
     }
 }
 
-pub(super) fn editor(state: &AppState, suggestions: &[Suggestion], theme: &Theme) -> El {
+pub(super) fn editor(
+    state: &AppState,
+    suggestions: &[Suggestion],
+    theme: &Theme,
+    placeholder_color: Color,
+) -> El {
     let style = if state.inline_omnibox() {
         type_::BODY
     } else {
@@ -105,7 +110,7 @@ pub(super) fn editor(state: &AppState, suggestions: &[Suggestion], theme: &Theme
             } else {
                 placeholder.as_str()
             },
-            theme.text_muted,
+            placeholder_color,
         )
         .label(placeholder)
         .keys_scroll(crate::ui::OMNIBOX_RESULTS)

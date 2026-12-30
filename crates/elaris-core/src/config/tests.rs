@@ -12,9 +12,8 @@ use crate::keybindings::Chord;
 use crate::permissions::{AutoplayPolicy, PermissionKind, PermissionState, PermissionStore};
 use crate::settings::{
     AddressBarPosition, BookmarksBar, BrowsingDataKind, CompactToolbarStyle, ContentBlockList,
-    DownloadDirectory, NewTabPosition, PageStyle, PeekClick, PinnedClose, ProfileSwitchMode,
-    Settings, SettingsChange, SidebarSide, SiteForceDark, StartupMode, Toolbar, ToolbarArea,
-    ToolbarItem, WindowDecorations,
+    DownloadDirectory, NewTabPosition, PageStyle, PeekClick, PinnedClose, Settings, SettingsChange,
+    SidebarSide, SiteForceDark, StartupMode, Toolbar, ToolbarArea, ToolbarItem, WindowDecorations,
 };
 
 use crate::shared_settings::{SettingsGroup, SharedSettings};
@@ -51,7 +50,7 @@ fn write_autoplay(
 }
 
 #[test]
-fn keys_of_the_removed_horizontal_layout_load_without_issues() {
+fn retired_keys_leave_horizontal_layout_preferences_intact() {
     let parsed = parse(
         "[appearance]\ntab_layout = 'horizontal'\ncompact_tabs = true\nopen_tab_on_startup = true\n\
          show_tab_strip_when_empty = true\nhorizontal_address_bar_full_width = false\n\
@@ -61,6 +60,10 @@ fn keys_of_the_removed_horizontal_layout_load_without_issues() {
     .unwrap();
     assert!(parsed.issues.is_empty(), "{:?}", parsed.issues);
     assert_eq!(parsed.settings.address_bar, AddressBarPosition::Toolbar);
+    assert!(parsed.settings.compact_tabs);
+    assert!(parsed.settings.show_tab_strip_when_empty);
+    assert!(parsed.settings.horizontal_full_pinned_tabs);
+    assert_eq!(parsed.settings.bookmarks_bar, BookmarksBar::Hidden);
 }
 
 #[test]
@@ -687,43 +690,64 @@ fn pinned_tab_settings_default_like_zen_and_round_trip() {
 }
 
 #[test]
-fn profile_switching_defaults_to_same_window_and_round_trips() {
-    let directory = std::env::temp_dir().join(format!(
-        "elaris-config-profile-switch-{}-{}",
-        std::process::id(),
-        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let path = directory.join("config.toml");
-    assert!(!parse("").unwrap().settings.close_previous_window);
-    assert!(
-        !parse(DEFAULT_CONFIG)
-            .unwrap()
-            .settings
-            .close_previous_window
-    );
-    for close in [true, false] {
-        write_change(&path, &SettingsChange::ClosePreviousWindow(close)).unwrap();
-        let parsed = parse(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert!(parsed.issues.is_empty());
-        assert_eq!(parsed.settings.close_previous_window, close);
+fn retired_profile_controls_load_silently_and_disappear_on_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    for (mode, enabled) in [("same-window", false), ("new-window", true)] {
+        fs::write(
+            &path,
+            format!(
+                r#"# keep me
+[general]
+ask_new_tab_profile = {enabled}
+profile_tabs_in_own_space = {enabled}
+[profiles]
+default = 2
+switch = "{mode}"
+close_previous_window = {enabled}
+[toolbar]
+start = ["back", "spacer", "profile", "spacer", "reload"]
+[horizontal_toolbar]
+end = ["downloads", "profile", "menu"]
+[keybindings]
+new_profile = "mod+shift+p"
+find = "mod+j"
+"#
+            ),
+        )
+        .unwrap();
+        let load = load_or_create(&path).unwrap();
+        assert!(load.issues.is_empty(), "{:?}", load.issues);
+        let profile = load.legacy_default_profile.unwrap();
+        assert_eq!(profile.raw(), 2);
+        use ToolbarItem::{Back, Downloads, Menu, Reload, Spacer};
+        assert_eq!(load.settings.toolbar.start, [Back, Spacer, Reload]);
+        assert_eq!(load.settings.horizontal_toolbar.end, [Downloads, Menu]);
+        assert_eq!(load.settings.keybindings.len(), 1);
+        assert!(load.settings.keybindings.contains_key("find"));
+        write_change(&path, &SettingsChange::ConfirmQuit(false)).unwrap();
+        replace_custom_filters(&path, "", "||example.org^".into()).unwrap();
+        assert_eq!(
+            load_or_create(&path).unwrap().legacy_default_profile,
+            Some(profile)
+        );
+        write_one(&path, ConfigChange::RetireDefaultProfile(profile)).unwrap();
+        write_change(&path, &SettingsChange::ConfirmQuit(true)).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("# keep me"));
+        assert!(saved.contains("find = \"mod+j\""));
+        for key in [
+            "default =",
+            "ask_new_tab_profile",
+            "profile_tabs_in_own_space",
+            "switch =",
+            "close_previous_window",
+            "\"profile\"",
+            "new_profile",
+        ] {
+            assert!(!saved.contains(key), "{saved}");
+        }
     }
-    assert_eq!(
-        parse(DEFAULT_CONFIG).unwrap().settings.profile_switch_mode,
-        ProfileSwitchMode::SameWindow
-    );
-    write_change(
-        &path,
-        &SettingsChange::ProfileSwitchMode(ProfileSwitchMode::NewWindow),
-    )
-    .unwrap();
-    assert_eq!(
-        parse(&fs::read_to_string(&path).unwrap())
-            .unwrap()
-            .settings
-            .profile_switch_mode,
-        ProfileSwitchMode::NewWindow
-    );
-    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -1760,11 +1784,13 @@ fn reset_restores_defaults_but_keeps_permissions_engines_and_custom_filters() {
          [search.engines.kagi]\nname = \"Kagi\"\nurl = \"https://kagi.com/?q=%s\"\nkeyword = \"k\"\n\
          [search.keywords]\ngoogle = \"\"\n\
          [content_blocking]\ncustom_filters = \"||ads.example^\"\n\
-         [permissions.\"https://example.com\"]\ncamera = \"allow\"\n",
+         [permissions.\"https://example.com\"]\ncamera = \"allow\"\n\
+         [profiles]\ndefault = 2\n",
     )
     .expect("write customised config");
     reset_settings(&path, ResetScope::All).expect("reset settings");
     let loaded = load_or_create(&path).expect("load reset config");
+    assert_eq!(loaded.legacy_default_profile.unwrap().raw(), 2);
     assert_eq!(
         loaded.settings.glass_enabled,
         Settings::default().glass_enabled
@@ -1862,25 +1888,6 @@ fn update_preferences_have_independent_defaults_and_round_trip() {
     let second = load_or_create(&path).unwrap().settings;
     assert!(!second.automatic_update_checks);
     assert!(!second.automatic_update_downloads);
-    fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
-fn new_tab_profile_choices_default_off_and_round_trip() {
-    let directory = std::env::temp_dir().join(format!(
-        "elaris-config-new-tab-profile-{}-{}",
-        std::process::id(),
-        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let path = directory.join("config.toml");
-    let first = load_or_create(&path).unwrap().settings;
-    assert!(!first.ask_new_tab_profile);
-    assert!(!first.profile_tabs_in_own_space);
-    write_change(&path, &SettingsChange::AskNewTabProfile(true)).unwrap();
-    write_change(&path, &SettingsChange::ProfileTabsInOwnSpace(true)).unwrap();
-    let second = load_or_create(&path).unwrap().settings;
-    assert!(second.ask_new_tab_profile);
-    assert!(second.profile_tabs_in_own_space);
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -2024,6 +2031,41 @@ fn pinned_extensions_round_trip_in_order_and_skip_invalid_pins() {
     );
     assert_eq!(mixed.issues.len(), 2);
     assert_eq!(parse("[extensions]\npinned = 3\n").unwrap().issues.len(), 1);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn extension_access_round_trips_and_skips_invalid_containers() {
+    use crate::context::{ContainerId, ProfileId};
+    use crate::extension_access::ExtensionAccess;
+    let directory = std::env::temp_dir().join(format!(
+        "elaris-config-extension-access-{}-{}",
+        std::process::id(),
+        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let path = directory.join("config.toml");
+    let work = ContainerId::from_raw(2).unwrap();
+    let other = ProfileId::from_raw(2).unwrap();
+    let mut access = ExtensionAccess::default();
+    assert!(access.set("a@x", ProfileId::DEFAULT, work, true));
+    assert!(access.set("a@x", other, ContainerId::DEFAULT, true));
+    for access in [access, ExtensionAccess::default()] {
+        write_change(&path, &SettingsChange::ExtensionAccess(access.clone())).unwrap();
+        let contents = fs::read_to_string(&path).unwrap();
+        let loaded = parse(&contents).unwrap();
+        assert_eq!(loaded.settings.extension_access, access);
+        assert!(loaded.issues.is_empty());
+    }
+    let mixed = parse(
+        "[extensions]\nworks_in = [{ id = \"a@x\", profile = 1, container = 2 }, { id = \"a@x\", profile = 1, container = 1 }, { id = \"\", profile = 1, container = 2 }, { id = \"a@x\", profile = 0, container = 2 }, { id = \"a@x\", profile = 1 }, 3]\n",
+    )
+    .unwrap();
+    let mut expected = ExtensionAccess::default();
+    expected.set("a@x", ProfileId::DEFAULT, work, true);
+    assert_eq!(mixed.settings.extension_access, expected);
+    assert_eq!(mixed.issues.len(), 5);
+    let not_a_list = parse("[extensions]\nworks_in = 3\n").unwrap();
+    assert_eq!(not_a_list.issues.len(), 1);
     fs::remove_dir_all(directory).unwrap();
 }
 

@@ -12,6 +12,7 @@
 #include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
+#include <LibWebView/ExtensionBackgroundPage.h>
 #include <LibWebView/ExtensionRegistry.h>
 #include <LibWebView/FetchController.h>
 #include <LibWebView/FileSystemStore.h>
@@ -25,6 +26,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -81,6 +83,8 @@ struct Events {
     int window_links{};
     std::string window_url;
     int new_tabs{};
+    std::map<uint64_t, std::string> titles;
+    std::map<uint64_t, uint64_t> toolbar_serials;
 };
 
 void on_event(void* context, ElarisLadybirdEvent const* event) {
@@ -114,6 +118,8 @@ void on_event(void* context, ElarisLadybirdEvent const* event) {
         if (event->selection && std::string_view(event->selection) == "toolbar@example.com")
             events.installed_icon = true;
     }
+    if (event->kind == ELARIS_LADYBIRD_EXTENSION && event->view_id)
+        events.toolbar_serials[event->view_id] = event->favicon_rgba ? event->request_id : 0;
     if (event->kind == ELARIS_LADYBIRD_EXTENSION && event->view_id == 2) {
         events.serial = event->request_id;
         events.icon = event->favicon_rgba != nullptr;
@@ -158,6 +164,7 @@ void on_event(void* context, ElarisLadybirdEvent const* event) {
     if (event->kind != ELARIS_LADYBIRD_TITLE)
         return;
     events.title = event->text ? event->text : "";
+    events.titles[event->view_id] = events.title;
     events.popup_loaded |= events.title == "Extension popup";
     events.windows_completed |= events.title == "Window requests completed";
     events.sidebar_loaded |= event->view_id == 7 && events.title == "Extension sidebar";
@@ -724,6 +731,120 @@ bool marked_clicks_open_links_without_following(ElarisLadybird* bridge, Events& 
     return true;
 }
 
+// The fixture puts what it sees from a page in its title. The page in the granted session gets a copy that shares no
+// tab, cookie, storage or origin with the installed extension, and a page in the same session without the grant gets
+// nothing.
+bool extension_runs_only_in_granted_sessions(ElarisLadybird* bridge, Events& events, ElarisLadybirdView* ordinary,
+                                             uint64_t session, ElarisLadybirdView* other, std::string const& profile) {
+    auto until = [&](auto const& condition, char const* step) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!condition() && std::chrono::steady_clock::now() < deadline) {
+            if (!check(elaris_ladybird_pump(bridge), "pump"))
+                return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        if (condition())
+            return true;
+        std::cerr << step << " failed, titles " << events.titles[2] << " and " << events.titles[10] << '\n';
+        return false;
+    };
+    auto page = std::filesystem::path(profile) / "granted.html";
+    std::ofstream(page) << "<title>Plain page</title>";
+    auto load = [&](ElarisLadybirdView* view, uint64_t id, char const* query) {
+        events.titles.erase(id);
+        return check(elaris_ladybird_load(view, ("file://" + page.string() + query).c_str()), "load page") &&
+               until([&] { return events.titles[id].starts_with("Plain page"); }, "page title");
+    };
+    auto seen = [&](uint64_t id) -> AK::Optional<AK::JsonObject> {
+        auto const& title = events.titles[id];
+        if (!title.starts_with("Plain page {"))
+            return {};
+        auto json = AK::JsonValue::from_string(AK::StringView{title.data() + 11, title.size() - 11});
+        if (json.is_error() || !json.value().is_object())
+            return {};
+        return json.value().as_object();
+    };
+    auto runs = [&](uint64_t id, ElarisLadybirdView* view, char const* query) -> AK::Optional<AK::JsonObject> {
+        if (!load(view, id, query) || !until([&] { return seen(id).has_value(); }, "extension in page"))
+            return {};
+        return seen(id);
+    };
+    auto sees = [](AK::JsonObject const& object, char const* tab) {
+        auto tabs = object.get_string("tabs"sv);
+        return tabs.has_value() && tabs->bytes_as_string_view().contains(AK::StringView{tab, strlen(tab)});
+    };
+    auto count = [](AK::JsonObject const& object, AK::StringView key) { return object.get_u64(key).value_or(99); };
+    auto stays_plain = [&] {
+        if (!load(other, 10, "?other"))
+            return false;
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (!check(elaris_ladybird_pump(bridge), "pump"))
+                return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return events.titles[10] == "Plain page" && !events.toolbar_serials[10];
+    };
+    uint64_t own_tabs[] = {2};
+    uint64_t other_tabs[] = {10};
+    int32_t bounds[] = {20, 30, 900, 700};
+    if (!check(elaris_ladybird_report_window(bridge, 0, 101, own_tabs, 1, 0, 0, bounds, 0, 0, 1, 0, 0, 0), "window") ||
+        !check(elaris_ladybird_report_window(bridge, session, 101, other_tabs, 1, 0, 0, bounds, 0, 0, 1, 0, 0, 0),
+               "window of the other session"))
+        return false;
+
+    if (!stays_plain())
+        return false;
+    // A toolbar icon can arrive before the background script has registered its message listener.
+    auto copy_ready = [&] {
+        for (auto const& extension : WebView::Application::extension_registry().extensions()) {
+            if (extension->load_serial() == events.toolbar_serials[10])
+                return extension->background_page() && extension->background_page()->has_finished_loading();
+        }
+        return false;
+    };
+    auto first = runs(2, ordinary, "?ordinary");
+    if (!first.has_value() || count(*first, "runs"sv) != 1 || count(*first, "cookies"sv) != 0 ||
+        !sees(*first, "?ordinary") || sees(*first, "?other"))
+        return false;
+
+    if (!check(elaris_ladybird_set_session_extensions(bridge, session, "toolbar@example.com"), "grant") ||
+        !check(elaris_ladybird_report_window(bridge, session, 101, other_tabs, 1, 0, 0, bounds, 0, 0, 1, 0, 0, 0),
+               "window after the grant") ||
+        !until(copy_ready, "toolbar and background page in the granted session"))
+        return false;
+    auto copy = runs(10, other, "?other");
+    auto second = runs(2, ordinary, "?ordinary");
+    if (!copy.has_value() || !second.has_value() || events.toolbar_serials[10] == events.toolbar_serials[2] ||
+        copy->get_string("origin"sv) == first->get_string("origin"sv)) {
+        std::cerr << "The copy is not an extension of its own\n";
+        return false;
+    }
+    if (count(*copy, "runs"sv) != 1 || count(*copy, "cookies"sv) != 0 || !sees(*copy, "?other") ||
+        sees(*copy, "?ordinary") || count(*second, "runs"sv) != 2 || count(*second, "cookies"sv) != 1 ||
+        !sees(*second, "?ordinary") || sees(*second, "?other")) {
+        std::cerr << "Sessions share extension data: " << events.titles[2] << " and " << events.titles[10] << '\n';
+        return false;
+    }
+    // Each session can click its own extension, but only the default session can uninstall it.
+    if (elaris_ladybird_extension(ordinary, ELARIS_EXTENSION_CLICK, events.toolbar_serials[10]) == 0 ||
+        elaris_ladybird_extension(other, ELARIS_EXTENSION_CLICK, events.toolbar_serials[2]) == 0 ||
+        elaris_ladybird_extension(other, ELARIS_EXTENSION_REMOVE, events.toolbar_serials[10]) == 0)
+        return false;
+
+    if (!check(elaris_ladybird_set_session_extensions(bridge, session, ""), "revoke") ||
+        !until([&] { return events.toolbar_serials[10] == 0; }, "toolbar icon after the grant ends") || !stays_plain())
+        return false;
+    auto third = runs(2, ordinary, "?ordinary");
+    if (!third.has_value() || count(*third, "runs"sv) != 3 || !events.toolbar_serials[2])
+        return false;
+    if (!check(elaris_ladybird_set_session_extensions(bridge, session, "toolbar@example.com"), "grant again") ||
+        !until(copy_ready, "toolbar and background page after granting again"))
+        return false;
+    auto again = runs(10, other, "?other");
+    return again.has_value() && count(*again, "runs"sv) == 2 && count(*again, "cookies"sv) == 1;
+}
+
 bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* package, char const* resources,
                          std::string const& profile) {
     auto wait = [&](bool const& condition, char const* step) {
@@ -850,12 +971,13 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
     elaris_ladybird_watch_extension_windows(bridge);
     uint64_t tabs[] = {2};
     int32_t bounds[] = {20, 30, 900, 700};
-    if (!check(elaris_ladybird_report_window(bridge, 101, tabs, 1, 0, 0, bounds, 0, 0, 1, 0, 0, 0), "owner window"))
+    if (!check(elaris_ladybird_report_window(bridge, 0, 101, tabs, 1, 0, 0, bounds, 0, 0, 1, 0, 0, 0), "owner window"))
         return false;
     ElarisLadybirdView* popup{};
     if (!check(elaris_ladybird_extension(tab, ELARIS_EXTENSION_CLICK, events.serial), "click extension") ||
         !events.popup ||
         !check(elaris_ladybird_adopt_popup(bridge, 2, events.popup, 3, &popup), "adopt extension popup") || !popup ||
+        !check(elaris_ladybird_resize(popup, 240, 128, 1), "resize popup") ||
         !wait(events.popup_loaded, "popup page") || !wait(events.popup_sized, "popup size"))
         return false;
     ElarisLadybirdMouseEvent press{};
@@ -881,7 +1003,7 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
     };
     if (!requested("SetTabPinned") || events.window_json.find("\"tab\":2") == std::string::npos ||
         events.window_json.find("\"window\":101") == std::string::npos ||
-        !check(elaris_ladybird_report_window(bridge, 101, tabs, 1, 1, 0, bounds, 0, 0, 1, 0, 0, 0), "pin owner tab"))
+        !check(elaris_ladybird_report_window(bridge, 0, 101, tabs, 1, 1, 0, bounds, 0, 0, 1, 0, 0, 0), "pin owner tab"))
         return false;
     elaris_ladybird_window_request_done(bridge, events.window_request, nullptr, 0);
     if (!requested("OpenWindow") || events.window_json.find("sidebar.html") == std::string::npos ||
@@ -891,7 +1013,7 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
     uint64_t popout_tabs[] = {8};
     int32_t frame[] = {10, 20, 420, 520};
     auto report = [&](bool closing) {
-        return check(elaris_ladybird_report_window(bridge, 102, popout_tabs, 1, 0, 0, frame, 0, 1, 0, closing, 0, 0),
+        return check(elaris_ladybird_report_window(bridge, 0, 102, popout_tabs, 1, 0, 0, frame, 0, 1, 0, closing, 0, 0),
                      "popup window");
     };
     if (!check(elaris_ladybird_create_view(bridge, 8, &popout), "create popout") || !report(false))
@@ -1048,8 +1170,16 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
     if (!extension_frame_is_transparent(bridge, tab) ||
         !marked_clicks_open_links_without_following(bridge, events, tab, profile))
         return false;
+    if (!check(elaris_ladybird_session_view(bridge, session, 10, &other), "tab of the other session") ||
+        !extension_runs_only_in_granted_sessions(bridge, events, tab, session, other, profile))
+        return false;
+    // Removing the extension stops its copy and deletes what that kept.
+    auto copies = root / "Identity-data" / "Extensions";
+    if (fs::is_empty(copies))
+        return false;
     auto removed = check(elaris_ladybird_extension(tab, ELARIS_EXTENSION_REMOVE, events.serial), "remove extension") &&
-                   !events.serial;
+                   !events.serial && !events.toolbar_serials[10] && fs::is_empty(copies);
+    elaris_ladybird_destroy_view(other);
     elaris_ladybird_destroy_view(tab);
     return removed;
 }

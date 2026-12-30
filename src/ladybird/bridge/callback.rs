@@ -126,6 +126,7 @@ pub(super) unsafe extern "C" fn dispatch(context: *mut c_void, raw: *const RawEv
             8 => Event::ContextMenu(crate::ladybird::PageMenu {
                 request: raw.request_id,
                 press: raw.press,
+                key_point: (raw.value & 1024 != 0).then_some([raw.caret[0], raw.caret[1]]),
                 url: text,
                 image: raw.value & 1 != 0,
                 copyable_image: raw.value & 128 != 0,
@@ -662,6 +663,30 @@ mod tests {
         // SAFETY: both callback state and raw event live through the synchronous dispatch.
         unsafe { dispatch(std::ptr::from_mut(&mut state).cast(), &event) };
         assert_eq!(received.get(), Some((19, Some([0x12, 0x34, 0x56]))));
+    }
+
+    #[test]
+    fn only_a_menu_a_key_opened_carries_its_point() {
+        for (value, point) in [(1024, Some([30, 72])), (0, None)] {
+            let received = std::rc::Rc::new(std::cell::Cell::new(None));
+            let opened = received.clone();
+            let mut state = CallbackState {
+                callback: Box::new(move |_, event| {
+                    if let crate::ladybird::Event::ContextMenu(menu) = event {
+                        opened.set(Some(menu.key_point));
+                    }
+                }),
+                downloads: Default::default(),
+                panicked: false,
+            };
+            let mut event = bitmap_event(&[], 0, 0, 0);
+            event.kind = 8;
+            event.value = value;
+            event.caret = [30, 72, 0, 0];
+            // SAFETY: both callback state and raw event live through the synchronous dispatch.
+            unsafe { dispatch(std::ptr::from_mut(&mut state).cast(), &event) };
+            assert_eq!(received.get(), Some(point));
+        }
     }
 
     #[test]

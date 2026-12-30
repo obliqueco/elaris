@@ -73,8 +73,8 @@ accessibility tree is read back with `Runtime::accessibility_json`; it does not 
 
 | Capability | How it is held |
 | --- | --- |
-| Every interactive control in the window, omnibox, find bar, every settings category, the site container editor and menus, the Shared settings dialog, and the new tab, history and bookmarks pages has a non-empty accessible name; dialogs are named | Headless sweep, `src/app/tests/accessibility.rs` |
-| Tabs are `tab`s in a named `tablist`, the active one is `selected`, with position in set; Back and Forward stay buttons (dimmed) when unavailable | Headless |
+| Every interactive control in the window, omnibox, find bar, every settings category, the container editor and menus, the Share settings dialog, and the new tab, history and bookmarks pages has a non-empty accessible name. Dialogs are named | Headless sweep, `src/app/tests/accessibility.rs` |
+| Tabs are `tab`s in a named `tablist`, the active one is `selected`, with position in set. A tab outside its Space’s default container includes the container label in its accessible name. Back and Forward stay buttons (dimmed) when unavailable | Headless |
 | The sidebar is a `navigation` landmark and the header a `toolbar` | Headless |
 | Tab reaches the address launcher, new tab, the tab list, Downloads, Bookmarks, Settings, the page and the toolbar; the tab list is one stop and its per-row close buttons are not stops | Headless (full keyboard access on, as Linux and Windows always are) |
 | Tab and F6 visit the browser controls, then the tabs, then the page (the header is first in the tree and `paint_order` keeps it on top); F6 skips a hidden sidebar | Headless |
@@ -85,7 +85,7 @@ accessibility tree is read back with `Runtime::accessibility_json`; it does not 
 | The running Elaris app's chrome and a loaded page are readable through the macOS accessibility API (System Events): toolbar, sidebar landmark, tab group with a `tab`, page headings, secure text field, table rows and cells, tab groups, and an `AXPress` on a page button runs the page's handler and its live text appears in the tree | Run by hand once (see below); not automated |
 | Return activates a focused control; Space already did | Set in `ui::view`; not separately tested |
 | Escape from the omnibox returns focus to the page | Headless |
-| Downloads announce progress politely in every layout. Instant downloads announce only completion and the saved filename. Completions wait for a visible window showing the profile and appear one at a time in each window. | Headless |
+| Downloads announce progress politely in every layout. Instant downloads announce only completion and the saved filename. Completions wait for a visible window showing the same downloads list and appear one at a time in each window. | Headless |
 | Text, muted text, icons and the focus ring meet WCAG AA against every opaque or full-tint chrome surface in light and dark for every accent | `ui::theme` tests |
 | With the system's Increase Contrast / high contrast on, copy meets 7:1, the focus ring and control borders 4.5:1, hairlines 3:1 | `ui::theme` tests, and the view following the preference |
 | Reduced motion (system setting or the in-app one) turns off animation in the surfaces that have a test for it: the tab switcher, split tabs, tab preview, folder panel and update button | Existing per-surface tests. Other surfaces use the same helpers but are not individually tested. |
@@ -133,9 +133,16 @@ Ordered roughly by impact on a screen-reader user. "Elaris" means fixable in thi
 4. **The engine's accessibility tree quality** (missing names, unexposed ARIA, no Windows support
    upstream) is Ladybird's. Compare against `vendor/ladybird/ACCESSIBILITY.md`, remembering its
    Qt-specific parts do not apply. *Upstream.*
-5. **Caret browsing is not implemented by the engine** (upstream's own list says so). Whether the
-   Menu key or Shift+F10 opens a page context menu in Elaris has not been checked. *Upstream, and
-   unchecked.*
+5. **Caret browsing is not implemented by the engine** (upstream's own list says so). The Menu key,
+   or Shift+F10 on Linux, opens the page menu at the focused element. Pages see Shift+F10 as the
+   Menu key. Without a visible focused element, Ladybird places the menu at the top-left corner
+   of the focused document's viewport. Elaris moves it beside the selection when Ladybird reports
+   a visible text baseline. In an iframe, including a nested one, Elaris first checks that the
+   menu is at the frame origin and the baseline falls inside the visible part of the frame.
+   CSS transforms on the frame or an ancestor can make that visibility check inaccurate.
+   Ladybird exposes the frame origin but no inverse transform, so scaling can make a visible
+   selection appear out of bounds. If either check fails, Elaris keeps Ladybird's position,
+   which may be the frame's top-left corner. *Upstream.*
 
 **Chrome**
 
@@ -155,7 +162,7 @@ Ordered roughly by impact on a screen-reader user. "Elaris" means fixable in thi
    for modal containment or focus return. *Elaris.*
 10. **Elements not exercised by the sweep**: the sweep draws one window with a few tabs. It does not
     cover split view, folders, downloads shelf contents, or any menu
-    or popover while open except the site container menus. Add scenes as these are touched. *Elaris.*
+    or popover while open except the container menus. Add scenes as these are touched. *Elaris.*
 11. **The active tab is still drawn by fill and shadow alone.** Screen readers now hear it as
     selected, but a sighted user who cannot tell the fills apart has no other cue, which falls
     short of WCAG 1.4.1. A shape cue (an edge or marker) is needed. *Elaris.*

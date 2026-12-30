@@ -11,7 +11,7 @@ impl AppState {
         let groups = self.shared_groups();
         let regrouped =
             std::mem::replace(&mut self.seen_shared_groups, groups) != self.seen_shared_groups;
-        self.sync_window_settings() | regrouped
+        self.sync_window_settings() | regrouped | self.sync_space_catalog()
     }
 
     fn sync_window_settings(&mut self) -> bool {

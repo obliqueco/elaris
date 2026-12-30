@@ -298,7 +298,7 @@ impl RuntimeCore {
         let mut x = text_x(spec, x0, x1, tw, layout.flow());
         if inp.single_line && let Some(l) = laid.single() {
             let prev = self.edit.single_line_scroll(&n.path);
-            x -= single_line_offset(prev, inp, &spec.content, l, s, (x1 - x0) * s) / s;
+            x -= single_line_offset(prev, inp, spec, l, s, (x1 - x0) * s) / s;
         }
         [x, text_y(spec, y0, y1, text_height(spec, layout, s) / s)]
     }

@@ -358,7 +358,7 @@ pub(in crate::runtime) fn input_caret(n: &Node, r: [f32; 4], scale: f32, s: f32,
     let mut x = text_x(spec, x0, x1, text_width(layout.full_width() * scale), layout.flow());
     let y = text_y(spec, y0, y1, text_height(spec, layout, s) * scale);
     if input.single_line && let Some(l) = laid.single() {
-        x -= single_line_scroll(scrolls, &n.path, input, &spec.content, l, s, (x1 - x0) / scale.max(1e-4)) * scale;
+        x -= single_line_scroll(scrolls, &n.path, input, spec, l, s, (x1 - x0) / scale.max(1e-4)) * scale;
     }
     let bb = layout.caret(caret_index(e, &spec.content), e.affinity, 1.5 * s);
     let (cx, cy) = (x + bb.x0 as f32 * scale, y + bb.y0 as f32 * scale);

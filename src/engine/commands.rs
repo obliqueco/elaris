@@ -9,16 +9,17 @@ use super::{ClearReply, Surface};
 use crate::tab::TabId;
 use elaris::engine_api::{KeyEvent, MediaAction, MouseEvent};
 use elaris_core::downloads::{DownloadId, Request as DownloadRequest};
+use elaris_core::extension_access::ExtensionAccess;
 use elaris_core::permissions::{PermissionKind, PermissionState};
 use elaris_core::settings::SiteForceDark;
 use std::sync::Arc;
 
-/// Page replies belong to one visit. A removal changes the default profile's pins even if
-/// the site that requested it has since closed.
+/// Page replies belong to one visit. A removal also clears pins and grants even if the
+/// Extensions page or the site that requested it has since closed.
 #[derive(Debug, PartialEq)]
 pub(crate) enum ExtensionTarget {
     Visit(u64),
-    Removal(String),
+    Removal { id: String, visit: Option<u64> },
 }
 
 /// What the browser asks of the engine.
@@ -26,6 +27,8 @@ pub(crate) enum ExtensionTarget {
 pub(crate) enum Command {
     ReportWindow(Box<elaris::ladybird::WindowReport>),
     WindowRequestDone(u64, Result<Option<u64>, &'static str>),
+    /// Every container that extensions may run in, replacing what was sent before.
+    SetExtensionAccess(ExtensionAccess),
     /// Creates the tab's view, which shows its frames in the surface and paces them to the
     /// display. The context travels with the request, so a view can never open in another
     /// session because an earlier command was lost. The revision is captured before later

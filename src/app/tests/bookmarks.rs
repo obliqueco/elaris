@@ -689,6 +689,7 @@ pub(in crate::app) fn with_a_work_tab(
             .apply_startup(Default::default());
     }
     let mut state = AppState::new_in(home.shared(), Some("https://home.example/"));
+    state.profile_directory = profiles.list().unwrap();
     state._profile = Some(home);
     state.adopt_window_profile();
     state.browser.add_profile(other, None);
@@ -1088,8 +1089,9 @@ fn a_page_reopened_in_another_profile_brings_no_title_or_icon_to_its_bookmarks()
     state.browser.tab_mut(front).unwrap().engine.pending_load = None;
     let space = state.browser.active_space();
     state.open_space_editor(Some(space), &mut tx);
-    state.pick_space_profile(work);
+    state.pick_space_profile(Some(work));
     state.save_space_editor(&mut tx);
+    state.answer_space_reload(true, &mut tx);
     state.follow_space_profile();
     assert_eq!(state.window_profile(), work);
     let bookmarked = [PAGE, PIN].map(|url| {

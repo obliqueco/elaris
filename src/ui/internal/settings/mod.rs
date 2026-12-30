@@ -21,6 +21,8 @@ mod layout;
 mod link_routes;
 mod memory;
 mod nav;
+mod preview;
+pub(crate) use preview::LayoutPreview;
 mod privacy;
 mod profiles;
 mod results;
@@ -37,7 +39,7 @@ pub(in crate::ui) use visual::layout_sketch;
 #[cfg(test)]
 mod tests;
 
-use elaris_ui::tok::type_;
+use elaris_ui::tok::{space, type_};
 use elaris_ui::{El, Tx, col, text};
 
 use crate::app::AppState;
@@ -76,7 +78,7 @@ static CATEGORIES: &[Category] = &[
             short: "General",
             icon: &icons::SETTINGS,
         },
-        summary: "Set the default browser, startup options, downloads and profiles.",
+        summary: "Set the default browser, startup options, downloads and Spaces.",
         entries: general::ENTRIES,
         sections: general::sections,
     },
@@ -93,7 +95,7 @@ static CATEGORIES: &[Category] = &[
     },
     Category {
         nav: NavItem {
-            key: "settings-layout",
+            key: layout::CATEGORY,
             title: "Tabs & sidebar",
             short: "Tabs",
             icon: &icons::SIDEBAR,
@@ -271,11 +273,32 @@ fn captioned_section(
         .font(type_::BODY)
         .color(cx.theme.text_muted)
         .wrap();
+    if let Some(action) = action {
+        let header = widgets::section_heading_captioned(
+            cx,
+            style::section_icon(title),
+            title,
+            caption,
+            action,
+        );
+        let key = entry.key();
+        let glow = row::highlight(cx, &key, [0.0, space::S1])
+            .map(|glow| glow.radius(theme::PAGE_GROUP_RADIUS));
+        // The sidebar targets section/section-heading, while search targets the entry inside it.
+        let heading = col()
+            .key("section-heading")
+            .w_full()
+            .child(header.key(key).children(glow));
+        return widgets::section_frame(cx.theme)
+            .key(format!("{SECTION_PREFIX}{title}"))
+            .child(heading)
+            .child(settings_rows(cx.theme, rows));
+    }
     section_content(
         title,
         "",
         cx.theme,
-        action,
+        None,
         col()
             .w_full()
             .gap(theme::PAGE_ROW_PADDING)

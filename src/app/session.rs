@@ -24,7 +24,8 @@ pub(super) struct Launch {
 impl super::AppState {
     pub(super) fn restore_session(&mut self, session: &Session) {
         crate::startup_perf::measure_once("session_restoration", || {
-            self.restore_session_inner(session)
+            self.restore_session_inner(session);
+            self.load_catalog_spaces(self.browser.active_profile(), false);
         });
     }
 
@@ -228,8 +229,11 @@ impl super::AppState {
             .detail(detail)
             .persistent();
         if !sessions.is_empty() {
+            // The offer owns them, so they stop counting once it is dismissed.
+            let sessions = Arc::new(sessions);
+            self.session_shared().sessions().offered = Arc::downgrade(&sessions);
             toast = toast.action("Restore", move |state, tx| {
-                let windows = state.recover_windows(sessions);
+                let windows = state.recover_windows(Arc::unwrap_or_clone(sessions));
                 if windows.is_empty() {
                     state.toasts.show(tx, "Could not reopen the older windows");
                 }
@@ -243,7 +247,8 @@ impl super::AppState {
 
     pub(super) fn restore_persistent_tabs(&mut self, session: &Session) {
         crate::startup_perf::measure_once("session_restoration", || {
-            self.restore_persistent_tabs_inner(session)
+            self.restore_persistent_tabs_inner(session);
+            self.load_catalog_spaces(self.browser.active_profile(), false);
         });
     }
 
@@ -273,6 +278,7 @@ impl super::AppState {
         let spaces = session.saved_spaces();
         let active = session.active_space.unwrap_or_else(|| spaces.first());
         self.browser.restore_spaces(spaces, active);
+        self.spaces_ui.published = None;
     }
 
     /// Puts the `restored` tabs, by session index, back in their saved folders.
@@ -347,6 +353,7 @@ impl super::AppState {
             return;
         }
         self.retire_unused_profiles();
+        self.publish_spaces();
         let session = self
             .selection_snapshot()
             .unwrap_or_else(|| self.session_snapshot());
@@ -392,6 +399,7 @@ impl super::AppState {
         {
             elaris_core::log::warn!("storage", "cannot save window size: {error}");
         }
+        self.publish_spaces();
         let session = self.session_snapshot();
         self.queue_session(session);
     }

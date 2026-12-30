@@ -190,7 +190,7 @@ impl Contexts {
         }
         if let Some(lease) = self.private.as_ref().and_then(Weak::upgrade) {
             if self.private_owner != Some(profile) {
-                return Err("private session is in use by another profile".into());
+                return Err("Close the other private windows and try again.".into());
             }
             return Ok(lease);
         }

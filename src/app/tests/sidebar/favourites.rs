@@ -370,7 +370,7 @@ fn a_tab_favourites_cannot_take_says_why() {
     assert!(state.tab_drag.visual().is_none());
     assert_eq!(
         state.toasts.shown[0].toast.message,
-        "Favourites need a space with this tab's profile"
+        "To favourite this tab, create a Space with its container"
     );
 }
 
@@ -570,7 +570,7 @@ fn a_favourite_dragged_over_another_window_keeps_its_border() {
         let mut visual = visual;
         (visual.section, visual.horizontal) = (section, horizontal);
         let mut other = elaris_ui::Runtime::new(
-            (DragAppearance::of(&runtime.state.browser, tabs), visual),
+            (DragAppearance::of(&runtime.state, tabs), visual),
             |(appearance, visual), _| {
                 let theme = crate::ui::theme::for_settings(&Default::default(), true);
                 crate::ui::floating_drag_preview(appearance, *visual, &theme, true)

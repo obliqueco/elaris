@@ -261,7 +261,7 @@ pub(super) fn new_tab_button(theme: &Theme) -> El {
     )
     .hover(theme.hover)
     .command_hint(crate::shortcuts::Shortcut::NewTab)
-    .on_press_tx(app::press_new_tab)
+    .on_press_tx(app::open_new_tab_omnibox)
     .on_secondary_press(app::open_new_tab_menu)
 }
 

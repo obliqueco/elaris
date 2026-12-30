@@ -9,6 +9,7 @@
 //! ```
 //!
 //! `./elaris shots` wraps this, adds `--only` and `--baseline`, and compares with a tolerance (see `shot_diff`).
+//! Set `ELARIS_SETTINGS_FONT` to capture the interface in an installed font family.
 
 use super::*;
 use elaris_ui::render::{Gpu, Offscreen, Renderer, write_png};
@@ -48,21 +49,28 @@ fn modal_actions_follow_the_panel_corners_and_stay_clear_of_content() {
             "space-creator",
             "space-cancel",
             "space-save",
-            "space-profile-description",
+            "space-profile-options",
         ),
         (
             "spaces-new-shared",
             "space-creator",
             "space-cancel",
             "space-save",
-            "space-profile-description",
+            "space-profile-options",
+        ),
+        (
+            "spaces-delete-named",
+            "space-editor",
+            "space-cancel",
+            "space-delete-confirm",
+            "space-delete-message",
         ),
         (
             "spaces-edit",
             "space-editor",
             "space-cancel",
             "space-save",
-            "space-delete",
+            "space-profile-options",
         ),
     ] {
         for (_, size) in SIZES {
@@ -73,6 +81,12 @@ fn modal_actions_follow_the_panel_corners_and_stay_clear_of_content() {
                 elaris_ui::Env::new(true, 2.0),
             );
             ui.frame(1.0);
+            if fixture_key == "spaces-edit" {
+                ui.update(|_, tx| tx.scroll_into_view(last));
+                for _ in 0..60 {
+                    ui.frame(0.016);
+                }
+            }
             let elements = ui.elements();
             let find = |key: &str| {
                 elements
@@ -84,7 +98,14 @@ fn modal_actions_follow_the_panel_corners_and_stay_clear_of_content() {
             let [left, top, width, height] = surface.rect;
             let [x, y, w, h] = find(cancel).rect;
             let [sx, sy, sw, sh] = find(submit).rect;
-            let inset = x - left;
+            let inset = if fixture_key == "spaces-edit" {
+                let [dx, dy, dw, dh] = find("space-delete").rect;
+                assert_eq!([dy, dw, dh], [y, h, h]);
+                assert_eq!(x - dx - dw, elaris_ui::tok::space::S2);
+                dx - left
+            } else {
+                x - left
+            };
             let close = |a: f32, b: f32| {
                 assert!(
                     (a - b).abs() <= 0.5,
@@ -286,6 +307,8 @@ pub(super) fn cases(
                 "horizontal-connected",
                 "settings-tab-style",
                 "settings-preview-pinned",
+                "settings-preview-empty",
+                "settings-preview-compact",
                 "settings-preview-sidebar",
                 "settings-preview-split",
                 "settings-preview-page",
@@ -301,6 +324,8 @@ pub(super) fn cases(
                 "sidebar-player-live",
                 "sidebar-player-stack",
                 "sidebar-player-stack-hover",
+                "sidebar-player-title-hover",
+                "settings-space-theme",
                 "tab-awake-audio",
                 "tab-awake-edits",
                 "tab-awake-prompt",
@@ -371,30 +396,40 @@ pub(super) fn cases(
                 "page-processes",
                 "page-extensions",
                 "page-extensions-list",
+                "page-extensions-works-in",
                 "page-extensions-filter",
                 "page-extensions-removal",
                 "page-extensions-empty",
                 "page-extensions-discover",
                 "page-extensions-unmatched",
+                "page-extensions-installed",
                 "page-extensions-install",
                 "page-privacy",
                 "page-unknown",
                 "page-blocked",
                 "page-crashed",
                 "profiles",
-                "profiles-switch",
+                "profiles-start-in",
                 "profiles-actions",
                 "profiles-error",
                 "profiles-edit",
                 "profiles-new",
-                "profiles-menu",
                 "profiles-delete",
                 "containers-tabs",
+                "containers-marked",
+                "containers-grain",
                 "containers-horizontal",
                 "containers-editor",
                 "containers-space",
                 "containers-new-space",
-                "containers-default-profile",
+                "containers-new-empty",
+                "containers-new-separate",
+                "containers-new-everything",
+                "containers-reload",
+                "containers-tab-menu",
+                "containers-link-menu",
+                "containers-new-tab-menu",
+                "containers-sidebar-menu",
                 "containers-settings",
                 "spaces",
                 "spaces-new",
@@ -402,6 +437,10 @@ pub(super) fn cases(
                 "spaces-new-icons",
                 "spaces-edit",
                 "spaces-delete",
+                "spaces-delete-shared",
+                "spaces-delete-original",
+                "spaces-delete-named",
+                "spaces-delete-used",
                 "spaces-swipe",
                 "spaces-pull",
                 "spaces-pull-part",
@@ -509,17 +548,29 @@ pub(super) fn stage(
         });
     }
     let preview = match key {
-        "containers-settings" | "containers-default-profile" => Some("container-create"),
-        "settings-preview-pinned" => Some("setting-empty-window-address-bar"),
+        "containers-settings" => Some("container-1-5-make-space"),
+        "page-extensions-works-in" => Some("extension-works-in-bitwarden@example.com"),
+        "settings-preview-empty" => Some("setting-show-tab-strip-when-empty"),
+        "settings-preview-pinned" => Some("setting-horizontal-pinned-tabs"),
         "settings-preview-sidebar" => Some("setting-hidden-sidebar"),
         "settings-preview-split" => Some("setting-split-all-titles"),
         "settings-preview-page" => Some("setting-page-style"),
-        "settings-preview-layout" => Some("setting-new-tab-button"),
+        "settings-space-theme" => Some("setting-grain"),
         _ => None,
     };
     if let Some(target) = preview {
         runtime.frame(0.0);
-        runtime.update(|_, tx| tx.scroll_into_view(target));
+        runtime.update(|_, tx| {
+            tx.scroll_into_view(target);
+            match key {
+                "settings-preview-empty" => {
+                    tx.focus("page-switch-0-show-tab-strip-when-empty", true)
+                }
+                "settings-preview-sidebar" => tx.focus("page-switch-0-hidden-sidebar", true),
+                "settings-preview-split" => tx.focus("page-switch-0-split-all-titles", true),
+                _ => {}
+            }
+        });
     }
     if key == "settings-tab-style" && size_name == "min" {
         runtime.frame(0.0);
@@ -527,18 +578,72 @@ pub(super) fn stage(
     }
     if key.starts_with("tab-routing") {
         runtime.frame(0.0);
-        runtime.update(|_, tx| tx.scroll_into_view("setting-link-routes"));
+        runtime.update(|_, tx| {
+            tx.scroll_into_view(if key == "tab-routing-editor" {
+                "route-save"
+            } else {
+                "route-github.com"
+            })
+        });
     }
     if key.starts_with("profiles") {
         runtime.frame(0.0);
-        runtime.update(|_, tx| tx.scroll_into_view("profile-2"));
+        let target = match key {
+            "profiles-start-in" if size_name != "min" => "setting-share-settings",
+            "profiles" | "profiles-start-in" => "setting-start-in",
+            "profiles-delete" => "container-delete-confirm",
+            _ => "setting-spaces",
+        };
+        runtime.update(|_, tx| tx.scroll_into_view(target));
     }
-    if key == "profiles-menu" {
-        crate::ui::components::menu::open_submenu(
-            &mut runtime,
-            "sidebar-context-menu",
-            "Set Profile",
-        );
+    if matches!(
+        key,
+        "containers-tab-menu"
+            | "containers-link-menu"
+            | "containers-new-tab-menu"
+            | "containers-sidebar-menu"
+    ) {
+        let link = key == "containers-link-menu";
+        let sidebar = key == "containers-sidebar-menu";
+        runtime.frame(0.0);
+        runtime.update(|state, _| {
+            let tab = state.browser.active_tab().unwrap().id();
+            let point = elaris_ui::PointerPress {
+                x: if size_name == "wide" { 145.0 } else { 32.0 },
+                y: if size_name == "min" { 8.0 } else { 160.0 },
+            };
+            if link {
+                state.page_menu.show_for_capture(
+                    tab,
+                    point,
+                    super::page_menu::link("https://mail.example/"),
+                );
+            } else if key == "containers-new-tab-menu" {
+                state.open_new_tab_menu(point);
+            } else {
+                state.open_context_menu((!sidebar).then_some(tab), point);
+            }
+        });
+        runtime.frame(0.2);
+        let title = if sidebar { "New Tab in" } else { "Open in" };
+        if let Some(target) = runtime
+            .elements()
+            .into_iter()
+            .find(|e| e.label.as_deref() == Some(title) && !e.exiting)
+            .and_then(|e| e.key)
+        {
+            runtime.update(|_, tx| tx.scroll_into_view(target));
+            runtime.frame(0.2);
+            crate::ui::components::menu::open_submenu(
+                &mut runtime,
+                if link {
+                    "page-context-menu"
+                } else {
+                    "sidebar-context-menu"
+                },
+                title,
+            );
+        }
     }
     if key == "context-menu-split" {
         runtime.frame(0.0);
@@ -577,6 +682,12 @@ pub(super) fn stage(
     for _ in 0..90 {
         runtime.frame(0.016);
     }
+    if key == "spaces-new-icons" {
+        let (x, y) = runtime.find("space-icon-button").unwrap();
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        super::settle(&mut runtime);
+    }
     if key.starts_with("folders-") {
         open_folder_panel(&mut runtime, key);
     }
@@ -592,6 +703,13 @@ pub(super) fn stage(
         let ([x, y, w, h], _) = runtime.presented(target).unwrap();
         runtime.pointer_move(x + w / 2.0, y + h / 2.0);
         for _ in 0..30 {
+            runtime.frame(0.016);
+        }
+    }
+    if key == "sidebar-player-title-hover" {
+        let ([x, y, w, h], _) = runtime.presented("player-source").unwrap();
+        runtime.pointer_move(x + w / 2.0, y + h * 0.3);
+        for _ in 0..60 {
             runtime.frame(0.016);
         }
     }
@@ -729,7 +847,57 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         state.bookmark_import.show_result(key);
         return state;
     }
-    if key.starts_with("containers-") {
+    if matches!(
+        key,
+        "spaces-delete-named" | "spaces-delete-used" | "spaces-delete-original"
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path()))
+            .unwrap();
+        let profile = elaris_core::context::ProfileId::DEFAULT;
+        let container = host
+            .services(profile)
+            .unwrap()
+            .lease()
+            .create_container("University", "blue")
+            .unwrap();
+        let mut state = AppState::new(Some("https://news.example/"));
+        state.settings.glass_enabled = false;
+        let tx = &mut Tx::default();
+        if key == "spaces-delete-used" {
+            state.open_in_container(profile, container, "https://mail.example/", tx);
+        }
+        let space = state
+            .browser
+            .create_space("University", None, None, profile)
+            .unwrap();
+        state
+            .browser
+            .set_space_container(space, Some(container.raw()));
+        if key == "spaces-delete-original" {
+            let home = state.browser.active_space();
+            state.browser.rename_space(home, "Personal");
+            state.open_space_editor(Some(home), tx);
+            state.ask_delete_space(tx);
+            return state;
+        }
+        state.browser.focus_space(space);
+        for url in [
+            "https://mail.example/",
+            "https://library.example/",
+            "https://courses.example/",
+            "https://calendar.example/",
+        ] {
+            state.open_in_container(profile, container, url, tx);
+        }
+        state.open_space_editor(Some(space), tx);
+        state.ask_delete_space(tx);
+        return state;
+    }
+    if key.starts_with("containers-")
+        || key.starts_with("profiles")
+        || key == "page-extensions-works-in"
+    {
         let root = tempfile::tempdir().unwrap();
         let host = crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path()))
             .unwrap();
@@ -738,42 +906,203 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         let mut state = AppState::new(Some("https://news.example/"));
         state.settings.glass_enabled = false;
         let mut tx = elaris_ui::Tx::default();
-        for (name, color) in [("Personal", "green"), ("Work", "blue")] {
+        if key == "page-extensions-works-in" {
+            let university = lease.create_container("University", "blue").unwrap();
+            let work = host.create("Work").unwrap();
+            state.represent_profile(work.raw()).unwrap();
+            state
+                .browser
+                .rename_space(state.browser.active_space(), "Personal");
+            let space = state
+                .browser
+                .create_space("University", None, None, profile)
+                .unwrap();
+            state
+                .browser
+                .set_space_container(space, Some(university.raw()));
+            state
+                .browser
+                .create_space("Work", None, None, work)
+                .unwrap();
+            state.sync_profile_directory();
+            state.containers_changed();
+            state
+                .open_tab_in_front_as("elaris://extensions", profile)
+                .unwrap();
+            seed_extensions(&mut state, key);
+            state.set_extension_works_in("bitwarden@example.com", (profile, university), true);
+            return state;
+        }
+        if matches!(
+            key,
+            "containers-marked"
+                | "containers-grain"
+                | "containers-horizontal"
+                | "containers-tab-menu"
+                | "containers-settings"
+        ) {
+            use crate::tab::TabSection;
+            state
+                .browser
+                .rename_space(state.browser.active_space(), "Personal");
+            for (name, color, glyph, title) in [
+                ("Personal Mail", "blue", "person", "Calendar"),
+                ("Work", "purple", "flask", "Pull requests"),
+                ("Old Gmail", "green", "star", "Old account"),
+                ("School", "orange", "graduation", "University Mail"),
+            ] {
+                let id = lease
+                    .create_styled_container(name, color, Some(glyph))
+                    .unwrap();
+                if name == "Work" && key != "containers-horizontal" {
+                    for i in 0..3 {
+                        state.open_in_container(
+                            profile,
+                            if i == 1 {
+                                id
+                            } else {
+                                elaris_core::context::ContainerId::DEFAULT
+                            },
+                            "https://example.org/",
+                            &mut tx,
+                        );
+                        let tab = state.browser.active_tab().unwrap().id();
+                        state
+                            .browser
+                            .move_tab_to(tab, TabSection::Favourite, i)
+                            .unwrap();
+                    }
+                }
+                state.open_in_container(profile, id, "https://mail.example/", &mut tx);
+                let tab = state.browser.active_tab().unwrap().id();
+                state.browser.tab_mut(tab).unwrap().title = title.into();
+            }
+            if key == "containers-grain" {
+                state.set_space_theme(Some(elaris_session::spaces::SpaceTheme {
+                    noise: 100,
+                    ..Default::default()
+                }));
+            }
+            if key == "containers-horizontal" {
+                state.set_tab_layout(elaris_core::settings::TabLayout::Horizontal);
+            }
+            if key == "containers-settings" {
+                state
+                    .open_tab_in_front_as("elaris://settings", profile)
+                    .unwrap();
+                state.show_settings_category("settings-general");
+            }
+            state.containers_changed();
+            return state;
+        }
+        let extra = if key.ends_with("-menu") || key == "containers-reload" {
+            "Old Gmail"
+        } else {
+            "Personal"
+        };
+        for (name, color) in [(extra, "green"), ("Work", "blue")] {
             let id = lease.create_container(name, color).unwrap();
+            if key == "profiles-delete" && name == extra {
+                continue;
+            }
             state.open_in_container(profile, id, "https://mail.example/", &mut tx);
             let tab = state.browser.active_tab().unwrap().id();
             state.browser.tab_mut(tab).unwrap().title = "Inbox (12) – Mail".into();
         }
-        state.sync_profile_directory();
+        state.containers_changed();
         match key {
-            "containers-editor" => state.edit_container(profile),
-            "containers-space" | "containers-new-space" => {
+            "containers-link-menu" | "containers-sidebar-menu" | "containers-new-tab-menu" => {
+                state
+                    .browser
+                    .rename_space(state.browser.active_space(), "Personal");
+                let office = state
+                    .browser
+                    .create_space("University", None, None, profile)
+                    .unwrap();
+                let id = state.browser.active_tab().unwrap().container_id();
+                state.browser.set_space_container(office, Some(id.raw()));
+                let home = state
+                    .browser
+                    .tabs()
+                    .iter()
+                    .find(|t| t.container().is_none())
+                    .unwrap()
+                    .id();
+                state.browser.activate_tab(home);
+            }
+            "containers-editor" => {
+                state.edit_container(profile, None);
+                let editor = state.container_editor.as_mut().unwrap();
+                editor.name = elaris_ui::TextEdit::new("School");
+                editor.color = elaris_core::appearance::AccentColor::Orange;
+                editor.icon = Some("graduation".into());
+            }
+            "containers-space"
+            | "containers-new-space"
+            | "containers-new-empty"
+            | "containers-new-separate"
+            | "containers-new-everything"
+            | "containers-reload" => {
                 let space = state.browser.active_space();
-                let work = state.browser.active_tab().unwrap().container_id();
-                let creating = key == "containers-new-space";
-                state.open_space_editor((!creating).then_some(space), &mut tx);
-                if creating {
-                    state.toggle_separate_profile();
-                }
-                state.spaces_ui.editor.as_mut().unwrap().name =
-                    elaris_ui::TextEdit::new("Projects");
-                state.pick_space_container((profile, Some(work)));
+                state.browser.rename_space(space, "Personal");
+                state.browser.set_space_icon(space, Some("planet".into()));
+                let creating = key.starts_with("containers-new-");
                 if !creating {
-                    state.toggle_reopen_space_tabs();
+                    state
+                        .browser
+                        .create_space("Reading", None, None, profile)
+                        .unwrap();
+                }
+                state.open_space_editor((!creating).then_some(space), &mut tx);
+                match key {
+                    "containers-new-everything" => state.pick_space_profile(None),
+                    "containers-new-separate" | "containers-reload" => {
+                        state.pick_space_container(Some(lease.containers().unwrap()[1].id))
+                    }
+                    _ => {}
+                }
+                let editor = state.spaces_ui.editor.as_mut().unwrap();
+                if key != "containers-new-empty" {
+                    editor.name =
+                        elaris_ui::TextEdit::new(if creating { "School" } else { "Personal" });
+                    editor.icon = Some("graduation".into());
+                }
+                if key == "containers-reload" {
+                    state.save_space_editor(&mut tx);
                 }
             }
-            "containers-horizontal" => {
-                state.set_tab_layout(elaris_core::settings::TabLayout::Horizontal)
-            }
-            "containers-settings" | "containers-default-profile" => {
-                if key == "containers-default-profile" {
+            "profiles-start-in" | "profiles" | "profiles-actions" | "profiles-error"
+            | "profiles-edit" | "profiles-new" | "profiles-delete" => {
+                if key == "profiles-start-in" {
                     let office = host.create("Office").unwrap();
-                    state.set_default_profile(Some(office));
+                    state.represent_profile(office.raw()).unwrap();
+                    let space = state
+                        .browser
+                        .create_space("Office", None, None, office)
+                        .unwrap();
+                    state.set_start_space(Some(space));
+                    state.sync_profile_directory();
+                    state.sync_shared_settings();
                 }
                 state
                     .open_tab_in_front_as("elaris://settings", profile)
                     .unwrap();
                 state.show_settings_category("settings-general");
+                let home = state.browser.active_space();
+                state.browser.rename_space(home, "Home");
+                match key {
+                    "profiles-actions" => state.space_actions_menu = Some(home),
+                    "profiles-error" => {
+                        state.edit_container(profile, None);
+                        state.save_container(&mut tx);
+                    }
+                    "profiles-new" => state.open_space_editor(None, &mut tx),
+                    "profiles-edit" => state.open_space_editor(Some(home), &mut tx),
+                    "profiles-delete" => {
+                        state.container_delete = Some((profile, lease.containers().unwrap()[0].id))
+                    }
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -814,6 +1143,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         | "page-extensions-removal"
         | "page-extensions-empty"
         | "page-extensions-install"
+        | "page-extensions-installed"
         | "page-extensions-discover" => "elaris://extensions",
         "page-privacy" => "elaris://privacy",
         "page-unknown" => "elaris://nothing-here",
@@ -848,6 +1178,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         | "spaces-new-icons"
         | "spaces-edit"
         | "spaces-delete"
+        | "spaces-delete-shared"
         | "spaces-swipe"
         | "spaces-pull"
         | "spaces-pull-part" => "elaris://newtab",
@@ -873,44 +1204,6 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 .tab_mut(tab)
                 .unwrap()
                 .update(crate::engine::TabUpdate::NavigationCommitted(route.into()));
-        }
-        "profiles" | "profiles-actions" | "profiles-error" | "profiles-edit" | "profiles-new"
-        | "profiles-menu" | "profiles-delete" | "profiles-switch" => {
-            state.show_settings_category("settings-general");
-            if key == "profiles-switch" {
-                state.settings.profile_switch_mode =
-                    elaris_core::settings::ProfileSwitchMode::NewWindow;
-            }
-            let dir = tempfile::tempdir().unwrap();
-            let registry = elaris_core::profiles::ProfileRegistry::open(
-                elaris_core::paths::Paths::for_profile_root(dir.path()),
-            )
-            .unwrap();
-            let work = registry.create("Work").unwrap();
-            registry.create("Personal").unwrap();
-            registry
-                .set_appearance(work, Some("green"), Some("star"))
-                .unwrap();
-            state.profile_directory = registry.list().unwrap();
-            if key == "profiles-actions" {
-                state.profile_actions_menu = Some(work);
-            }
-            if key == "profiles-error" {
-                state.edit_profile(None);
-                state.save_profile(&mut Tx::default());
-            }
-            if key == "profiles-new" {
-                state.edit_profile(None);
-            }
-            if key == "profiles-edit" {
-                state.edit_profile(Some(state.profile_directory[1].clone()));
-            }
-            if key == "profiles-menu" {
-                state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
-            }
-            if key == "profiles-delete" {
-                state.ask_delete_profile(work);
-            }
         }
         "gallery" => state.settings_search.insert("tabs"),
         "cheatsheet" => state.shortcut_cheatsheet_open = true,
@@ -1054,7 +1347,8 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         "sidebar-player"
         | "sidebar-player-live"
         | "sidebar-player-stack"
-        | "sidebar-player-stack-hover" => {
+        | "sidebar-player-stack-hover"
+        | "sidebar-player-title-hover" => {
             let active = state.browser.active_tab().unwrap().id();
             let live = key.ends_with("live");
             if key.starts_with("sidebar-player-stack") {
@@ -1065,10 +1359,11 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     let id = state.browser.open_tab(url).unwrap();
                     let tab = state.browser.tab_mut(id).unwrap();
                     tab.title = title.into();
-                    tab.playback = Some(elaris::engine_api::Playback {
+                    tab.set_playback(Some(elaris::engine_api::Playback {
+                        artist: "Example".into(),
                         playing: true,
                         ..Default::default()
-                    });
+                    }));
                 }
             }
             let id = state
@@ -1077,14 +1372,17 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 .unwrap();
             let tab = state.browser.tab_mut(id).unwrap();
             tab.title = "Radio".into();
-            tab.playback = Some(elaris::engine_api::Playback {
+            tab.set_playback(Some(elaris::engine_api::Playback {
+                activation: 1,
                 title: if live {
                     "Live from the Barbican".into()
+                } else if key.ends_with("title-hover") {
+                    String::new()
                 } else {
                     "Sunset Lover".into()
                 },
                 artist: if live {
-                    String::new()
+                    "Radio".into()
                 } else {
                     "Petit Biscuit".into()
                 },
@@ -1093,7 +1391,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 next: !live,
                 elapsed: (!live).then_some(83.0),
                 duration: (!live).then_some(237.0),
-            });
+            }));
             if !live {
                 let pixels = (0..32)
                     .flat_map(|y| {
@@ -1320,6 +1618,18 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         | "page-extensions-list"
         | "page-extensions-filter"
         | "page-extensions-removal" => seed_extensions(&mut state, key),
+        "page-extensions-installed" => {
+            seed_extensions(&mut state, "page-extensions-list");
+            let page = state.browser.active_tab().unwrap().id();
+            let website = state.browser.open_tab("https://example.com/").unwrap();
+            let tab = state.browser.tab_mut(website).unwrap();
+            tab.engine.opened = true;
+            tab.update(crate::engine::TabUpdate::NavigationCommitted(
+                "https://example.com/".into(),
+            ));
+            state.browser.activate_tab(page);
+            state.suggest_reloading_tabs("Reader View", &[website], &mut elaris_ui::Tx::default());
+        }
         "page-extensions-empty" => state.extensions_page.list = Some(Vec::new()),
         "page-extensions-unmatched" => {
             state.extensions_page.list = Some(Vec::new());
@@ -1398,7 +1708,27 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             }
         }
         "settings-preview-page" => state.show_settings_category("settings-appearance"),
-        "settings-preview-layout" | "settings-preview-sidebar" | "settings-preview-split" => {
+        "settings-space-theme" => {
+            state.show_settings_category("settings-appearance");
+            state.set_space_theme(Some(elaris_session::spaces::SpaceTheme::default()));
+        }
+        "settings-preview-compact" | "settings-preview-empty" => {
+            state.set_layout_preset(if key == "settings-preview-compact" {
+                elaris_core::settings::LayoutPresetId::Compact
+            } else {
+                elaris_core::settings::LayoutPresetId::Dynamic
+            });
+            state.show_settings_category("settings-layout");
+        }
+        "settings-preview-layout" => {
+            state
+                .settings
+                .set_accent_color(elaris_core::appearance::AccentColor::Purple);
+            state.settings.pinned_tabs_grid = true;
+            state.set_layout_preset(elaris_core::settings::LayoutPresetId::CompactToolbar);
+            state.show_settings_category("settings-layout");
+        }
+        "settings-preview-sidebar" | "settings-preview-split" => {
             state.show_settings_category("settings-layout");
         }
         "settings-tab-style" | "settings-preview-pinned" => {
@@ -1474,8 +1804,16 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             state.browser.place_split(first, 0);
             state.browser.place_split(second, 1);
         }
-        "spaces" | "spaces-new" | "spaces-new-shared" | "spaces-new-icons" | "spaces-edit"
-        | "spaces-delete" | "spaces-swipe" | "spaces-pull" | "spaces-pull-part" => {
+        "spaces"
+        | "spaces-new"
+        | "spaces-new-shared"
+        | "spaces-new-icons"
+        | "spaces-edit"
+        | "spaces-delete"
+        | "spaces-delete-shared"
+        | "spaces-swipe"
+        | "spaces-pull"
+        | "spaces-pull-part" => {
             let home = state.browser.spaces().first();
             let dir = tempfile::tempdir().unwrap();
             let registry = elaris_core::profiles::ProfileRegistry::open(
@@ -1512,16 +1850,16 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             match key {
                 "spaces-new" | "spaces-new-shared" | "spaces-new-icons" => {
                     state.open_space_editor(None, tx);
-                    state.spaces_ui.editor.as_mut().unwrap().separate_profile =
-                        key != "spaces-new-shared";
-                    if key == "spaces-new-icons" {
-                        state.open_keyed_dropdown(AppState::SPACE_ICON_PICKER);
+                    if key != "spaces-new-shared" {
+                        state.pick_space_profile(None);
                     }
                 }
                 "spaces-edit" => state.open_space_editor(Some(work), tx),
-                "spaces-delete" => {
-                    state.open_space_editor(Some(work), tx);
-                    state.ask_delete_space();
+                "spaces-delete" | "spaces-delete-shared" => {
+                    let target = if key == "spaces-delete" { work } else { home };
+                    state.browser.focus_space(target);
+                    state.open_space_editor(Some(target), tx);
+                    state.ask_delete_space(tx);
                 }
                 "spaces-swipe" => state.spaces_ui.set_position_for_capture(0.45),
                 "spaces-pull" | "spaces-pull-part" => {
@@ -1531,7 +1869,6 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 }
                 _ => {}
             }
-            let _ = home;
         }
         "folders" => {
             use crate::tab::TabSection;

@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use elaris_ui::tok::type_;
-use elaris_ui::{Align, El, HasPopup, Key, KeyEvent, Side, Tx, el, icon, row, text};
+use elaris_ui::{Align, El, HasPopup, Key, KeyEvent, Side, Tx, el, icon, text};
 
 use super::{Entry, Submenu, item::Slot, surface};
 use crate::app::AppState;
@@ -101,11 +101,7 @@ pub(super) fn trigger_row(
     style: MenuStyle<'_>,
 ) -> El {
     let theme = style.theme;
-    let mut trigger = row()
-        .h(style.row_height)
-        .px(style.row_padding)
-        .gap(theme::MENU_ICON_GAP)
-        .center_y();
+    let mut trigger = super::menu_row(style);
     if let Some(glyph) = nested.icon {
         trigger = trigger.child(
             icon(glyph, theme::MENU_ICON)

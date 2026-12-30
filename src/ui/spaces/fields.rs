@@ -5,7 +5,6 @@ use crate::ui::components::{menu::Dropdown, widgets};
 use crate::ui::theme::Theme;
 use elaris_core::address::SearchEngine;
 use elaris_core::context::{ContainerId, ProfileId};
-use elaris_core::profiles::ProfileState;
 use elaris_ui::El;
 
 pub(super) fn name(theme: &Theme, editor: &SpaceEditor) -> El {
@@ -50,7 +49,6 @@ pub(crate) fn engine_options(state: &AppState) -> Vec<(Option<String>, String)> 
 pub(super) fn engine_picker(
     state: &AppState,
     theme: &Theme,
-    width: f32,
     platform_popup: bool,
     overlays: &mut Vec<El>,
 ) -> El {
@@ -59,108 +57,90 @@ pub(super) fn engine_picker(
         .editor
         .as_ref()
         .and_then(|editor| editor.engine.clone());
-    let picker = Dropdown::new(AppState::SPACE_SEARCH_ENGINE_PICKER, "Search engine")
-        .pill(super::editor::field_height(state))
-        .width(width)
+    let control = Dropdown::new(AppState::SPACE_SEARCH_ENGINE_PICKER, "Search engine")
         .options(engine_options(state))
         .current(current)
         .on_choose(AppState::pick_space_engine);
-    if platform_popup {
-        picker.build_platform_popup(state, theme)
-    } else {
-        picker.build(state, theme, overlays)
-    }
+    picker(control, state, theme, platform_popup, overlays)
 }
 
-/// The dropdown of profiles the space being made or edited can browse with.
-pub(super) fn profile_picker(
+fn picker<T: Clone + PartialEq + 'static>(
+    control: Dropdown<T>,
     state: &AppState,
     theme: &Theme,
-    width: f32,
     platform_popup: bool,
     overlays: &mut Vec<El>,
 ) -> El {
-    let current = state
-        .spaces_ui
-        .editor
-        .as_ref()
-        .map_or(state.browser.active_profile(), |editor| editor.profile);
-    let mut options: Vec<_> = state
-        .profile_list()
-        .iter()
-        .filter(|profile| profile.state == ProfileState::Active)
-        .map(|profile| (profile.id, profile.name.clone()))
-        .collect();
-    if !options.iter().any(|(id, _)| *id == current) {
-        let name = if current == ProfileId::DEFAULT {
-            "Default"
-        } else {
-            "Unavailable profile"
-        };
-        options.insert(0, (current, name.to_owned()));
-    }
-    let picker = Dropdown::new(AppState::SPACE_PROFILE_PICKER, "Profile")
-        .width(width)
-        .options(options)
-        .current(current)
-        .on_choose(AppState::pick_space_profile);
-    let picker = if state.making_space() {
-        let token = state
-            .profile_list()
-            .iter()
-            .find(|profile| profile.id == current)
-            .and_then(|profile| profile.icon.as_deref());
-        let glyph = crate::ui::components::identity::resolve(token)
-            .icon
-            .unwrap_or(&crate::ui::icons::PERSON);
-        picker.badge(glyph)
-    } else {
-        picker.pill(super::editor::field_height(state))
-    };
+    let control = control
+        .width(theme.widen(164.0).min(188.0))
+        .pill(super::editor::field_height(state) - 2.0 * elaris_ui::tok::space::S1);
     if platform_popup {
-        picker.build_platform_popup(state, theme)
+        control.build_platform_popup(state, theme)
     } else {
-        picker.build(state, theme, overlays)
+        control.build(state, theme, overlays)
     }
+}
+
+pub(super) fn profile_picker(
+    state: &AppState,
+    theme: &Theme,
+    editor: &SpaceEditor,
+    overlays: &mut Vec<El>,
+) -> El {
+    let options = state
+        .openable_profiles()
+        .map(|profile| (Some(profile.id), profile.name.as_str()));
+    let mut control = Dropdown::new(AppState::SPACE_PROFILE_PICKER, "Profile")
+        .options(options)
+        .current(editor.profile)
+        .on_choose(AppState::pick_space_profile);
+    if editor.target.is_none() {
+        control = control.separate_option(None, "New Profile");
+    }
+    picker(
+        control,
+        state,
+        theme,
+        crate::ui::components::menu::native_menus(),
+        overlays,
+    )
 }
 
 pub(super) fn container_picker(
     state: &AppState,
     theme: &Theme,
-    editor: &SpaceEditor,
-    width: f32,
+    profile: ProfileId,
+    container: ContainerId,
     overlays: &mut Vec<El>,
 ) -> El {
-    let profile = editor.profile;
-    let mut choices = vec![
-        ((profile, None), "Follow active tab".to_owned()),
-        (
-            (profile, Some(ContainerId::DEFAULT)),
-            "No container".to_owned(),
-        ),
-    ];
-    if let Ok(containers) = state.containers_of(profile) {
-        choices.extend(
-            containers
-                .iter()
-                .map(|info| ((profile, Some(info.id)), info.name.clone())),
-        );
+    let mut options = vec![(Some(ContainerId::DEFAULT), "None")];
+    options.extend(
+        state
+            .containers_of(profile)
+            .unwrap_or_default()
+            .iter()
+            .map(|info| (Some(info.id), info.name.as_str())),
+    );
+    if state.browser.profile_lease(profile).is_some() {
+        options.push((None, "New Container…"));
     }
-    let current = (profile, editor.container);
-    if !choices.iter().any(|(key, _)| *key == current) {
-        choices.push((current, "Unavailable".to_owned()));
-    }
-    let picker = Dropdown::new(AppState::SPACE_CONTAINER_PICKER, "Default container")
-        .width(width)
-        .pill(super::editor::field_height(state))
-        .options(choices)
-        .current(current)
+    let control = Dropdown::new(AppState::CONTAINER_PICKER, "Container")
+        .options(options)
+        .current(Some(container))
+        .lead(|state, theme, id| {
+            let profile = state.spaces_ui.editor.as_ref()?.profile?;
+            let info =
+                state.container_info(profile, id.filter(|id| *id != ContainerId::DEFAULT)?)?;
+            Some(crate::ui::profiles::container_icon(info, theme))
+        })
         .on_choose(AppState::pick_space_container);
-    if crate::ui::components::menu::native_menus() {
-        picker.build_platform_popup(state, theme)
-    } else {
-        picker.build(state, theme, overlays)
-    }
+    picker(
+        control,
+        state,
+        theme,
+        crate::ui::components::menu::native_menus(),
+        overlays,
+    )
 }
 
 #[cfg(test)]
@@ -176,7 +156,6 @@ mod tests {
         engine_picker(
             state,
             &theme::for_settings(&state.settings, false),
-            250.0,
             true,
             &mut Vec::new(),
         )

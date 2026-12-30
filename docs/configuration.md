@@ -17,18 +17,18 @@ You can also assign a shortcut to **Customize appearance** in Settings → Keybo
 Drag a dot to reveal the colour wheel. Use **−** and **+** for one to three colours, pick a
 swatch or roll the die. The sun, half-circle and moon choose light, system or dark for
 the browser, not websites. Click outside to keep the mix or press Escape to undo this edit.
-Each space remembers its mix after a restart, even if several spaces share a profile.
+Each Space remembers its mix after a restart, even when Spaces share settings.
 
 The wave controls the tint and blur together. At zero the background is solid. Moving right
 increases tint opacity and, on macOS, blends in more frosted material. On Linux it enables
 blur where available; the compositor sets the blur radius. The round dial controls noise only.
-The mix overrides the profile’s window effects. Right-click the colour field to remove it
-and return to the previous accent and profile effects.
+The mix overrides the default window effects. Right-click the colour field to remove it
+and restore the previous accent and effects.
 
-Choosing **Accent colour** replaces the mix. In a window with several spaces, it changes only the space on screen, even when others
-use the same profile. The window takes that colour whenever you return to the space, also after a
-restart. A space you never coloured uses its profile's accent, which is what the setting changes in
-a window with one space. **Reset…** also clears the colours of the profile's spaces in that window.
+Choosing **Accent colour** replaces the mix. With several Spaces, it changes only the
+Space on screen. A Space without its own colour uses the default accent for Spaces
+that share its history. With one Space, the setting changes that default. **Reset…**
+clears the colours of Spaces that share the current Space's history in this window.
 
 ## Glass on macOS
 
@@ -48,8 +48,8 @@ glass_style = "frosted" # or "liquid"
 
 On Linux, the interface follows the desktop font family and accent colour when available, unless set explicitly.
 
-New and reset profiles start with a solid window. Turn on **Settings → Appearance → Window effects →
-Glass** to show the desktop through a tint. Existing profiles keep their saved choice.
+The default window is solid. Turn on **Settings → Appearance → Window effects →
+Glass** to show the desktop through a tint. An existing choice stays in effect.
 
 The compositor controls the blur. If it offers no blur support or the system asks for reduced
 transparency, Elaris uses a solid background. On Hyprland, Elaris also checks the desktop’s
@@ -65,120 +65,87 @@ HDR and linear blending let more of a bright wallpaper through.
 
 ## Spare renderer
 
-**Open new tabs faster** in the default profile trades idle memory for faster new tabs.
-The setting applies to the whole engine and is off by default. While profiles share Performance,
-it can be changed from any of them, but only the default profile's ordinary tabs open faster.
+**Open new tabs faster** trades idle memory for faster new tabs with the original
+container. The setting is off by default. You can change it in a regular window
+that uses the original settings, or in any regular window while Performance is shared.
 
 ```toml
 [performance]
 keep_spare_renderer = false
 ```
 
-## Switching profiles
+## Starting Space
 
-To start in a particular profile, choose **Settings → General → Profiles → Default profile**.
-Elaris shows a space for that profile in the first window, creating one if needed, and uses
-it for new regular windows. It doesn't change the profiles of saved tabs. Choose **Automatic**
-to return to your last space at startup and open new windows in the current profile.
-This choice doesn't move extensions or change which profile stores shared application data.
+In **Settings → General → Spaces → Start in**, choose a Space for startup and new
+regular windows. **Last used** keeps the active Space of a restored window. For a
+new window it selects the last Space used among those sharing the current Space's
+history. **On startup** still controls whether to restore tabs or open a blank window.
 
-In **Settings → General → Profiles**, **Same window** gives the current space the selected
-profile and reopens its pinned and regular tabs there, except those in a named container.
-Other spaces do not change. The space's favourites stay with their profile and return when
-a space uses it again. **New window** always creates a fresh window. Turn on
-**Close previous window** to request closing the original once the new one is ready. Pages
-can still ask about unsaved work. These preferences belong to the profile you switch from.
+Elaris saves the choice with the Space list in the session file. Renaming or reordering
+a Space keeps the choice. Deleting it in any window restores **Last used**.
+See [upgrades](profile-migrations.md) for the former `[profiles].default` key.
 
-```toml
-[profiles]
-switch = "same-window" # or "new-window"
-close_previous_window = false
-```
+## Share settings
 
-## Sharing settings across profiles
+Spaces that share history also share settings. When you use **New Profile**,
+**Settings → General → Spaces → Share settings** lets you keep selected preferences
+the same across all Spaces. Appearance, Tabs & sidebar, Performance, and Keyboard
+shortcuts start shared. Open windows keep their sidebar width and visibility.
 
-Profiles share the browser's controls: Appearance, Tabs & sidebar, Performance and Keyboard
-shortcuts. Changing one of these in any profile changes it in all of them and in every open window,
-so the sidebar stays on its side as you move between spaces. Sharing starts when you create a second
-profile, from what the default profile uses then. The sidebar's width, and whether it is hidden, are
-what new windows start with. Windows already open keep their own.
+Choose **Edit…** to change the groups or add Search. A newly shared group takes the
+current Space's settings. Groups already shared keep their values. Removing a group
+restores the separate values. Private windows use shared settings but cannot change
+which groups you share.
 
-Under **Settings → General → Profiles → Share settings across profiles**, **Edit…** changes what is
-shared, and can add Search. Groups that stay shared keep their values, and a newly chosen one starts
-from the profile on screen. Leaving a group out, or turning the switch off, gives each profile back
-the settings it had. Elaris keeps your choice, including sharing nothing. Private windows follow
-shared settings but can't choose what is shared.
+A Space with its own search engine keeps it even when Search is shared. Spaces set
+to **Default** use the shared engine. Sharing preferences never combines containers,
+history, bookmarks, downloads, site permissions, or website data. Accent colours,
+per-site exceptions, link rules, page zoom, Shields, **Clear data on quit**, Memory
+Saver exceptions, and the archive interval also stay separate.
 
-While Search is shared, a space that chose its own search engine keeps using it, including one only
-its profile has. Spaces set to **Default** use the shared engine.
+Elaris reads `shared-settings.toml` beside the original `config.toml` at startup.
+Changes to a shared group in an individual `config.toml` take effect when you stop
+sharing it. **Reset…** resets shared groups in all Spaces.
 
-History, bookmarks, downloads, sign-ins, site data, containers, permissions, accent colours and a
-space's own search engine are never shared. Neither are per-site exceptions, link rules, page zoom,
-content blocking, Clear data on quit, the sites Memory Saver keeps awake or how long before inactive tabs
-are archived.
+## Containers and website data
 
-Shared values are kept in `shared-settings.toml` beside the default profile's `config.toml`, and
-each profile's own values stay in its own `config.toml`. While a group is shared, editing it in a
-profile's `config.toml` has no effect until sharing is turned off. Elaris reads
-`shared-settings.toml` only at startup, and **Reset…** also resets the groups you share, in every
-profile.
+See [Spaces and containers](browsing-contexts.md) to choose what to share, open a
+page in a different container, or delete a Space. On a focused tab, press Shift+F10
+to open the tab menu. Use the arrow keys and Enter to choose an action.
 
-## Site containers
+**Clear browsing data** includes all containers that share the current Space's
+history. A page's cache command affects only its own session. On startup, Elaris
+requests session cookies for restored web tabs unless you cleared cookies on quit.
 
-In **Settings → General → Profiles → Site containers**, choose **New Container**, enter
-a name and pick a colour. In an ordinary window, right-click a tab or a link and choose
-**Open in Container**. The address opens in a new tab. Your original tab and its form
-stay in place. Files and addresses with sign-in details only open in the container they are
-in. Choose **Default** to open a copy outside a named container. On a focused tab,
-Shift+F10 opens the same menu; use the arrow keys and Enter to choose.
-The New Tab menu also lists containers.
+## Extensions and containers
 
-To use a work login throughout one space:
+To manage extensions, open `elaris://extensions` in a regular tab using the original
+container. Open an extension's details to choose where it can run.
 
-1. Right-click the space indicator and choose **Edit Space**. For a new space, turn off
-   **Separate Profile** and choose the profile that owns the container.
-2. Set **Default container** to your work container. **Save** affects new tabs only.
-3. To change open tabs too, turn on **Reopen existing tabs** before saving. Web tabs
-   and New Tab pages reopen in place, keeping pins, folders and splits. Save unfinished
-   forms first: the old page history and form contents don't carry over. If a page asks
-   to stay and you agree, the entire edit is cancelled. Favourites, internal tools, files
-   and addresses with sign-in details stay where they are.
+- **Works in** lists your containers, including the current one. Enabled extensions always
+  have access to the original container. Every other container starts with access off.
+  Spaces that share a container use the same switch.
+- **Allow in private windows** lets the extension see or change activity in private
+  windows opened from Spaces that share the original history. Other private sessions
+  do not inherit this grant.
 
-**Follow active tab** inherits the active tab's container. **No container** always uses the
-space profile's regular sign-in. Choosing a named container uses that sign-in instead.
-The name and colour appear at the end of the address field while the tab is active.
-Choosing a profile explicitly, with
-**Open in Profile** or from the New Tab menu, starts in that profile’s default
-container. Spaces organise tabs; moving one keeps its sign-in.
-Changing a Space’s profile leaves tabs in a named container open with their own
-profile and container. The tab archive cannot record a container, so these tabs are
-never archived; reopen a closed one with Reopen Closed Tab.
-Elaris never assigns a container based on the website.
+Each additional container runs its own copy while you have a page open there. It sees
+only that container’s tabs, requests and cookies. Sign in to a password manager separately
+in each copy. Optional permissions are separate too. The first new tab may show Elaris’s
+own page until the copy starts.
 
-Each container uses its own Ladybird session for cookies, website storage and cache.
-Bookmarks, history, settings, site permission decisions and the downloads list belong
-to the profile. System credentials and passkeys are shared across profiles. Containers
-provide no network anonymity. Private windows cannot use named containers.
+Reload open pages after turning access on. Turning access off stops the copy immediately.
+Reload to clear any changes it already made to open pages. Its data stays until you
+remove the extension or erase the container. A closed container cleans up removed extensions
+the next time it opens. Clearing site data clears IndexedDB but keeps extension local storage.
 
-Change any space defaults that use the container, close its tabs in every window
-and finish its downloads before deleting
-it in Settings. Saved windows can also keep it in use. Deletion erases the container’s
-site data. Shared history and files you downloaded remain. **Clear browsing data**
-includes every container of the selected profile. A page’s cache command targets
-only its own session.
-
-Extensions belong to the default profile’s default container. In a regular window,
-open `elaris://extensions` and select an extension's details to **Allow in private
-windows**. Access is off by default;
-granting it lets that extension see or change private browsing activity in this profile.
-Other profiles do not inherit the grant.
-
-Session cookies are requested on startup for the sessions whose web tabs Elaris restores.
-Clearing cookies on quit takes precedence over restoration.
+Copies cannot open private windows, close windows that contain other containers, use
+bookmarks, history, recently closed tabs or DNS lookups, or change browser-wide
+settings. Extensions loaded from a folder run only with the original container.
 
 ## Elaris Shields
 
-These settings belong to the current profile. Standard uses the selected lists;
+Spaces that share history use the same Shields settings. Standard uses the selected lists.
 `aggressive` adds two more without changing the switches. Exceptions are exact
 hostnames, not URLs or wildcards. Temporary pauses and logs are never written.
 See [Elaris Shields](content-blocking.md) for updates and migration.
@@ -204,16 +171,16 @@ news.example##.sponsor
 ## Global Privacy Control
 
 Global Privacy Control (GPC) asks websites not to sell or share your personal information.
-It is on by default. In a regular window of the default profile, go to **Settings → Privacy
+It is on by default. In a regular Space that shares the original history, go to **Settings → Privacy
 & security → Website privacy** and switch **Ask sites not to sell or share your personal
-data** on or off. You can also set it in the default profile's `config.toml`:
+data** on or off. You can also set it in the original `config.toml`:
 
 ```toml
 [privacy]
 global_privacy_control = true
 ```
 
-Quit and reopen Elaris after changing the setting. All profiles and private windows share
+Quit and reopen Elaris after changing the setting. All Spaces and private windows share
 the setting. When enabled, pages see `navigator.globalPrivacyControl` as `true`.
 Ladybird sends `Sec-GPC: 1` on page navigations, page fetches, dedicated worker
 script loads and fetches from dedicated workers. Requests from service workers
@@ -223,15 +190,15 @@ requests forwarded by a service worker.
 An existing `false` value stays off. If Elaris cannot read the configuration or the
 GPC value is invalid at startup, it leaves the signal off. When off, Elaris omits the
 header and pages see `false`. Removing the key or resetting settings in a regular
-window of the default profile restores the default. A private reset preserves the
+window that uses the original settings restores the default. A private reset preserves the
 choice. The signal is independent of Elaris Shields and does not itself block trackers.
 
 ## Clear browsing data on quit
 
 Under **Settings → Privacy & security → Clear data on quit**, choose **Show Options**.
-Select what Elaris should clear on a normal quit. Nothing is selected by default. Each profile used
-during the session has its own selection. Closing a window doesn't trigger cleanup, but a
-profile whose windows were all closed earlier is still cleared on quit if you opted in.
+Nothing is selected by default. Spaces that share history use the same selection.
+Elaris clears the selected data for each group you used during the session, even
+if you closed all its windows before quitting. Closing a window alone skips cleanup.
 Clearing cookies and site data signs you out. Clearing history also removes archived tabs, and
 regular tabs won’t reopen the next time you start Elaris. Bookmarks, favourites and pinned tabs
 stay. Clearing finished download records does not remove the downloaded files.
@@ -260,7 +227,7 @@ show_feedback_bar = false
 
 In **Settings → General → Downloads**, select **Choose Folder…** next to **Downloads folder**.
 **Ask where to save each file** is off by default. Turn it on to choose
-a name and folder for each download. The dialog starts in the profile’s folder each time.
+a name and folder for each download. The dialog starts in the configured downloads folder each time.
 
 **Show the Downloads button only after a download** keeps the button hidden at startup
 until the first download of the session. You can still open the history with
@@ -275,9 +242,9 @@ hide_idle_button = true
 
 ## Separate favourites by space
 
-Spaces with the same profile share their favourites. In **Settings → Tabs & sidebar → Pinned tabs**,
+Spaces that share history also share favourites by default. In **Settings → Tabs & sidebar → Pinned tabs**,
 turn on **Separate favourites by space** to show each favourite only in its own space. It
-applies to every profile and window. No favourite is lost either way, and turning it on
+applies to every Space and window. No favourite is lost either way, and turning it on
 again puts each back in its space.
 
 ```toml
@@ -329,7 +296,7 @@ Private windows start from the browser default and keep their own changes until 
 ## Pinned tabs in the sidebar
 
 With vertical tabs, go to **Settings → Tabs & sidebar → Pinned tabs**.
-Set **Layout for pinned tabs** to **Grid** to show pinned
+Set **Show as** to **Grid** to show pinned
 tabs as icons, up to four in a row. Folders and splits keep a full row, and the tabs in an open
 folder show as icons under it. Hover an icon to see its page. The default is **List**.
 
@@ -340,8 +307,10 @@ pinned_tabs_grid = true
 
 ## Horizontal tabs
 
-Choose **Horizontal** under **Settings → Tabs & sidebar → Tabs and toolbar layout** for tabs above
-the address bar. **Compact** puts both on one row. The vertical layout remains the default.
+In **Settings → Tabs & sidebar → Layout**, set **Tab position** to **Top**.
+Choose **Below tabs** or **Beside tabs** for the address bar. With the bar below the tabs,
+turn off **Show the tab strip in empty windows** for the Dynamic layout.
+The default is **Sidebar**.
 Switching layouts keeps your tabs, favourites, pins and folders.
 
 As the strip fills, tabs shorten their titles and then show just their icons.
@@ -364,7 +333,6 @@ Tabs in other Spaces count, so the window stays open while any remain.
 tab_layout = "horizontal"
 compact_tabs = false
 show_tab_strip_when_empty = true
-horizontal_address_bar_full_width = true
 horizontal_full_pinned_tabs = false
 bookmarks_bar = false
 horizontal_connected_tabs = false
@@ -372,22 +340,23 @@ close_window_with_last_tab = true
 
 [horizontal_toolbar]
 start = ["back", "forward", "reload"]
-end = ["downloads", "extensions", "profile", "menu"]
+end = ["downloads", "extensions", "menu"]
 ```
 
 With horizontal tabs, right-click empty space on the tab strip or toolbar and open
 **Show Bookmarks Bar**, or go to **Settings → Tabs & sidebar → Bookmarks bar**.
 Set `bookmarks_bar` to `false` (always hide, the default), `true` (always show)
 or `"new_tab"` (show only on the New Tab page). Press `mod+alt+shift+b` to
-toggle the bar. Vertical tabs keep their existing bookmarks menu.
+toggle the bar. With vertical tabs, use the [bookmarks menu](#editing-bookmarks).
 
-Choose **Connected** under **Tab style** (`horizontal_connected_tabs`) to curve the
+Turn on **Connect tabs to the toolbar** (`horizontal_connected_tabs`) to curve the
 active tab into the toolbar in Horizontal and Dynamic layouts. This uses edge-to-edge
 pages without changing the saved page style. Compact uses one row,
-so it keeps the flat tabs. Under **Pinned tabs**, set **Layout for pinned tabs** to **Full tabs**
-(`horizontal_full_pinned_tabs = true`) to show titles. If the strip hides when
-empty, `horizontal_address_bar_full_width` controls whether the idle address bar fills
-the available space. The horizontal toolbar keeps its own button order on either side
+so it keeps the flat tabs. Under **Pinned tabs**, turn on **Show page titles**
+(`horizontal_full_pinned_tabs = true`) to include titles with the icons. When the strip hides in an
+empty window, the address bar fills the available space.
+
+The horizontal toolbar keeps its own button order on either side
 of the address bar. `extensions` groups all pinned actions, including address-bar pins,
 beside the puzzle button. Open it to run or pin an extension, view its details, or
 choose **Manage Extensions**. If you removed the group, **Pin to toolbar** on the Extensions
@@ -418,6 +387,8 @@ is never narrower than its rows need.
 
 On Linux, an empty `start` row gives its space to the sidebar's content. Add a `spacer` to keep the
 row without any buttons. On macOS the row always stays, since it holds the window controls.
+With the row empty, the address bar's outer corner follows the window's rounded corner on Hyprland and
+Umbriel, which report their corner radius setting. A window rule that changes it for Elaris alone is not seen.
 
 An area left out of the file keeps its default buttons, except those the other area lists. A button
 listed in both areas stays in `start`.
@@ -428,16 +399,23 @@ beside the copy link button; with horizontal tabs, **Pin to toolbar** adds it to
 Choose **Unpin** there to remove it from either. You can also right-click an extension in Site
 Control Center to pin or unpin it, or to move a toolbar button with **Pin to Address Bar** when
 tabs are vertical. Address bar pins have `location = "address-bar"` in the same list.
-A pinned extension's button runs the extension on the active website tab, and
+A pinned extension's button runs the extension on the active website tab, in that tab's container, and
 opens the Extensions page where that website has no button for it. On Elaris pages the icon is
 dimmed and inactive. Buttons are matched to pins by extension ID, so one drawn before another window
-removed its pin does nothing. Pins are kept in `[extensions]` of
-the default profile, whichever profile's space you pin from, and drop out when the extension is
-removed:
+removed its pin does nothing. Elaris saves pins under `[extensions]` in the original `config.toml`, regardless of the Space
+you pin from. Removing an extension also removes its pin.
 
 ```toml
 [extensions]
 pinned = [{ id = "uBlock0@raymondhill.net", name = "uBlock Origin" }]
+```
+
+The same section keeps where each extension [works](#extensions-and-containers) beside the ordinary container,
+by profile and container number. The first container of every profile is its default one, number 1:
+
+```toml
+[extensions]
+works_in = [{ id = "uBlock0@raymondhill.net", profile = 1, container = 2 }]
 ```
 
 A hidden sidebar always keeps its toggle atop the window. The toolbar it leaves there has the
@@ -620,7 +598,6 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `customize_toolbar` | Unassigned |
 | `customize_appearance` | Unassigned |
 | `open_clear_data` | Unassigned |
-| `new_profile` | Unassigned |
 | `new_window` | `mod+n` |
 | `new_private_window` | `mod+shift+n` |
 | `new_tab` | `mod+t` (opens a tab immediately in horizontal layouts; toggles the new-tab omnibox in vertical layouts) |
@@ -674,20 +651,28 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `move_pane_right` | `mod+alt+shift+]` |
 | `move_pane_left` | `mod+alt+shift+[` |
 
-Menus and the shortcut hints in Elaris's own menus follow the keymap after Reload config.toml. Each
-profile has its own `[keybindings]` unless they are [shared](#sharing-settings-across-profiles), and
-the profile shown in the focused window decides which apply.
+After **Reload config.toml**, menus show the shortcuts for the focused window's
+current Space. Spaces that share history use the same `[keybindings]`. You can
+also [share shortcuts across all Spaces](#share-settings).
 
 ## Editing bookmarks
 
-New page bookmarks go into **Bookmarks Bar**. Only its immediate links and folders
-appear on the horizontal row. **All Bookmarks** on the right also lists items from
-**Other Bookmarks**, where imports stay grouped under **Imported from [browser]**.
+New page bookmarks go into the **Bookmarks Bar** folder. Moving a link or folder
+there doesn't make the bar visible. Elaris doesn't run `javascript:` bookmarklets.
 
-Use the grid button on the left to manage bookmarks. Right-click a link or folder
-in the manager and choose **Move to Bookmarks Bar** to put it on the row. To take
-it off without deleting it, right-click it on the row and choose **Move to Other
-Bookmarks**. Use **Edit…** to choose a different folder.
+- **Vertical tabs** use a menu instead of a bookmarks row. Right-click empty
+  space in the sidebar and choose **Customize Toolbar…**. Drag **Bookmarks** from
+  **Tabs and pages** onto the toolbar and click **Done**. This button lists the
+  folder's contents. The star inside the address field edits the current page's
+  bookmark instead.
+- With **horizontal tabs**, right-click empty space on the tab strip and choose
+  **Show Bookmarks Bar → Always Show** to see the row on regular pages. The grid
+  button on the left opens the manager. **All Bookmarks** on the right also lists
+  items from **Other Bookmarks**, where imports stay grouped under **Imported from [browser]**.
+
+In either layout, press `mod+alt+b` to manage bookmarks. Right-click a link or
+folder and choose **Move to Bookmarks Bar** or **Move to Other Bookmarks**.
+Use **Edit…** to choose a different folder.
 
 Open the Bookmarks page and right-click a blank area for **Edit bookmarks.toml** and
 **Reload bookmarks.toml**. Save in your editor, then reload to apply the changes in every

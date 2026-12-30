@@ -36,11 +36,13 @@ pub(crate) struct DragAppearance {
 pub(crate) struct TabFace {
     page: Option<elaris_session::internal::InternalPage>,
     pub(crate) label: String,
+    pub(crate) color: Option<elaris_core::appearance::AccentColor>,
     pub(crate) favicon: Option<elaris_ui::Pixels>,
 }
 
 impl DragAppearance {
-    pub(crate) fn of(browser: &crate::browser::Browser, tabs: &[TabId]) -> Self {
+    pub(crate) fn of(state: &AppState, tabs: &[TabId]) -> Self {
+        let browser = &state.browser;
         Self {
             #[cfg(target_os = "linux")]
             snapshot: wayland::snapshot(),
@@ -50,6 +52,7 @@ impl DragAppearance {
                 .map(|tab| TabFace {
                     page: tab.internal.as_ref().and_then(|route| route.page()),
                     label: tab.label().to_owned(),
+                    color: state.tab_container(tab).map(|c| c.color),
                     favicon: tab.favicon.clone(),
                 })
                 .collect(),
@@ -138,7 +141,7 @@ pub(crate) fn track(
             } else {
                 &[tab]
             };
-            APPEARANCE.replace(Some(DragAppearance::of(&state.browser, card)));
+            APPEARANCE.replace(Some(DragAppearance::of(state, card)));
         }
         publish(Some(incoming));
         true
@@ -534,7 +537,7 @@ mod tests {
             slot,
         };
         let point = path.last().copied().unwrap_or([110., 545.]);
-        APPEARANCE.replace(Some(DragAppearance::of(&source.browser, &tabs)));
+        APPEARANCE.replace(Some(DragAppearance::of(&source, &tabs)));
         let submitted = IncomingDrag {
             source: source.window_id,
             destination: window.state.window_id,

@@ -60,6 +60,57 @@ fn netscape_marks_the_toolbar_folder_as_the_bar() {
 }
 
 #[test]
+fn netscape_imports_only_the_visible_toolbar_links() {
+    let html = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
+        <DL><p>
+          <DT><H3 PERSONAL_TOOLBAR_FOLDER="TRUE">Toolbar</H3>
+          <DL><p>
+            <!-- <DT><A HREF="https://hidden.example/">Hidden</A> -->
+            <DT><A TITLE="a > b" HREF="https://first.example/">First</A>
+            <DT><A TITLE="see HREF='https://wrong.example/'" HREF="https://second.example/">Second</A>
+          </DL><p>
+        </DL><p>"#;
+    let import = netscape::parse(html);
+    assert_eq!(
+        import.bar,
+        vec![
+            Node::link("First", "https://first.example/", 0),
+            Node::link("Second", "https://second.example/", 0),
+        ]
+    );
+    assert!(import.other.is_empty());
+}
+
+#[test]
+fn netscape_reads_whole_attributes_and_unquoted_urls() {
+    let html = r#"<A title='see HREF="wrong" ADD_DATE=1'>No link</A>
+        <A disabled title='a > b' HrEf = https://a.test/it's?q=a&amp;b=2 ADD_DATE = 7>Real</A>"#;
+    assert_eq!(
+        netscape::parse(html).other,
+        vec![Node::link("Real", "https://a.test/it's?q=a&b=2", 7)]
+    );
+}
+
+#[test]
+fn netscape_only_splits_attributes_on_ascii_whitespace() {
+    let html = "<A DATA-X\u{a0}HREF='wrong'\tHREF='https://a.test/'>Real</A>";
+    assert_eq!(
+        netscape::parse(html).other,
+        vec![Node::link("Real", "https://a.test/", 0)]
+    );
+}
+
+#[test]
+fn netscape_ignores_markup_in_title_comments_and_inline_attributes() {
+    let html =
+        r#"<A HREF="https://a.test">A<!-- </A><A href="wrong"> --> &amp; <b title=">">B</b></A>"#;
+    assert_eq!(
+        netscape::parse(html).other,
+        vec![Node::link("A & B", "https://a.test", 0)]
+    );
+}
+
+#[test]
 fn netscape_keeps_the_name_of_a_toolbar_folder_inside_another() {
     let html = r#"<DL><p>
         <DT><H3>Old browser</H3><DL><p>

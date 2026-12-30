@@ -46,7 +46,7 @@ impl AppState {
         let Some(destinations) = data.destinations.take() else {
             let Some(host) = crate::profiles::opened() else {
                 self.bookmark_import
-                    .fail("Profiles are unavailable.".into(), false);
+                    .fail("Elaris couldn’t open storage for the import.".into(), false);
                 return;
             };
             self.bookmark_import.work.request(data, move |mut data| {

@@ -99,9 +99,11 @@ impl SpaceTheme {
 
 /// How a space is named and drawn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Space {
     pub id: SpaceId,
+    /// Shared by copies in different windows. Local ids still address tabs and folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import_source: Option<String>,
     pub name: String,
@@ -130,7 +132,7 @@ pub struct Space {
 /// A window's spaces in the order the switcher shows them. Never empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spaces {
-    list: Vec<Space>,
+    pub(crate) list: Vec<Space>,
     next: Option<u64>,
 }
 
@@ -162,6 +164,7 @@ impl Spaces {
                 icon: None,
                 search_engine: None,
                 profile,
+                catalog_id: None,
                 default_container: None,
             }],
             next: Some(SpaceId::FIRST.0 + 1),
@@ -264,8 +267,18 @@ impl Spaces {
             icon: None,
             search_engine,
             profile,
+            catalog_id: None,
             default_container: None,
         });
+        Some(id)
+    }
+
+    /// Adds a saved definition without copying any window's local tab or folder ids.
+    pub fn add_saved(&mut self, mut space: Space) -> Option<SpaceId> {
+        let id = self.next_id()?;
+        space.id = id;
+        self.next = id.0.checked_add(1);
+        self.list.push(space);
         Some(id)
     }
 
@@ -533,6 +546,7 @@ mod tests {
             icon: None,
             search_engine: None,
             profile: 1,
+            catalog_id: None,
             default_container: None,
         };
         let no_profile = Space {

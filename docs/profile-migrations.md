@@ -4,11 +4,35 @@ Elaris updates its own profile data in place. The migrator does not touch Ladybi
 
 | Data | How upgrades work |
 | --- | --- |
-| `config.toml` | An unversioned file is version 1. Elaris loads older formats in memory, without rewriting the file on launch. The next settings save writes the current format and its `[elaris_schema]` version atomically. Unrelated settings, custom keys, and comments are kept. Malformed or newer files are not overwritten, even by Reset Settings. |
-| `session.json` | The existing reader accepts supported single- and multi-window snapshots. The first launch with shared window sessions merges every profile's own `session.json` into the default profile's, including windows that stay closed at launch, then records completion in `session-migrated` beside it. A window that belongs to another profile or container is left out, and the original file is then held unmerged. Until the merged file is saved, each launch tries again; afterwards the old files stay on disk but are never imported on their own. Windows that stay closed at launch are kept in `skipped` through every later save, and still count when a profile is deleted, where Elaris offers to reopen them. If the merged file later goes missing, or an older build replaces it with its own, Elaris starts fresh and offers to reopen the windows in the old files it can read, saying so when some could not be read. The older build's file is kept as `session-unmerged-<time>.json`. Clearing a profile's history leaves a `session-cleared-<id>` marker, and regular tabs of that profile in the old files are never offered or imported again; its favourites and pinned tabs come back on their pinned pages. A corrupt or unsupported snapshot is left untouched; session saves are disabled for that run. |
+| `config.toml` | An unversioned file is version 1. Elaris normally upgrades in memory. The next settings save writes the current format and its `[elaris_schema]` version atomically. It preserves unrelated settings, custom keys, and comments. Even a reset leaves malformed or newer files untouched. |
+| `session.json` | Elaris loads supported single-window and multi-window snapshots. A corrupt or unsupported snapshot disables session saves for that run. The shared catalog holds Space definitions and [Start in](configuration.md#starting-space). |
 | `history.sqlite` | The first migration adopts the original table and indexes without deleting visits. Schema changes and SQLite's `user_version` commit together. A failed migration rolls back; a newer database is not changed. |
 
-Windows that use named containers require the [version 8 session reader](multi-window.md#startup-and-restore). Back up `profiles/default/containers` and `profiles/<id>/containers` together with the shared `session.json`. Recreating a container with the same name allocates another ID and cannot recover its tabs or sign-in.
+## Spaces and saved windows
+
+An explicit `[profiles].default` triggers a one-time migration at startup.
+If **Start in** is unset, Elaris selects the last Space used by that profile when
+available. It saves the updated catalog before removing the old key from the
+configuration file. A failed session write leaves the key in place for another try.
+
+A Space with no stored `default_container` uses its profile's default container for
+new tabs. Existing tabs keep their recorded containers. No website data moves.
+Windows with named containers require the [version 8 session reader](multi-window.md#startup-and-restore).
+Back up `profiles/default/containers` and `profiles/<id>/containers` with the shared
+`session.json`. Recreating a container with the same name allocates a different ID.
+
+The first launch with shared window sessions merges per-profile snapshots into the
+default profile's `session.json`. Elaris skips windows that belong to a different profile or container
+and leaves the original file untouched if it skipped any. It retries on the next
+launch. After saving the merged file, Elaris records
+completion in `session-migrated`. It keeps the old files. Windows left closed at
+launch stay in `skipped` and prevent erasure of their containers.
+
+If the merged file goes missing or an older build replaces it, Elaris offers to
+reopen windows from readable old files. It preserves the replacement as
+`session-unmerged-<time>.json`. Clearing history writes a `session-cleared-<id>`
+marker. Later recovery skips that profile's regular tabs and restores favourites
+and pins on their pinned pages.
 
 If your config or session was written by a newer build, reopen it in that build. If a file is corrupt and you want to start fresh, close Elaris, move the file somewhere safe, then reopen Elaris. Do not change a version number to force a downgrade. Builds released before these checks cannot be retroactively protected.
 

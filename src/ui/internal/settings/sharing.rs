@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The switch that has every profile share settings, and the dialog that picks which.
+//! The switch that shares settings with Spaces with separate profiles, and the dialog that
+//! picks which.
 
 use elaris_core::shared_settings::SettingsGroup;
 use elaris_ui::tok::{space, type_};
@@ -36,7 +37,7 @@ pub(super) fn row(cx: &mut PageContext) -> El {
     let description = if on {
         let labels: Vec<_> = shared.into_iter().map(SettingsGroup::label).collect();
         format!(
-            "Shared by all profiles: {}. Turn off sharing to restore each profile’s own settings.",
+            "Spaces with separate profiles also share {}. Turn off sharing to restore their own settings.",
             labels.join(", ")
         )
     } else {
@@ -80,14 +81,10 @@ fn dialog(cx: &mut PageContext) {
             .wrap()
             .w_full()
     };
-    let whose = cx
-        .state
-        .window_profile_info()
-        .map_or("this profile".to_owned(), |profile| profile.name.clone());
     let start = if cx.state.shared_groups().is_empty() {
-        format!("Start with settings from {whose}. Changes apply to all profiles.")
+        "Start with this Space’s settings. Changes apply to all Spaces, including those with separate profiles."
     } else {
-        format!("New selections use settings from {whose}. Changes apply to all profiles.")
+        "New selections use this Space’s settings. Changes apply to all Spaces, including those with separate profiles."
     };
     let choices = SettingsGroup::ALL
         .into_iter()
@@ -136,11 +133,11 @@ fn dialog(cx: &mut PageContext) {
         .min_h(0.0)
         .px(theme::DIALOG_INSET)
         .scroll(ScrollSpec::default())
-        .child(note(start))
+        .child(note(start.to_owned()))
         // The rows' hover reaches past the text, which stays on the dialog's edge.
         .child(col().w_full().children(choices))
         .child(note(
-            "Sign-ins, bookmarks, history, privacy settings and accent colours stay separate."
+            "Containers, bookmarks, history, privacy settings and accent colours stay separate."
                 .to_owned(),
         ));
     let buttons = widgets::dialog_actions(

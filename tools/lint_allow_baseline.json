@@ -1,0 +1,279 @@
+{
+  "crates/elaris-ui-core/src/task/web.rs": {
+    "deprecated": 1
+  },
+  "crates/elaris-ui-gpu/src/metal/encode.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-gpu/src/metal/layout.rs": {
+    "dead_code": 2
+  },
+  "crates/elaris-ui-gpu/src/metal/resource.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-gpu/src/pick.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-kit/examples/markdown_large_bench/fixture.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-kit/tests/labels.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-kit/tests/markdown/main.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-media/src/audio/linux/alsa.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-media/src/audio/linux/pulse.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-media/src/audio/mod.rs": {
+    "dead_code": 2
+  },
+  "crates/elaris-ui-media/src/lib.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-media/src/video/macos/asset.rs": {
+    "deprecated": 6
+  },
+  "crates/elaris-ui-media/src/video/mod.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-mermaid/src/graph/block.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-mermaid/src/graph/class.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-mermaid/src/graph/er.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-mermaid/src/sequence/mod.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-text/src/fonts/fallback.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-text/src/fonts/system_fonts.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-text/src/fonts/system_fonts/warm.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui-theme-opencode/src/icons.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/examples/hud_probe/mod.rs": {
+    "dead_code": 1,
+    "deprecated": 1
+  },
+  "crates/elaris-ui/src/a11y/mod.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/a11y/roles.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/app/requests.rs": {
+    "dead_code": 2
+  },
+  "crates/elaris-ui/src/clipboard.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/clipboard/wayland.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/input/host_events.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/native_menu/win32.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/overlay/keys.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/platform/activation_tests.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/platform/display_link.rs": {
+    "deprecated": 1
+  },
+  "crates/elaris-ui/src/platform/gl_links.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/platform/idle_inhibit.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/platform/idle_inhibit/machine.rs": {
+    "dead_code": 4
+  },
+  "crates/elaris-ui/src/platform/layer_shell/globals.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/platform/layer_shell_machine.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/platform/layer_shell_machine/idle_inhibit.rs": {
+    "dead_code": 2
+  },
+  "crates/elaris-ui/src/platform/layer_shell_machine/scale.rs": {
+    "dead_code": 2
+  },
+  "crates/elaris-ui/src/platform/reopen.rs": {
+    "deprecated": 1
+  },
+  "crates/elaris-ui/src/platform/session_lock_machine.rs": {
+    "dead_code": 6
+  },
+  "crates/elaris-ui/src/platform/wayland/primary_selection/machine.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/platform/web_math.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/platform/web_math/gpu_recovery.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/platform/web_math/islands.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/platform/win32/dark_mode.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/platform/win32/layered.rs": {
+    "dead_code": 4
+  },
+  "crates/elaris-ui/src/power.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/render/dxbc.rs": {
+    "dead_code": 2
+  },
+  "crates/elaris-ui/src/render/prewarm.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/render/vulkan_icd.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/render/warm.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/api/a11y.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/api/elements.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/api/frame.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/api/motion.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/api/settings.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/api/test_support.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/api/update.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/input/api.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/input/pointer_lock.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/input/popup.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/input/secondary.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/selection/touch_ui.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/shared_state.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/runtime/visible.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/tooling/interaction.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/tooling/interaction/export.rs": {
+    "dead_code": 2
+  },
+  "crates/elaris-ui/src/tooling/interaction/stack.rs": {
+    "dead_code": 2
+  },
+  "crates/elaris-ui/src/window/color_scheme.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/window/dev_state.rs": {
+    "dead_code": 3
+  },
+  "crates/elaris-ui/src/window/handle.rs": {
+    "dead_code": 3
+  },
+  "crates/elaris-ui/src/window/panic_trap.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/window/pointer_lock.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/window/surface.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/window/surface/damage.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/window/surface/native.rs": {
+    "dead_code": 2
+  },
+  "crates/elaris-ui/src/window/surface/presented.rs": {
+    "dead_code": 2
+  },
+  "crates/elaris-ui/src/window/win32/resize_sync/tests.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/src/window/win32/slot.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/tests/harness_support/mod.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/tests/macos_harness/default_menu_macos.rs": {
+    "dead_code": 2
+  },
+  "crates/elaris-ui/tests/macos_harness/main.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/tests/macos_harness/menu_key_equivalent_macos.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/tests/macos_harness/shortcut_layout_macos.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/tests/macos_support/mod.rs": {
+    "dead_code": 1
+  },
+  "crates/elaris-ui/tests/support/mod.rs": {
+    "dead_code": 1
+  },
+  "src/app/space_profiles.rs": {
+    "dead_code": 1
+  },
+  "src/platform/macos/window.rs": {
+    "deprecated": 1
+  },
+  "src/platform/macos/window_capture.rs": {
+    "deprecated": 2
+  },
+  "src/runtime/profiles/mod.rs": {
+    "dead_code": 2
+  }
+}

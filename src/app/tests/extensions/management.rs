@@ -6,7 +6,7 @@ use crate::ui::{DISCOVER_SEARCH, EXTENSIONS_SEARCH};
 use elaris_ui::{Key, KeyEvent, Mods};
 
 impl Page {
-    fn press(&mut self, key: &str) {
+    pub(super) fn press(&mut self, key: &str) {
         self.runtime.settle_all();
         self.runtime.frame(0.0);
         let (x, y) = self
@@ -231,6 +231,8 @@ fn removal_waits_for_explicit_confirmation_and_is_cancelled_by_a_registry_change
     page.press("extensions-cancel-removal");
     assert!(page.runtime.find("extensions-confirm-removal").is_none());
     page.press("extension-remove-a");
+    assert_eq!(page.sent(), [ExtensionManagement::List]);
+    page.runtime.state.retry_extensions();
     page.answer(list(vec![extension("b", false)]));
     assert!(page.runtime.find("extensions-confirm-removal").is_none());
     assert_eq!(page.sent(), [ExtensionManagement::List]);

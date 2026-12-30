@@ -446,8 +446,8 @@ fn a_space_holds_tabs_of_several_profiles() {
     let shown: Vec<_> = browser.shown_tabs().iter().map(Tab::id).collect();
     assert_eq!(shown, [home, own]);
     assert_eq!(browser.tab(own).unwrap().profile(), other);
-    assert!(browser.differs_from_space_profile(browser.tab(home).unwrap()));
-    assert!(!browser.differs_from_space_profile(browser.tab(own).unwrap()));
+    assert!(browser.differs_from_space(browser.tab(home).unwrap()));
+    assert!(!browser.differs_from_space(browser.tab(own).unwrap()));
 }
 
 #[test]

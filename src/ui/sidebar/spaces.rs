@@ -361,6 +361,12 @@ pub(super) fn heading(
                 state.open_space_editor(Some(id), tx);
             }),
         )
+        .item(
+            MenuItem::new("Open in New Window").on_select_tx(move |state: &mut AppState, tx| {
+                state.spaces_ui.menu_open = false;
+                state.open_space_window(id, tx);
+            }),
+        )
         .separator()
         .item(
             MenuItem::new("New Folder").on_select_tx(|state: &mut AppState, tx| {
@@ -383,7 +389,7 @@ pub(super) fn heading(
                 .on_select_tx(move |state: &mut AppState, tx| {
                     state.spaces_ui.menu_open = false;
                     state.open_space_editor(Some(id), tx);
-                    state.ask_delete_space();
+                    state.ask_delete_space(tx);
                 }),
         );
     Some(heading.child(menu.build(state, theme, layer)))

@@ -1,27 +1,26 @@
 # Downloads
 
-Open **Downloads** to see progress and manage saved files. The list is that of the profile whose
-Space is on screen, and each profile saves to its own download folder. A download that starts for
-another profile is named only while its page is on screen. Private windows have a separate list per
-profile; closing the last private window of a profile forgets that list, but does not remove files
-already saved to disk.
+Open **Downloads** to see progress and manage saved files. Spaces that share
+history also share a downloads list and folder setting. The list follows the
+Space on screen. A download from a different list shows its name only while
+its page is visible. Private windows have their own list. Closing the last
+window in a private session clears its list and keeps your files.
 
 To choose a filename and folder each time, turn on **Settings → General → Downloads →
 Ask where to save each file**. The native Save dialog starts with
-the suggested filename in the profile’s download folder, including in private windows.
+the suggested filename in the configured downloads folder, including in private windows.
 This applies to page downloads, the PDF viewer’s **Save** button and **Retry**.
 Each window shows one Save dialog at a time. If you move a tab to another window,
 any requests still waiting for a dialog follow the tab.
 Cancelling creates no file and leaves a failed or cancelled entry available to retry.
-Picking a different folder for one file keeps the profile’s **Downloads folder** unchanged.
+Picking a different folder for one file keeps the **Downloads folder** setting unchanged.
 **Save Link As…** and **Save Image As…** still ask once. If the chosen filename is
 already taken when the download finishes, Elaris saves a numbered copy and keeps
 the existing file, even if the system dialog offered to replace it.
 
-Named containers share the profile’s downloads list. The transfer runs in the
-initiating tab’s session, and the saved entry records the container for **Retry**.
-If that container has been removed, Elaris refuses the retry. Files already saved
-on disk remain in place.
+The transfer uses the initiating tab's container. **Retry** uses the same
+container, even if the tab moved to a different Space. If you erased the container,
+Elaris refuses the retry. Files already on disk stay in place.
 
 Elaris uses the pinned Ladybird `LibWebView::FileDownloader` for page initiated and direct HTTP(S) downloads. The bridge does not implement HTTP, write response bodies, or maintain a second transfer engine.
 
@@ -31,7 +30,7 @@ The vendored Ladybird revision is pinned by the `vendor/ladybird` submodule. Its
 
 Elaris's C++ bridge observes `FileDownloader` and copies URL, filename, destination, status, byte counts, and errors into the C callback for the duration of that call. Rust copies those values into owned `Download` snapshots. The browser maps Ladybird's private numeric IDs to stable `DownloadId`s. Closing the source tab cancels any unanswered destination requests. Transfers that have already started keep running.
 
-Automatic downloads use the profile’s folder or the platform Downloads directory from `Core::StandardPaths`. Ladybird sanitizes suggested names and adds collision suffixes. While a Save dialog is open, the bridge holds the original response, so choosing a path does not issue another request. `ELARIS_DOWNLOAD_DIR` can set an absolute destination for an Elaris process, and the low-level Rust bridge also has a per-instance directory override for isolated fixtures.
+Automatic downloads use the folder for Spaces that share the initiating tab's history or the platform Downloads directory from `Core::StandardPaths`. Ladybird sanitizes suggested names and adds collision suffixes. While a Save dialog is open, the bridge holds the original response, so choosing a path does not issue another request. `ELARIS_DOWNLOAD_DIR` can set an absolute destination for an Elaris process, and the low-level Rust bridge also has a per-instance directory override for isolated fixtures.
 
 ## Rust API and UI
 
@@ -39,7 +38,21 @@ Automatic downloads use the profile’s folder or the platform Downloads directo
 
 The compact Downloads and appearance icon buttons share the sidebar footer, aligned with the page container's bottom inset. An active-count badge appears when transfers start. The Downloads popover lists current-process downloads, showing a determinate bar when the response length is known and an animated indeterminate bar otherwise, alongside transferred bytes. It can cancel active transfers, open completed files with the OS default handler, or reveal the file in Finder/the Linux file manager. The app does not execute downloaded files. Downloads the server lets resume (byte ranges with a strong `ETag` or `Last-Modified`) can be paused and resumed. At shutdown the bridge pauses them and cancels the rest; Ladybird restores the paused ones next launch, and Elaris lists them paused for the user to resume or cancel. A lost connection shows "retrying" while Ladybird tries again by itself. In ordinary windows, failed or cancelled downloads offer **Retry**, which starts the address again in place of the old record. Finished entries can be removed from either list; their files stay. **Retry** and **Save Image As…** are not offered in private windows because those actions currently start in the ordinary engine session.
 
-Ladybird keeps only resumable unfinished downloads, so Elaris keeps the list itself: completed, failed and cancelled downloads from ordinary windows are written to `downloads.json` in the application data directory (at most 200, newest kept) and listed again at launch. Each record also carries its `DownloadId` with a number drawn once per process, so a profile unloaded and loaded again in one run keeps its identifiers and a transfer the restarted engine resumes takes up its own failed row. The engine waits for such a transfer only until its session has opened and reported what it restored; one that did not come back stays failed and its address and path are dropped. Deleting a profile drops them for its transfers at once, even while the engine restarts, along with every report that was waiting for its windows; later reports of it are dropped too. Records of any other run get fresh identifiers. When that file cannot be read, Elaris leaves it untouched and new downloads are listed for that run only, until the whole download history is cleared from Clear Browsing Data or on quit. Clearing works on a readable file even before the launch data is listed. Entries leave the list only after the file is rewritten, so a failed write loses nothing and is reported. Records saved by older versions store whole seconds; one from the same second as a time-ranged clear's cutoff is kept. Private downloads are never written; private windows list their own, and they are forgotten when the last private window closes.
+Ladybird keeps resumable unfinished downloads. Elaris saves up to 200 completed,
+failed, or cancelled transfers per profile in `downloads.json`, newest first.
+Each record has a `DownloadId` that survives unloading and reopening a profile in
+the same process. Records from an earlier run receive fresh IDs.
+
+When the engine restarts, a resumed transfer reclaims its failed row. Once the
+session reports what it restored, Elaris drops the addresses and paths of transfers
+that stayed failed. Erasing a Space's entire profile drops this information and
+pending reports immediately. Later reports for that profile are ignored.
+
+If Elaris cannot read the file, it lists new downloads for that run only. The
+unreadable file stays in place until you clear all download history. Clearing a
+readable file also works before the list appears. A failed write leaves the list
+intact and reports the failure. For older records timed to whole seconds, a
+time-limited clear keeps entries in the cutoff second. Private records stay in memory.
 
 ## Fixture coverage
 

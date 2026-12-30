@@ -13,10 +13,6 @@ use elaris_core::settings::ToolbarItem;
 use elaris_ui::tok::type_;
 use elaris_ui::{Cx, El, Spring, Transition, col, el, row, text};
 
-const CONTAINER_CHIP: &str = "address-container";
-/// The container chip's height in the shrunk compact pill.
-const PILL_CHIP_HEIGHT: f32 = 16.0;
-
 /// Whether the toolbar field is currently the omnibox editor.
 pub(crate) fn editing(state: &AppState) -> bool {
     state.inline_omnibox()
@@ -40,8 +36,7 @@ const FIELD_GAP: f32 = theme::TOOLBAR_EDIT_PADDING + theme::ICON + theme::ROW_GA
 const STAR_FIELD_MIN: f32 =
     2.0 * (theme::HORIZONTAL_FIELD_INSET + theme::CLOSE_BUTTON) + FIELD_GAP + theme::ICON_BUTTON;
 
-/// Reserve the URL and its actions before the container chip takes the remaining width.
-/// None means that even with a dot for the container some actions have to leave.
+/// None when the address field must drop actions to keep the URL readable.
 fn launcher_minimum(state: &AppState, width: f32) -> Option<f32> {
     if !width.is_finite() {
         return Some(0.0);
@@ -61,12 +56,7 @@ fn launcher_minimum(state: &AppState, width: f32) -> Option<f32> {
             actions += sidebar::header::zoom_indicator_width(zoom) + theme::NAV_GAP;
         }
     }
-    let chip = if tab.container().is_some() {
-        FIELD_GAP + theme::CLOSE_BUTTON + theme::NAV_GAP - theme::HORIZONTAL_FIELD_INSET
-    } else {
-        0.0
-    };
-    (width >= STAR_FIELD_MIN + actions + chip)
+    (width >= STAR_FIELD_MIN + actions)
         .then_some(theme::ICON_BUTTON + theme::CLOSE_BUTTON + actions)
 }
 
@@ -85,15 +75,12 @@ pub(in crate::ui) fn address_bar(
     let horizontal = state.horizontal_bar();
     let increased_contrast = cx.system_increased_contrast();
     let connected = state.connected_tabs();
-    let field = if horizontal && !connected {
-        theme.tab_active
-    } else {
-        theme.address_field
-    };
-    let field = if connected || increased_contrast {
-        field.alpha(1.0)
-    } else {
-        field
+    let opaque = connected || increased_contrast;
+    let field = match (horizontal && !connected, opaque) {
+        (true, false) => theme.tab_active,
+        (true, true) => theme.opaque_tab(),
+        (false, false) => theme.address_field,
+        (false, true) => theme.opaque_field(),
     };
     let blurred = !horizontal
         && cfg!(target_os = "macos")
@@ -124,13 +111,6 @@ pub(in crate::ui) fn address_bar(
         .fill(field)
         // The field swaps between its states at once: no springing size, corners or fill.
         .token_motion(Spring::NONE);
-    let contained = state
-        .browser
-        .active_tab()
-        .is_some_and(|tab| tab.container().is_some());
-    if contained {
-        bar = bar.pr(theme::NAV_GAP);
-    }
     if horizontal {
         bar = bar
             .frame_motion(Spring::NONE)
@@ -164,7 +144,7 @@ pub(in crate::ui) fn address_bar(
         let theme = page_theme.as_ref().unwrap_or(theme);
         // Over the page, a field that does not blur it is opaque, so the page cannot show through.
         let field = match page_background {
-            _ if increased_contrast => theme.address_field.alpha(1.0),
+            _ if increased_contrast => theme.opaque_field(),
             Some(background) if floating && !blurred => {
                 viewport::opaque_over(theme.address_field, background)
             }
@@ -274,16 +254,21 @@ pub(in crate::ui) fn address_bar(
                 .child(glyph)
         })
     });
-    let mut input = editor(state, suggestions, theme).transition(Transition::none());
+    let use_field = horizontal && !hangs && !state.compact_tabs();
+    let placeholder = if use_field && !opaque {
+        theme.control_muted()
+    } else {
+        theme.text_muted
+    };
+    let mut input = editor(state, suggestions, theme, placeholder).transition(Transition::none());
     if horizontal {
-        let mut slot = address_slot().instant_changes();
-        if !contained {
-            slot = slot.pr(theme::TOOLBAR_EDIT_PADDING - theme::HORIZONTAL_FIELD_INSET);
-        }
+        let slot = address_slot()
+            .instant_changes()
+            .pr(theme::TOOLBAR_EDIT_PADDING - theme::HORIZONTAL_FIELD_INSET);
         input = slot.child(input);
     }
     bar = bar
-        .fill(if horizontal && !hangs && !state.compact_tabs() {
+        .fill(if use_field {
             field
         } else {
             theme.overlay_panel
@@ -308,19 +293,12 @@ pub(in crate::ui) fn address_bar(
             [radius; 4]
         })
         .children(prefix)
-        .child(input)
-        .children(container_chip(state, theme));
+        .child(input);
     overlays.push(dismiss_layer(state));
     if let Some(bounds) = bounds.filter(|_| hangs) {
         overlays.push(suggestions_panel(state, cx, theme, suggestions, bounds));
     }
     bar
-}
-
-/// The active tab's container, at the field's trailing end.
-pub(in crate::ui) fn container_chip(state: &AppState, theme: &Theme) -> Option<El> {
-    let info = state.browser.active_tab()?.container()?;
-    Some(crate::ui::profiles::container_chip(info, theme).key(CONTAINER_CHIP))
 }
 
 fn address_slot() -> El {
@@ -357,8 +335,6 @@ fn launcher(
     let activity = tab
         .map(|tab| permission_prompt::address_indicators(tab, theme))
         .unwrap_or_default();
-    // Crowded, the chip is only its dot, which keeps its name for its tooltip and takes the star's
-    // place. Camera, microphone and location use take the place of both.
     let editing_bookmark = state.address_bookmark_editor_open();
     let anchored = editing_bookmark
         || state.translate_menu.is_some()
@@ -366,18 +342,7 @@ fn launcher(
             state.zoom_menu,
             Some((_, crate::ui::ZoomAnchor::AddressBar))
         );
-    let container = container_chip(state, theme)
-        .filter(|_| !crowded || (activity.is_empty() && !anchored))
-        .map(|chip| {
-            if crowded {
-                chip.max_w(theme::CLOSE_BUTTON)
-            } else {
-                chip
-            }
-        });
-    let starred = !crowded
-        || (!squeezed && !anchored && container.is_none() && activity.is_empty())
-        || editing_bookmark;
+    let starred = !crowded || (!squeezed && !anchored && activity.is_empty()) || editing_bookmark;
     let launcher = address_slot().min_w(minimum.unwrap_or_default());
     let bar = if squeezed { bar.gap(0.0) } else { bar };
     let bar = bar
@@ -401,8 +366,10 @@ fn launcher(
         .font(type_::BODY)
         .color(if address.is_some() {
             theme.text
-        } else {
+        } else if state.connected_tabs() {
             theme.text_muted
+        } else {
+            theme.control_muted()
         })
         .single_line()
         .truncate();
@@ -415,7 +382,6 @@ fn launcher(
     };
     let bar = if compact && viewport::toolbar_shrunk(state) {
         bar.child(compact_launcher(launcher, title))
-            .children(container.map(|chip| chip.h(PILL_CHIP_HEIGHT).ml(theme::NAV_GAP)))
     } else if compact {
         let controls = |key: &'static str| {
             row()
@@ -434,10 +400,7 @@ fn launcher(
         );
         // Balance the actual control widths, including the variable-width zoom label.
         let width = |key| elaris_ui::memo::layout_size(key).map_or(0.0, |size| size[0]);
-        let chip = container
-            .as_ref()
-            .map_or(0.0, |_| width(CONTAINER_CHIP) + theme::NAV_GAP);
-        let balance = width("toolbar-actions") + chip - width("toolbar-navigation");
+        let balance = width("toolbar-actions") - width("toolbar-navigation");
         bar.child(
             controls("toolbar-navigation")
                 .child(nav(ToolbarItem::Back))
@@ -463,7 +426,6 @@ fn launcher(
                 )
                 .child(nav(ToolbarItem::Reload)),
         )
-        .children(container.map(|chip| chip.ml(theme::NAV_GAP)))
     } else {
         let translate = (!crowded || state.translate_menu.is_some())
             .then(|| translate::button(state, theme, overlays))
@@ -503,7 +465,6 @@ fn launcher(
                 .children(copy_link)
                 .children(zoom.map(|chip| chip.ml(theme::NAV_GAP))),
         )
-        .children(container)
     };
     let radius = if compact && viewport::toolbar_shrunk(state) {
         theme::COMPACT_PILL_HEIGHT / 2.0
@@ -575,6 +536,7 @@ fn suggestions_panel(
             suggestions,
             theme,
             available - 2.0 * theme::TOOLBAR_RESULTS_PADDING,
+            cx.is_reduced_motion(),
         ));
     let panel = if state.horizontal_bar() {
         panel

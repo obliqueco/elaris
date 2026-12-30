@@ -74,6 +74,7 @@ pub(crate) fn start(turn: Waker) { host::start(turn); }
 pub struct PopupItem {
     pub(crate) id: String,
     pub(crate) title: String,
+    pub(crate) accessibility_label: Option<String>,
     pub(crate) enabled: bool,
     pub(crate) checked: bool,
     pub(crate) key_equivalent: Option<Shortcut>,
@@ -82,8 +83,10 @@ pub struct PopupItem {
 
 impl PopupItem {
     pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
-        Self { id: id.into(), title: title.into(), enabled: true, checked: false, key_equivalent: None, symbol: None }
+        Self { id: id.into(), title: title.into(), accessibility_label: None, enabled: true, checked: false, key_equivalent: None, symbol: None }
     }
+    /// A spoken name for a macOS menu item whose title alone is ambiguous.
+    pub fn accessibility_label(mut self, label: impl Into<String>) -> Self { self.accessibility_label = Some(label.into()); self }
     pub fn enabled(mut self, enabled: bool) -> Self { self.enabled = enabled; self }
     /// A checkmark beside the title, as a picker shows its current value.
     pub fn checked(mut self, checked: bool) -> Self { self.checked = checked; self }

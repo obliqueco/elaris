@@ -289,7 +289,7 @@ impl Manager {
         self.writable()?;
         if self.custom.len() >= MAX_CUSTOM_LISTS {
             return Err(format!(
-                "Each profile can have up to {MAX_CUSTOM_LISTS} filter lists."
+                "You can add up to {MAX_CUSTOM_LISTS} filter lists across Spaces that share history."
             ));
         }
         let mut bytes = [0; 16];
@@ -306,7 +306,7 @@ impl Manager {
             .iter()
             .any(|list| list.url.as_ref() == Some(&url))
         {
-            return Err("This profile already subscribes to that list.".into());
+            return Err("You already subscribe to that list.".into());
         }
         let data = Downloader::new()?
             .fetch(&url, || false)?

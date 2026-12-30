@@ -2,9 +2,8 @@
 
 //! The registry every Settings row renders from, and search reads.
 //!
-//! A row's title and description live in exactly one [`Entry`]. The row shows them; search matches
-//! them. So what search finds is what the page shows, and a test checks that each visible entry is
-//! on its page.
+//! A setting can use a shorter label under a section heading. Search results and accessible
+//! names use the full title, which also makes sense on its own.
 
 use crate::app::AppState;
 use elaris_ui::El;
@@ -17,6 +16,8 @@ pub(crate) struct Entry {
     /// Names the row's key (`setting-{id}`) and the target of a search result.
     pub(super) id: &'static str,
     pub(super) title: &'static str,
+    /// The label beside the control, where the section heading already gives context.
+    pub(super) row_title: &'static str,
     pub(super) description: &'static str,
     /// Words a user might type that the title and description don't contain.
     pub(super) keywords: &'static [&'static str],
@@ -34,10 +35,16 @@ impl Entry {
         Self {
             id,
             title,
+            row_title: title,
             description,
             keywords: &[],
             visible: always,
         }
+    }
+
+    pub(super) const fn row_title(mut self, title: &'static str) -> Self {
+        self.row_title = title;
+        self
     }
 
     pub(super) const fn keywords(mut self, keywords: &'static [&'static str]) -> Self {

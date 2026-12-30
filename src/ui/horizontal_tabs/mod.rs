@@ -22,7 +22,7 @@ use crate::tab::{TabId, TabSection};
 use crate::ui::toolbar::{self as areas, Bar};
 pub(in crate::ui) use columns::reveal_key;
 use elaris_core::settings::{ToolbarArea, ToolbarItem};
-pub(in crate::ui) use tab::{active_tab, icon_only};
+pub(in crate::ui) use tab::icon_only;
 use tab::{divider, section_view};
 use toolbar::{navigation, navigation_contents, new_tab_button};
 pub(in crate::ui) use widths::full_tab;
@@ -33,7 +33,8 @@ pub(crate) const SCROLL: &str = "horizontal-tabs-scroll";
 const CONTENT: &str = "horizontal-tab-sections";
 
 pub(crate) fn tab_bar_visible(state: &AppState) -> bool {
-    !state.browser.shown_tabs().is_empty() || state.settings.show_tab_strip_when_empty
+    !state.browser.shown_tabs().is_empty()
+        || (!state.compact_tabs() && state.settings.show_tab_strip_when_empty)
 }
 
 pub(super) fn chrome_height(state: &AppState) -> f32 {
@@ -193,61 +194,17 @@ pub(super) fn view(
         let window_width = cx.window_size().0;
         let minimum_left = leading_width + navigation_width + theme::NAV_GAP;
         let right = window_width - trailing_width - theme::NAV_GAP;
-        let switcher = add_switcher(
+        add_switcher(
             &mut trailing,
             right - minimum_left - theme::TOOLBAR_ADDRESS_MIN,
             overlays,
         );
-        let maximum_right = right - switcher;
-        let available = (maximum_right - minimum_left).max(0.0);
-        // Editing spans the whole toolbar, like the suggestions that hang from it.
-        let address_width =
-            if state.settings.horizontal_address_bar_full_width || super::omnibox::editing(state) {
-                available
-            } else {
-                theme::COMPACT_ADDRESS_WIDTH.min(available)
-            };
-        let address_left = ((window_width - address_width) / 2.0).clamp(
-            minimum_left,
-            (maximum_right - address_width).max(minimum_left),
-        );
-        let address = if state.settings.horizontal_address_bar_full_width {
-            address.grow(1.0)
-        } else {
-            address
-                .absolute(
-                    address_left,
-                    (theme::HORIZONTAL_STRIP_HEIGHT - theme::HORIZONTAL_FIELD_HEIGHT) / 2.0,
-                )
-                .w(address_width)
-                .min_w(address_width)
-                .grow(0.0)
-        };
-        let mut top_row = titlebar_row("horizontal-navigation", inset, theme);
-        top_row = top_row.children(navigation);
-        let full_width = state.settings.horizontal_address_bar_full_width;
-        if full_width {
-            top_row = top_row.child(address).children(trailing);
-            #[cfg(elaris_ui = "linux")]
-            {
-                top_row = top_row.children(window_controls);
-            }
-        } else {
-            top_row = top_row
-                .child(
-                    el().key("horizontal-empty-drag-space")
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .h_full()
-                        .window_drag(),
-                )
-                .children(trailing);
-            #[cfg(elaris_ui = "linux")]
-            {
-                top_row = top_row.children(window_controls);
-            }
-            top_row = top_row.child(address);
-        }
+        let top_row = titlebar_row("horizontal-navigation", inset, theme)
+            .children(navigation)
+            .child(address.grow(1.0))
+            .children(trailing);
+        #[cfg(elaris_ui = "linux")]
+        let top_row = top_row.children(window_controls);
         return col()
             .key("horizontal-chrome")
             .w_full()

@@ -85,7 +85,7 @@ pub(super) fn toggle(cx: &PageContext, entry: &Entry, switch: El) -> El {
     marked(
         cx,
         entry.key(),
-        widgets::switch_setting(cx, entry.title, entry.description, switch),
+        widgets::switch_setting(cx, entry.row_title, entry.description, switch),
     )
 }
 
@@ -94,7 +94,7 @@ pub(super) fn described(cx: &PageContext, entry: &Entry, description: &str, cont
     marked(
         cx,
         entry.key(),
-        widgets::setting(cx, entry.title, description, control),
+        widgets::setting(cx, entry.row_title, description, control),
     )
 }
 
@@ -103,7 +103,7 @@ pub(super) fn with_detail(cx: &PageContext, entry: &Entry, detail: El, control: 
     marked(
         cx,
         entry.key(),
-        widgets::setting_with(cx, entry.title, detail, control),
+        widgets::setting_with(cx, entry.row_title, detail, control),
     )
 }
 

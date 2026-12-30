@@ -2,10 +2,11 @@
 
 //! Owns the temporary page and transfers its existing view into the tab strip on promotion.
 
+use std::borrow::Cow;
+
 use super::split::Split;
 use super::{Browser, Command, Tab, TabId, ViewCommand};
 use elaris::engine_api::LinkClick;
-use elaris_core::context::ProfileId;
 use elaris_core::settings::PeekClick;
 
 pub(crate) const OUTSET: f32 = 4.0;
@@ -258,18 +259,14 @@ impl Browser {
         request: u64,
         name: String,
     ) -> bool {
-        let Some(profile) = self
-            .page(source)
-            .filter(|page| page.container().is_none())
-            .map(Tab::profile)
-        else {
+        let Some(page) = self.page(source) else {
             return false;
         };
-        let Some(engine) = self.engines.get(&profile).cloned() else {
+        let Some(engine) = page.handle(&self.engines).map(Cow::into_owned) else {
             return false;
         };
-        // Extensions run only in the default profile.
-        let shown = profile == ProfileId::DEFAULT && self.selection.active() == Some(source);
+        let site = page.site();
+        let shown = self.extensions_run_in(page) && self.selection.active() == Some(source);
         if shown {
             self.dismiss_peek();
             self.reset_input();
@@ -279,7 +276,7 @@ impl Browser {
         page.engine.pending_load = None;
         page.surface.extension_popup = true;
         page.zoom_override = Some(100);
-        page.set_profile(profile);
+        page.set_site(site);
         page.set_space(self.active_space);
         self.view_setup()
             .open(&engine.batch(), &mut page, Some((source, request)));
@@ -425,6 +422,7 @@ impl Browser {
 mod tests {
     use super::*;
     use crate::engine::{Engine, FakeEngine, TabUpdate, Update};
+    use elaris_core::context::ProfileId;
 
     const TARGET: &str = "https://preview.example/";
     const SOURCE: &str = "https://source.example/";

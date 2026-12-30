@@ -10,7 +10,7 @@ use crate::app::AppState;
 use crate::tab::{Tab, TabId, TabSection};
 use crate::ui::icons;
 use crate::ui::sidebar::drag::PreviewItem;
-use crate::ui::sidebar::tabs::{close_pressed, tab_icon, with_owner_mark};
+use crate::ui::sidebar::tabs::{close_pressed, tab_icon};
 use crate::ui::theme::{self, Theme};
 
 /// A split shown as one item: its tabs in pane order, the one that leads it, and whether it is
@@ -340,7 +340,6 @@ pub(crate) fn badged_icon(
     theme: &Theme,
 ) -> El {
     let icon = tab_icon(state, tab, active, size, theme);
-    let icon = with_owner_mark(state, tab, icon, size, theme);
     if tab.section() == TabSection::Pinned && tab.left_pinned_page() {
         el().size(size, size).child(icon).child(back_badge(
             state,

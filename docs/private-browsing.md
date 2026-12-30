@@ -1,14 +1,14 @@
 # Private browsing
 
 Open **File → New Private Window** (⌘⇧N on macOS, Ctrl+Shift+N on Linux). Private tabs, popups,
-and Peek use a shared temporary session. They do not add saved history or enter session restore.
+and Peek use a temporary session. Spaces that share history share that private session. They do not add saved history or enter session restore.
 Private tabs can only move to another private window, and those transfers stay in memory.
 The open button in a private popup reopens its address in a new private window.
 A private window left open does not count as another window: closing the last ordinary window
 still saves it for restore, and closing a private window leaves the saved session unchanged.
 
-Private downloads are listed only in private windows. Closing a profile's last private window
-discards its records and cancels its unfinished private downloads. Files already saved to disk remain.
+Only private windows show private downloads. Closing the last window in a private session
+clears its list and cancels its unfinished downloads. Files already saved to disk remain.
 **Save Image As…** and **Retry** are only available in ordinary windows. Private pages do not
 automatically fill in details on your saved bookmarks. Bookmarks you choose to save still persist.
 

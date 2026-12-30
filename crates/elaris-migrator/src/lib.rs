@@ -112,7 +112,7 @@ pub fn adopt_initial_layout(
     let invalid = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            "Invalid or unsupported browsing-layout.toml. Restore the original file or open this profile with the version that created it.",
+            "Invalid or unsupported browsing-layout.toml. Restore the original file or use the version of Elaris that created it.",
         )
     };
     let mut options = fs::File::options();

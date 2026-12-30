@@ -24,8 +24,7 @@ impl PinIcon {
 }
 
 impl AppState {
-    /// The pinned extensions. Extensions are the default profile's alone, and so are their pins,
-    /// whichever profile's space is on screen.
+    /// Pins are shared by all containers and saved in the default profile.
     pub(crate) fn pinned_extensions(&self) -> PinnedExtensions {
         self.app_setting(|settings| settings.pinned_extensions.clone())
     }
@@ -67,10 +66,9 @@ impl AppState {
         let tab = self.browser.active_tab()?;
         (tab.id() == *source
             && self.extension_pin_shown(id)
-            && tab
-                .extensions
-                .iter()
-                .flatten()
+            && self
+                .browser
+                .extension_buttons(tab)
                 .any(|button| button.id == *id && button.name == popup.name))
         .then_some(id)
     }
@@ -201,32 +199,23 @@ impl AppState {
         id: &str,
     ) -> Option<(TabId, std::sync::Arc<crate::tab::TabExtensionButton>)> {
         let tab = self.browser.active_tab().filter(|tab| !tab.is_internal())?;
-        let button = tab
-            .extensions
-            .iter()
-            .flatten()
+        let button = self
+            .browser
+            .extension_buttons(tab)
             .find(|button| button.id == id)?;
         Some((tab.id(), button.clone()))
     }
 
     pub(crate) fn run_toolbar_extension(&mut self, id: &str, serial: u64, pinned: bool) {
-        if !self.extension_actions_allowed() {
-            return;
-        }
-        let Some(tab) = self.browser.active_tab().filter(|tab| !tab.is_internal()) else {
+        let Some((tab, button)) = self.pinned_extension_target(id) else {
             return;
         };
-        if !tab
-            .extensions
-            .iter()
-            .flatten()
-            .any(|button| button.enabled && button.id == id && button.serial == serial)
-        {
+        if !button.enabled || button.serial != serial {
             return;
         }
-        self.extensions_page.pin_launch = pinned.then(|| (tab.id(), id.to_owned()));
+        self.extensions_page.pin_launch = pinned.then(|| (tab, id.to_owned()));
         self.browser.send(
-            tab.id(),
+            tab,
             crate::engine::ViewCommand::Extension(elaris::ladybird::ExtensionCommand::Click(
                 serial,
             )),

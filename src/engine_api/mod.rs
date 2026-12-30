@@ -33,6 +33,8 @@ pub struct PageMenu {
     pub request: u64,
     /// The `MouseEvent::press` that opened it, or 0 when the engine cannot tell.
     pub press: u64,
+    /// Where on the page a menu a key opened belongs, in device pixels. `None` for any other menu.
+    pub key_point: Option<[i32; 2]>,
     pub url: String,
     pub image: bool,
     /// The engine holds the image the menu was opened on, so Copy Image can copy it.
@@ -149,6 +151,9 @@ pub enum PlaybackAction {
 
 #[derive(Debug, Default, Clone, PartialEq, serde::Deserialize)]
 pub struct Playback {
+    /// Identifies an audible activation within a view, including across coalesced reports.
+    #[serde(default)]
+    pub activation: u64,
     pub title: String,
     pub artist: String,
     pub playing: bool,

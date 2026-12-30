@@ -103,7 +103,6 @@ const GROUPS: [(&str, &[ToolbarItem]); 4] = [
         &[
             ToolbarItem::Downloads,
             ToolbarItem::Extensions,
-            ToolbarItem::Profile,
             ToolbarItem::Menu,
             ToolbarItem::Settings,
         ],
@@ -837,7 +836,7 @@ fn button(
         }
         ToolbarItem::NewTab => plain("toolbar-new-tab", &icons::PLUS)
             .command_hint(Shortcut::NewTab)
-            .on_press_tx(app::press_new_tab)
+            .on_press_tx(app::open_new_tab_omnibox)
             .on_secondary_press(app::open_new_tab_menu),
         ToolbarItem::Downloads => {
             crate::ui::downloads::trigger(state, theme).command_hint(Shortcut::OpenDownloads)
@@ -854,7 +853,6 @@ fn button(
             .command_hint(Shortcut::OpenSettings)
             .on_press_tx(app::open_settings),
         ToolbarItem::Spaces => crate::ui::spaces::switcher(state, theme, layer, theme::ICON_BUTTON),
-        ToolbarItem::Profile => profile_menu(state, theme, layer),
         ToolbarItem::Menu => {
             let up = bar == Bar::Vertical && area == ToolbarArea::End;
             menu::button(state, theme, up, layer)
@@ -975,55 +973,6 @@ fn horizontal_pin_width(state: &AppState, pins: usize) -> f32 {
     pins.min(limit) as f32 * theme::ICON_BUTTON
 }
 
-fn profile_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>) -> El {
-    use crate::ui::components::menu::{Menu, MenuItem};
-    let key = "toolbar-profile";
-    let item = ToolbarItem::Profile;
-    let open = state.open_dropdown == Some(key);
-    let trigger = controls::icon_button(
-        key,
-        item.label(),
-        glyph(item).unwrap(),
-        theme::ICON_BUTTON,
-        theme,
-    )
-    .on_press(move |state: &mut AppState| {
-        if open {
-            state.open_dropdown = None;
-        } else {
-            state.open_keyed_dropdown(key);
-        }
-    });
-    let mut menu = Menu::new(key)
-        .trigger(trigger)
-        .open(open)
-        .placement(elaris_ui::Side::Bottom, elaris_ui::Align::End)
-        .on_close(|state: &mut AppState| state.open_dropdown = None);
-    if open {
-        for profile in state.profile_list() {
-            let id = profile.id;
-            menu = menu.item(
-                MenuItem::new(profile.name.clone())
-                    .checked(
-                        state
-                            .window_profile_info()
-                            .is_some_and(|current| current.id == id),
-                    )
-                    .disabled(profile.state != elaris_core::profiles::ProfileState::Active)
-                    .on_select_tx(move |state, tx| {
-                        state.open_dropdown = None;
-                        state.switch_to_profile(id, tx);
-                    }),
-            );
-        }
-        menu = menu.item(MenuItem::new("New Profile…").on_select(|state| {
-            state.open_dropdown = None;
-            state.edit_profile(None);
-        }));
-    }
-    menu.build(state, theme, layer)
-}
-
 fn key(item: ToolbarItem, area: ToolbarArea, index: usize) -> String {
     if item == ToolbarItem::Spacer {
         format!("toolbar-spacer-{}-{index}", area.config_key())
@@ -1045,7 +994,6 @@ fn glyph(item: ToolbarItem) -> Option<&'static Icon> {
         ToolbarItem::Settings => &icons::SETTINGS,
         ToolbarItem::Spaces => &icons::SPACES,
         ToolbarItem::Extensions => &icons::EXTENSION,
-        ToolbarItem::Profile => &icons::PERSON,
         ToolbarItem::Menu => &icons::MORE,
         ToolbarItem::Spacer => return None,
     })
@@ -1351,9 +1299,10 @@ fn ghost(theme: &Theme, item: ToolbarItem, x: f32, y: f32) -> El {
 /// Whether a pin is drawn in the address bar or in the toolbar.
 fn pin_visible(state: &AppState, address_bar: bool) -> impl Fn(&&PinnedExtension) -> bool {
     let horizontal = state.horizontal_tabs();
+    let manage = state.extension_controls_allowed();
     move |pin| {
         (pin.address_bar && !horizontal) == address_bar
-            && (!state.browser.private || state.pinned_extension_target(&pin.id).is_some())
+            && (manage || state.pinned_extension_target(&pin.id).is_some())
     }
 }
 

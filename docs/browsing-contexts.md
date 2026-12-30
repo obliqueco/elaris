@@ -1,23 +1,87 @@
-# Browsing identities
+# Spaces and containers
 
-## Current host behavior
+A Space groups tabs. Its **profile** holds history, bookmarks, extensions,
+settings and containers. A **container** holds logins, cookies, website storage
+and cache. Regular windows share the list of Spaces and keep their own tabs and
+folders.
 
-An ordinary window can show Spaces from several profiles. The Space chooses the default
-for new tabs. Each tab keeps its own profile and container on restore. Switching profiles,
-or choosing one in Edit Space, reopens the Space's pinned and regular tabs that use another
-profile in fresh views, except those in a named container, which stay with their owner. Its
-favourites keep their profile. A named container holds a lease on its profile and a second
-one on its own registry entry. Its persistent session uses distinct `data/Identity-N` and
-`cache/Identity-N` roots under that entry. See
-[Site containers](configuration.md#site-containers). The application stores ordinary window
-snapshots together in Default, separately from each profile's history and download records.
-See [Profiles and Spaces](multi-window.md#profiles-and-spaces) for switching, missing owners
-and relaunch behavior.
+## Choose what to share
 
-The Extensions manager checks the tab owner even on native pages without a web view.
-Private tabs, named containers and other profiles cannot list or manage Default's extensions. UI-only builds
-cannot install packages. Host tests exercise command routing and restore, not native
-website storage isolation. Platform passkeys still use shared OS services.
+In **New Space**, enter a name and choose an icon. By default the new Space uses
+the current Space's profile and container.
+
+- **Profile** lists profiles by name, including those without Spaces. Choose
+  **New Profile** to create a profile when you save the Space. You can still
+  [share selected settings](configuration.md#share-settings).
+- **Container** chooses which logins new tabs use. **None** uses the profile's
+  ordinary session. Choose **New Container…** to start signed out while keeping
+  the same history and bookmarks. Choose a name, colour and icon, then click
+  **Create** to return to the Space with that container selected. The container
+  remains available even if you discard the Space.
+
+[Passkeys](passkeys.md#spaces-and-shared-credential-services) and system credentials
+stay shared. Separate containers do not hide network activity. You can
+[choose where extensions work](configuration.md#extensions-and-containers).
+
+In **Edit Space**, use the arrows to reorder Spaces. You can change the profile,
+container and search engine of any Space. If the change affects open tabs,
+choose **Leave them** to keep their current logins or **Reload open tabs** to
+reopen eligible regular and pinned tabs in the new container. Save unfinished
+work first. Reloading loses form contents and Back and Forward history. Staying
+on a page that asks before closing cancels the edit. Favourites keep their
+containers.
+
+## Use a different container for one tab
+
+Right-click a web tab or link and choose **Open in**, then a container. Elaris
+opens a copy in the current Space. **No Container** uses the current profile's
+ordinary session. Other profiles' ordinary sessions appear by profile name. The
+original tab keeps its history and form contents. Choose **New Container…** to
+create a container and open the copy there. For a blank tab, right-click the
+sidebar and choose **New Tab in**, or right-click **New Tab** to see the choices
+directly. Files and web addresses with embedded credentials omit these commands,
+as do private and mini windows.
+
+Links and popups use the container of the tab that opened them. **Move to
+Space** moves the live tab without reloading it. When its container differs from
+the Space's default, a colour fade and icon identify the container on the tab.
+Hover over the tab for the name. To switch to the destination Space's container,
+choose **Reload as** followed by its name. Save unfinished work first.
+
+## Manage Spaces
+
+Open **Settings → General → Spaces** to edit or delete a Space. Under [**Start in**](configuration.md#starting-space),
+choose **Last used** or a Space for startup and new regular windows. To open a
+particular Space once, choose **Open in New Window** from its menu.
+
+**Containers** lists named containers and each profile's ordinary session.
+Editing an ordinary session changes the profile's name, colour or icon. Editing
+a named container changes only that container. For a container that no Space
+uses by default, choose **Make a Space** to create a Space that uses it.
+**Delete…** asks before erasing data. The original container is protected. Close
+tabs and finish downloads before erasing a container.
+
+### Delete a Space
+
+Keep at least one Space. Move or remove favourites first if deleting the Space
+would leave them nowhere to appear. Read the confirmation before you continue.
+
+| Situation | What happens |
+| --- | --- |
+| Another Space uses the same container | Tabs move there and stay signed in. Nothing is erased. |
+| Only this Space uses the container and Elaris can erase it | Its regular and pinned tabs close. **Erase Container** removes cookies, website storage and cache. Shared history and bookmarks stay. **Erase Space data** also removes the separate history, bookmarks, settings and downloads list. Downloaded files and passkeys stay. |
+| Elaris must keep the container | Tabs move to a neighbouring Space and keep their containers. The original container is protected. A tab elsewhere, a favourite, a saved window, a download or other containers in the profile can also prevent erasure. |
+
+Staying on a page that asks before closing cancels deletion. **Reopen Closed Tab**
+cannot recover tabs that used erased data. If Elaris cannot start erasing the
+data, the container stays in **Containers**. If it has already blocked access,
+Elaris tells you it will finish erasing the files the next time it starts.
+
+## Contributor reference
+
+See [how Elaris stores containers](profiles-spaces-containers-plan.md) for the storage
+keys and deletion checks. See [startup and restore](multi-window.md#startup-and-restore)
+for missing data and older sessions.
 
 ### Verifying site containers
 
@@ -291,7 +355,7 @@ Blockers before Profiles can be admitted:
 | Area | State |
 |---|---|
 | Autoplay, force-dark, content blocking | Per session. Each profile owns its [Shields](content-blocking.md) lists, subscriptions and rules. A private session inherits its profile's filters but has separate temporary pauses. The two-profile fixture checks opposing policies and per-view blocked request counts. |
-| Downloads | Every update carries the context that started it and reaches only windows of that context. An action names the context of the window that sent it, which must be the one the transfer belongs to, and one the engine refuses is shown as failed. Host-started downloads (retry, Save Link As) start in the session of the window that asked and are refused in a private window. Destinations come from the session the transfer belongs to, except for downloads an extension starts, which use the default profile's folder because extensions run only there. Verified by `download_updates_reach_only_their_own_contexts_windows`, and the native `session_downloads` and `session_host_downloads` tests. |
+| Downloads | Every update carries the context that started it and reaches only windows of that context. An action names the context of the window that sent it, which must be the one the transfer belongs to, and one the engine refuses is shown as failed. Host-started downloads (retry, Save Link As) start in the session of the window that asked and are refused in a private window. Destinations come from the session the transfer belongs to, including downloads an extension starts. Verified by `download_updates_reach_only_their_own_contexts_windows`, and the native `session_downloads` and `session_host_downloads` tests. |
 | Private session | One native session, single owner. A second profile's private window is refused while another profile's private generation lives. |
 | Lifecycle | Sessions open lazily through `bind`, and `retire_idle` closes the ones nothing uses. A close that outlasts its wait is remembered, and the next use of the context finishes it before opening afresh. A closed profile's storage worker keeps its services until the last queued write is done, so reopening the profile meanwhile gets the same storage back and the UI thread never waits for the disk. Profile deletion is refused while a lease is held, and one confirmed while those last writes run is carried out when they finish. |
 | Restoration | A window's session records its profile and container (the default pair is left implicit). A session naming any other identity is refused whole, never restored into the default, and its file is kept. Spaces own no tab or engine state yet, so none is recorded. |
@@ -316,7 +380,7 @@ Production admission stays closed: only the default profile opens, and no entry 
 Still open and still blocking admission:
 
 * **One engine, one profile directory.** Resolved in Stage 4: the runtime opens a profile's views in a native session in roots that profile owns (`two_profiles`).
-* **Bridge-wide commands.** Resolved in Stage 4: autoplay, force-dark, content blocking, download directory, download prompts and permissions are session commands for any other profile. A profile’s prompt preference applies to its named containers and private views. A Save dialog answers only the originating view’s request in the same engine generation.
+* **Bridge-wide commands.** Resolved in Stage 4: autoplay, force-dark, content blocking, download directory, download prompts and permissions are session commands for any other profile. A profile's prompt preference applies to its named containers and private views. A Save dialog answers only the originating view’s request in the same engine generation.
 * **Host downloads** start in the session of the window that asked (`session_host_downloads`).
 * **Session restoration** records profile and container per window session and refuses a mismatch (`a_session_restores_only_into_the_identity_that_saved_it`). Private windows never save, and no runtime handle is serialised. A refused file is preserved byte for byte: the storage holds session writes for the rest of the process (`a_refused_session_file_survives_every_later_save`). Legacy sessions without an identity restore as the default profile's. Verified through real native sessions by `session_restoration`. **Outstanding:** Space identity is not recorded or restored, since no Space model owns tabs yet.
 * **Credentials.** Prompt routing is audited and covered. Platform passkeys live in OS credential services shared by all profiles (`passkeys.md`) and must not be called isolated. Elaris has no password manager.

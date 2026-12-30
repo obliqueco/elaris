@@ -19,7 +19,7 @@ pub(super) fn new_tab_button(theme: &Theme) -> El {
         theme,
     )
     .command_hint(crate::shortcuts::Shortcut::NewTab)
-    .on_press_tx(app::press_strip_new_tab)
+    .on_press_tx(app::new_tab)
     .on_secondary_press(app::open_new_tab_menu)
 }
 
@@ -43,7 +43,7 @@ pub(super) fn navigation(
         .on_secondary_press(|state: &mut AppState, press, _| state.open_context_menu(None, press))
         .children(navigation_contents(state, cx, theme, overlays, reduced));
     if state.connected_tabs() {
-        bar.fill(theme.tab_active.alpha(1.0))
+        bar.fill(theme.opaque_tab())
     } else {
         bar
     }

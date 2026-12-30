@@ -143,7 +143,7 @@ fn update(state: &AppState, tx: &mut Tx) {
             if overlay.shown != Some((id, visual)) {
                 overlay.shown = Some((id, visual));
                 let preview = Preview {
-                    appearance: DragAppearance::of(&state.browser, state.tab_drag.card_members()),
+                    appearance: DragAppearance::of(state, state.tab_drag.card_members()),
                     visual,
                     window: Appearance::from_window(state),
                 };

@@ -23,7 +23,7 @@ pub(in crate::ui) fn bar(state: &AppState, theme: &Theme, overlays: &mut Vec<El>
         .label("Bookmarks bar")
         .on_secondary_press(|state: &mut AppState, press, _| state.open_context_menu(None, press));
     if state.connected_tabs() {
-        bar = bar.fill(theme.tab_active.alpha(1.0));
+        bar = bar.fill(theme.opaque_tab());
     }
     let manage = button(theme, "Manage Bookmarks")
         .key("bookmarks-bar-manage")
@@ -156,6 +156,14 @@ fn context_menu(
                 state.open_bookmark(id, true, tx);
             }),
         );
+        if let Some(url) = item.url() {
+            menu = crate::ui::profiles::container_menu(
+                state,
+                menu,
+                app::CopySource::Bookmark(id),
+                url,
+            );
+        }
     }
     menu.separator()
         .item(MenuItem::new("Edit…").on_select_tx(move |state, tx| {

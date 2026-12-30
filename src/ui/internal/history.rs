@@ -670,7 +670,7 @@ fn confirmation(confirm: HistoryConfirm, archive: bool, theme: &Theme, overlays:
     let (title, detail, label, key) = match confirm {
         HistoryConfirm::Clear => (
             "Clear browsing history?",
-            "This removes all visits and archived tabs for this profile. Regular tabs stay open but won’t reopen on restart unless you visit another page in them.",
+            "This removes all visits and archived tabs from every Space that shares this history. Regular tabs stay open but won’t reopen on restart unless you visit another page in them.",
             "Clear History",
             "history-confirm-clear",
         ),

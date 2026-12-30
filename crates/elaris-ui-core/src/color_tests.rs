@@ -112,3 +112,11 @@ fn brightness_scales_srgb_clamps_and_preserves_alpha() {
     assert!((srgb_encode(bright.b) - 1.0).abs() < 1e-5);
     assert_eq!(bright.a, 0.7);
 }
+
+#[test]
+fn hex_rejects_non_ascii_and_signed_digits() {
+    assert_eq!(hex("#€"), None);
+    assert_eq!(hex("#éa"), None);
+    assert_eq!(hex("#+f0000"), None);
+    assert!(hex("#0f0").is_some());
+}

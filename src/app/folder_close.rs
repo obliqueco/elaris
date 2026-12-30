@@ -182,14 +182,9 @@ impl AppState {
             return false;
         }
         // With none of its tabs back the folder would return empty and could not be undone again.
-        let left: Vec<_> = remembered
+        if !remembered
             .iter()
-            .filter(|entry| !entry.reopened.get())
-            .collect();
-        if !left.is_empty()
-            && !left
-                .into_iter()
-                .any(|entry| self.can_reopen_in(entry, first.space))
+            .any(|entry| !entry.reopened.get() && self.can_reopen_in(entry, first.space))
         {
             self.toasts.show(
                 tx,

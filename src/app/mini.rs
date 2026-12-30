@@ -243,7 +243,7 @@ pub(crate) fn open_external_url(state: &mut AppState, url: &str, tx: &mut Tx) {
         } else {
             state
                 .toasts
-                .show(tx, "Could not open the link in this profile");
+                .show(tx, "Could not open the link with this container");
         }
     }
 }
@@ -270,11 +270,7 @@ pub(crate) fn open_in_browser(state: &mut AppState, tx: &mut Tx) {
 fn destination(state: &AppState, url: &str) -> Option<AppState> {
     // Check first: a window that cannot open must not take the closed window's pins with it.
     elaris_core::address::url_for_address(url).ok()?;
-    if let Some(page) = state
-        .browser
-        .active_tab()
-        .filter(|page| page.container().is_some())
-    {
+    if let Some(page) = state.browser.active_tab() {
         return state.link_window(page.id(), url, false);
     }
     state.related_window(Some(url), false)
@@ -310,6 +306,23 @@ mod tests {
         assert!(!AppState::new_window().is_mini());
         crate::app::unregister_window(mini.window_id);
         assert!(!is_mini_window(mini.window_id));
+    }
+
+    #[test]
+    fn mini_promotion_preserves_a_page_from_a_separate_space() {
+        let root = tempfile::tempdir().unwrap();
+        let host =
+            crate::profiles::host(crate::storage::Paths::for_profile_root(root.path())).unwrap();
+        let work = host.create("Work").unwrap();
+        let mut mini = AppState::new(None);
+        mini.represent_profile(work.raw()).unwrap();
+        let url = "https://work.example/";
+        mini.browser.open_tab_as(url, work).unwrap();
+        mini.make_mini();
+        let full = super::destination(&mini, url).unwrap();
+        assert_eq!(full.browser.active_tab().unwrap().profile(), work);
+        crate::app::unregister_window(full.window_id);
+        crate::app::unregister_window(mini.window_id);
     }
 
     #[test]
@@ -550,7 +563,7 @@ mod tests {
 
     /// The pins that come back bring the closed window's spaces, whose profile may be another.
     #[test]
-    fn a_page_keeps_its_profile_in_the_window_that_takes_another_profiles_pins() {
+    fn adopted_pins_set_the_space_for_a_blank_tab_but_do_not_change_a_promoted_page() {
         use elaris_core::context::{ContainerId, ProfileId};
         const PAGE: &str = "https://work.example/";
         type Open = fn(&AppState) -> Option<AppState>;
@@ -597,14 +610,13 @@ mod tests {
                     let pins: Vec<_> = pins.map(|tab| (tab.url.as_str(), tab.profile())).collect();
                     assert_eq!(pins, [("https://pin.example/", ProfileId::DEFAULT)]);
                     let tab = full.browser.active_tab().unwrap();
-                    assert_eq!((tab.url.as_str(), tab.profile()), (page, work));
-                    let kept = named && page == PAGE;
-                    let expected = if kept {
-                        container
+                    let expected = if page == PAGE {
+                        (work, container)
                     } else {
-                        ContainerId::DEFAULT
+                        (ProfileId::DEFAULT, ContainerId::DEFAULT)
                     };
-                    assert_eq!(tab.container_id(), expected);
+                    assert_eq!(tab.url, page);
+                    assert_eq!((tab.profile(), tab.container_id()), expected);
                 };
                 check(&full);
                 full.follow_space_profile();

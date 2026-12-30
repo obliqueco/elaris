@@ -8,6 +8,8 @@
   "commands": {
     "_execute_sidebar_action": { "suggested_key": { "default": "Alt+Shift+Y" } }
   },
+  "permissions": ["cookies", "storage", "tabs"],
+  "host_permissions": ["https://elaris.test/*"],
   "background": {
     "scripts": ["background.js"]
   },
@@ -16,6 +18,10 @@
       "matches": ["file:///*/login.html"],
       "js": ["login.js"],
       "run_at": "document_end"
+    },
+    {
+      "matches": ["file:///*/granted.html?*"],
+      "js": ["granted.js"]
     }
   ],
   "browser_specific_settings": {

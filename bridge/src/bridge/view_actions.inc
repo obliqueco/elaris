@@ -172,7 +172,10 @@ extern "C" int32_t elaris_ladybird_playback(ElarisLadybirdView* handle, int32_t 
     default:
         return fail("unknown playback action");
     }
-    s_application->media_session_coordinator().handle_action_for_view(handle->view->view_id(), command, {}, seek);
+    auto& sessions = s_application->media_session_coordinator();
+    auto view_id = handle->view->view_id();
+    handle->resume_until = handle->playback_source.resume_deadline(sessions, view_id, command, handle->playback);
+    sessions.handle_action_for_view(view_id, command, {}, seek);
     return succeed();
 }
 

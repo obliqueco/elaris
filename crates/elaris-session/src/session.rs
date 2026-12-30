@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Versioned session snapshots. File permissions and atomic writes belong to the storage worker.
+use crate::SpaceCatalog;
 use crate::folder_style::{FolderColor, FolderIcon};
 use crate::internal::InternalPage;
 use crate::spaces::{MAX_SPACES, Space, SpaceId, SpaceTheme, Spaces};
@@ -88,9 +89,10 @@ pub struct Session {
 /// A space and the tabs in it, as positions in the session's tabs. Favourites belong to no
 /// space. Before version 7 a tab listed nowhere belongs to the first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SessionSpace {
     pub id: SpaceId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     import_source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -486,6 +488,7 @@ impl Session {
                 symbol: space.icon.clone(),
                 search_engine: space.search_engine.clone(),
                 profile: Some(space.profile),
+                catalog_id: space.catalog_id,
                 default_container: space.default_container,
                 theme: space.theme,
                 tabs: Vec::new(),
@@ -583,6 +586,7 @@ impl Session {
             icon: space.symbol.clone(),
             search_engine: space.search_engine.clone(),
             profile: space.profile.unwrap_or(owner),
+            catalog_id: space.catalog_id,
             default_container: space.default_container,
         }))
     }
@@ -877,6 +881,7 @@ impl Session {
                 symbol: None,
                 search_engine: None,
                 profile: None,
+                catalog_id: None,
                 default_container: None,
                 theme: None,
                 tabs: Vec::new(),
@@ -1147,6 +1152,8 @@ struct SessionCollection<T> {
     windows: T,
     #[serde(skip_serializing_if = "Option::is_none")]
     skipped: Option<T>,
+    #[serde(default, skip_serializing_if = "SpaceCatalog::is_empty")]
+    catalog: Arc<SpaceCatalog>,
 }
 
 fn is_showing_a_tab(blank: &bool) -> bool {
@@ -1159,6 +1166,7 @@ fn restore_sessions_by_default() -> bool {
 
 /// A session file as read.
 pub struct SavedWindows {
+    pub catalog: Arc<SpaceCatalog>,
     pub windows: Vec<Session>,
     pub restore_on_launch: bool,
     /// Windows no launch reopens, whatever `restore_on_launch` says of the others.
@@ -1189,6 +1197,7 @@ pub fn read(bytes: &[u8]) -> io::Result<SavedWindows> {
         }
         SavedWindows {
             windows: collection.windows,
+            catalog: collection.catalog,
             restore_on_launch: collection.restore_on_launch,
             skipped: collection.skipped.unwrap_or_default(),
             merged: collection.format == COLLECTION_FORMAT,
@@ -1200,8 +1209,15 @@ pub fn read(bytes: &[u8]) -> io::Result<SavedWindows> {
             restore_on_launch: true,
             skipped: Vec::new(),
             merged: false,
+            catalog: Arc::default(),
         }
     };
+    if !saved.catalog.valid() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid Space catalog",
+        ));
+    }
     if let Some(unsupported) = saved
         .windows
         .iter()
@@ -1223,24 +1239,40 @@ pub fn decode(bytes: &[u8]) -> io::Result<Option<Vec<Session>>> {
 }
 
 pub fn encode(sessions: &[Session], restore_on_launch: bool) -> io::Result<Vec<u8>> {
-    encode_collection(sessions, restore_on_launch, None)
+    encode_collection(
+        sessions,
+        restore_on_launch,
+        None,
+        Arc::default(),
+        COLLECTION_FORMAT,
+    )
 }
 
 /// A session file whose `windows` reopen at launch, and whose `skipped` ones are only kept.
 pub(crate) fn encode_with_skipped(
     windows: &[&Session],
     skipped: &[&Session],
+    catalog: Arc<SpaceCatalog>,
 ) -> io::Result<Vec<u8>> {
-    encode_collection(windows, true, (!skipped.is_empty()).then_some(skipped))
+    encode_collection(
+        windows,
+        true,
+        (!skipped.is_empty()).then_some(skipped),
+        catalog,
+        COLLECTION_FORMAT,
+    )
 }
 
 fn encode_collection<T: Serialize>(
     windows: &[T],
     restore_on_launch: bool,
     skipped: Option<&[T]>,
+    catalog: Arc<SpaceCatalog>,
+    format: u8,
 ) -> io::Result<Vec<u8>> {
     let collection = SessionCollection {
-        format: COLLECTION_FORMAT,
+        format,
+        catalog,
         restore_on_launch,
         windows,
         skipped,
@@ -1365,6 +1397,18 @@ mod tests {
         session.set_spaces(spaces, first, |_| Some(first), |_| 1);
         assert!(session.is_supported());
         session
+    }
+
+    #[test]
+    fn spaces_reject_duplicate_catalog_keys() {
+        let mut spaces = Spaces::default();
+        spaces.create("Other", None, None, 1).unwrap();
+        let mut session = v7(1, &spaces);
+        session.spaces[0].catalog_id = Some(1);
+        session.spaces[1].catalog_id = Some(1);
+        assert!(!session.is_supported());
+        session.spaces[1].catalog_id = Some(2);
+        assert!(session.is_supported());
     }
 
     #[test]

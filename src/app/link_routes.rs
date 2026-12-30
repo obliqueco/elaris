@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::AppState;
-use crate::ui::viewport::focus_key;
 use elaris_core::context::ProfileId;
 use elaris_core::settings::SettingsChange;
 use elaris_ui::Tx;
@@ -207,29 +206,40 @@ impl AppState {
             })
     }
 
+    /// False lets the caller open a mini window. A failed Space route still consumes the link.
     pub(super) fn route_external(&mut self, url: &str, tx: &mut Tx) -> bool {
         if !self.has_spaces() {
             return false;
         }
+        self.sync_space_catalog();
         let Some(name) = self.link_destination(url) else {
             return false;
         };
-        let Some(id) = self
+        let destination = self
             .browser
             .spaces()
             .all()
             .iter()
+            .find(|space| space.name == name);
+        if let Some(entry) = self
+            .browser
+            .catalog
+            .entries()
+            .iter()
             .find(|space| space.name == name)
-            .map(|space| space.id)
-        else {
+            && destination.is_none_or(|space| {
+                space.catalog_id != entry.catalog_id
+                    || space.profile != entry.profile
+                    || space.default_container != entry.default_container
+            })
+        {
+            self.toasts.show(tx, "This Space is unavailable");
+            return true;
+        }
+        let Some(space) = destination else {
             return false;
         };
-        self.switch_space(id, tx);
-        if self.open_tab_in_front(url).is_err() {
-            return false;
-        }
-        self.omnibox.close();
-        tx.focus(focus_key(&self.browser), false);
+        self.open_in_space(space.id, url, tx);
         true
     }
 }

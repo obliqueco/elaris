@@ -115,11 +115,12 @@ class ElarisApplication final : public WebView::Application {
     WebView::ExtensionToolbarIcons extension_icons{[this] { extensions_did_change(); }};
     void publish_extension_icons();
     Vector<u64> published_icons;
-    ElarisLadybirdView* extension_target() const;
+    ElarisLadybirdView* extension_target(u64 realm = 0) const;
     struct PendingExtensionPrompt {
         ElarisExtensionPrompt kind;
         u64 request;
         String message;
+        u64 realm;
     };
     std::deque<PendingExtensionPrompt> extension_prompts;
     void show_next_extension_prompt();
@@ -133,7 +134,7 @@ class ElarisApplication final : public WebView::Application {
         bool active{};
     };
     ManagerPrompt* manager_prompt{};
-    void prompt_extension(ElarisExtensionPrompt kind, u64 request, String const& message);
+    void prompt_extension(ElarisExtensionPrompt kind, u64 request, String const& message, u64 realm = 0);
     void send_extensions(ElarisLadybirdView&);
     struct CachedPermissions {
         String version;

@@ -322,3 +322,118 @@ fn unset_help_anchor_preserves_own_rect_and_link_help_anchor() {
     assert!((tip[1] - (link_box[3] + 6.0)).abs() < 0.01,
         "link help still anchors to its link box ({link_box:?}), not parent help_anchor: {tip:?}");
 }
+
+#[test]
+fn el_help_at_pointer_places_the_tooltip_where_the_pointer_rests() {
+    fn view(text: &&'static str, cx: &mut Cx<&'static str>) -> El {
+        cx.help_look(HelpLook::system(true).gap(6.0).arrow(0.0).fade(0.0, 0.0, 1.0));
+        el().key("page").w_full().h_full().help(*text).help_at_pointer()
+    }
+    fn rest(rt: &mut Runtime<&'static str>, x: f32, y: f32) -> [f32; 4] {
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.frame(rt.help_delay + 0.1);
+        rt.help_tooltip().expect("the tooltip opens").1
+    }
+
+    let mut rt = Runtime::new("First", view, (320.0, 240.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let tip = rest(&mut rt, 160.0, 40.0);
+    assert!((tip[0] + tip[2] / 2.0 - 160.0).abs() < 1.0, "centred under the pointer: {tip:?}");
+    assert!((tip[1] - 62.0).abs() < 1.0, "clear of the pointer: {tip:?}");
+
+    // It stays put while the pointer moves over the same thing.
+    rt.pointer_move(200.0, 50.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.help_tooltip().unwrap().1, tip);
+
+    // Other text is another thing: that tooltip closes, and the next waits for the pointer to rest.
+    rt.update(|text, _| *text = "Second");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.help_tooltip().is_none());
+    let tip = rest(&mut rt, 200.0, 90.0);
+    assert_eq!(rt.help_tooltip().unwrap().0, "Second");
+    assert!((tip[1] - 112.0).abs() < 1.0, "{tip:?}");
+
+    // A key hides it, and new text shows again without the pointer leaving the element.
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(1.0);
+    assert!(rt.help_tooltip().is_none());
+    rt.update(|text, _| *text = "Third");
+
+    // At the edges it stays inside the window, over the pointer where there is no room below.
+    let tip = rest(&mut rt, 319.0, 235.0);
+    assert!(tip[0] + tip[2] <= 316.0 && tip[1] + tip[3] <= 235.0, "{tip:?}");
+}
+
+#[test]
+fn pointer_titles_wrap_and_draw_only_the_lines_that_fit_the_window() {
+    for title in ["W".repeat(256), "word ".repeat(128)] {
+        let mut rt = Runtime::new(
+            title,
+            |text, _| el().w_full().h_full().help(text.as_str()).help_at_pointer(),
+            (140.0, 85.0),
+            Env::new(true, 2.0),
+        );
+        rt.frame(0.0);
+        rt.pointer_move(139.0, 84.0);
+        rt.frame(0.01);
+        rt.frame(rt.help_delay + 0.1);
+        let (_, [x, y, w, h]) = rt.help_tooltip().expect("the pointer title opens");
+        assert!(x >= 4.0 && x + w <= 136.0 && y >= 4.0 && y + h <= 81.0);
+        let mut glyphs = rt.instances.iter().filter(|i| i.params[1] == crate::render::KIND_GLYPH);
+        let first = glyphs.next().expect("visible title text");
+        let last = glyphs.next_back().expect("the rest of the visible title");
+        assert!(last.rect[1] > first.rect[1] + 16.0, "the title wraps");
+        assert!(last.rect[1] < (y + h) * 2.0, "hidden lines emit no glyphs");
+    }
+}
+
+#[test]
+fn returning_to_a_page_keeps_only_the_dismissed_pointer_title_hidden() {
+    let mut rt = Runtime::new(
+        "First",
+        |text, _| el().w_full().h_full().help(*text).help_at_pointer(),
+        (320.0, 240.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.pointer_move(100.0, 40.0);
+    rt.frame(0.01);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(rt.help_tooltip().map(|(t, _)| t), Some("First"));
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+
+    for (title, expected) in [("First", None), ("Second", Some("Second"))] {
+        rt.pointer_leave();
+        rt.update(|text, _| *text = title);
+        rt.frame(0.01);
+        rt.pointer_move(100.0, 40.0);
+        rt.frame(0.01);
+        assert!(rt.help_tooltip().is_none());
+        rt.frame(rt.help_delay + 0.1);
+        assert_eq!(rt.help_tooltip().map(|(t, _)| t), expected);
+    }
+}
+
+#[test]
+fn a_drag_onto_other_help_at_pointer_text_opens_its_tooltip_only_once_it_ends() {
+    fn view(text: &&'static str, _: &mut Cx<&'static str>) -> El {
+        el().w_full().h_full().help(*text).help_at_pointer().on_drag(|_: &mut &'static str, _, _| {})
+    }
+    let mut rt = Runtime::new("First", view, (320.0, 240.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.pointer_move(100.0, 40.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(100.0, 40.0);
+    rt.pointer_move(160.0, 40.0);
+    rt.update(|text, _| *text = "Second");
+    for _ in 0..3 {
+        rt.frame(rt.help_delay + 0.1);
+        assert!(rt.help_tooltip().is_none(), "no tooltip while dragging");
+    }
+    rt.pointer_up(160.0, 40.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some("Second"));
+}

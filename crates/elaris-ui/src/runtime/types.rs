@@ -94,6 +94,8 @@ pub(crate) struct NodeCold {
     pub(super) help_delay: Option<f64>,
     /// `El::help_anchor`.
     pub(super) help_anchor: Option<String>,
+    /// `El::help_at_pointer`.
+    pub(super) help_at_pointer: bool,
     /// `El::help_open`.
     pub(super) help_open: bool,
     /// `El::data`.
@@ -144,6 +146,7 @@ impl crate::cold::Empty for NodeCold {
         help_side: None,
         help_delay: None,
         help_anchor: None,
+        help_at_pointer: false,
         help_open: false,
         data: Vec::new(),
         #[cfg(debug_assertions)]

@@ -39,6 +39,7 @@ impl Browser {
     }
 
     pub(in crate::browser) fn sync_engine_with_resize(&mut self, _wait_for_frame: bool) {
+        self.select_extension_sidebar();
         let Some(engine) = &self.engine else {
             return;
         };
@@ -233,8 +234,23 @@ impl Browser {
                         [width, height]
                     })
                 };
-                let [width, height] = size.map(|points| input::device(points, scale));
-                let wanted = responsive.unwrap_or((width, height, f64::from(scale)));
+                let [mut width, mut height] = size.map(|points| input::device(points, scale));
+                let scale = f64::from(scale);
+                // Docking can also remove the toolbar. Keep the entire applied viewport
+                // until the slide finishes, even for a pane already at its minimum width.
+                if let Some(hold) = window.sidebar_resize_hold.as_ref()
+                    && !is_peek
+                    && panel_size.is_none()
+                    && !tab.web_fullscreen
+                    && tab.fullscreen_change.is_none()
+                    && hold.tabs.contains(&id)
+                    && let Some((applied_w, applied_h, applied_scale)) = applied.viewport
+                    && applied_scale == scale
+                    && width <= applied_w
+                {
+                    [width, height] = [applied_w, applied_h];
+                }
+                let wanted = responsive.unwrap_or((width, height, scale));
                 let (width, height, scale) = wanted;
                 if width > 0
                     && height > 0

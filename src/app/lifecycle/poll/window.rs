@@ -85,6 +85,7 @@ pub(super) fn settle_chrome(state: &mut AppState, clock: f64, tx: &mut Tx) -> bo
         changed |= state.sync_font(tx);
     }
     changed |= crate::ui::settle_site_action(state, clock);
+    changed |= crate::ui::spaces::icon_picker::settle(state, clock, tx);
     changed |= state.settle_settings_highlight(clock, tx);
     changed |= crate::ui::press_ripple::advance(state, clock, tx);
     let zoom_chip_settled = crate::ui::settle_zoom_chip(state, clock);
@@ -153,9 +154,9 @@ pub(super) fn sync_fullscreen(
 pub(super) fn poll_backdrop(state: &mut AppState, tx: &mut Tx, page_fullscreen: bool) -> bool {
     use elaris_ui::WindowBackdrop;
 
-    let changed = state.blur.poll();
+    let changed = state.compositor.poll();
     let enabled = crate::ui::theme::window_glass_requested(state);
-    let backdrop = if enabled && !state.blur.disabled() && !page_fullscreen {
+    let backdrop = if enabled && !state.compositor.blur_disabled() && !page_fullscreen {
         WindowBackdrop::Blur
     } else {
         WindowBackdrop::None

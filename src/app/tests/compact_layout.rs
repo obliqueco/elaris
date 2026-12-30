@@ -163,7 +163,7 @@ fn split_settings_keep_search_and_general_controls_in_reach() {
         ] {
             inside(ui.presented(key).unwrap().0, pane);
         }
-        for target in ["Restore Default", "New Profile"] {
+        for target in ["Restore Default", "New Space"] {
             let area = button(&ui, target);
             assert!(area[0] >= pane[0] && area[0] + area[2] <= pane[0] + pane[2]);
         }

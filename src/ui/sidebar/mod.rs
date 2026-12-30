@@ -41,6 +41,7 @@ pub(crate) struct SidebarState {
     /// Hidden, leaving the page the window's width.
     pub(crate) collapsed: bool,
     collapsing: bool,
+    toggling: bool,
     tab_navigation: elaris_ui_kit::RovingFocus,
     pub(crate) pending_background_rows: Vec<crate::tab::TabId>,
     scrub: Option<(crate::tab::TabId, f64)>,
@@ -103,6 +104,7 @@ impl Default for SidebarState {
             resize_motion: resize::ResizeMotion::default(),
             collapsed: false,
             collapsing: false,
+            toggling: false,
             tab_navigation: elaris_ui_kit::RovingFocus::both(),
             pending_background_rows: Vec::new(),
             scrub: None,
@@ -184,6 +186,13 @@ pub(crate) fn toggle(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
+/// Release the resize hold as the 250 ms sidebar spring nears rest, avoiding a late tail snap.
+const SIDEBAR_RESIZE_HOLD_TIMEOUT: f64 = 0.23;
+
+pub(crate) fn toggling(state: &AppState) -> bool {
+    state.sidebar.toggling
+}
+
 /// Shows or hides the sidebar for now, springing the page to its new width.
 pub(crate) fn flip(state: &mut AppState, tx: &mut Tx) {
     state.site_permissions_open = false;
@@ -195,14 +204,23 @@ pub(crate) fn flip(state: &mut AppState, tx: &mut Tx) {
     let inline = state.inline_omnibox();
     let was_collapsed = state.sidebar.collapsed;
     let promoting_peek = was_collapsed && state.sidebar.peeking;
+    let reduced = state.reduced_motion();
     state.sidebar.promoting_peek = promoting_peek;
     state.sidebar.collapsed = !was_collapsed;
     state.sidebar.collapsing = !was_collapsed;
+    state.sidebar.toggling = !reduced;
     state.sidebar.close_revision = state.sidebar.close_revision.wrapping_add(1);
     state.sidebar.peeking = false;
     state.sidebar.peek_closing = false;
     state.sidebar.forget_exit();
     state.sidebar.peek_hide_at = None;
+    if reduced {
+        state.browser.release_sidebar_resize();
+    } else {
+        state
+            .browser
+            .hold_sidebar_resize(tx.clock() + SIDEBAR_RESIZE_HOLD_TIMEOUT);
+    }
     // The address bar moves between the toolbar and the sidebar's overlay, so close it mid-edit.
     if state.inline_omnibox() != inline && state.omnibox.open {
         state.omnibox.close();
@@ -278,18 +296,21 @@ pub(crate) fn view(
         })
         // While it peeks, the floating panel holds the body.
         .children(surface);
-    let sidebar = if state.sidebar.collapsing || state.sidebar.promoting_peek {
-        let revision = state.sidebar.close_revision;
-        sidebar.on_motion_settled_tx(revision, move |state: &mut AppState, _, tx| {
-            if state.sidebar.close_revision == revision {
-                state.sidebar.collapsing = false;
-                state.sidebar.promoting_peek = false;
-                tx.instant();
-            }
-        })
-    } else {
-        sidebar
-    };
+    let sidebar =
+        if state.sidebar.collapsing || state.sidebar.promoting_peek || state.sidebar.toggling {
+            let revision = state.sidebar.close_revision;
+            sidebar.on_motion_settled_tx(revision, move |state: &mut AppState, _, tx| {
+                if state.sidebar.close_revision == revision {
+                    state.sidebar.collapsing = false;
+                    state.sidebar.promoting_peek = false;
+                    state.sidebar.toggling = false;
+                    state.browser.release_sidebar_resize();
+                    tx.instant();
+                }
+            })
+        } else {
+            sidebar
+        };
     let sidebar = if collapsed {
         sidebar.a11y_hidden()
     } else {
@@ -694,7 +715,7 @@ fn peek_held(state: &AppState) -> bool {
         || state.folder_close_prompt().is_some()
         || state.spaces_ui.menu_open
         || state.spaces_ui.editor.is_some()
-        || state.profile_editor
+        || state.container_editor.is_some()
         || state.feedback.open
         || state.customize.is_some()
         || state.sidebar.overflow_menu_open
@@ -823,9 +844,10 @@ fn body(
             reduced_motion,
             (native_controls_glass && !increased_contrast).then_some(&mut *cx),
             overlays,
-        );
+        )
+        .corners(address_corners(state, cx));
         body = body.child(if increased_contrast {
-            launcher.fill(theme.address_field.alpha(1.0))
+            launcher.fill(theme.opaque_field())
         } else {
             launcher
         });
@@ -873,6 +895,26 @@ fn body(
         )
 }
 
+/// The address bar's corners. In the window's own corner, atop the docked sidebar, that one follows
+/// the curve the desktop cuts there. Where the desktop doesn't tell its radius, all four stay alike.
+fn address_corners(state: &AppState, cx: &Cx<AppState>) -> [f32; 4] {
+    #[cfg(target_os = "linux")]
+    let window = state.compositor.corner_radius();
+    #[cfg(not(target_os = "linux"))]
+    let window = None::<f32>;
+    let mut corners = [theme::FIELD_RADIUS; 4];
+    if let Some(window) = window
+        && !state.sidebar.collapsed
+        && header::yields_to_sidebar(state)
+        && !cx.is_maximized()
+        && !cx.is_full_screen()
+    {
+        corners[usize::from(state.sidebar_on_right())] = (window - theme::SIDEBAR_PAGE_PADDING)
+            .clamp(theme::FIELD_RADIUS, theme::FIELD_HEIGHT / 2.0);
+    }
+    corners
+}
+
 fn search_launcher(
     state: &AppState,
     theme: &Theme,
@@ -906,24 +948,14 @@ fn search_field(
     let label = address
         .map(crate::omnibox::compact_address)
         .unwrap_or("Search or type a URL".into());
-    let container = super::omnibox::container_chip(state, theme);
-    let mut title = row_title(
+    let title = row_title(
         &label,
         if address.is_some() {
             theme.text
         } else {
-            theme.text_muted
+            theme.control_muted()
         },
     );
-    if container.is_some() {
-        // The address truncates before the chip does, down to enough of it to know the site by, and
-        // further when marks such as the zoom level need the room.
-        title = title.w(0.0).min_w(match marks.len() {
-            0 => theme::ICON_BUTTON * 1.5,
-            1 => theme::ICON_BUTTON,
-            _ => 0.0,
-        });
-    }
     let launcher = row_button_titled(
         "omnibox-launcher",
         address.is_none().then(|| {
@@ -943,38 +975,30 @@ fn search_field(
     .h(theme::FIELD_HEIGHT)
     .radius(theme::FIELD_RADIUS)
     .continuous_corners()
-    .fill(theme.address_field);
-    let launcher = if container.is_some() && !marks.is_empty() {
-        launcher.gap(elaris_ui::tok::space::S1)
-    } else {
-        launcher
-    };
-    let launcher = launcher
-        .hover(theme.hover)
-        .label("Search or type a URL")
-        .help(address.unwrap_or("Open search and address suggestions"))
-        .command_hint(crate::shortcuts::Shortcut::FocusOmnibox)
-        .focusable(true)
-        .on_press_tx(app::open_from_launcher)
-        .children(marks)
-        .children(state.browser.active_tab().and_then(|tab| {
-            crate::ui::loading_bar::loading_bar(
-                "sidebar-address",
-                tab,
-                theme::FIELD_RADIUS,
-                theme,
-                reduced,
-            )
-        }));
-    let launcher = launcher
-        .children(address_actions(
-            state,
+    .fill(theme.address_field)
+    .hover(theme.hover)
+    .label("Search or type a URL")
+    .help(address.unwrap_or("Open search and address suggestions"))
+    .command_hint(crate::shortcuts::Shortcut::FocusOmnibox)
+    .focusable(true)
+    .on_press_tx(app::open_from_launcher)
+    .children(marks)
+    .children(state.browser.active_tab().and_then(|tab| {
+        crate::ui::loading_bar::loading_bar(
+            "sidebar-address",
+            tab,
+            theme::FIELD_RADIUS,
             theme,
             reduced,
-            pointer_on_sidebar(state),
-            star,
-        ))
-        .children(container);
+        )
+    }))
+    .children(address_actions(
+        state,
+        theme,
+        reduced,
+        pointer_on_sidebar(state),
+        star,
+    ));
 
     let Some(cx) = native_glass_cx else {
         return launcher;

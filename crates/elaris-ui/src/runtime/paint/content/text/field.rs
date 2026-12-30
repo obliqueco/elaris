@@ -7,7 +7,7 @@ impl RuntimeCore {
     pub(super) fn paint_text_field(&mut self, leaf: &mut TextLeaf) {
         self.paint.extra_carets_scratch.clear();
         let TextLeaf {
-            i, s, srgb, now, r, o, color, tk, raster, scale_motion, gliding, ins, x0, x1, y0, y1, origin, rest_origin, glide, off, clip, fade, shown, input_caret, ..
+            i, s, srgb, now, r, o, color, tk, raster, scale_motion, gliding, ins, x0, x1, y0, y1, origin, rest_origin, glide, off, clip, fade, shown, mut input_caret, ..
         } = *leaf;
         let read_only = self.is_node_read_only(i);
         let n = &self.tree.nodes[i];
@@ -63,13 +63,24 @@ impl RuntimeCore {
             let pl = self.text.layout_rich_with(&inp.placeholder, &[], pl_style, s, wrap, options);
             let pl_flow = crate::el::Flow::of_layout(&pl);
             let start = if own && pl_flow != n.flow { rest_origin[0] + ins[2] - ins[0] } else { rest_origin[0] };
-            // Right to left it ends at the field's start edge, its right.
+            let pl_w = pl.full_width() * tk;
+            // An empty centered line has no advance. Center the placeholder's own shaped run.
             let pl_x = match (pl_flow, wrap) {
+                (_, None) if spec.align == crate::Align::Center => {
+                    let x = text_x(spec, x0, x1, text_width(pl_w), pl_flow);
+                    // Keep the blinking caret beside the hint, clear of the letters.
+                    if let Some(caret) = &mut input_caret {
+                        caret[0] = match pl_flow {
+                            crate::el::Flow::Ltr => (x - caret[2]).max(x0),
+                            crate::el::Flow::Rtl => (x + pl_w).min(x1 - caret[2]),
+                        };
+                    }
+                    x - off[0]
+                }
                 (crate::el::Flow::Ltr, _) => start + pl_indent,
                 (crate::el::Flow::Rtl, Some(_)) => start,
-                (crate::el::Flow::Rtl, None) => start - pl_indent - text_width(pl.full_width() * tk),
+                (crate::el::Flow::Rtl, None) => start - pl_indent - text_width(pl_w),
             };
-            let pl_w = pl.full_width() * tk;
             let pl_clip = if inp.single_line && (pl_x + off[0] < x0 || pl_x + off[0] + pl_w > x1) {
                 [clip[0].max(x0), clip[1], clip[2].min(x1), clip[3]]
             } else {

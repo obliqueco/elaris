@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use elaris_ui::tok::type_;
-use elaris_ui::{El, Icon, PopupItem, Side, Tx, el, icon, row, text};
+use elaris_ui::{El, Icon, PopupItem, Side, Tx, el, icon, text};
 
 use super::{Entry, highlight};
 use crate::app::AppState;
@@ -39,8 +39,9 @@ impl Slot {
 pub(crate) type Select = Rc<dyn Fn(&mut AppState, &mut Tx)>;
 
 pub(crate) struct MenuItem {
-    label: String,
-    label_limit: Option<f32>,
+    pub(super) label: String,
+    label_width: Option<LabelWidth>,
+    description: Option<&'static str>,
     icon: Option<&'static Icon>,
     lead: Option<El>,
     checked: Option<bool>,
@@ -58,11 +59,17 @@ pub(crate) struct MenuItem {
     select: Option<Select>,
 }
 
+enum LabelWidth {
+    AtMost(f32),
+    Preferred(f32),
+}
+
 impl MenuItem {
     pub(crate) fn new(label: impl Into<String>) -> Self {
         Self {
             label: label.into(),
-            label_limit: None,
+            label_width: None,
+            description: None,
             icon: None,
             lead: None,
             checked: None,
@@ -78,7 +85,17 @@ impl MenuItem {
     }
 
     pub(crate) fn label_limit(mut self, width: f32) -> Self {
-        self.label_limit = Some(width);
+        self.label_width = Some(LabelWidth::AtMost(width));
+        self
+    }
+
+    pub(crate) fn label_width(mut self, width: f32) -> Self {
+        self.label_width = Some(LabelWidth::Preferred(width));
+        self
+    }
+
+    pub(crate) fn description(mut self, description: &'static str) -> Self {
+        self.description = Some(description);
         self
     }
 
@@ -169,6 +186,10 @@ impl MenuItem {
         let item = PopupItem::new(id, title)
             .enabled(!self.disabled)
             .checked(self.checked == Some(true));
+        let item = match self.description {
+            Some(description) => item.accessibility_label(format!("{}, {description}", self.label)),
+            None => item,
+        };
         let item = match self.icon.and_then(native_symbol) {
             Some(symbol) => item.symbol(symbol),
             None => item,
@@ -197,7 +218,7 @@ impl MenuItem {
         let reduced = state.reduced_motion();
         let owner = format!("{key}-item{index}");
         let disabled = self.disabled;
-        let mut entry = row()
+        let mut entry = super::menu_row(style)
             .key(owner.clone())
             .role(if self.checked.is_some() {
                 "menuitemcheckbox"
@@ -205,11 +226,7 @@ impl MenuItem {
                 "menuitem"
             })
             .label(self.label.clone())
-            .h(style.row_height)
-            .px(style.row_padding)
             .pl(style.row_padding + self.indent)
-            .gap(theme::MENU_ICON_GAP)
-            .center_y()
             .radius(style.row_radius())
             .continuous_corners()
             .hover(style.hover)
@@ -221,6 +238,9 @@ impl MenuItem {
             .enter_delay(if reduced { 0.0 } else { delay })
             .transition(theme::overlay_row_transition(reduced, side))
             .animated_changes();
+        if let Some(description) = self.description {
+            entry = entry.description_static(description);
+        }
         if disabled {
             entry = entry.opacity(theme.disabled_opacity);
         }
@@ -270,15 +290,23 @@ impl MenuItem {
                     .children(glyph),
             );
         }
-        let label = text(self.label)
-            .font(type_::BODY)
-            .color(ink)
-            .single_line()
-            .a11y_hidden();
-        entry = entry.child(match self.label_limit {
-            Some(width) => label.max_w(width).truncate().shrink(),
-            None => label,
-        });
+        let label = match self.label_width {
+            Some(LabelWidth::AtMost(width)) => text(self.label).max_w(width).truncate().shrink(),
+            Some(LabelWidth::Preferred(width)) => text(self.label.clone())
+                .w(width)
+                .min_w(0.0)
+                .truncate()
+                .help_when_truncated(self.label)
+                .shrink(),
+            None => text(self.label),
+        };
+        entry = entry.child(
+            label
+                .font(type_::BODY)
+                .color(ink)
+                .single_line()
+                .a11y_hidden(),
+        );
         if let Some(keys) = &self.shortcut {
             entry = entry.shortcut_hint(keys);
         }
@@ -341,7 +369,20 @@ fn native_symbol(icon: &'static Icon) -> Option<&'static str> {
         "lock" => "lock",
         "translate" => "character.book.closed",
         "info" => "info.circle",
-        "bookmarks-grid" => "square.grid.2x2",
+        "bookmarks-grid" | "grid" => "square.grid.2x2",
+        "planet" | "globe" => "globe",
+        "flask" => "flask",
+        "graduation" => "graduationcap",
+        "pizza" => "fork.knife",
+        "person" => "person",
+        "location" => "mappin",
+        "palette" => "paintpalette",
+        "camera" => "camera",
+        "sun" => "sun.max",
+        "moon" => "moon",
+        "dice" => "die.face.5",
+        "keyboard" => "keyboard",
+        "microphone" => "mic",
         "activity" => "gauge.with.dots.needle.33percent",
         "layers" => "square.3.layers.3d",
         "layout-columns" => "rectangle.split.2x1",

@@ -23,10 +23,16 @@ use crate::{
 /// The menu's key, which the native page menu shares for the same highlight and dismissal.
 pub(crate) const KEY: &str = "page-context-menu";
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Opener {
+    Key,
+    Pointer(PointerPress, u64),
+}
+
 #[derive(Default)]
 pub(crate) struct PageMenuState {
-    /// The press the engine has yet to answer, and the `MouseEvent::press` naming it.
-    pub(super) anchor: Option<(TabId, PointerPress, u64)>,
+    /// A page may cancel a context menu without replying, so only the latest opener waits.
+    pub(super) pending: Option<(TabId, Opener)>,
     current: Option<(TabId, PointerPress, PageMenu)>,
     /// A system popup snapshots its rows once. Give Reader a short head start.
     pub(crate) reader_deadline: Option<f64>,
@@ -36,15 +42,20 @@ pub(crate) struct PageMenuState {
     pub(super) point_in_page: [f32; 2],
 }
 impl PageMenuState {
-    /// Opens the menu the engine built for tab `id`, if it answers the pending press. The menu of
-    /// any other press leaves the pending one waiting.
-    pub(crate) fn receive(&mut self, id: TabId, mut menu: PageMenu) -> bool {
-        let answered = self
-            .anchor
-            .take_if(|(owner, _, press)| *owner == id && *press == menu.press);
-        let Some((owner, point, _)) = answered else {
+    /// A reply for another tab or press leaves the pending opener waiting.
+    pub(crate) fn receive(&mut self, id: TabId, menu: PageMenu) -> bool {
+        let Some((owner, Opener::Pointer(point, press))) = self.pending else {
             return false;
         };
+        if owner != id || press != menu.press {
+            return false;
+        }
+        self.pending = None;
+        self.show(id, point, menu);
+        true
+    }
+
+    fn show(&mut self, owner: TabId, point: PointerPress, mut menu: PageMenu) {
         menu.highlight_url = menu.highlight_url.filter(|url| {
             opens_elsewhere(url)
                 && reqwest::Url::parse(url).is_ok_and(|address| {
@@ -53,7 +64,12 @@ impl PageMenuState {
         });
         self.reader_deadline = None;
         self.current = Some((owner, point, menu));
-        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn show_for_capture(&mut self, tab: TabId, point: PointerPress, menu: PageMenu) {
+        self.pending = Some((tab, Opener::Pointer(point, menu.press)));
+        assert!(self.receive(tab, menu));
     }
 
     pub(crate) fn open(&self) -> bool {
@@ -66,10 +82,10 @@ impl PageMenuState {
             .is_some_and(|(_, _, info)| info.url.is_empty() && info.media.is_none())
     }
 
-    /// Whether tab `id` has a menu open, or a press the engine has yet to answer with one.
+    /// Whether tab `id` has a menu open or is waiting for one.
     pub(crate) fn belongs_to(&self, id: TabId) -> bool {
         [
-            self.anchor.map(|(owner, ..)| owner),
+            self.pending.map(|(owner, _)| owner),
             self.current.as_ref().map(|(owner, ..)| *owner),
             self.internal.map(|(owner, _)| owner),
         ]
@@ -97,9 +113,45 @@ impl PageMenuState {
 }
 
 impl AppState {
+    pub(crate) fn cancel_pending_key_menu(&mut self, _: &mut Tx) {
+        if matches!(self.page_menu.pending, Some((_, Opener::Key))) {
+            self.page_menu.pending = None;
+        }
+    }
+
     pub(crate) fn dismiss_page_menu(&mut self) {
         self.page_menu = Default::default();
         self.open_menu_submenu = None;
+    }
+
+    /// Opens the menu the engine built for tab `id`, at the pending press or where the engine
+    /// placed a menu a key opened. That menu takes the keyboard.
+    pub(crate) fn receive_page_menu(&mut self, id: TabId, menu: PageMenu, tx: &mut Tx) -> bool {
+        let Some(pixels) = menu.key_point else {
+            return self.page_menu.receive(id, menu);
+        };
+        if self.page_menu.pending != Some((id, Opener::Key)) {
+            return false;
+        }
+        self.page_menu.pending = None;
+        // Rune retains the focused element when the window loses focus.
+        if !self.browser.page_focused()
+            || self.browser.input_page() != Some(id)
+            || tx.focused() != Some(super::page_focus_key(&self.browser))
+        {
+            return false;
+        }
+        let [left, top] = super::page_origin(self);
+        let [x, y] = pixels.map(|pixel| pixel as f32 / self.browser.scale());
+        let point = PointerPress {
+            x: left + x,
+            y: top + y,
+        };
+        self.dismiss_find();
+        self.page_menu.show(id, point, menu);
+        self.page_menu.point_in_page = [x, y];
+        tx.focus_when_shown(format!("{KEY}-menu"), true);
+        true
     }
 
     /// Whether the page menu the engine answered `request` with is still open on tab `id`, and
@@ -346,6 +398,7 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
     }
     let mut menu = context_menu(KEY, el(), Some(*point), crate::ui::window::size(state)[1])
         .native(move |s| s.page_menu.answers(id, request))
+        .focus_return(super::page_focus_key(&state.browser))
         .on_close(|s: &mut AppState| s.dismiss_page_menu());
     if let Some(media) = info.media {
         menu = menu.item(
@@ -414,7 +467,6 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
             menu = link_destinations(menu, state, id, request, &url);
             menu = menu.separator();
             menu = crate::ui::profiles::container_menu(state, menu, source, &url);
-            menu = crate::ui::profiles::profile_menu(state, menu, source, &url);
             menu = secondary_link_actions(menu, id, request, &url);
         }
         // Private windows keep nothing on disk they weren't asked to, and only web addresses
@@ -489,6 +541,12 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
                 s.browser.take_screenshot(id, true)
             }))
             .separator();
+        menu = crate::ui::profiles::container_menu(
+            state,
+            menu,
+            CopySource::Link { tab: id, request },
+            &tab.url,
+        );
         menu = bookmark_item(menu, state, tab).separator();
         let reader = crate::ui::reader::action(state).filter(|(target, _)| *target == id);
         let label = reader.map_or(SiteControlAction::Reader.label(), |(_, label)| label);

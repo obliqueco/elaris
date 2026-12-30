@@ -46,7 +46,7 @@ fn panel(state: &AppState, theme: &Theme) -> El {
     if state.extension_actions_allowed()
         && let Some(tab) = state.browser.active_tab().filter(|tab| !tab.is_internal())
     {
-        for button in tab.extensions.iter().flatten() {
+        for button in state.browser.extension_buttons(tab) {
             entries.push((
                 button.id.as_str(),
                 button.name.as_str(),
@@ -82,7 +82,7 @@ fn panel(state: &AppState, theme: &Theme) -> El {
         });
     if entries.is_empty() {
         let message = if !state.extension_actions_allowed() {
-            "Extensions are available in the default profile."
+            "No extension is turned on for this container."
         } else if state.browser.engine_error().is_some() {
             "Couldn’t load extensions."
         } else if waiting {

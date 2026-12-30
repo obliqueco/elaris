@@ -113,7 +113,16 @@ int main() {
     VERIFY(actions == 7);
     auto paused = target();
     VERIFY(paused.has_value() && !paused->playing);
+    auto playback_source = [&] {
+        return Elaris::MediaKeys::playback_source(sessions, a.view_id, *sessions.state_for_view(a.view_id), document);
+    };
+    auto before = playback_source();
+    VERIFY(before.page == a.page_id);
     sessions.remove(a);
+    auto after = playback_source();
+    VERIFY(after.activation_counter == before.activation_counter && after.document == before.document);
+    VERIFY(after.page == other.page_id && after != before);
+    VERIFY(actions == 7);
     expected = Action::Play;
     keys.handle(sessions, *paused, document, MediaCommand::Play);
     VERIFY(actions == 7);
@@ -155,6 +164,64 @@ int main() {
     report(a, Playback::Paused, 9);
     keys.forget(a.view_id, Web::HTML::CrossProcessId{2, 1});
     VERIFY(!target().has_value());
+
+    // A sidebar Play resumes the visible clip even though Ladybird reports a new activation.
+    auto clip = sessions.state_for_view(a.view_id).release_value();
+    clip.supported_actions.append(Action::Seekto);
+    clip.position = Web::MediaSession::MediaSessionPositionState{5.4, 1, 5.4, MonotonicTime::now()};
+    sessions.update(a, clip, {});
+    VERIFY(!playback_source().resume_deadline(sessions, a.view_id, Action::Play, clip).has_value());
+    clip.position->position = 3;
+    sessions.update(a, clip, {});
+    auto stopped = playback_source();
+    auto snapshot = sessions.state_for_view(a.view_id);
+    VERIFY(!stopped.resume_deadline(sessions, a.view_id, Action::Pause, snapshot).has_value());
+    auto until = stopped.resume_deadline(sessions, a.view_id, Action::Play, snapshot);
+    VERIFY(until.has_value());
+    expected = Action::Play;
+    sessions.handle_action_for_view(a.view_id, Action::Play);
+    VERIFY(actions == 13);
+    ++clip.activation_counter;
+    clip.playback_state = Playback::Playing;
+    sessions.update(a, clip, {});
+    auto resumed = playback_source();
+    auto now = *until - AK::Duration::from_seconds(1);
+    VERIFY(stopped.continues(resumed, *snapshot, clip, until, now));
+    VERIFY(!stopped.continues(resumed, *snapshot, clip, {}, now));
+    VERIFY(!stopped.continues(resumed, *snapshot, clip, until, *until + AK::Duration::from_seconds(1)));
+    auto replacement = resumed;
+    replacement.page = other.page_id;
+    VERIFY(!stopped.continues(replacement, *snapshot, clip, until, now));
+    replacement = resumed;
+    replacement.document = Web::HTML::CrossProcessId{2, 1};
+    VERIFY(!stopped.continues(replacement, *snapshot, clip, until, now));
+    clip.position->position = 0;
+    VERIFY(!stopped.continues(resumed, *snapshot, clip, until, now));
+    clip.position.clear();
+    VERIFY(!stopped.continues(resumed, *snapshot, clip, until, now));
+
+    // A live stream has no position, and resumes the same way.
+    clip.supported_actions = {Action::Play, Action::Pause, Action::Stop};
+    clip.playback_state = Playback::Paused;
+    sessions.update(a, clip, {});
+    stopped = playback_source();
+    snapshot = sessions.state_for_view(a.view_id);
+    until = stopped.resume_deadline(sessions, a.view_id, Action::Play, snapshot);
+    VERIFY(until.has_value());
+    ++clip.activation_counter;
+    clip.playback_state = Playback::Playing;
+    sessions.update(a, clip, {});
+    resumed = playback_source();
+    now = *until - AK::Duration::from_seconds(1);
+    VERIFY(stopped.continues(resumed, *snapshot, clip, until, now));
+    VERIFY(!stopped.continues(resumed, *snapshot, clip, {}, now));
+
+    // If Play was ignored, a 5.3-second ringtone can start alongside the paused stream.
+    clip.supported_actions.append(Action::Seekto);
+    clip.supported_actions.append(Action::Seekbackward);
+    clip.supported_actions.append(Action::Seekforward);
+    VERIFY(!stopped.continues(resumed, *snapshot, clip, until, now));
+
     std::puts("Media keys: kept the pause across same-document history and cleared it on replacement");
     std::puts("Media keys: rejected a different page with the same view and activation counter");
     std::puts("Media keys: paused and resumed A, ignored manual pauses and replacement sessions");

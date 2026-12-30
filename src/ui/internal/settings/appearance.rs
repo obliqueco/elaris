@@ -48,7 +48,7 @@ const ACCENT: Entry = Entry::new(
 const SPACE_THEME: Entry = Entry::new(
     "space-theme",
     "Remove space theme",
-    "Use the profile’s window effects in this space.",
+    "Restore the default window effects for this Space.",
 )
 .keywords(&["reset", "customize", "tint", "blur", "grain"])
 .when(|state| state.own_space_theme().is_some());
@@ -211,7 +211,7 @@ fn page(cx: &mut PageContext) -> El {
         "Page borders and dark mode",
         theme,
         [
-            visual::setting(cx, &PAGE_STYLE, state.connected_tabs().then_some("Connected tabs require edge-to-edge pages. To change this, go to Tabs & sidebar → Tab style and choose Separate."), styles, PageStyle::ALL.len()),
+            visual::setting(cx, &PAGE_STYLE, state.connected_tabs().then_some("Connected tabs require edge-to-edge pages. Turn off “Connect tabs to the toolbar” in Tabs & sidebar to change the page style."), styles),
             preference(
                 cx,
                 &FORCE_DARK,
@@ -302,9 +302,9 @@ fn material(cx: &mut PageContext) -> El {
             "Window effects",
             &SPACE_THEME,
             Some(if mix.noise_only {
-                "This space uses its own grain instead of the profile default. Grain changes below apply only here."
+                "This Space uses its own grain. Grain changes below apply only here."
             } else {
-                "This space uses its own tint and blur instead of the profile defaults. Grain changes below apply only here."
+                "This Space uses its own tint and blur. Grain changes below apply only here."
             }),
             Some(reset),
             rows,

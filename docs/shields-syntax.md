@@ -12,8 +12,8 @@ without saving a pending selection.
   cookie walls do. It adds `:style(...)` rules for `body` and `html`.
 - In a frame or a shadow tree the picker selects the frame or the host element,
   because a site's filter cannot reach inside.
-- In a private window the rule stays in memory and applies to that profile's
-  private windows until the last one closes.
+- In a private window the rule stays in memory and applies to windows in the
+  same private session until the last one closes.
 
 The picker uses the inspector without running scripts on the page. It writes
 the shortest selector that matches one element, from its ID or classes. Names

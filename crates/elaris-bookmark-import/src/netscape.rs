@@ -13,42 +13,36 @@ pub(crate) fn parse(html: &str) -> Import {
     let mut pending: Option<Open> = None;
     let mut rest = html;
     while let Some(start) = rest.find('<') {
-        rest = &rest[start + 1..];
-        let Some(end) = rest.find('>') else { break };
-        let tag = &rest[..end];
-        rest = &rest[end + 1..];
-        let name = tag
-            .split(|c: char| c.is_whitespace() || c == '/')
-            .find(|part| !part.is_empty())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let closing = tag.starts_with('/');
-        match (name.as_str(), closing) {
-            ("h3", false) => {
-                let (title, after) = until_close(rest, "</h3");
+        let (tag, after) = read_tag(&rest[start + 1..]);
+        rest = after;
+        match tag.name.as_str() {
+            "h3" => {
+                let (title, after) = until_close(rest, "/h3");
                 rest = after;
                 pending = Some(Open {
                     named: true,
-                    toolbar: attribute(tag, "personal_toolbar_folder").is_some_and(|v| v == "true"),
-                    node: Node::folder(title, seconds(tag), Vec::new()),
+                    toolbar: tag
+                        .toolbar
+                        .is_some_and(|v| decode(v).eq_ignore_ascii_case("true")),
+                    node: Node::folder(title, tag.seconds(), Vec::new()),
                 });
             }
-            ("dl", false) => {
+            "dl" => {
                 if stack.len() >= 128 {
                     return Import::default();
                 }
                 stack.push(pending.take().unwrap_or_default());
             }
-            ("dl", true) => {
+            "/dl" => {
                 if let Some(done) = stack.pop() {
                     stack.last_mut().unwrap_or(&mut root).adopt(done);
                 }
             }
-            ("a", false) => {
-                let (title, after) = until_close(rest, "</a");
+            "a" => {
+                let (title, after) = until_close(rest, "/a");
                 rest = after;
-                if let Some(url) = attribute(tag, "href").filter(|url| !url.is_empty()) {
-                    let link = Node::link(title, url, seconds(tag));
+                if let Some(url) = tag.href.filter(|url| !url.is_empty()) {
+                    let link = Node::link(title, decode(url), tag.seconds());
                     stack
                         .last_mut()
                         .unwrap_or(&mut root)
@@ -119,70 +113,86 @@ fn split(top: Vec<Node>) -> Import {
     import
 }
 
-/// A title's text, decoded, and what follows it. The title ends at its closing tag `close` or, when
-/// that is missing, at the next entry or list.
-fn until_close<'a>(rest: &'a str, close: &str) -> (String, &'a str) {
-    let ends = [close, "<dt", "<dd", "<dl", "</dl", "<a", "<h3"];
-    let at = rest
-        .match_indices('<')
-        .find(|(at, _)| ends.iter().any(|tag| starts_tag(&rest[*at..], tag)))
-        .map_or(rest.len(), |(at, _)| at);
-    let (title, after) = rest.split_at(at);
-    (decode(strip_tags(title).trim()), after)
+#[derive(Default)]
+struct Tag<'a> {
+    name: String,
+    href: Option<&'a str>,
+    toolbar: Option<&'a str>,
+    added: Option<&'a str>,
 }
 
-/// Whether `text` starts with `tag`, ignoring case. `</abbr>` does not start with `</a`.
-fn starts_tag(text: &str, tag: &str) -> bool {
-    let Some((start, after)) = text.split_at_checked(tag.len()) else {
-        return false;
-    };
-    start.eq_ignore_ascii_case(tag)
-        && after.starts_with(|c: char| c.is_whitespace() || matches!(c, '/' | '>'))
-}
-
-fn strip_tags(text: &str) -> String {
-    let mut out = String::new();
-    let mut inside = false;
-    for c in text.chars() {
-        match c {
-            '<' => inside = true,
-            '>' => inside = false,
-            _ if !inside => out.push(c),
-            _ => {}
-        }
+impl Tag<'_> {
+    fn seconds(&self) -> u64 {
+        self.added.and_then(|v| decode(v).parse().ok()).unwrap_or(0)
     }
-    out
 }
 
-/// An attribute's decoded value, matched ignoring case.
-fn attribute(tag: &str, name: &str) -> Option<String> {
-    let lower = tag.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(found) = lower[from..].find(name) {
-        let at = from + found;
-        from = at + name.len();
-        let boundary = at == 0 || lower.as_bytes()[at - 1].is_ascii_whitespace();
-        let value = tag[from..]
-            .trim_start()
-            .strip_prefix('=')
-            .map(str::trim_start);
-        let (true, Some(value)) = (boundary, value) else {
+/// Read from just after '<'. Only a quote starting an attribute value opens a quoted string.
+fn read_tag(mut rest: &str) -> (Tag<'_>, &str) {
+    if let Some(comment) = rest.strip_prefix("!--") {
+        return (
+            Tag::default(),
+            comment.split_once("-->").map_or("", |(_, after)| after),
+        );
+    }
+    let boundary = |c: char| c.is_ascii_whitespace() || matches!(c, '<' | '>');
+    let (name, after) = rest.split_at(rest.find(boundary).unwrap_or(rest.len()));
+    let mut tag = Tag {
+        name: name.trim_end_matches('/').to_ascii_lowercase(),
+        ..Tag::default()
+    };
+    rest = after;
+    loop {
+        rest = rest.trim_ascii_start();
+        if let Some(after) = rest.strip_prefix('>') {
+            return (tag, after);
+        }
+        if rest.is_empty() || rest.starts_with('<') {
+            return (Tag::default(), rest);
+        }
+        let end = rest.find(|c| boundary(c) || c == '=').unwrap_or(rest.len());
+        let key = &rest[..end];
+        rest = rest[end..].trim_ascii_start();
+        let Some(value) = rest.strip_prefix('=') else {
             continue;
         };
-        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
-        let value = match quote {
-            Some(quote) => value[1..].split(quote).next()?,
-            None => value.split(char::is_whitespace).next()?,
+        let value = value.trim_ascii_start();
+        let (value, after) = match value.chars().next() {
+            Some(quote @ ('"' | '\'')) => {
+                let Some(pair) = value[1..].split_once(quote) else {
+                    return (Tag::default(), "");
+                };
+                pair
+            }
+            _ => value.split_at(value.find(boundary).unwrap_or(value.len())),
         };
-        return Some(decode(value));
+        rest = after;
+        if key.eq_ignore_ascii_case("href") {
+            tag.href.get_or_insert(value);
+        } else if key.eq_ignore_ascii_case("add_date") {
+            tag.added.get_or_insert(value);
+        } else if key.eq_ignore_ascii_case("personal_toolbar_folder") {
+            tag.toolbar.get_or_insert(value);
+        }
     }
-    None
 }
 
-fn seconds(tag: &str) -> u64 {
-    attribute(tag, "add_date")
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0)
+/// Leave the next entry or list for the outer parser when the closing tag is missing.
+fn until_close<'a>(mut rest: &'a str, close: &str) -> (String, &'a str) {
+    let mut title = String::new();
+    while let Some(at) = rest.find('<') {
+        title.push_str(&rest[..at]);
+        let (tag, after) = read_tag(&rest[at + 1..]);
+        if tag.name == close {
+            return (decode(title.trim()), after);
+        }
+        if matches!(tag.name.as_str(), "dt" | "dd" | "dl" | "/dl" | "a" | "h3") {
+            return (decode(title.trim()), &rest[at..]);
+        }
+        rest = after;
+    }
+    title.push_str(rest);
+    (decode(title.trim()), "")
 }
 
 fn decode(text: &str) -> String {
@@ -192,8 +202,9 @@ fn decode(text: &str) -> String {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
         let entity = rest
-            .find(';')
-            .filter(|end| *end <= 8)
+            .bytes()
+            .take(9)
+            .position(|b| b == b';')
             .and_then(|end| Some((end, entity(&rest[1..end])?)));
         match entity {
             Some((end, c)) => {

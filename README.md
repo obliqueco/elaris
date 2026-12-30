@@ -23,7 +23,7 @@ Expect bugs and performance issues. [Report a problem](https://github.com/obliqu
 
 ## What Elaris does
 
-Elaris pairs the Ladybird web engine with a Rust interface built on Elaris UI, a browser-focused framework derived from [Rune](https://github.com/anomalyco/rune). The browser is inspired by Arc, with vertical tabs, live link previews (Peek), and Split View. It also has Reader View, private windows, downloads, history, and session restore. macOS and Linux are the current development targets.
+Elaris pairs the Ladybird web engine with a Rust interface built on Elaris UI, a browser-focused framework derived from [Rune](https://github.com/anomalyco/rune). The browser is inspired by Arc, with vertical tabs, live link previews (Peek), and Split View. [Spaces](docs/browsing-contexts.md) group tabs and let you choose which containers and browsing data to share. It also has Reader View, private windows, downloads, history, and session restore. macOS and Linux are the current development targets.
 
 **Switching browsers?** [Bring your tabs, bookmarks and history](docs/browser-import.md) or [back up your Arc sidebar](docs/arc-migration.md). Keep your original export. Elaris does not transfer passwords or signed-in sessions.
 

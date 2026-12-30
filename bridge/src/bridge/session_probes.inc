@@ -177,6 +177,7 @@ extern "C" int32_t elaris_ladybird_test_clear_session(ElarisLadybird* bridge, ui
             return 1;
     }
     if (!session.retired()) {
+        s_application->unload_extension_copies_of(session);
         pending.children = network_children(session);
         WebView::Application::request_server_manager().retire_session(session);
         stop_retired_request_servers(pending.children);

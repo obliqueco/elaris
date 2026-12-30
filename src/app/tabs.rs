@@ -19,12 +19,15 @@ use elaris_session::spaces::SpaceId;
 const CLOSE_DECISION_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) enum CloseAction {
+    DeleteSpace(Box<super::space_delete::DeleteSpace>),
     Archive,
-    /// Reopen the Space's tabs with fresh identities after all their pages agree.
-    SpaceProfile(
-        Box<elaris_session::spaces::Space>,
-        crate::browser::SpaceTarget,
-    ),
+    ReloadAs(SpaceId, crate::tab::Site),
+    /// Reopen the Space’s tabs with fresh identities after all their pages agree.
+    SpaceProfile {
+        edit: Box<elaris_session::spaces::Space>,
+        target: crate::browser::SpaceTarget,
+        source: super::space_actions::SpaceSource,
+    },
     Tabs {
         keep: Option<TabId>,
     },
@@ -72,7 +75,7 @@ pub(super) struct ClosingTabs {
 impl ClosingTabs {
     pub(super) fn space_edit(&self) -> Option<&elaris_session::spaces::Space> {
         match &self.action {
-            CloseAction::SpaceProfile(edit, _) => Some(edit),
+            CloseAction::SpaceProfile { edit, .. } => Some(edit),
             _ => None,
         }
     }
@@ -672,7 +675,6 @@ impl super::AppState {
     /// Rune's close request (the close button, the system's Close): closes now when no page
     /// objects, otherwise once every page has agreed to unload.
     pub(crate) fn close_requested(&mut self, _: &mut Tx) -> bool {
-        self.replaced_by_window = false;
         #[cfg(target_os = "linux")]
         if self.holds_close_for_quit_dialog(crate::app::open_window_count()) {
             return false;
@@ -701,7 +703,6 @@ impl super::AppState {
     }
 
     pub(super) fn request_window_unload(&mut self, quit: bool, tx: &mut Tx) {
-        self.replaced_by_window = false;
         let targets = self.browser.tabs().iter().map(Tab::id).collect();
         if !self.closing_tabs.is_empty() {
             self.show_unload_prompt();
@@ -770,7 +771,9 @@ impl super::AppState {
         let (closes, keep) = match action {
             CloseAction::Tabs { keep } => (true, keep),
             CloseAction::Archive
-            | CloseAction::SpaceProfile(..)
+            | CloseAction::SpaceProfile { .. }
+            | CloseAction::DeleteSpace(_)
+            | CloseAction::ReloadAs(..)
             | CloseAction::Window { .. }
             | CloseAction::Folder { .. } => (true, None),
             CloseAction::Reset { .. } | CloseAction::Sleep { .. } | CloseAction::Unload { .. } => {
@@ -826,8 +829,26 @@ impl super::AppState {
         }
 
         let keep = match close.action {
-            CloseAction::SpaceProfile(edit, target) => {
-                self.finish_space_profile(*edit, target, &close.targets);
+            CloseAction::DeleteSpace(delete) => {
+                self.spaces_ui.approved_delete = Some(delete);
+                return false;
+            }
+            CloseAction::ReloadAs(space, site) => {
+                if let Some(copies) = self.browser.reload_as_space(close.targets[0], space, site) {
+                    self.rebind_reloaded_tabs(&copies);
+                    if self.browser.active_space() == space {
+                        crate::ui::dismiss_tab_preview(self);
+                        self.refresh_active_page();
+                    }
+                }
+                return false;
+            }
+            CloseAction::SpaceProfile {
+                edit,
+                target,
+                source,
+            } => {
+                self.finish_space_profile(*edit, target, source, &close.targets);
                 return false;
             }
             CloseAction::Archive => {
@@ -960,6 +981,7 @@ impl super::AppState {
         {
             self.retire_unused_profiles();
         }
+        self.finish_space_deletion(tx);
         self.show_closed_toasts(tx);
     }
 
@@ -1002,7 +1024,10 @@ impl super::AppState {
                 close_decision_timed_out(&mut self.browser, checking, close.asked, tx).then_some(
                     !matches!(
                         close.action,
-                        CloseAction::Archive | CloseAction::SpaceProfile(..)
+                        CloseAction::Archive
+                            | CloseAction::SpaceProfile { .. }
+                            | CloseAction::DeleteSpace(_)
+                            | CloseAction::ReloadAs(..)
                     ),
                 )
             });
@@ -1384,6 +1409,36 @@ impl super::AppState {
         tx.animated();
         tx.motion(crate::ui::TAB_REORDER_MOTION);
         tx.wake_after(std::time::Duration::ZERO);
+    }
+
+    pub(crate) fn reload_as_space(&mut self, tab: TabId, space: SpaceId) {
+        self.dismiss_context_menu();
+        if !self.has_spaces()
+            || space != self.browser.active_space()
+            || !self
+                .browser
+                .tab(tab)
+                .is_some_and(|page| self.browser.shows(page) && self.tab_container(page).is_some())
+        {
+            return;
+        }
+        if let Some(site) = self.browser.space_site(space) {
+            self.begin_close(vec![tab], CloseAction::ReloadAs(space, site));
+        } else {
+            self.address_error = Some("This Space’s container is unavailable.".into());
+        }
+    }
+
+    pub(super) fn rebind_reloaded_tabs(
+        &mut self,
+        copies: &std::collections::HashMap<TabId, TabId>,
+    ) {
+        self.rebind_closed_tabs(copies, &[]);
+        for tab in &mut self.tab_selection {
+            if let Some(&copy) = copies.get(tab) {
+                *tab = copy;
+            }
+        }
     }
 
     pub(crate) fn reload(&mut self, tab: TabId) {

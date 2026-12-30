@@ -98,7 +98,7 @@ fn same_el_cold(a: &crate::el::ElCold, b: &crate::el::ElCold, expanded_virtual_r
         #[cfg(feature = "frame-profile")]
         animation_source,
         animated_changes, instant_entrances, mount_together, option_as_alt, ime_purpose, window_resize, transition, transition_motion, enter_in_instant, matched, matched_motion, scroll, scroll_axes, sticky, scroll_edges, growth, folds_from_bottom, virtual_estimate, virtual_axis, virtual_grid, virtual_rows,
-        virtual_rows_version, virtual_rows_append_only, virtual_overscan, virtual_row_set_pos, virtual_pins, virtual_items, glide, input, time_scale, help, help_icons, help_cut, help_side, help_delay, help_anchor, help_open, material, aspect_fit, list_disc, a11y, selection_enabled, wheel_scrolls, keys_scroll, on_path, data,
+        virtual_rows_version, virtual_rows_append_only, virtual_overscan, virtual_row_set_pos, virtual_pins, virtual_items, glide, input, time_scale, help, help_icons, help_cut, help_side, help_delay, help_anchor, help_at_pointer, help_open, material, aspect_fit, list_disc, a11y, selection_enabled, wheel_scrolls, keys_scroll, on_path, data,
         expanded_memo: _,
         virtual_flat: _,
         #[cfg(debug_assertions)]
@@ -173,6 +173,7 @@ fn same_el_cold(a: &crate::el::ElCold, b: &crate::el::ElCold, expanded_virtual_r
         && a.help_side == *help_side
         && a.help_delay.map(f64::to_bits) == help_delay.map(f64::to_bits)
         && a.help_anchor == *help_anchor
+        && a.help_at_pointer == *help_at_pointer
         && a.help_open == *help_open
         && a.list_disc == *list_disc
         && a.material == *material

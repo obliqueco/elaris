@@ -27,7 +27,7 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
             widgets::list_message(
                 &icons::INFO,
                 "Extensions unavailable here",
-                "To manage extensions, open a regular window in the default profile.",
+                "Manage extensions in a regular tab using the original container.",
                 cx,
             ),
         );

@@ -243,6 +243,11 @@ impl Menu {
         self
     }
 
+    pub(crate) fn inline(mut self, submenu: Submenu) -> Self {
+        self.entries.extend(submenu.entries);
+        self
+    }
+
     pub(crate) fn group_label(self, label: impl Into<String>) -> Self {
         self.nested_label(label, 0)
     }
@@ -386,13 +391,19 @@ impl Menu {
     /// Matches Rune's fit placement: keep the preferred bottom side when it fits, otherwise use
     /// the top when it fits, then use whichever side has more room for a scrolling menu.
     fn point_side(&self, y: f32, window_height: f32, style: MenuStyle<'_>) -> Side {
+        let row_height = |label: &str| {
+            let (_, line) = elaris_ui::text::measure(label, &[], type_::BODY, None);
+            style.row_height.max(line + 2.0 * style.separator_gap)
+        };
         let rows_height: f32 = self
             .entries
             .iter()
             .map(|entry| match entry {
                 Entry::Control(_, height) => *height,
                 Entry::Separator => 1.0 + 2.0 * style.separator_gap,
-                Entry::Item(_) | Entry::Label(..) | Entry::Submenu(..) => style.row_height,
+                Entry::Item(item) => row_height(&item.label),
+                Entry::Label(label, _) => row_height(label),
+                Entry::Submenu(submenu) => row_height(&submenu.title),
             })
             .sum();
         let header_height = if self.header.is_some() {
@@ -434,6 +445,16 @@ impl Menu {
             return_to: self.return_to.take(),
         }
     }
+}
+
+/// Keep the same clearance around labels when a font needs a taller line box.
+fn menu_row(style: MenuStyle<'_>) -> El {
+    row()
+        .min_h(style.row_height)
+        .px(style.row_padding)
+        .py(style.separator_gap)
+        .gap(theme::MENU_ICON_GAP)
+        .center_y()
 }
 
 /// The rows' panel: a rounded container whose content sits inset inside it, under the header
@@ -479,15 +500,13 @@ pub(crate) fn panel(
                 .mx(style.row_padding)
                 .fill(theme.separator)
                 .a11y_hidden(),
-            Entry::Label(label, levels) => row()
+            Entry::Label(label, levels) => menu_row(style)
                 .key(format!("{key}-label{index}"))
-                .h(style.row_height)
-                .px(style.row_padding)
                 .pl(style.row_padding + levels as f32 * theme::MENU_INDENT)
-                .center_y()
                 .child(
                     text(label)
                         .font(type_::BODY)
+                        .single_line()
                         .color(theme.text_muted)
                         .a11y_hidden(),
                 ),
@@ -591,10 +610,10 @@ pub(crate) fn escape(state: &mut AppState) -> bool {
         }
     } else if state.bookmarks.editor.is_some() {
         state.close_bookmark_editor();
-    } else if state.profile_editor {
-        state.close_profile_editor();
-    } else if state.profile_actions_menu.is_some() {
-        state.profile_actions_menu = None;
+    } else if state.container_editor.is_some() {
+        state.close_container_editor();
+    } else if state.space_actions_menu.is_some() {
+        state.space_actions_menu = None;
     } else if state.sidebar.overflow_menu_open {
         state.sidebar.overflow_menu_open = false;
     } else if state.downloads_open {

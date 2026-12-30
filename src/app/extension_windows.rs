@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{AppState, native_window};
-use crate::engine::{Command, Engine};
+use crate::engine::{Command, Engine, Owner};
 use crate::tab::{Tab, TabId, TabSection};
 use elaris::ladybird::{WindowAction, WindowReport, WindowRequest};
-use elaris_core::context::ProfileId;
+use elaris_core::context::{ContainerId, ContextKey, ProfileId};
 use elaris_ui::Tx;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+/// Whose extensions a report or request is for: `None` for the ordinary container, private windows
+/// included, else the container they were turned on for.
+type Container = Option<ContextKey>;
+
 thread_local! {
-    /// The windows extensions may address, and whether each is private. A window can stay open
-    /// after it stops being one of them.
-    static PARTICIPANTS: RefCell<HashMap<u64, bool>> = RefCell::default();
+    /// The windows the extensions of each container may address, and whether each is private. A
+    /// window can stay open after it stops being one of them.
+    static PARTICIPANTS: RefCell<HashMap<(u64, Container), bool>> = RefCell::default();
 }
 
 pub(super) fn forget(id: u64) {
-    PARTICIPANTS.with_borrow_mut(|windows| windows.remove(&id));
+    PARTICIPANTS.with_borrow_mut(|windows| windows.retain(|(window, _), _| *window != id));
 }
 
 /// Whether some window can take `request`. One that names no window needs a participant that may
@@ -24,21 +28,25 @@ pub(super) fn forget(id: u64) {
 fn routable(request: &WindowRequest) -> bool {
     PARTICIPANTS.with_borrow(|windows| {
         if request.window == 0 {
-            windows.values().any(|private| !private || request.private)
+            windows.iter().any(|((_, container), private)| {
+                *container == request.container && (!private || request.private)
+            })
         } else {
-            windows.contains_key(&request.window)
+            windows.contains_key(&(request.window, request.container))
         }
     })
 }
 
-/// What extensions know of this window. They run only in the Default profile, so a window takes
-/// part only while it uses that profile, and tabs of other profiles are nameless to them.
+/// What extensions know of this window. Those of a container take part in it only while it has tabs
+/// of that container, or uses the Default profile for the ordinary one, and tabs of any other are
+/// nameless to them.
 #[derive(Default)]
 pub(super) struct Window {
-    /// The Default profile's handle as of the last poll, which still says that the window is gone
-    /// after it stops using that profile.
+    /// [`AppState::extension_router`] as of the last poll, which still says that the window is
+    /// gone after its own handle is.
     engine: Option<Engine>,
-    last: Option<WindowReport>,
+    /// The last report for each container that takes part.
+    last: Vec<WindowReport>,
     pub(super) opening: Option<(u64, Box<WindowRequest>)>,
     removing: Option<u64>,
     /// The request to move a tab to another window, the tab, and whether the move landed.
@@ -46,28 +54,67 @@ pub(super) struct Window {
     resizing: Vec<(u64, Option<u64>)>,
 }
 
-/// Whether extensions may know `tab` and change it.
-fn known(tab: &Tab) -> bool {
-    tab.engine.opened && tab.default_context()
+fn container(tab: &Tab) -> Container {
+    (!tab.default_context()).then(|| ContextKey::Persistent(tab.profile(), tab.container_id()))
+}
+
+/// Whether the extensions of `wanted` may know `tab` and change it.
+fn known(tab: &Tab, wanted: Container) -> bool {
+    tab.engine.opened && container(tab) == wanted
 }
 
 impl AppState {
-    fn send_to_extensions(&self, command: Command) {
-        let engine = self.browser.extension_window_engine();
-        if let Some(engine) = engine.or(self.extension_window.engine.as_ref()) {
-            engine.application().send(command);
-        }
+    /// The handle that speaks for this window to extensions of every container, and takes what they
+    /// ask. It holds no profile's lease, so it still works after the window stops using one.
+    fn extension_router(&self) -> Option<Engine> {
+        let engine = self.browser.engine().map(|engine| {
+            engine
+                .for_profile(ProfileId::DEFAULT, None)
+                .owned_by(Owner {
+                    private: self.browser.private,
+                    ..Owner::DEFAULT
+                })
+                .application()
+        });
+        engine.or_else(|| self.extension_window.engine.clone())
     }
 
-    fn report_window(&mut self, closing: bool, moved: Option<u64>) {
-        let tabs_changed = self.browser.take_extension_tabs_changed();
-        let tabs = self.browser.shown_tabs();
-        let active = self.browser.selection.active();
+    /// The containers whose extensions may know of this window: those of its tabs, and the ordinary
+    /// one while the window uses its profile.
+    fn extension_containers(&self) -> Vec<Container> {
+        let mut containers = Vec::new();
+        if self.browser.extension_window_engine().is_some() {
+            containers.push(None);
+        }
+        if self.browser.private || self.browser.engine_error().is_some() {
+            return containers;
+        }
+        let tabs = self
+            .browser
+            .tabs()
+            .iter()
+            .filter(|tab| self.browser.extensions_run_in(tab))
+            .map(container);
+        // Its tab can still be on the way here.
+        let opening = self
+            .extension_window
+            .opening
+            .iter()
+            .map(|(_, request)| request.container);
+        for container in tabs.chain(opening).filter(Option::is_some) {
+            if !containers.contains(&container) {
+                containers.push(container);
+            }
+        }
+        containers
+    }
+
+    /// What a report says of the window itself, whichever container it is for.
+    fn describe_window(&self) -> WindowReport {
         let mut report = WindowReport {
             key: self.window_id,
             popup: self.is_mini(),
-            focused: !closing && self.browser.window_focused(),
-            closing,
+            focused: self.browser.window_focused(),
             private: self.browser.private,
             ..Default::default()
         };
@@ -89,50 +136,97 @@ impl AppState {
                 0
             };
         }
-        let ids = || {
-            tabs.iter()
-                .take(10_000)
-                .map(|tab| if known(tab) { tab.id().raw() } else { 0 })
+        report.pinned = self
+            .browser
+            .shown_tabs()
+            .partition_point(|tab| tab.section() != TabSection::Regular);
+        report
+    }
+
+    /// Tells the extensions of each container what changed in this window: only its own tabs have
+    /// IDs, and only one of them can be current. A container with nothing left here, as all are when
+    /// the window is `closing`, hears that the window is gone.
+    fn report_window(&mut self, closing: bool, moved: Option<u64>) {
+        let tabs_changed = self.browser.take_extension_tabs_changed();
+        let Some(router) = self.extension_router() else {
+            return;
         };
-        report.pinned = tabs.partition_point(|tab| tab.section() != TabSection::Regular);
-        report.current = active
-            .and_then(|id| self.browser.tab_slot(id))
-            .filter(|&slot| tabs.get(slot).is_some_and(Tab::default_context));
-        if let Some(last) = &mut self.extension_window.last
-            && (!tabs_changed || ids().eq(last.tabs.iter().copied()))
-        {
-            if moved.is_none()
-                && last.bounds == report.bounds
-                && last.state == report.state
-                && last.focused == report.focused
-                && last.closing == closing
-                && last.pinned == report.pinned
-                && last.current == report.current
-            {
-                return;
+        let send = |report: WindowReport| {
+            let engine = match report.container {
+                Some(ContextKey::Persistent(profile, container)) => &router
+                    .owned_by(Owner {
+                        profile,
+                        container,
+                        private: false,
+                    })
+                    .application(),
+                _ => &router,
+            };
+            engine.send(Command::ReportWindow(Box::new(report)));
+        };
+        let mut seen = std::mem::take(&mut self.extension_window.last);
+        if !closing {
+            let window = self.describe_window();
+            let tabs = self.browser.shown_tabs();
+            let current = self
+                .browser
+                .selection
+                .active()
+                .and_then(|id| self.browser.tab_slot(id));
+            for wanted in self.extension_containers() {
+                let ids = || {
+                    tabs.iter().take(10_000).map(|tab| {
+                        if known(tab, wanted) {
+                            tab.id().raw()
+                        } else {
+                            0
+                        }
+                    })
+                };
+                let mut report = WindowReport {
+                    container: wanted,
+                    current: current
+                        .filter(|&slot| tabs.get(slot).is_some_and(|tab| container(tab) == wanted)),
+                    ..window.clone()
+                };
+                let last = seen.iter().position(|last| last.container == wanted);
+                let mut unchanged = false;
+                if let Some(mut last) = last.map(|index| seen.swap_remove(index))
+                    && (!tabs_changed || ids().eq(last.tabs.iter().copied()))
+                {
+                    let tabs = std::mem::take(&mut last.tabs);
+                    unchanged = last == report;
+                    report.tabs = tabs;
+                } else {
+                    report.tabs = ids().collect();
+                }
+                let moved = moved.filter(|id| report.tabs.contains(id));
+                if !unchanged || moved.is_some() {
+                    send(WindowReport {
+                        moved,
+                        ..report.clone()
+                    });
+                }
+                self.extension_window.last.push(report);
             }
-            report.tabs = std::mem::take(&mut last.tabs);
-        } else {
-            report.tabs = ids().collect();
         }
-        self.extension_window.last = Some(report.clone());
-        report.moved = moved;
-        self.send_to_extensions(Command::ReportWindow(Box::new(report)));
+        for gone in seen {
+            send(WindowReport {
+                focused: false,
+                closing: true,
+                ..gone
+            });
+        }
     }
 
     pub(super) fn answer_window(&self, id: u64, result: Result<Option<u64>, &'static str>) {
-        self.send_to_extensions(Command::WindowRequestDone(id, result));
+        if let Some(router) = self.extension_router() {
+            router.send(Command::WindowRequestDone(id, result));
+        }
     }
 
     pub(super) fn close_extension_window(&mut self) {
-        if self
-            .extension_window
-            .last
-            .as_ref()
-            .is_some_and(|last| !last.closing)
-        {
-            self.report_window(true, None);
-        }
+        self.report_window(true, None);
         if let Some(id) = self.extension_window.removing.take() {
             self.answer_window(id, Ok(None));
         }
@@ -174,13 +268,12 @@ impl AppState {
         }
     }
 
-    /// Tells extensions that a window which stopped using the Default profile is gone, and
-    /// answers the requests no window can take.
+    /// Tells extensions that a window with nothing left for them is gone, and answers the
+    /// requests no window can take.
     fn leave_extension_windows(&mut self) {
         forget(self.window_id);
-        // This window may hold no Default handle, yet be the only one left to answer.
-        if let Some(engine) = self.browser.engine() {
-            let engine = engine.for_profile(ProfileId::DEFAULT, None).application();
+        // This window may be the only one left to answer.
+        if let Some(engine) = self.extension_router() {
             while let Some((id, _)) = engine.take_window_request(|request| !routable(request)) {
                 engine.send(Command::WindowRequestDone(id, Err("Window not found")));
             }
@@ -198,13 +291,20 @@ impl AppState {
         if restarted {
             self.extension_window = Window::default();
         }
-        let Some(engine) = self.browser.extension_window_engine().cloned() else {
+        let containers = self.extension_containers();
+        let Some(engine) = self.extension_router().filter(|_| !containers.is_empty()) else {
             self.leave_extension_windows();
             return false;
         };
         self.extension_window.engine = Some(engine.clone());
-        PARTICIPANTS
-            .with_borrow_mut(|windows| windows.insert(self.window_id, self.browser.private));
+        forget(self.window_id);
+        PARTICIPANTS.with_borrow_mut(|windows| {
+            windows.extend(
+                containers
+                    .iter()
+                    .map(|container| ((self.window_id, *container), self.browser.private)),
+            );
+        });
         if !self.browser.engine_ready() {
             return false;
         }
@@ -219,9 +319,9 @@ impl AppState {
             changed = true;
         }
         while let Some((id, request)) = engine.take_window_request(|request| {
-            request.window == self.window_id
-                || (request.window == 0 && (!self.browser.private || request.private))
-                || !routable(request)
+            let ours = request.window == self.window_id
+                || (request.window == 0 && (!self.browser.private || request.private));
+            (ours && containers.contains(&request.container)) || !routable(request)
         }) {
             if !routable(&request) {
                 self.answer_window(id, Err("Window not found"));
@@ -230,7 +330,8 @@ impl AppState {
             changed = true;
             match request.kind {
                 WindowAction::OpenWindow if request.tab.is_some() => {
-                    let tab = self.extension_tab(request.tab.unwrap_or_default());
+                    let tab =
+                        self.extension_tab(request.tab.unwrap_or_default(), request.container);
                     if super::detach::pending()
                         || super::transfer::in_progress()
                         || self.browser.private != request.private
@@ -265,9 +366,13 @@ impl AppState {
                 }
                 // Closing the window would also end pages the extension may not know of.
                 WindowAction::RemoveWindow
-                    if self.browser.tabs().iter().any(|tab| !tab.default_context()) =>
+                    if self
+                        .browser
+                        .tabs()
+                        .iter()
+                        .any(|tab| container(tab) != request.container) =>
                 {
-                    self.answer_window(id, Err("Window holds tabs of another profile"));
+                    self.answer_window(id, Err("Window holds tabs of another container"));
                 }
                 WindowAction::RemoveWindow if self.extension_window.removing.is_none() => {
                     self.extension_window.removing = Some(id);
@@ -281,7 +386,7 @@ impl AppState {
                     if request.moves.len() == 1 && request.moves[0].1 != self.window_id =>
                 {
                     let (raw, destination, index) = request.moves[0];
-                    if let Ok(tab) = self.extension_tab(raw)
+                    if let Ok(tab) = self.extension_tab(raw, request.container)
                         && self.request_extension_transfer(tab, destination, index)
                     {
                         self.extension_window.moving = Some((id, tab, false));
@@ -303,8 +408,15 @@ impl AppState {
         if self.browser.private && !request.private {
             return Err("Cannot open an ordinary window from this private session");
         }
+        let (profile, container) = match request.container {
+            Some(ContextKey::Persistent(profile, container)) if !request.private => {
+                (profile, container)
+            }
+            Some(_) => return Err("Cannot open a private window from this container"),
+            None => (ProfileId::DEFAULT, ContainerId::DEFAULT),
+        };
         let mut window = self
-            .empty_window_in(ProfileId::DEFAULT)
+            .empty_window_in(profile)
             .ok_or("Could not open a related window")?;
         if request.private && !window.browser.private {
             window.make_private();
@@ -315,25 +427,30 @@ impl AppState {
         if request.tab.is_some() {
             return Ok(window);
         }
+        let Some(site) = window.browser.site(profile, container) else {
+            super::unregister_window(window.window_id);
+            return Err("Could not open this container");
+        };
         if request.urls.is_empty() {
             let url = self
                 .browser
-                .extension_new_tab_of(ProfileId::DEFAULT)
+                .extension_new_tab_in(profile, container)
                 .filter(|_| !request.private)
                 .unwrap_or_else(|| "about:blank".into());
-            window.browser.insert_tab(url, ProfileId::DEFAULT);
+            window.browser.insert_tab(url, site);
         } else {
             for url in &request.urls {
-                window.browser.insert_tab(url.clone(), ProfileId::DEFAULT);
+                window.browser.insert_tab(url.clone(), site.clone());
             }
         }
         Ok(window)
     }
 
     fn change_extension_window(&mut self, id: u64, request: &WindowRequest, tx: &mut Tx) {
-        let (Some(window), Some(report)) =
-            (native_window(self.window_id), &self.extension_window.last)
-        else {
+        let (Some(window), Some(report)) = (
+            native_window(self.window_id),
+            self.extension_window.last.first(),
+        ) else {
             self.answer_window(id, Err("Window not found"));
             return;
         };
@@ -375,11 +492,11 @@ impl AppState {
         tx.wake_after(std::time::Duration::from_millis(32));
     }
 
-    fn extension_tab(&self, raw: u64) -> Result<TabId, &'static str> {
+    fn extension_tab(&self, raw: u64, container: Container) -> Result<TabId, &'static str> {
         self.browser
             .shown_tabs()
             .iter()
-            .find(|tab| known(tab) && tab.id().raw() == raw)
+            .find(|tab| known(tab, container) && tab.id().raw() == raw)
             .map(Tab::id)
             .ok_or("Tab not found")
     }
@@ -393,7 +510,7 @@ impl AppState {
                     if window != self.window_id {
                         return Err("Cannot move tabs across windows");
                     }
-                    let id = self.extension_tab(raw)?;
+                    let id = self.extension_tab(raw, request.container)?;
                     let tab = self.browser.tab(id).ok_or("Tab not found")?;
                     let section = tab.section();
                     let range = section.range(self.browser.shown_tabs(), Tab::section);
@@ -409,7 +526,7 @@ impl AppState {
                     .map_err(|_| "Could not move tab")?;
             }
         } else {
-            let id = self.extension_tab(request.tab.ok_or("Missing tab")?)?;
+            let id = self.extension_tab(request.tab.ok_or("Missing tab")?, request.container)?;
             if request.kind == WindowAction::ActivateTab {
                 self.browser.dismiss_peek();
                 self.activate(id);
@@ -441,6 +558,8 @@ mod tests {
     fn request(kind: WindowAction) -> WindowRequest {
         WindowRequest {
             kind,
+            session: 0,
+            container: None,
             window: 0,
             tab: None,
             moves: vec![],
@@ -655,6 +774,7 @@ mod tests {
     /// A window with a tab of the Default profile, and a tab of Work in a space on screen.
     fn mixed_window() -> (
         tempfile::TempDir,
+        std::sync::Arc<crate::profiles::Profiles>,
         AppState,
         TabId,
         TabId,
@@ -676,7 +796,8 @@ mod tests {
         state.browser.focus_space(space);
         let away = state.browser.open_tab("https://work.example").unwrap();
         assert_eq!(state.browser.tab(away).unwrap().profile(), work);
-        (root, state, home, away, fake)
+        // Opening a related window looks up its profile through the process host.
+        (root, host, state, home, away, fake)
     }
 
     fn sent(fake: &crate::engine::FakeEngine) -> Vec<Command> {
@@ -688,7 +809,7 @@ mod tests {
 
     #[test]
     fn extensions_neither_see_nor_change_another_profiles_tab() {
-        let (_root, mut state, _, away, fake) = mixed_window();
+        let (_root, _host, mut state, _, away, fake) = mixed_window();
         let mut tx = Tx::default();
         state.poll_extension_windows(false, &mut tx);
         let commands = sent(&fake);
@@ -727,8 +848,98 @@ mod tests {
     }
 
     #[test]
+    fn extensions_of_a_container_see_and_change_only_its_own_tabs() {
+        PARTICIPANTS.with_borrow_mut(HashMap::clear);
+        let (_root, _host, mut state, home, away, fake) = mixed_window();
+        let work = state.browser.tab(away).unwrap().profile();
+        let key = Some(ContextKey::Persistent(work, ContainerId::DEFAULT));
+        let access = &mut state.browser.extension_access;
+        assert!(access.set("notes@example.org", work, ContainerId::DEFAULT, true));
+        for id in [home, away] {
+            state.browser.tab_mut(id).unwrap().engine.opened = true;
+        }
+        let mut tx = Tx::default();
+        state.poll_extension_windows(false, &mut tx);
+        let reports: Vec<_> = sent(&fake)
+            .into_iter()
+            .map(|command| match command {
+                Command::ReportWindow(report) => report,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let of = |container| {
+            let mut own = reports
+                .iter()
+                .filter(|report| report.container == container);
+            let report = own.next().unwrap();
+            assert!(own.next().is_none());
+            report
+        };
+        assert_eq!(reports.len(), 2);
+        let shared = state
+            .browser
+            .shown_tabs()
+            .iter()
+            .any(|tab| tab.id() == home);
+        assert!(of(key).tabs.contains(&away.raw()));
+        assert!(of(key).current.is_some());
+        assert!(!of(key).tabs.contains(&home.raw()));
+        assert!(!of(None).tabs.contains(&away.raw()));
+        assert_eq!(of(None).tabs.contains(&home.raw()), shared);
+        assert_eq!(of(None).current, None);
+
+        // Each may name only its own tabs, though both ask of the same window.
+        assert_eq!(state.extension_tab(away.raw(), key), Ok(away));
+        assert!(state.extension_tab(away.raw(), None).is_err());
+        assert!(state.extension_tab(home.raw(), key).is_err());
+
+        // Closing the window would close tabs that the extension may not know of.
+        let mut remove = request(WindowAction::RemoveWindow);
+        remove.window = state.window_id;
+        remove.container = key;
+        fake.updates
+            .send(Update::WindowRequest(1, Box::new(remove)))
+            .unwrap();
+        state.browser.poll();
+        state.poll_extension_windows(false, &mut tx);
+        let commands = sent(&fake);
+        assert!(
+            matches!(commands.as_slice(), [Command::WindowRequestDone(1, Err(_))]),
+            "{commands:?}"
+        );
+
+        // Turned off again, the window is gone for them and only for them.
+        state.browser.extension_access = Default::default();
+        state.poll_extension_windows(false, &mut tx);
+        let commands = sent(&fake);
+        assert!(
+            matches!(
+                commands.as_slice(),
+                [Command::ReportWindow(report)] if report.closing && report.container == key
+            ),
+            "{commands:?}"
+        );
+        super::super::unregister_window(state.window_id);
+    }
+
+    #[test]
+    fn a_window_opened_for_a_container_uses_that_container() {
+        let (_root, _host, state, _, away, _) = mixed_window();
+        let work = state.browser.tab(away).unwrap().profile();
+        let mut popout = request(WindowAction::OpenWindow);
+        popout.container = Some(ContextKey::Persistent(work, ContainerId::DEFAULT));
+        popout.urls.push("https://example.org/popout".into());
+        let window = state.new_extension_window(&popout).unwrap();
+        assert_eq!(window.browser.active_tab().unwrap().profile(), work);
+        popout.private = true;
+        assert!(state.new_extension_window(&popout).is_err());
+        super::super::unregister_window(window.window_id);
+        super::super::unregister_window(state.window_id);
+    }
+
+    #[test]
     fn a_popout_asked_for_from_another_profiles_space_opens_in_the_default_profile() {
-        let (_root, state, ..) = mixed_window();
+        let (_root, _host, state, ..) = mixed_window();
         let mut popout = request(WindowAction::OpenWindow);
         popout.urls.push("https://example.org/popout".into());
         let window = state.new_extension_window(&popout).unwrap();
@@ -742,7 +953,7 @@ mod tests {
 
     #[test]
     fn a_window_that_stops_using_the_default_profile_closes_for_extensions() {
-        let (_root, mut state, home, _, fake) = mixed_window();
+        let (_root, _host, mut state, home, _, fake) = mixed_window();
         let mut tx = Tx::default();
         state.poll_extension_windows(false, &mut tx);
         let personal = state.browser.tab(home).unwrap().space();
@@ -783,7 +994,7 @@ mod tests {
     #[test]
     fn a_window_that_left_still_answers_late_requests_for_it() {
         PARTICIPANTS.with_borrow_mut(HashMap::clear);
-        let (_root, mut state, home, _, fake) = mixed_window();
+        let (_root, _host, mut state, home, _, fake) = mixed_window();
         let mut tx = Tx::default();
         state.poll_extension_windows(false, &mut tx);
         let personal = state.browser.tab(home).unwrap().space();
@@ -942,7 +1153,10 @@ mod tests {
         request(&source, &destination, &[tab], 0);
         source.extension_window.moving = Some((9, tab, false));
         assert!(destination.advance_tab_transfer(&mut tx));
-        source.switch_to_profile(work, &mut tx);
+        source.open_space_editor(Some(source.browser.active_space()), &mut tx);
+        source.pick_space_profile(Some(work));
+        source.save_space_editor(&mut tx);
+        source.answer_space_reload(true, &mut tx);
         assert!(source.browser.tab(tab).is_none(), "reopened as a new tab");
         assert!(source.advance_tab_transfer(&mut tx));
         assert!(!in_progress());

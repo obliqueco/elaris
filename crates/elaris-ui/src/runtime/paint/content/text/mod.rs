@@ -126,7 +126,7 @@ impl RuntimeCore {
             if let (Some(spec), Some(laid), Some(inp)) = (&n.text, &n.text_layout, n.input.as_ref().filter(|inp| inp.single_line))
                 && let Some(layout) = laid.single()
             {
-                let scroll = single_line_scroll(&mut self.edit.input_scroll, &n.path, inp, &spec.content, layout, s, (x1 - x0) / tk.max(1e-4)) * tk;
+                let scroll = single_line_scroll(&mut self.edit.input_scroll, &n.path, inp, spec, layout, s, (x1 - x0) / tk.max(1e-4)) * tk;
                 Some((scroll, layout.full_width() * tk > x1 - x0))
             } else {
                 None

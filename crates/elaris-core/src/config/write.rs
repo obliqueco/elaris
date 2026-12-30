@@ -56,6 +56,8 @@ impl From<String> for WriteError {
 #[derive(Clone, Debug)]
 pub enum ConfigChange {
     Setting(SettingsChange),
+    /// The session now holds the starting Space chosen for this profile.
+    RetireDefaultProfile(crate::context::ProfileId),
     /// A site's decision for one permission. [`PermissionState::Ask`] removes it.
     Permission(String, PermissionKind, PermissionState),
     /// A site's autoplay exception. `None` removes it.
@@ -79,6 +81,23 @@ impl ConfigChange {
     fn apply(&self, document: &mut DocumentMut) -> Result<(), WriteError> {
         match self {
             Self::Setting(change) => set_setting(document, change),
+            Self::RetireDefaultProfile(profile) => {
+                if let Some(profiles) = document
+                    .get_mut("profiles")
+                    .and_then(Item::as_table_like_mut)
+                    && profiles
+                        .get("default")
+                        .and_then(Item::as_integer)
+                        .and_then(|id| u64::try_from(id).ok())
+                        == Some(profile.raw())
+                {
+                    profiles.remove("default");
+                    if profiles.is_empty() {
+                        document.remove("profiles");
+                    }
+                }
+                Ok(())
+            }
             Self::Permission(origin, kind, state) => {
                 let value = (*state != PermissionState::Ask).then(|| state.key());
                 set_site(document, origin, kind.key(), value)
@@ -146,7 +165,7 @@ pub fn replace_custom_filters(
 /// as `config.toml`.
 pub fn save_shared(path: &Path, shared: &SharedSettings) -> Result<(), WriteError> {
     read_document(path)?;
-    let mut document = editable_document("# Settings every Elaris profile shares\n")?;
+    let mut document = editable_document("# Settings shared by all Spaces\n")?;
     let groups: toml_edit::Array = shared.groups().iter().map(|group| group.key()).collect();
     let mut sharing = Table::new();
     sharing.insert(SHARING_GROUPS, Item::Value(groups.into()));
@@ -199,6 +218,15 @@ pub fn reset_settings(path: &Path, scope: ResetScope) -> Result<(), WriteError> 
         }
         if let Some(permissions) = previous.get("permissions") {
             document["permissions"] = permissions.clone();
+        }
+        // A pending starting Space belongs to the session, even before its first successful save.
+        if let Some(profile) = previous
+            .get("profiles")
+            .and_then(|profiles| profiles.get("default"))
+            .and_then(Item::as_integer)
+            .filter(|id| *id > 0)
+        {
+            set(&mut document, "profiles", "default", Value::from(profile))?;
         }
         if let Some(engines) = previous
             .get("search")
@@ -382,6 +410,19 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
             .collect();
         return set(document, "extensions", "pinned", Value::Array(pins));
     }
+    if let SettingsChange::ExtensionAccess(access) = change {
+        let mut grants = toml_edit::Array::new();
+        for grant in access.grants() {
+            let mut entry = toml_edit::InlineTable::new();
+            entry.insert("id", Value::from(grant.extension.as_str()));
+            for (key, id) in [("profile", grant.profile), ("container", grant.container)] {
+                let id = i64::try_from(id).map_err(|_| format!("{key} is too large to save"))?;
+                entry.insert(key, Value::from(id));
+            }
+            grants.push(Value::InlineTable(entry));
+        }
+        return set(document, "extensions", "works_in", Value::Array(grants));
+    }
     if let SettingsChange::LinkRoutes(routes) = change {
         let mut entries = toml_edit::Array::new();
         for (host, space) in routes {
@@ -467,6 +508,7 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         | SettingsChange::KeepAwakeSites(_)
         | SettingsChange::LinkRoutes(_)
         | SettingsChange::PinnedExtensions(_)
+        | SettingsChange::ExtensionAccess(_)
         | SettingsChange::Toolbar(_)
         | SettingsChange::HorizontalToolbar(_)
         | SettingsChange::ContentBlockingCustomFilters(_)
@@ -492,11 +534,6 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         SettingsChange::ShowTabStripWhenEmpty(value) => {
             ("appearance", "show_tab_strip_when_empty", value.to_string())
         }
-        SettingsChange::HorizontalAddressBarFullWidth(value) => (
-            "appearance",
-            "horizontal_address_bar_full_width",
-            value.to_string(),
-        ),
         SettingsChange::BookmarksBar(mode) => {
             let value = match mode {
                 BookmarksBar::Hidden => Value::from(false),
@@ -537,21 +574,6 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         }
         SettingsChange::ConfirmFolderDelete(value) => {
             ("general", "confirm_folder_delete", value.to_string())
-        }
-        SettingsChange::AskNewTabProfile(value) => {
-            ("general", "ask_new_tab_profile", value.to_string())
-        }
-        SettingsChange::DefaultProfile(Some(profile)) => {
-            ("profiles", "default", profile.raw().to_string())
-        }
-        SettingsChange::DefaultProfile(None) => {
-            if let Some(table) = document.get_mut("profiles").and_then(Item::as_table_mut) {
-                table.remove("default");
-            }
-            return Ok(());
-        }
-        SettingsChange::ProfileTabsInOwnSpace(value) => {
-            ("general", "profile_tabs_in_own_space", value.to_string())
         }
         SettingsChange::ShowSpaceName(value) => {
             ("appearance", "show_space_name", value.to_string())
@@ -617,12 +639,6 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
                 StartupMode::BlankWindow => "blank".to_owned(),
             },
         ),
-        SettingsChange::ProfileSwitchMode(value) => {
-            ("profiles", "switch", value.config_key().to_owned())
-        }
-        SettingsChange::ClosePreviousWindow(value) => {
-            ("profiles", "close_previous_window", value.to_string())
-        }
         SettingsChange::GlassEnabled(value) => ("appearance", "glass", value.to_string()),
         SettingsChange::GlassStyle(value) => {
             ("appearance", "glass_style", value.config_key().to_owned())
@@ -668,7 +684,6 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         || key == "ask_where_to_save"
         || key == "hide_idle_button"
         || key == "show_tab_strip_when_empty"
-        || key == "horizontal_address_bar_full_width"
         || key == "horizontal_full_pinned_tabs"
         || key == "pinned_tabs_grid"
         || key == "horizontal_connected_tabs"
@@ -680,22 +695,13 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         || key == "other_sites_in_new_tab"
         || key == "separate_favourites"
         || key == "confirm_folder_delete"
-        || key == "ask_new_tab_profile"
-        || key == "profile_tabs_in_own_space"
-        || key == "close_previous_window"
         || key == "show_space_name"
         || key == "switch_to_link_tabs"
     {
         Value::from(value == "true")
     } else if matches!(
         key,
-        "tint_opacity"
-            | "grain"
-            | "max_panes"
-            | "zoom"
-            | "sidebar_width"
-            | "archive_hours"
-            | "default"
+        "tint_opacity" | "grain" | "max_panes" | "zoom" | "sidebar_width" | "archive_hours"
     ) {
         Value::from(
             value

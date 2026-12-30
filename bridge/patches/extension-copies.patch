@@ -1,0 +1,2163 @@
+--- a/Libraries/LibWebView/Extension.cpp
++++ b/Libraries/LibWebView/Extension.cpp
+@@ -48,6 +48,23 @@
+     return adopt_ref(*new Extension(ffi_extension));
+ }
+
++NonnullRefPtr<Extension> Extension::create_copy(Badge<ExtensionRegistry>, FFI::FfiExtension* ffi_extension, NonnullOwnPtr<ExtensionRegistry> registry, BrowsingSession& session)
++{
++    auto extension = adopt_ref(*new Extension(ffi_extension));
++    extension->m_realm = session.extension_realm();
++    extension->m_id = MUST(String::formatted("{}#{}", extension->m_installed_id, extension->m_realm));
++    extension->m_copy_session = session.make_weak_ptr<BrowsingSession>();
++    extension->m_copy_registry = move(registry);
++    return extension;
++}
++
++RefPtr<BrowsingSession> Extension::session() const
++{
++    if (m_realm != 0)
++        return m_copy_session.strong_ref();
++    return Application::default_session();
++}
++
+ static u64 s_last_load_serial { 0 };
+
+ u64 Extension::last_load_serial()
+@@ -61,6 +78,7 @@
+ {
+     auto info = FFI::web_extensions_extension_info(m_extension);
+     m_id = string_of(info.id);
++    m_installed_id = m_id;
+     m_uuid = string_of(info.uuid);
+     // NB: The UUID is lowercase hexadecimal digits and dashes, and the scheme is one of liburl_rust's, so the base URL
+     //     parses as it is.
+@@ -93,7 +111,19 @@
+
+ bool Extension::may_run_in(IsPrivate is_private) const
+ {
+-    return is_private == IsPrivate::No || m_private_browsing_allowed;
++    if (m_realm != 0)
++        return false;
++    if (is_private == IsPrivate::No)
++        return true;
++    auto session = Application::private_session_if_open();
++    return m_private_browsing_allowed && (!session || session->extensions_enabled());
++}
++
++bool Extension::may_run_in(BrowsingSession const& session) const
++{
++    if (session.extension_realm() != m_realm || !session.extensions_enabled())
++        return false;
++    return m_realm != 0 || may_run_in(session.is_private());
+ }
+
+ void Extension::permissions_did_change(Badge<ExtensionRegistry>)
+@@ -218,7 +248,7 @@
+         if (!requester.origin->is_opaque()) {
+             if (auto origin_url = URL::Parser::basic_parse(requester_origin); origin_url.has_value()) {
+                 if (auto extension = Application::extension_registry().extension_for_url(*origin_url))
+-                    requester_extension_id = extension->id();
++                    requester_extension_id = extension->installed_id();
+             }
+         }
+     }
+@@ -536,6 +566,8 @@
+     Optional<FFI::FfiUserSettings> user_settings;
+     ByteString new_tab_page;
+     if (namespace_name.starts_with("privacy."sv) || namespace_name.starts_with("browserSettings"sv)) {
++        if (realm() != 0)
++            return { ExtensionAPIAnswer::Kind::Error, "Browser settings are not available in this container."_string };
+         auto const& settings = Application::settings();
+         new_tab_page = settings.new_tab_page_url().serialize().to_byte_string();
+         auto color_scheme = settings.appearance().website_color_scheme;
+@@ -922,7 +954,7 @@
+ Optional<String> Extension::setting_change_event(StringView setting) const
+ {
+     Optional<String> arguments;
+-    if (m_extension) {
++    if (m_extension && realm() == 0) {
+         FFI::web_extensions_extension_setting_change_event(m_extension, bytes_of(setting), &arguments, [](void* context, FFI::FfiBytes json) {
+             *static_cast<Optional<String>*>(context) = string_of(json);
+         });
+@@ -1048,7 +1080,7 @@
+     auto const* request_body_bytes = request.request_body.has_value() && request.request_body->bytes.has_value() ? &*request.request_body->bytes : nullptr;
+     auto request_body_error = request.request_body.has_value() ? request.request_body->error.value_or({}) : ByteString {};
+     auto tab = request.tab_id.has_value() ? ViewImplementation::find_view_by_id(*request.tab_id) : Optional<ViewImplementation&> {};
+-    auto window_id = tab.has_value() ? ExtensionTabs::window_id_of(*tab) : Optional<u64> {};
++    auto window_id = tab.has_value() ? ExtensionTabs::script_window_id(ExtensionTabs::window_id_of(*tab)) : Optional<u64> {};
+     FFI::FfiWebRequest ffi_request {
+         .web_request_id = request.id,
+         .url = bytes_of(url),
+@@ -1487,6 +1519,7 @@
+     m_background_page = nullptr;
+     if (m_extension)
+         FFI::web_extensions_extension_destroy(exchange(m_extension, nullptr));
++    m_copy_registry = nullptr;
+ }
+
+ bool Extension::content_scripts_run_in_document(URL::URL const& url, Optional<URL::URL> const& principal_url, bool is_top_level) const
+--- a/Libraries/LibWebView/Extension.h
++++ b/Libraries/LibWebView/Extension.h
+@@ -18,6 +18,7 @@
+ #include <AK/RefCounted.h>
+ #include <AK/String.h>
+ #include <AK/Vector.h>
++#include <AK/WeakPtr.h>
+ #include <LibCore/Forward.h>
+ #include <LibHTTP/Header.h>
+ #include <LibURL/URL.h>
+@@ -175,6 +176,8 @@ struct ExtensionNavigation {
+     u64 source_frame_id { 0 };
+     // Whether the tab is in a private window, which only extensions that run there hear of.
+     bool is_private { false };
++    // See BrowsingSession::extension_realm().
++    u64 realm { 0 };
+ };
+
+ // A frame of a tab, as webNavigation describes it.
+@@ -233,6 +236,8 @@ struct ExtensionWebRequest {
+     Optional<ExtensionWebRequestBody> request_body {};
+     // Whether the request is one of a private session, which only extensions that run there see.
+     bool is_private { false };
++    // See BrowsingSession::extension_realm().
++    u64 realm { 0 };
+ };
+
+ // What a blocking webRequest listener asked for.
+@@ -277,6 +282,8 @@ struct ExtensionTab {
+     // Empty if the tab has no favicon.
+     ByteString favicon_url;
+     bool is_private { false };
++    // See BrowsingSession::extension_realm().
++    u64 realm { 0 };
+ };
+
+ // Which parts of a tab changed, for tabs.onUpdated.
+@@ -370,6 +377,8 @@ struct ExtensionTabsAction {
+     Optional<WindowState> window_state;
+     bool is_popup { false };
+     bool is_private { false };
++    // See BrowsingSession::extension_realm().
++    u64 realm { 0 };
+     Optional<i32> left;
+     Optional<i32> top;
+     Optional<i32> width;
+@@ -382,9 +391,20 @@ struct ExtensionTabsAction {
+ class WEBVIEW_API Extension final : public RefCounted<Extension> {
+ public:
+     static NonnullRefPtr<Extension> create(Badge<ExtensionRegistry>, FFI::FfiExtension*);
++    // A copy of an installed extension for the session, which granted it. The registry is the copy's own.
++    static NonnullRefPtr<Extension> create_copy(Badge<ExtensionRegistry>, FFI::FfiExtension*, NonnullOwnPtr<ExtensionRegistry>, BrowsingSession&);
+     ~Extension();
+
++    // Unique among the loaded extensions. A copy for another session has one that no extension can declare, so what the
++    // extension or the user is told, and what the registry is asked, takes installed_id().
+     String const& id() const { return m_id; }
++    String const& installed_id() const { return m_installed_id; }
++    // See BrowsingSession::extension_realm().
++    u64 realm() const { return m_realm; }
++    // The session of the extension's own pages, cookies and downloads. Null once the session of a copy is gone.
++    RefPtr<BrowsingSession> session() const;
++    // The registry that holds the files, permissions and storage of the extension.
++    ExtensionRegistry& registry(Badge<ExtensionRegistry>, ExtensionRegistry& shared) const { return m_copy_registry ? *m_copy_registry : shared; }
+     // The host of the extension's URLs, which the extension has in this profile.
+     String const& uuid() const { return m_uuid; }
+     // <scheme>://<UUID>/, with the scheme of the extension's flavor.
+@@ -572,6 +592,7 @@ public:
+     // Whether the extension sees and acts in sessions as private as this one. The user decides whether it runs in private
+     // sessions, which stays the same while it is loaded.
+     bool may_run_in(IsPrivate) const;
++    bool may_run_in(BrowsingSession const&) const;
+     // The version that ran before, if the extension was updated since, so that runtime.onInstalled fires.
+     Optional<String> const& previous_version() const { return m_previous_version; }
+     // Calls the callback for each of the documents whose webNavigation listeners see the event of the navigation, with
+@@ -636,6 +657,10 @@ private:
+
+     FFI::FfiExtension* m_extension { nullptr };
+     String m_id;
++    String m_installed_id;
++    u64 m_realm { 0 };
++    WeakPtr<BrowsingSession> m_copy_session;
++    OwnPtr<ExtensionRegistry> m_copy_registry;
+     String m_uuid;
+     URL::URL m_base_url;
+     String m_name;
+--- a/Libraries/LibWebView/ExtensionActions.cpp
++++ b/Libraries/LibWebView/ExtensionActions.cpp
+@@ -90,7 +90,7 @@ ErrorOr<Optional<String>, String> handle_sidebar_request(Extension& extension, O
+                 if (*window_id == -2)
+                     window = current_window;
+                 else if (*window_id >= 0)
+-                    window = *window_id;
++                    window = ExtensionTabs::scoped_window_id(extension.realm(), *window_id);
+                 auto active_tab = window.has_value() ? ExtensionTabs::active_tab_of(*window) : Optional<ViewImplementation&> {};
+                 if (!active_tab.has_value() || !ExtensionTabs::is_tab_of(extension, *active_tab))
+                     return MUST(String::formatted("No window with id: {}.", *window_id));
+@@ -123,9 +123,10 @@ ErrorOr<Optional<String>, String> handle_sidebar_request(Extension& extension, O
+                     return "Invalid arguments"_string;
+                 auto const& details = array.at(0).as_object();
+                 if (auto id = details.get_i64("windowId"sv); id.has_value() && *id != -2) {
+-                    if (*id < 0 || !ExtensionTabs::active_tab_of(*id).has_value())
++                    auto named = *id < 0 ? 0 : ExtensionTabs::scoped_window_id(extension.realm(), *id);
++                    if (!ExtensionTabs::active_tab_of(named).has_value())
+                         return MUST(String::formatted("Invalid window ID: {}", *id));
+-                    window = *id;
++                    window = named;
+                 }
+             }
+             return Optional<String> { window.has_value() && app.extension_sidebar_is_open(*window, extension.id()) ? "true"_string : "false"_string };
+@@ -172,7 +173,7 @@ static ErrorOr<void, String> open_popup(Extension& extension, Optional<u64> curr
+     static constexpr auto window_is_inactive = "Cannot show popup for an inactive window, only for the currently focused window."sv;
+     // NB: Tests run next to each other, each with windows of its own, of which at most one has the focus, so the window
+     //     of a test's page counts as the focused one.
+-    auto focused_window = Application::web_content_options().is_test_mode == IsTestMode::Yes ? current_window : ExtensionTabs::focused_window();
++    auto focused_window = Application::web_content_options().is_test_mode == IsTestMode::Yes ? current_window : ExtensionTabs::focused_window(extension.realm());
+     auto window = focused_window;
+     auto names_a_window = false;
+     if (options.is_object() && options.as_object().has("windowId"sv)) {
+@@ -185,7 +186,7 @@ static ErrorOr<void, String> open_popup(Extension& extension, Optional<u64> curr
+         else if (*id < 0)
+             return MUST(String::formatted("Invalid window ID: {}", *id));
+         else
+-            window = static_cast<u64>(*id);
++            window = ExtensionTabs::scoped_window_id(extension.realm(), *id);
+         names_a_window = *id != -2;
+     }
+     if (!window.has_value())
+@@ -195,7 +196,7 @@ static ErrorOr<void, String> open_popup(Extension& extension, Optional<u64> curr
+         // NB: A window that the extension does not see, as a private one, is no window to it, whether it has the focus
+         //     or not.
+         if (names_a_window)
+-            return MUST(String::formatted("Invalid window ID: {}", *window));
++            return MUST(String::formatted("Invalid window ID: {}", *ExtensionTabs::script_window_id(window)));
+         return String::from_utf8_without_validation(window_is_inactive.bytes());
+     }
+     if (window != focused_window)
+@@ -229,7 +230,7 @@ void handle_request(WebContentPage& page, Extension& extension, Optional<u64> cu
+     // NB: The registry keeps whether the user put the button in the toolbar. A page action has no such setting.
+     if (function_name == "getUserSettings"sv && namespace_name != "pageAction"sv && extension.action_namespace() == namespace_name) {
+         JsonObject settings;
+-        settings.set("isOnToolbar"sv, Application::extension_registry().is_pinned_to_toolbar(extension.id()));
++        settings.set("isOnToolbar"sv, Application::extension_registry().is_pinned_to_toolbar(extension.installed_id()));
+         page.async_deliver_extension_api_response(document_id, {}, request_id, {}, settings.serialized());
+         return;
+     }
+@@ -344,7 +345,7 @@ String command_shortcut(Web::KeyEvent const& event)
+
+ bool dispatch_command(ViewImplementation& source, StringView shortcut, bool repeat)
+ {
+-    auto target = Application::extension_registry().command_target(shortcut);
++    auto target = Application::extension_registry().command_target(source.session(), shortcut);
+     if (!target.has_value())
+         return false;
+     auto extension = loaded_extension(target->extension_id);
+@@ -402,7 +403,7 @@ ErrorOr<void, String> click(ViewImplementation& tab, StringView extension_id)
+         return "No extension has this ID"_string;
+     if (!ExtensionTabs::is_tab(tab))
+         return "Only a tab has the toolbar buttons of extensions"_string;
+-    if (!extension->may_run_in(tab.is_private()))
++    if (!extension->may_run_in(tab.session()))
+         return "The extension does not run in private browsing"_string;
+     if (!ExtensionTabs::tab_json(*extension, tab).has_value())
+         return "The tab is in no window yet"_string;
+--- a/Libraries/LibWebView/ExtensionBackgroundPage.cpp
++++ b/Libraries/LibWebView/ExtensionBackgroundPage.cpp
+@@ -28,11 +28,11 @@ class BackgroundPageView final : public HeadlessWebView {
+ public:
+     AK_ALLOC_WITH_KMALLOC;
+
+-    static ErrorOr<NonnullOwnPtr<BackgroundPageView>> create()
++    static ErrorOr<NonnullOwnPtr<BackgroundPageView>> create(BrowsingSession& session)
+     {
+         auto theme_path = LexicalPath::join(s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+         auto theme = TRY(Gfx::load_system_theme(theme_path.string()));
+-        auto view = adopt_own(*new BackgroundPageView(move(theme)));
++        auto view = adopt_own(*new BackgroundPageView(move(theme), session));
+         // NB: A hidden page has no rendering opportunities, so nothing paints it.
+         TRY(view->initialize_tab(Web::HTML::VisibilityState::Hidden));
+         return view;
+@@ -47,6 +47,12 @@ public:
+         return HeadlessWebView::system_theme();
+     }
+
++    // NB: A new view is one of the default or the private session, which a page of another session opens nothing in.
++    virtual ViewImplementation* create_view_for_new_tab_or_window(IsPrivate is_private) override
++    {
++        return session().extension_realm() != 0 ? nullptr : HeadlessWebView::create_view_for_new_tab_or_window(is_private);
++    }
++
+     // NB: The page reads the clipboard of the browser, which its writes reach too, rather than a copy in this view.
+     virtual void read_clipboard_item(Function<void(Web::Clipboard::SystemClipboardItem)> on_read) const override
+     {
+@@ -54,8 +60,8 @@ public:
+     }
+
+ private:
+-    explicit BackgroundPageView(Core::AnonymousBuffer theme)
+-        : HeadlessWebView(move(theme), { 800, 600 })
++    BackgroundPageView(Core::AnonymousBuffer theme, BrowsingSession& session)
++        : HeadlessWebView(move(theme), { 800, 600 }, session)
+     {
+         m_is_extension_background_page = true;
+
+@@ -123,7 +129,13 @@ void ExtensionBackgroundPage::start()
+     if (!m_extension.is_loaded() || !url.has_value() || m_view)
+         return;
+
+-    auto view = BackgroundPageView::create();
++    auto session = m_extension.session();
++    if (!session) {
++        stop_holding_requests();
++        did_stop_for_good("The session of the background page closed"_string);
++        return;
++    }
++    auto view = BackgroundPageView::create(*session);
+     if (view.is_error()) {
+         warnln("Unable to start the background page of the extension {}: {}", m_extension.id(), view.error());
+         stop_holding_requests();
+--- a/Libraries/LibWebView/ExtensionCookies.cpp
++++ b/Libraries/LibWebView/ExtensionCookies.cpp
+@@ -149,7 +149,12 @@ void handle_request(WebContentPage& page, Extension const& extension, Web::HTML:
+             page.async_deliver_extension_api_response(document_id, {}, request_id, move(answer.value), {});
+     };
+     // NB: The private store is open to an extension that runs in private windows, while there is a private session.
+-    auto& jar = *Application::default_session().cookie_jar;
++    auto session = extension.session();
++    if (!session) {
++        respond({ ExtensionAPIAnswer::Kind::Error, "The extension is not loaded"_string });
++        return;
++    }
++    auto& jar = *session->cookie_jar;
+     auto private_session = extension.may_run_in(IsPrivate::Yes) ? Application::private_session_if_open() : nullptr;
+     auto jar_of = [&](StringView cookie_json) -> CookieJar* {
+         auto parsed = JsonValue::from_string(cookie_json);
+@@ -168,7 +173,7 @@ void handle_request(WebContentPage& page, Extension const& extension, Web::HTML:
+     Optional<ReadonlySpan<u64>> private_tab_span;
+     if (private_tab_ids.has_value())
+         private_tab_span = private_tab_ids->span();
+-    auto answer = extension.handle_cookies_request(function_name, arguments_json, candidates.serialized(), ExtensionTabs::tab_ids(IsPrivate::No), private_tab_span, page.client().is_private());
++    auto answer = extension.handle_cookies_request(function_name, arguments_json, candidates.serialized(), extension.realm() != 0 ? ExtensionTabs::tab_ids_of(extension) : ExtensionTabs::tab_ids(IsPrivate::No), private_tab_span, page.client().is_private());
+     switch (answer.kind) {
+     case ExtensionCookiesAnswer::Kind::Result:
+         respond({ ExtensionAPIAnswer::Kind::Result, move(answer.value) });
+@@ -191,7 +196,7 @@ void handle_request(WebContentPage& page, Extension const& extension, Web::HTML:
+     }
+ }
+
+-void cookie_did_change(HTTP::Cookie::Cookie const& cookie, CookieChange change, IsPrivate is_private)
++void cookie_did_change(BrowsingSession const& session, HTTP::Cookie::Cookie const& cookie, CookieChange change)
+ {
+     Optional<String> json;
+     auto cause = [&] {
+@@ -208,10 +213,10 @@ void cookie_did_change(HTTP::Cookie::Cookie const& cookie, CookieChange change,
+         return "explicit"sv;
+     }();
+     for (auto const& extension : Application::extension_registry().extensions()) {
+-        if (!extension->is_loaded() || !extension->has_cookie_access())
++        if (!extension->is_loaded() || !extension->has_cookie_access() || extension->realm() != session.extension_realm())
+             continue;
+         if (!json.has_value())
+-            json = cookie_json(cookie, is_private).serialized();
++            json = cookie_json(cookie, session.is_private()).serialized();
+         auto arguments = extension->cookie_changed_event(*json, change.removed, cause);
+         if (!arguments.has_value())
+             continue;
+--- a/Libraries/LibWebView/ExtensionCookies.h
++++ b/Libraries/LibWebView/ExtensionCookies.h
+@@ -22,6 +22,6 @@ void handle_request(WebContentPage&, Extension const&, Web::HTML::CrossProcessId
+
+ // A cookie of the jar of a session that is as private as given changed, which fires cookies.onChanged in the pages of
+ // each extension that sees the cookie.
+-void cookie_did_change(HTTP::Cookie::Cookie const&, CookieChange, IsPrivate);
++void cookie_did_change(BrowsingSession const&, HTTP::Cookie::Cookie const&, CookieChange);
+
+ }
+--- a/Libraries/LibWebView/ExtensionDownloads.cpp
++++ b/Libraries/LibWebView/ExtensionDownloads.cpp
+@@ -34,11 +34,24 @@ namespace WebView::ExtensionDownloads {
+
+ // Tells the extensions of the downloads they started, as the file downloader tells of them.
+ class Observer final : public FileDownloaderObserver {
++    AK_ALLOC_WITH_KMALLOC;
++
+ public:
+-    static Observer& the()
++    // NB: Each file downloader counts its downloads on its own, so each has an observer of its own.
++    static HashMap<u64, NonnullOwnPtr<Observer>>& all()
++    {
++        static NeverDestroyed<HashMap<u64, NonnullOwnPtr<Observer>>> observers;
++        return *observers;
++    }
++
++    static Observer& of(BrowsingSession& session)
++    {
++        return *all().ensure(session.extension_realm(), [&] { return make<Observer>(session.file_downloader()); });
++    }
++
++    explicit Observer(FileDownloader& file_downloader)
++        : FileDownloaderObserver(file_downloader)
+     {
+-        static NeverDestroyed<Observer> observer;
+-        return *observer;
+     }
+
+     // The extension, by its UUID, of each download that one started.
+@@ -132,7 +145,12 @@ static void start(WebContentPage& page, Extension const& extension, Web::HTML::C
+         }
+         private_session_id = session->id();
+     }
+-    auto& file_downloader = Application::the().file_downloader();
++    auto session = extension.session();
++    if (!session) {
++        respond_with(page, document_id, request_id, Error::from_string_view("The extension is not loaded"sv));
++        return;
++    }
++    auto& file_downloader = session->file_downloader();
+     auto respond_error = [&](StringView error) {
+         respond_with(page, document_id, request_id, Error::from_string_view(error));
+     };
+@@ -170,7 +188,7 @@ static void start(WebContentPage& page, Extension const& extension, Web::HTML::C
+         return;
+     }
+
+-    auto& observer = Observer::the();
++    auto& observer = Observer::of(*session);
+     observer.extensions_of_downloads.set(id, extension.uuid());
+     Vector<u64> evicted_ids;
+     if (auto item = extension.download_created(id, url.serialize(), download->destination.string(), download->total_size, private_session_id, evicted_ids); item.has_value())
+@@ -188,6 +206,11 @@ static void start(WebContentPage& page, Extension const& extension, Web::HTML::C
+
+ void handle_request(WebContentPage& page, Extension const& extension, Web::HTML::CrossProcessId document_id, u64 request_id, StringView function_name, StringView arguments_json)
+ {
++    auto session = extension.session();
++    if (!session) {
++        page.async_deliver_extension_api_response(document_id, {}, request_id, "The extension is not loaded"_string, {});
++        return;
++    }
+     auto answer = extension.handle_downloads_request(function_name, arguments_json, file_exists);
+     auto respond_error = [&](String error) {
+         page.async_deliver_extension_api_response(document_id, {}, request_id, move(error), {});
+@@ -202,12 +225,12 @@ void handle_request(WebContentPage& page, Extension const& extension, Web::HTML:
+     case ExtensionDownloadsAnswer::Kind::Cancel: {
+         auto id = answer.value.to_number<u64>();
+         if (id.has_value())
+-            Application::the().file_downloader().cancel_download(*id);
++            session->file_downloader().cancel_download(*id);
+         page.async_deliver_extension_api_response(document_id, {}, request_id, {}, {});
+         return;
+     }
+     case ExtensionDownloadsAnswer::Kind::Erase: {
+-        auto& file_downloader = Application::the().file_downloader();
++        auto& file_downloader = session->file_downloader();
+         auto ids = MUST(JsonValue::from_string(answer.value));
+         ids.as_array().for_each([&](JsonValue const& value) {
+             auto id = value.get_integer<u64>();
+@@ -217,7 +240,7 @@ void handle_request(WebContentPage& page, Extension const& extension, Web::HTML:
+             // NB: A download that ended leaves the downloads list of the browser too, as in other browsers.
+             if (download.has_value() && !FileDownloader::status_is_active(download->status))
+                 file_downloader.remove_inactive_download(*id);
+-            Observer::the().erased(*id);
++            Observer::of(*session).erased(*id);
+         });
+         page.async_deliver_extension_api_response(document_id, {}, request_id, {}, move(answer.value));
+         return;
+@@ -268,7 +291,7 @@ void handle_request(WebContentPage& page, Extension const& extension, Web::HTML:
+         return;
+     }
+
+-    auto path = Application::the().default_path_for_downloaded_file(file_name);
++    auto path = session->default_path_for_downloaded_file(file_name);
+     if (path.is_error()) {
+         respond_error("The downloads directory is not available"_string);
+         return;
+@@ -280,7 +303,7 @@ void private_session_did_end(u64 private_session_id)
+ {
+     if (!Application::has_extension_registry())
+         return;
+-    auto& observer = Observer::the();
++    auto& observer = Observer::of(Application::default_session());
+     for (auto const& extension : Application::extension_registry().extensions()) {
+         for (auto id : extension->forget_private_downloads(private_session_id)) {
+             observer.extensions_of_downloads.remove(id);
+@@ -289,11 +312,18 @@ void private_session_did_end(u64 private_session_id)
+     }
+ }
+
++void session_did_end(u64 realm)
++{
++    Observer::all().remove(realm);
++}
++
+ void extension_did_unload(String const& extension_uuid)
+ {
+-    Observer::the().extensions_of_downloads.remove_all_matching([&](u64, String const& uuid) {
+-        return uuid == extension_uuid;
+-    });
++    for (auto const& [_, observer] : Observer::all()) {
++        observer->extensions_of_downloads.remove_all_matching([&](u64, String const& uuid) {
++            return uuid == extension_uuid;
++        });
++    }
+ }
+
+ }
+--- a/Libraries/LibWebView/ExtensionDownloads.h
++++ b/Libraries/LibWebView/ExtensionDownloads.h
+@@ -21,6 +21,7 @@ void handle_request(WebContentPage&, Extension const&, Web::HTML::CrossProcessId
+
+ // NB: The downloads that the extension started keep running, as they are the user's files, but no longer belong to it.
+ void extension_did_unload(String const& extension_uuid);
++void session_did_end(u64 realm);
+
+ // The private session with the ID ended or was reset, so the extensions forget its downloads, as they hear with
+ // downloads.onErased.
+--- a/Libraries/LibWebView/ExtensionMenus.cpp
++++ b/Libraries/LibWebView/ExtensionMenus.cpp
+@@ -86,12 +86,12 @@ static Vector<ExtensionMenu> build(ViewImplementation& view, String context_json
+     ShownMenu shown { .context_json = context_json, .items = {}, .menus = {} };
+     Vector<ExtensionMenu> menus;
+     for (auto const& extension : Application::extension_registry().extensions()) {
+-        if (!extension->is_loaded() || !extension->may_run_in(view.is_private()) || (only_extension_id.has_value() && extension->id() != *only_extension_id))
++        if (!extension->is_loaded() || !extension->may_run_in(view.session()) || (only_extension_id.has_value() && extension->id() != *only_extension_id))
+             continue;
+         auto items = JsonValue::from_string(extension->menu_items_json(context_json));
+         if (items.is_error() || !items.value().is_array() || items.value().as_array().is_empty())
+             continue;
+-        ExtensionMenu menu { .extension_id = extension->id(), .extension_name = extension->name(), .items = {} };
++        ExtensionMenu menu { .extension_id = extension->installed_id(), .extension_name = extension->name(), .items = {} };
+         HashMap<String, u64> ids;
+         for (auto const& value : items.value().as_array().values()) {
+             if (!value.is_object())
+@@ -136,7 +136,7 @@ bool shows_selection_items(ViewImplementation const& view)
+     if (!shows_extension_items(view))
+         return false;
+     return any_of(Application::extension_registry().extensions(), [&](auto const& extension) {
+-        return extension->is_loaded() && extension->may_run_in(view.is_private()) && extension->has_selection_menu_items();
++        return extension->is_loaded() && extension->may_run_in(view.session()) && extension->has_selection_menu_items();
+     });
+ }
+
+@@ -244,7 +244,7 @@ static ErrorOr<void, String> click_item(ViewImplementation& view, u64 item_id, u
+         return "The menu has no such item"_string;
+     auto extension = loaded_extension(item->extension_id);
+     // NB: The user may have let the extension out of private windows since the menu was made.
+-    if (!extension || !extension->may_run_in(view.is_private()))
++    if (!extension || !extension->may_run_in(view.session()))
+         return "The extension of the item is gone"_string;
+     auto info_json = extension->click_menu_item(item->item_id_json, shown->context_json, view.url());
+     if (!info_json.has_value())
+--- a/Libraries/LibWebView/ExtensionPlaces.cpp
++++ b/Libraries/LibWebView/ExtensionPlaces.cpp
+@@ -332,7 +332,7 @@ static void fire_sessions_changed(Extension const& extension)
+ void closed_tabs_changed()
+ {
+     for (auto const& extension : Application::extension_registry().extensions()) {
+-        if (extension->is_loaded() && extension->has_api_permission("sessions"sv))
++        if (extension->realm() == 0 && extension->is_loaded() && extension->has_api_permission("sessions"sv))
+             fire_sessions_changed(*extension);
+     }
+ }
+@@ -364,7 +364,7 @@ static void fire_history_event(StringView event_name, String const& arguments)
+ {
+     auto name = MUST(String::from_utf8(event_name));
+     for (auto const& extension : Application::extension_registry().extensions()) {
+-        if (!extension->is_loaded() || !extension->has_api_permission("history"sv))
++        if (extension->realm() != 0 || !extension->is_loaded() || !extension->has_api_permission("history"sv))
+             continue;
+         WebContentPage::for_each_extension_document(*extension, [&](WebContentPage& page, Web::HTML::CrossProcessId document_id) { page.async_deliver_extension_event(document_id, {}, 0, name, arguments); }, WebContentPage::IncludeDocumentsToCommit::Yes);
+     }
+--- a/Libraries/LibWebView/ExtensionPopup.cpp
++++ b/Libraries/LibWebView/ExtensionPopup.cpp
+@@ -301,7 +301,7 @@ ErrorOr<URL::URL, String> Application::extension_popup_url(ViewImplementation co
+     // Only the user's click on the toolbar of a tab opens a popup, which is part of that tab.
+     if (!owner_view.is_exposed_to_webdriver())
+         return "Only a tab has the toolbar buttons of extensions"_string;
+-    if (!extension->may_run_in(owner_view.is_private()))
++    if (!extension->may_run_in(owner_view.session()))
+         return "The extension does not run in private browsing"_string;
+
+     return extension->popup_url(owner_view.view_id());
+--- a/Libraries/LibWebView/ExtensionPorts.cpp
++++ b/Libraries/LibWebView/ExtensionPorts.cpp
+@@ -141,7 +141,7 @@
+         return;
+     }
+     JsonObject sender;
+-    sender.set("id"sv, extension.id());
++    sender.set("id"sv, extension.installed_id());
+     sender.set("url"sv, sender_url.serialize());
+     Vector<PortEnd> receivers;
+     ExtensionContentScripts::for_each_document(extension, [&](WebContentPage& page, CanonicalNavigable const& navigable) {
+@@ -169,14 +169,14 @@
+         return;
+     }
+     // An application runs for a while after its port closes, and counts until it has exited.
+-    if (ExtensionNativeApplication::running_count(extension.id()) >= max_native_applications_per_extension) {
++    if (ExtensionNativeApplication::running_count(extension.installed_id()) >= max_native_applications_per_extension) {
+         respond(opener, request_id, "Too many native applications are running"_string, {});
+         return;
+     }
+
+     auto host = MUST(JsonValue::from_string(host_json)).as_object();
+     auto path = host.get_string("path"sv)->to_byte_string();
+-    auto application = ExtensionNativeApplication::launch(path, host.get_string("manifestPath"sv)->to_byte_string(), extension.id());
++    auto application = ExtensionNativeApplication::launch(path, host.get_string("manifestPath"sv)->to_byte_string(), extension.installed_id());
+     if (application.is_error()) {
+         warnln("Unable to start the native messaging host {}: {}", path, application.error());
+         respond(opener, request_id, MUST(String::from_utf8(ExtensionNativeApplication::start_error)), {});
+--- a/Libraries/LibWebView/ExtensionRegistry.cpp
++++ b/Libraries/LibWebView/ExtensionRegistry.cpp
+@@ -7,7 +7,11 @@
+ #include <AK/JsonArray.h>
+ #include <AK/JsonObject.h>
+ #include <AK/JsonValue.h>
++#include <AK/LexicalPath.h>
+ #include <AK/Time.h>
++#include <LibCore/DirIterator.h>
++#include <LibCore/Directory.h>
++#include <LibFileSystem/FileSystem.h>
+ #include <LibURL/ExtensionScheme.h>
+ #include <LibURL/Parser.h>
+ #include <LibURL/URL.h>
+@@ -23,18 +27,32 @@
+     return { reinterpret_cast<u8 const*>(string.characters_without_null_termination()), string.length() };
+ }
+
++static String string_of(FFI::FfiBytes bytes)
++{
++    return String::from_utf8_with_replacement_character({ reinterpret_cast<char const*>(bytes.data), bytes.length });
++}
++
+ static void set_error(void* context, FFI::FfiBytes message)
+ {
+-    *static_cast<String*>(context) = String::from_utf8_with_replacement_character({ reinterpret_cast<char const*>(message.data), message.length });
++    *static_cast<String*>(context) = string_of(message);
++}
++
++static void append_string(void* context, FFI::FfiBytes string)
++{
++    static_cast<Vector<String>*>(context)->append(string_of(string));
+ }
+
+ ExtensionRegistry::ExtensionRegistry(Optional<ByteString> uuids_path, StringView ui_locale)
+     : m_registry(FFI::web_extensions_registry_create(bytes_of(uuids_path.value_or({})), bytes_of(ui_locale)))
++    , m_ui_locale(MUST(String::from_utf8(ui_locale)))
+ {
++    if (uuids_path.has_value())
++        m_directory = LexicalPath::dirname(*uuids_path);
+ }
+
+ void ExtensionRegistry::set_allow_unsigned(bool allow)
+ {
++    m_allow_unsigned = allow;
+     FFI::web_extensions_registry_allow_unsigned(m_registry, allow);
+ }
+
+@@ -60,6 +78,7 @@
+
+ void ExtensionRegistry::reserve_browser_shortcuts(Vector<String> const& shortcuts)
+ {
++    m_browser_shortcuts = shortcuts;
+     for (auto const& shortcut : shortcuts)
+         FFI::web_extensions_registry_reserve_shortcut(m_registry, bytes_of(shortcut));
+ }
+@@ -80,21 +99,40 @@
+         if (extension->may_run_in(IsPrivate::Yes))
+             context.shortcuts.private_windows.append(shortcut);
+     });
++    for (auto const& extension : m_extensions) {
++        if (extension->realm() == 0)
++            continue;
++        FFI::web_extensions_registry_shortcuts(registry_of(*extension), &context.shortcuts.copies.ensure(extension->realm()), [](void* shortcuts, FFI::FfiBytes key, FFI::FfiBytes) {
++            append_string(shortcuts, key);
++        });
++    }
+     return move(context.shortcuts);
+ }
+
+-Optional<ExtensionRegistry::CommandTarget> ExtensionRegistry::command_target(StringView shortcut) const
++Optional<ExtensionRegistry::CommandTarget> ExtensionRegistry::command_target(BrowsingSession const& session, StringView shortcut) const
+ {
+     CommandTarget target;
++    if (session.extension_realm() != 0) {
++        // NB: Each copy has its shortcuts to itself. Of two with the same one, that which loaded first gets it.
++        for (auto const& extension : m_extensions) {
++            if (!extension->may_run_in(session))
++                continue;
++            if (FFI::web_extensions_registry_command_target(registry_of(*extension), bytes_of(shortcut), &target, [](void*, FFI::FfiBytes) { }, [](void* context, FFI::FfiBytes name) { set_error(&static_cast<CommandTarget*>(context)->name, name); })) {
++                target.extension_id = extension->id();
++                return target;
++            }
++        }
++        return {};
++    }
+     if (!FFI::web_extensions_registry_command_target(m_registry, bytes_of(shortcut), &target, [](void* context, FFI::FfiBytes id) { set_error(&static_cast<CommandTarget*>(context)->extension_id, id); }, [](void* context, FFI::FfiBytes name) { set_error(&static_cast<CommandTarget*>(context)->name, name); }))
+         return {};
+     return target;
+ }
+
+-ErrorOr<ExtensionRegistry::CommandResponse, String> ExtensionRegistry::command_request(StringView id, StringView function, StringView arguments)
++ErrorOr<ExtensionRegistry::CommandResponse, String> ExtensionRegistry::command_request(Extension const& extension, StringView function, StringView arguments)
+ {
+     CommandResponse response;
+-    auto success = FFI::web_extensions_registry_command_request(m_registry, bytes_of(id), bytes_of(function), bytes_of(arguments), &response, [](void* context, FFI::FfiBytes result) { set_error(&static_cast<CommandResponse*>(context)->result, result); }, [](void* context, FFI::FfiBytes change) { set_error(&static_cast<CommandResponse*>(context)->change, change); });
++    auto success = FFI::web_extensions_registry_command_request(registry_of(extension), bytes_of(extension.installed_id()), bytes_of(function), bytes_of(arguments), &response, [](void* context, FFI::FfiBytes result) { set_error(&static_cast<CommandResponse*>(context)->result, result); }, [](void* context, FFI::FfiBytes change) { set_error(&static_cast<CommandResponse*>(context)->change, change); });
+     if (!success)
+         return move(response.result);
+     return response;
+@@ -133,11 +171,6 @@
+     return extension;
+ }
+
+-static void append_string(void* context, FFI::FfiBytes string)
+-{
+-    static_cast<Vector<String>*>(context)->append(String::from_utf8_with_replacement_character({ reinterpret_cast<char const*>(string.data), string.length }));
+-}
+-
+ Vector<String> ExtensionRegistry::disable_blocked_unsigned()
+ {
+     Vector<String> ids;
+@@ -210,6 +243,115 @@
+     return extension;
+ }
+
++// What installed.rs keeps about an installed extension: the name of its package, and the digest of that.
++struct InstalledPackage {
++    String id;
++    String uuid;
++    String digest;
++};
++
++// Nothing for a list that cannot be read, so that nobody takes its extensions for removed ones.
++static Optional<Vector<InstalledPackage>> installed_packages(ByteString const& directory)
++{
++    Vector<InstalledPackage> packages;
++    if (directory.is_empty() || !FFI::web_extensions_installed_copy_packages(bytes_of(directory), &packages, [](void* context, FFI::FfiBytes id, FFI::FfiBytes uuid, FFI::FfiBytes digest) {
++            static_cast<Vector<InstalledPackage>*>(context)->append({ string_of(id), string_of(uuid), string_of(digest) });
++        }))
++        return {};
++    return packages;
++}
++
++static Optional<InstalledPackage> installed_package(ByteString const& directory, StringView id)
++{
++    if (auto packages = installed_packages(directory); packages.has_value()) {
++        for (auto const& package : *packages) {
++            if (package.id == id)
++                return package;
++        }
++    }
++    return {};
++}
++
++ErrorOr<NonnullRefPtr<Extension>, ExtensionError> ExtensionRegistry::load_copy(BrowsingSession& session, StringView id)
++{
++    auto fail = [&](StringView detail) {
++        return ExtensionError { "The extension could not be turned on for this container."_string, MUST(String::formatted("{}: {}", id, detail)) };
++    };
++    auto package = installed_package(m_directory, id);
++    if (!package.has_value() || package->digest.is_empty())
++        return fail("no approved package"sv);
++    auto directory = LexicalPath::join(session.extensions_directory, package->uuid).string();
++    if (FileSystem::is_link(session.extensions_directory) || FileSystem::is_link(directory))
++        return fail("the extension directory is a symbolic link"sv);
++    if (auto result = Core::Directory::create(directory, Core::Directory::CreateDirectories::Yes, 0700); result.is_error())
++        return fail(result.error().string_literal());
++
++    auto registry = make<ExtensionRegistry>(LexicalPath::join(directory, uuids_file_name).string(), m_ui_locale);
++    if (!FFI::web_extensions_registry_mark_copy(registry->m_registry, m_registry, bytes_of(id), bytes_of(package->digest)))
++        return fail("the approved package changed"sv);
++    registry->reserve_browser_shortcuts(m_browser_shortcuts);
++    registry->set_allow_unsigned(m_allow_unsigned);
++    Vector<String> warnings;
++    (void)registry->prepare_installed_for_start(ProfileOwnership::Owner, warnings);
++
++    // The copy registry accepts only the installed ID and the exact package the user approved.
++    auto own_package = installed_package(directory, id);
++    if (!own_package.has_value() || own_package->digest != package->digest) {
++        auto path = LexicalPath::join(m_directory, "Installed"sv, ByteString::formatted("{}.xpi", package->uuid)).string();
++        auto prompt = TRY(registry->begin_install(path, false));
++        auto answer = TRY(registry->answer_install(prompt.request_id, true));
++        if (answer.id != id)
++            return fail("the package names another extension"sv);
++    }
++
++    ExtensionError error;
++    auto* ffi_extension = FFI::web_extensions_registry_load_installed(registry->m_registry, bytes_of(id), &error, set_error_message, set_error_detail);
++    if (!ffi_extension)
++        return error;
++    auto extension = Extension::create_copy({}, ffi_extension, move(registry), session);
++    m_extensions.append(extension);
++    return extension;
++}
++
++Vector<String> ExtensionRegistry::delete_copies_of_removed_extensions(ByteString const& directory) const
++{
++    auto packages = installed_packages(m_directory);
++    if (!packages.has_value() || FileSystem::is_link(directory))
++        return {};
++    HashTable<String> kept_directories;
++    for (auto const& package : *packages)
++        kept_directories.set(package.uuid);
++    Vector<String> origins;
++    Core::DirIterator entries(directory, Core::DirIterator::SkipDots);
++    while (entries.has_next()) {
++        auto name = entries.next_path();
++        if (!FFI::web_extensions_is_package_uuid(bytes_of(name)) || kept_directories.contains(String::from_utf8_with_replacement_character(name)))
++            continue;
++        auto path = LexicalPath::join(directory, name).string();
++        if (FileSystem::is_link(path) || !FileSystem::is_directory(path) || !installed_packages(path).has_value())
++            continue;
++        {
++            // Only an owner forgets the origins immediately. Keep the registry for a retry if removal fails.
++            ExtensionRegistry registry { LexicalPath::join(path, uuids_file_name).string(), m_ui_locale };
++            registry.set_allow_unsigned(m_allow_unsigned);
++            Vector<String> warnings;
++            (void)registry.prepare_installed_for_start(ProfileOwnership::Owner, warnings);
++            bool removed_all = warnings.is_empty();
++            for (auto const& extension : registry.installed()) {
++                auto change = registry.remove_installed(extension.id);
++                if (change.is_error() || change.value() != InstalledExtensionChange::Done)
++                    removed_all = false;
++            }
++            origins.extend(registry.take_forgotten_origins());
++            if (!removed_all)
++                continue;
++        }
++        if (auto result = FileSystem::remove(path, FileSystem::RecursionMode::Allowed); result.is_error())
++            warnln("Could not delete what an extension kept for a container: {}", result.error());
++    }
++    return origins;
++}
++
+ static Vector<String> strings_of(JsonObject const& object, StringView key)
+ {
+     Vector<String> strings;
+@@ -279,7 +421,7 @@
+ bool ExtensionRegistry::permission_prompt(Extension const& extension, StringView permissions_json, Optional<ExtensionPermissionPrompt>& prompt) const
+ {
+     Optional<String> prompt_json;
+-    auto is_valid = FFI::web_extensions_registry_permission_prompt(m_registry, extension.ffi_extension({}), bytes_of(permissions_json), &prompt_json, [](void* context, FFI::FfiBytes json) {
++    auto is_valid = FFI::web_extensions_registry_permission_prompt(registry_of(extension), extension.ffi_extension({}), bytes_of(permissions_json), &prompt_json, [](void* context, FFI::FfiBytes json) {
+         String text;
+         set_error(&text, json);
+         *static_cast<Optional<String>*>(context) = move(text);
+@@ -290,6 +432,7 @@
+     auto json = MUST(JsonValue::from_string(*prompt_json));
+     auto const& object = json.as_object();
+     prompt = ExtensionPermissionPrompt {
++        .realm = extension.realm(),
+         .title = object.get_string("title"sv).value_or({}),
+         .intro = object.get_string("intro"sv).value_or({}),
+         .groups = permission_groups_of(object, "groups"sv),
+@@ -302,7 +445,7 @@
+     if (!extension.is_loaded())
+         return Error::from_string_literal("The extension is not loaded");
+     String changed;
+-    if (!FFI::web_extensions_registry_change_granted_permissions(m_registry, extension.ffi_extension({}), bytes_of(permissions_json), is_grant, &changed, set_error))
++    if (!FFI::web_extensions_registry_change_granted_permissions(registry_of(extension), extension.ffi_extension({}), bytes_of(permissions_json), is_grant, &changed, set_error))
+         return Error::from_string_literal("The permissions could not be changed");
+     extension.permissions_did_change({});
+     return changed;
+@@ -374,11 +517,13 @@
+ {
+     Vector<FFI::FfiExtension const*> extensions;
+     extensions.ensure_capacity(m_extensions.size());
+-    for (auto const& extension : m_extensions)
+-        extensions.unchecked_append(extension->ffi_extension({}));
++    for (auto const& extension : m_extensions) {
++        if (extension->realm() == caller.realm())
++            extensions.unchecked_append(extension->ffi_extension({}));
++    }
+     ManagementAnswer answer;
+     FFI::web_extensions_registry_management_request(
+-        m_registry, caller.ffi_extension({}), extensions.data(), extensions.size(), bytes_of(function_name), bytes_of(arguments_json), &answer,
++        registry_of(caller), caller.ffi_extension({}), extensions.data(), extensions.size(), bytes_of(function_name), bytes_of(arguments_json), &answer,
+         [](void* context, FFI::FfiBytes result) { set_error(&static_cast<ManagementAnswer*>(context)->result_json, result); },
+         [](void* context, FFI::FfiBytes error) {
+             String message;
+@@ -392,6 +537,8 @@
+ {
+     Vector<JsonObject> extensions;
+     for (auto const& extension : m_extensions) {
++        if (extension->realm() != 0)
++            continue;
+         String details;
+         FFI::web_extensions_registry_folder_extension(m_registry, extension->ffi_extension({}), &details, set_error);
+         // NB: The crate made the JSON, so it is an object.
+@@ -491,24 +638,24 @@
+     if (!index.has_value())
+         return;
+     NonnullRefPtr protector = m_extensions.take(*index);
+-    FFI::web_extensions_registry_did_unload(m_registry, bytes_of(extension.id().bytes_as_string_view()));
++    FFI::web_extensions_registry_did_unload(registry_of(extension), bytes_of(extension.installed_id()));
+     extension.did_unload({});
+ }
+
+ void ExtensionRegistry::did_deliver_install_event(Extension const& extension)
+ {
+-    if (!FFI::web_extensions_registry_did_deliver_install_event(m_registry, bytes_of(extension.id().bytes_as_string_view())))
++    if (!FFI::web_extensions_registry_did_deliver_install_event(registry_of(extension), bytes_of(extension.installed_id().bytes_as_string_view())))
+         warnln("Could not note that the extension {} was told that it was installed", extension.id());
+ }
+
+ void ExtensionRegistry::prime_web_request_listeners(Extension& extension)
+ {
+-    FFI::web_extensions_registry_prime_web_request_listeners(m_registry, extension.ffi_extension({}));
++    FFI::web_extensions_registry_prime_web_request_listeners(registry_of(extension), extension.ffi_extension({}));
+ }
+
+ void ExtensionRegistry::record_blocking_web_request_listeners(Extension const& extension, Web::HTML::CrossProcessId background_document)
+ {
+-    if (!FFI::web_extensions_registry_record_blocking_listeners(m_registry, extension.ffi_extension({}), background_document.namespace_id, background_document.local_id))
++    if (!FFI::web_extensions_registry_record_blocking_listeners(registry_of(extension), extension.ffi_extension({}), background_document.namespace_id, background_document.local_id))
+         warnln("Could not keep the webRequest listeners of the extension {} for its next start", extension.id());
+ }
+
+@@ -516,15 +663,49 @@
+ {
+     if (is_private == IsPrivate::Yes || configured_url != Settings::default_new_tab_page_url())
+         return configured_url;
+-    auto page = FFI::web_extensions_registry_new_tab_page(m_registry);
+-    if (page.length == 0)
+-        return configured_url;
+-    auto url = URL::Parser::basic_parse(StringView { reinterpret_cast<char const*>(page.data), page.length });
++    auto url = own_new_tab_page_url();
+     if (!url.has_value() || !extension_for_url(*url))
+         return configured_url;
+     return url.release_value();
+ }
+
++Optional<URL::URL> ExtensionRegistry::own_new_tab_page_url() const
++{
++    auto page = FFI::web_extensions_registry_new_tab_page(m_registry);
++    if (page.length == 0)
++        return {};
++    return URL::Parser::basic_parse(StringView { reinterpret_cast<char const*>(page.data), page.length });
++}
++
++URL::URL ExtensionRegistry::new_tab_page_url(BrowsingSession const& session, URL::URL const& configured_url) const
++{
++    if (session.extension_realm() == 0)
++        return new_tab_page_url(session.is_private(), configured_url);
++    for (auto const& extension : m_extensions) {
++        if (!extension->may_run_in(session))
++            continue;
++        // NB: The extension that is found has the UUID of the page, so the page is one of a loaded copy.
++        auto url = extension->registry({}, const_cast<ExtensionRegistry&>(*this)).own_new_tab_page_url();
++        if (configured_url == Settings::default_new_tab_page_url() && url.has_value() && extension_for_url(*url) == extension)
++            return url.release_value();
++    }
++    return configured_url;
++}
++
++RefPtr<Extension> ExtensionRegistry::find_for(BrowsingSession const& session, StringView installed_id) const
++{
++    for (auto const& extension : m_extensions) {
++        if (extension->installed_id() == installed_id && extension->may_run_in(session))
++            return extension;
++    }
++    return nullptr;
++}
++
++FFI::ExtensionRegistry* ExtensionRegistry::registry_of(Extension const& extension) const
++{
++    return extension.registry({}, const_cast<ExtensionRegistry&>(*this)).m_registry;
++}
++
+ RefPtr<Extension> ExtensionRegistry::find_by_id(StringView id) const
+ {
+     for (auto const& extension : m_extensions) {
+--- a/Libraries/LibWebView/ExtensionRegistry.h
++++ b/Libraries/LibWebView/ExtensionRegistry.h
+@@ -8,6 +8,8 @@
+
+ #include <AK/ByteString.h>
+ #include <AK/Error.h>
++#include <AK/HashMap.h>
++#include <AK/HashTable.h>
+ #include <AK/NonnullRefPtr.h>
+ #include <AK/Optional.h>
+ #include <AK/RefPtr.h>
+@@ -55,6 +57,8 @@ struct ExtensionInstallPrompt {
+ // words that the UI lays out as plain text.
+ struct ExtensionPermissionPrompt {
+     u64 request_id { 0 };
++    // The realm of the extension that asks. See BrowsingSession::extension_realm().
++    u64 realm { 0 };
+     String title;
+     String intro;
+     Vector<ExtensionPermissionGroup> groups;
+@@ -123,6 +127,8 @@ class WEBVIEW_API ExtensionRegistry {
+ public:
+     AK_ALLOC_WITH_KMALLOC;
+
++    static constexpr StringView uuids_file_name = "ExtensionUUIDs.json"sv;
++
+     // The extensions keep their UUIDs in the file at the path, or only in memory if there is none. Their messages are
+     // in the user's locale, such as "en-US", as far as they have it.
+     ExtensionRegistry(Optional<ByteString> uuids_path, StringView ui_locale);
+@@ -139,6 +145,8 @@ public:
+     struct Shortcuts {
+         Vector<String> normal;
+         Vector<String> private_windows;
++        // Those of the copies, by the realm of their session.
++        HashMap<u64, Vector<String>> copies;
+     };
+     Shortcuts shortcuts() const;
+
+@@ -146,13 +154,14 @@ public:
+         String extension_id;
+         String name;
+     };
+-    Optional<CommandTarget> command_target(StringView shortcut) const;
++    // The extension ID is that of a loaded extension, which may be a copy.
++    Optional<CommandTarget> command_target(BrowsingSession const&, StringView shortcut) const;
+
+     struct CommandResponse {
+         String result;
+         String change;
+     };
+-    ErrorOr<CommandResponse, String> command_request(StringView id, StringView function, StringView arguments);
++    ErrorOr<CommandResponse, String> command_request(Extension const&, StringView function, StringView arguments);
+
+     // Whether the toolbar button of the extension with the ID shows in the toolbar, rather than only in the extensions
+     // menu. Each one does until the user takes it off.
+@@ -199,6 +208,13 @@ public:
+     // those that the user removed, and the packages of installs that were never answered.
+     Vector<String> prepare_installed_for_start(ProfileOwnership, Vector<String>& warnings);
+     ErrorOr<NonnullRefPtr<Extension>, ExtensionError> load_installed(StringView id);
++    // Loads a copy of the installed extension for the session, which granted it. The copy has a registry of its own in
++    // the directory of the session, with the package that is installed now, so it shares no storage, permission or
++    // UUID with any other.
++    ErrorOr<NonnullRefPtr<Extension>, ExtensionError> load_copy(BrowsingSession&, StringView id);
++    // Deletes what the copies in the directory of a session keep of extensions that are no longer installed. Returns the
++    // origins that they had, whose site data in the session is to be deleted. No such copy may be loaded.
++    Vector<String> delete_copies_of_removed_extensions(ByteString const& directory) const;
+     // The source is an installed ID for reapproval and a user-selected file path otherwise.
+     ErrorOr<ExtensionInstallPrompt, ExtensionError> begin_install(StringView source, bool is_reapproval);
+     struct InstallAnswer {
+@@ -234,7 +250,10 @@ public:
+
+     Vector<NonnullRefPtr<Extension>> const& extensions() const { return m_extensions; }
+     URL::URL new_tab_page_url(IsPrivate, URL::URL const& configured_url) const;
++    URL::URL new_tab_page_url(BrowsingSession const&, URL::URL const& configured_url) const;
+     RefPtr<Extension> find_by_id(StringView id) const;
++    // The one that runs in the session for the installed or folder extension with the ID, if any does.
++    RefPtr<Extension> find_for(BrowsingSession const&, StringView installed_id) const;
+
+     // The settings, as "namespace.name", whose controlling extension or value changed since the last call.
+     Vector<String> take_changed_settings(URL::URL const& configured_new_tab_page);
+@@ -244,7 +263,16 @@ public:
+     RefPtr<Extension> extension_for_url(URL::URL const&) const;
+
+ private:
++    FFI::ExtensionRegistry* registry_of(Extension const&) const;
++    // The new tab page of an extension of this registry alone, which may not be loaded.
++    Optional<URL::URL> own_new_tab_page_url() const;
++
+     FFI::ExtensionRegistry* m_registry { nullptr };
++    // What a copy's registry is made with.
++    ByteString m_directory;
++    String m_ui_locale;
++    Vector<String> m_browser_shortcuts;
++    bool m_allow_unsigned { false };
+     Vector<NonnullRefPtr<Extension>> m_extensions;
+ };
+
+--- a/Libraries/LibWebView/ExtensionSidebar.cpp
++++ b/Libraries/LibWebView/ExtensionSidebar.cpp
+@@ -80,8 +80,8 @@ class HeadlessSidebarView final : public HeadlessWebView {
+ public:
+     AK_ALLOC_WITH_KMALLOC;
+
+-    HeadlessSidebarView(Core::AnonymousBuffer theme, u64 window_id)
+-        : HeadlessWebView(move(theme), { 320, 600 })
++    HeadlessSidebarView(Core::AnonymousBuffer theme, BrowsingSession& session, u64 window_id)
++        : HeadlessWebView(move(theme), { 320, 600 }, session)
+     {
+         m_extension_sidebar_window = window_id;
+     }
+@@ -113,13 +113,13 @@ private:
+     NonnullOwnPtr<HeadlessSidebarView> m_view;
+ };
+
+-OwnPtr<ExtensionSidebar> Application::create_extension_sidebar(ViewImplementation&, u64 window_id, String extension_id)
++OwnPtr<ExtensionSidebar> Application::create_extension_sidebar(ViewImplementation& tab, u64 window_id, String extension_id)
+ {
+     auto path = LexicalPath::join(s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+     auto theme = Gfx::load_system_theme(path.string());
+     if (theme.is_error())
+         return {};
+-    auto view = make<HeadlessSidebarView>(theme.release_value(), window_id);
++    auto view = make<HeadlessSidebarView>(theme.release_value(), tab.session(), window_id);
+     if (view->initialize().is_error())
+         return {};
+     return make<HeadlessSidebar>(move(extension_id), move(view));
+@@ -130,7 +130,7 @@ static void send_panel_event(Extension const& extension, String const& name, u64
+     if (!extension.has_side_panel_permission())
+         return;
+     JsonObject info;
+-    info.set("windowId"sv, window_id);
++    info.set("windowId"sv, *ExtensionTabs::script_window_id(window_id));
+     if (sidebar.tab_id.has_value())
+         info.set("tabId"sv, *sidebar.tab_id);
+     info.set("path"sv, MUST(String::from_utf8(sidebar.url().serialize_path())));
+@@ -146,7 +146,7 @@ ErrorOr<void, String> Application::open_extension_sidebar(u64 window_id, Extensi
+ {
+     auto tab = ExtensionTabs::active_tab_of(window_id);
+     if (!tab.has_value())
+-        return MUST(String::formatted("No window with id: {}.", window_id));
++        return MUST(String::formatted("No window with id: {}.", *ExtensionTabs::script_window_id(window_id)));
+     return open_extension_sidebar(window_id, extension, tab->view_id());
+ }
+
+@@ -156,7 +156,7 @@ ErrorOr<void, String> Application::open_extension_sidebar(u64 window_id, Extensi
+     if (!state.has_value() && tab_id.has_value())
+         return MUST(String::formatted("No active side panel for tabId: {}", *tab_id));
+     if (!state.has_value())
+-        return MUST(String::formatted("No active side panel for windowId: {}", window_id));
++        return MUST(String::formatted("No active side panel for windowId: {}", *ExtensionTabs::script_window_id(window_id)));
+     auto url = URL::Parser::basic_parse(state->path, extension.base_url());
+     if (!url.has_value() || !url->origin().is_same_origin(extension.base_url().origin()))
+         return "The sidebar must show a page of the extension"_string;
+@@ -165,10 +165,10 @@ ErrorOr<void, String> Application::open_extension_sidebar(u64 window_id, Extensi
+     auto tab = ExtensionTabs::active_tab_of(window_id);
+     // NB: The sidebar opens only in a window that the extension runs in.
+     if (!tab.has_value() || !ExtensionTabs::is_tab_of(extension, *tab))
+-        return MUST(String::formatted("No window with id: {}.", window_id));
++        return MUST(String::formatted("No window with id: {}.", *ExtensionTabs::script_window_id(window_id)));
+     auto* panel = extension_sidebar_for_scope(window_id, owner);
+     auto opening = !panel || panel->extension_id() != extension.id();
+-    if (opening && !extension.has_sidebar() && !extension.has_side_panel_registration(window_id, owner))
++    if (opening && !extension.has_sidebar() && !extension.has_side_panel_registration(*ExtensionTabs::script_window_id(window_id), owner))
+         return {};
+     if (owner.has_value() && *owner != tab->view_id()) {
+         if (opening) {
+@@ -302,7 +302,7 @@ ErrorOr<void, String> Application::close_extension_side_panel(u64 window_id, Ext
+     if (!extension.has_side_panel(tab_id)) {
+         if (tab_id.has_value())
+             return MUST(String::formatted("No active tab-specific side panel for tabId: {}", *tab_id));
+-        return MUST(String::formatted("No active side panel for windowId: {}", window_id));
++        return MUST(String::formatted("No active side panel for windowId: {}", *ExtensionTabs::script_window_id(window_id)));
+     }
+     if (tab_id.has_value() && m_extension_sidebars_to_open_on_activation.get(*tab_id) == extension.id())
+         m_extension_sidebars_to_open_on_activation.remove(*tab_id);
+@@ -376,7 +376,7 @@ bool Application::can_toggle_extension_sidebar(Extension const& extension, Optio
+         return true;
+     auto owner = extension.has_side_panel(tab_id) ? tab_id : Optional<u64> {};
+     auto* panel = extension_sidebar_for_scope(*window, owner);
+-    return (panel && panel->extension_id() == extension.id()) || extension.has_side_panel_registration(*window, owner);
++    return (panel && panel->extension_id() == extension.id()) || extension.has_side_panel_registration(*ExtensionTabs::script_window_id(window), owner);
+ }
+
+ bool Application::extension_sidebar_is_open(u64 window_id, StringView extension_id) const
+--- a/Libraries/LibWebView/ExtensionTabs.cpp
++++ b/Libraries/LibWebView/ExtensionTabs.cpp
+@@ -110,10 +110,36 @@ static u16 events_of(FFI::FfiPlacementEvent const& event)
+
+ // Which window each tab is in, where, and which window has the focus, as the Hub derives it from the reports of the UI's
+ // windows and the lifetime of views. See window_model.rs.
+-static FFI::WindowModel& window_model()
++// NB: Each realm has a model of its own, so that nothing the model answers for one tells of the windows of another.
++struct RealmWindows {
++    FFI::WindowModel* model { FFI::web_extensions_window_model_create() };
++    u64 focused_outside_private { 0 };
++    struct {
++        Optional<u64> any;
++        Optional<u64> outside_private_windows;
++    } sent;
++};
++
++static HashMap<u64, RealmWindows>& window_models()
+ {
+-    static FFI::WindowModel* model = FFI::web_extensions_window_model_create();
+-    return *model;
++    static NeverDestroyed<HashMap<u64, RealmWindows>> models;
++    return *models;
++}
++
++static FFI::WindowModel& window_model(u64 realm)
++{
++    return *window_models().ensure(realm).model;
++}
++
++void session_did_end(u64 realm)
++{
++    if (auto windows = window_models().take(realm); windows.has_value())
++        FFI::web_extensions_window_model_destroy(windows->model);
++}
++
++static u64 realm_of(ViewImplementation const& view)
++{
++    return view.session().extension_realm();
+ }
+
+ static u64 now_in_milliseconds()
+@@ -122,16 +148,17 @@ static u64 now_in_milliseconds()
+ }
+
+ // The window that had the focus last of those that extensions that run in private windows, or else the others, see.
+-static Optional<u64> last_focused_window(IsPrivate may_be_private)
++static Optional<u64> last_focused_window(u64 realm, IsPrivate may_be_private)
+ {
+-    auto window_id = FFI::web_extensions_window_model_last_focused_window(&window_model(), may_be_private == IsPrivate::Yes);
+-    return window_id != 0 ? Optional<u64> { window_id } : Optional<u64> {};
++    auto window_id = FFI::web_extensions_window_model_last_focused_window(&window_model(realm), may_be_private == IsPrivate::Yes);
++    return window_id != 0 ? Optional<u64> { scoped_window_id(realm, window_id) } : Optional<u64> {};
+ }
+
+ static Optional<FFI::FfiPlacement> placement_of(ViewImplementation const& view)
+ {
++    auto windows = window_models().find(realm_of(view));
+     FFI::FfiPlacement placement {};
+-    if (!FFI::web_extensions_window_model_placement(&window_model(), view.view_id(), &placement))
++    if (windows == window_models().end() || !FFI::web_extensions_window_model_placement(windows->value.model, view.view_id(), &placement))
+         return {};
+     return placement;
+ }
+@@ -173,7 +200,7 @@ bool is_tab(ViewImplementation const& view)
+
+ bool is_tab_of(Extension const& extension, ViewImplementation const& view)
+ {
+-    return is_tab(view) && extension.may_run_in(view.is_private());
++    return is_tab(view) && extension.may_run_in(view.session());
+ }
+
+ static TabState state_of(ViewImplementation const& view)
+@@ -198,13 +225,13 @@ struct PlacedView {
+     FFI::FfiPlacement placement;
+ };
+
+-// The tabs that extensions see, in the order of their windows and of their places in them. A tab that waits for the UI to
++// The tabs of the realm that extensions see, in the order of their windows and of their places in them. A tab that waits for the UI to
+ // put it in a window is where extensions last heard it was, and a tab that they never heard of is none that they see.
+-static Vector<PlacedView> placed_tab_views()
++static Vector<PlacedView> placed_tab_views(u64 realm)
+ {
+     Vector<PlacedView> views;
+     ViewImplementation::for_each_view([&](ViewImplementation& view) {
+-        if (!is_tab(view))
++        if (!is_tab(view) || realm_of(view) != realm)
+             return IterationDecision::Continue;
+         if (auto placement = placement_of(view); placement.has_value())
+             views.append({ &view, *placement });
+@@ -224,10 +251,14 @@ void extension_did_load(Extension& extension)
+ {
+     if (s_an_extension_is_loaded && !extension.has_side_panel_permission())
+         return;
+-    for (auto const& placed : placed_tab_views()) {
+-        if (!s_an_extension_is_loaded)
+-            tab_states().set(placed.view->view_id(), state_of(*placed.view));
+-        if (extension.has_side_panel_permission())
++    if (!s_an_extension_is_loaded) {
++        for (auto realm : window_models().keys()) {
++            for (auto const& placed : placed_tab_views(realm))
++                tab_states().set(placed.view->view_id(), state_of(*placed.view));
++        }
++    }
++    if (extension.has_side_panel_permission()) {
++        for (auto const& placed : placed_tab_views(extension.realm()))
+             extension.register_side_panel(placed.placement.window_id, placed.view->view_id());
+     }
+     s_an_extension_is_loaded = true;
+@@ -241,7 +272,7 @@ static ExtensionTab tab_of(ViewImplementation const& view, FFI::FfiPlacement pla
+         .index = placement.index,
+         .window_id = placement.window_id,
+         .active = placement.active,
+-        .focused = placement.active && placement.window_id == FFI::web_extensions_window_model_focused_window(&window_model()),
++        .focused = placement.active && placement.window_id == FFI::web_extensions_window_model_focused_window(&window_model(realm_of(view))),
+         .pinned = state.pinned,
+         .audible = state.audible,
+         .muted = state.muted,
+@@ -254,6 +285,7 @@ static ExtensionTab tab_of(ViewImplementation const& view, FFI::FfiPlacement pla
+         .title = move(state.title),
+         .favicon_url = move(state.favicon_url),
+         .is_private = view.is_private() == IsPrivate::Yes,
++        .realm = realm_of(view),
+     };
+ }
+
+@@ -265,9 +297,9 @@ static Optional<ExtensionTab> tab_of(ViewImplementation const& view)
+     return tab_of(view, *placement);
+ }
+
+-static Vector<ExtensionTab> placed_tabs()
++static Vector<ExtensionTab> placed_tabs(u64 realm)
+ {
+-    auto views = placed_tab_views();
++    auto views = placed_tab_views(realm);
+     Vector<ExtensionTab> tabs;
+     tabs.ensure_capacity(views.size());
+     for (auto const& placed : views)
+@@ -275,15 +307,15 @@ static Vector<ExtensionTab> placed_tabs()
+     return tabs;
+ }
+
+-// Sends the event of a tab that is as private as given to each document of an extension that listens to it and sees the
++// Sends the event of a tab of the session to each document of an extension that listens to it and sees the
+ // tab, with the arguments that the extension sees, if it sees any.
+-static void fire(Event event, IsPrivate is_private, String const& event_name, Function<Optional<String>(Extension const&)> const& arguments_of)
++static void fire(Event event, BrowsingSession const& session, String const& event_name, Function<Optional<String>(Extension const&)> const& arguments_of)
+ {
+     auto const& documents = listening_documents();
+     if (documents.is_empty())
+         return;
+     for (auto const& extension : Application::extension_registry().extensions()) {
+-        if (!extension->may_run_in(is_private))
++        if (!extension->may_run_in(session))
+             continue;
+         Optional<Optional<String>> arguments;
+         WebContentPage::for_each_extension_document(*extension, [&](WebContentPage& page, Web::HTML::CrossProcessId document_id) {
+@@ -297,12 +329,21 @@ static void fire(Event event, IsPrivate is_private, String const& event_name, Fu
+     }
+ }
+
+-// The window that extensions that do not run in private windows last heard has the focus, or 0 for none.
+-static u64 s_focused_window_outside_private_windows = 0;
++// The events of a change of the windows of one realm.
++struct PlacementEvents {
++    u64 realm { 0 };
++    Vector<FFI::FfiPlacementEvent> events;
++};
+
+ // Tells each document of an extension that listens to them of the events of the change that the extension sees.
+-static void deliver(Vector<FFI::FfiPlacementEvent> const& events)
++static void deliver(PlacementEvents const& change)
+ {
++    // NB: The window of each realm that extensions that do not run in private windows last heard has the focus, or 0.
++    auto windows = window_models().find(change.realm);
++    if (windows == window_models().end())
++        return;
++    auto const& events = change.events;
++    auto& focused_window_outside_private_windows = windows->value.focused_outside_private;
+     // NB: For an extension that does not run in private windows, the focus leaves every window as a private one gets
+     //     it, as in other browsers. It hears of that once, as of any change of focus.
+     Vector<Optional<u64>> focus_outside_private_windows;
+@@ -311,14 +352,16 @@ static void deliver(Vector<FFI::FfiPlacementEvent> const& events)
+         if (events[i].kind != FFI::FfiPlacementEventKind::FocusChanged)
+             continue;
+         auto window_id = events[i].is_private ? 0 : events[i].window_id;
+-        if (window_id != s_focused_window_outside_private_windows)
+-            focus_outside_private_windows[i] = s_focused_window_outside_private_windows = window_id;
++        if (window_id != focused_window_outside_private_windows)
++            focus_outside_private_windows[i] = focused_window_outside_private_windows = window_id;
+     }
+     auto const& documents = listening_documents();
+     if (documents.is_empty() || events.is_empty())
+         return;
+     Optional<Vector<ExtensionTab>> tabs;
+     for (auto const& extension : Application::extension_registry().extensions()) {
++        if (extension->realm() != change.realm)
++            continue;
+         struct Listener {
+             NonnullRefPtr<WebContentPage> page;
+             Web::HTML::CrossProcessId document_id;
+@@ -344,8 +387,8 @@ static void deliver(Vector<FFI::FfiPlacementEvent> const& events)
+                 continue;
+             }
+             if (!tabs.has_value())
+-                tabs = placed_tabs();
+-            extension->for_each_placement_event(event, *tabs, window_model(), [&](StringView name, String const& arguments) {
++                tabs = placed_tabs(change.realm);
++            extension->for_each_placement_event(event, *tabs, window_model(change.realm), [&](StringView name, String const& arguments) {
+                 auto bit = event_named(name);
+                 VERIFY(bit.has_value());
+                 auto event_name = MUST(String::from_utf8(name));
+@@ -362,7 +405,7 @@ static void deliver(Vector<FFI::FfiPlacementEvent> const& events)
+ // runtime.getContexts().
+ static void send_window_to_pages(ViewImplementation& view)
+ {
+-    auto window_id = window_id_of(view);
++    auto window_id = script_window_id(window_id_of(view));
+     ViewImplementation::for_each_view([&](ViewImplementation& each) {
+         auto is_popup_of_view = each.is_extension_popup() && each.owner_view_id() == view.view_id();
+         if ((&each != &view && !is_popup_of_view) || !each.has_traversable())
+@@ -388,17 +431,17 @@ enum class DeliverEvents : u8 {
+ };
+
+ // The events of the changes that are not delivered yet, in the order in which the model made them.
+-static Vector<Vector<FFI::FfiPlacementEvent>>& undelivered_events()
++static Vector<PlacementEvents>& undelivered_events()
+ {
+-    static NeverDestroyed<Vector<Vector<FFI::FfiPlacementEvent>>> events;
++    static NeverDestroyed<Vector<PlacementEvents>> events;
+     return *events;
+ }
+
+ static void deliver_undelivered_events()
+ {
+     auto batches = move(undelivered_events());
+-    for (auto const& events : batches)
+-        deliver(events);
++    for (auto const& change : batches)
++        deliver(change);
+ }
+
+ // Whether the extension of the background page runs in private windows. The view knows its extension before it commits
+@@ -412,25 +455,23 @@ static IsPrivate background_page_may_be_private(ViewImplementation const& view)
+     return IsPrivate::No;
+ }
+
+-// Tells the background pages which window they act from, which is the window that had the focus last of those that
++// Tells the background pages of the realm which window they act from, which is the window that had the focus last of those that
+ // their extension sees.
+-static void send_window_to_background_pages()
++static void send_window_to_background_pages(u64 realm)
+ {
+-    static Optional<u64> s_sent_window_id;
+-    static Optional<u64> s_sent_window_id_outside_private_windows;
+-    auto current = last_focused_window(IsPrivate::Yes);
+-    auto current_outside_private_windows = last_focused_window(IsPrivate::No);
++    auto& sent = window_models().ensure(realm).sent;
++    auto current = last_focused_window(realm, IsPrivate::Yes);
++    auto current_outside_private_windows = last_focused_window(realm, IsPrivate::No);
+     auto testing = Application::web_content_options().is_test_mode == IsTestMode::Yes;
+-    if (!testing && current == s_sent_window_id && current_outside_private_windows == s_sent_window_id_outside_private_windows)
++    if (!testing && current == sent.any && current_outside_private_windows == sent.outside_private_windows)
+         return;
+-    s_sent_window_id = current;
+-    s_sent_window_id_outside_private_windows = current_outside_private_windows;
++    sent = { current, current_outside_private_windows };
+     ViewImplementation::for_each_view([&](ViewImplementation& view) {
+-        if (view.is_extension_background_page() && view.has_traversable()) {
++        if (view.is_extension_background_page() && realm_of(view) == realm && view.has_traversable()) {
+             auto window = testing ? window_id_of(view) : background_page_may_be_private(view) == IsPrivate::Yes ? current
+                                                                                                                 : current_outside_private_windows;
+             view.traversable().for_each_hosting_page([&](WebContentPage& page) {
+-                page.async_set_extension_view(Web::WebExtensions::ExtensionViewType::BackgroundPage, {}, window);
++                page.async_set_extension_view(Web::WebExtensions::ExtensionViewType::BackgroundPage, {}, script_window_id(window));
+             });
+         }
+         return IterationDecision::Continue;
+@@ -438,23 +479,25 @@ static void send_window_to_background_pages()
+ }
+
+ // What the Hub does as the placement of tabs changes, with the events of the change.
+-static void placement_did_change(Vector<FFI::FfiPlacementEvent> events, DeliverEvents when = DeliverEvents::Now)
++static void placement_did_change(u64 realm, Vector<FFI::FfiPlacementEvent> events, DeliverEvents when = DeliverEvents::Now)
+ {
+     schedule_tick();
+     for (auto const& event : events) {
+         using Kind = FFI::FfiPlacementEventKind;
+         if (s_an_extension_is_loaded && first_is_one_of(event.kind, Kind::WindowCreated, Kind::WindowRemoved, Kind::TabCreated, Kind::TabRemoved)) {
+-            for (auto const& extension : Application::extension_registry().extensions())
+-                extension->update_side_panel_registration(event);
++            for (auto const& extension : Application::extension_registry().extensions()) {
++                if (extension->realm() == realm)
++                    extension->update_side_panel_registration(event);
++            }
+         }
+         if (event.kind == FFI::FfiPlacementEventKind::TabDetached)
+-            Application::the().close_extension_sidebar_for_tab(event.other_id, event.tab_id);
++            Application::the().close_extension_sidebar_for_tab(scoped_window_id(realm, event.other_id), event.tab_id);
+         if (event.kind == FFI::FfiPlacementEventKind::TabActivated)
+-            Application::the().refresh_extension_sidebar(event.window_id, true);
++            Application::the().refresh_extension_sidebar(scoped_window_id(realm, event.window_id), true);
+         if (event.kind == FFI::FfiPlacementEventKind::WindowRemoved)
+-            Application::the().close_extension_sidebars_in_window(event.window_id);
++            Application::the().close_extension_sidebars_in_window(scoped_window_id(realm, event.window_id));
+         if (event.kind == FFI::FfiPlacementEventKind::TabRemoved) {
+-            Application::the().close_extension_sidebar_for_tab(event.window_id, event.tab_id);
++            Application::the().close_extension_sidebar_for_tab(scoped_window_id(realm, event.window_id), event.tab_id);
+             tab_states().remove(event.tab_id);
+             continue;
+         }
+@@ -468,10 +511,10 @@ static void placement_did_change(Vector<FFI::FfiPlacementEvent> events, DeliverE
+         send_window_to_pages(*view);
+     }
+     settle_awaited_tabs();
+-    send_window_to_background_pages();
++    send_window_to_background_pages(realm);
+     // NB: Events that wait for the event loop go out before those of a later change, so that extensions hear of the
+     //     changes in the order in which they happened.
+-    undelivered_events().append(move(events));
++    undelivered_events().append({ realm, move(events) });
+     if (when == DeliverEvents::Now) {
+         deliver_undelivered_events();
+         return;
+@@ -491,16 +534,23 @@ static bool has_ui()
+
+ static void tick()
+ {
+-    Vector<FFI::FfiPlacementEvent> events;
+-    FFI::web_extensions_window_model_tick(&window_model(), has_ui(), now_in_milliseconds(), &events, collect_placement_event);
+-    placement_did_change(move(events));
++    for (auto realm : window_models().keys()) {
++        Vector<FFI::FfiPlacementEvent> events;
++        FFI::web_extensions_window_model_tick(&window_model(realm), has_ui(), now_in_milliseconds(), &events, collect_placement_event);
++        placement_did_change(realm, move(events));
++    }
+ }
+
+ // NB: A tab that waits for the UI to put it in a window becomes a window of its own once it waited long enough.
+ static void schedule_tick()
+ {
+     static NeverDestroyed<NonnullRefPtr<Core::Timer>> timer { Core::Timer::create_single_shot(AK::Duration::zero(), tick) };
+-    auto deadline = FFI::web_extensions_window_model_next_deadline(&window_model());
++    u64 deadline = 0;
++    for (auto const& [_, model] : window_models()) {
++        auto deadline_of_model = FFI::web_extensions_window_model_next_deadline(model.model);
++        if (deadline_of_model != 0 && (deadline == 0 || deadline_of_model < deadline))
++            deadline = deadline_of_model;
++    }
+     if (deadline == 0) {
+         (*timer)->stop();
+         return;
+@@ -516,9 +566,9 @@ bool window_did_report(WindowReport const& report)
+     Vector<u64> view_ids;
+     view_ids.ensure_capacity(report.view_ids.size());
+     for (auto const& view_id : report.view_ids) {
+-        // NB: The privacy of a tab is that of its view, so a report that mixes them tells nothing true.
++        // NB: The privacy and the realm of a tab are those of its view, so a report that mixes them tells nothing true.
+         if (view_id.has_value()) {
+-            if (auto view = ViewImplementation::find_view_by_id(*view_id); view.has_value() && (view->is_private() == IsPrivate::Yes) != report.is_private)
++            if (auto view = ViewImplementation::find_view_by_id(*view_id); view.has_value() && ((view->is_private() == IsPrivate::Yes) != report.is_private || realm_of(*view) != report.realm))
+                 return false;
+         }
+         view_ids.unchecked_append(view_id.value_or(0));
+@@ -540,8 +590,8 @@ bool window_did_report(WindowReport const& report)
+         .is_private = report.is_private,
+     };
+     Vector<FFI::FfiPlacementEvent> events;
+-    auto accepted = FFI::web_extensions_window_model_report(&window_model(), &ffi_report, has_ui(), now_in_milliseconds(), &events, collect_placement_event);
+-    placement_did_change(move(events));
++    auto accepted = FFI::web_extensions_window_model_report(&window_model(report.realm), &ffi_report, has_ui(), now_in_milliseconds(), &events, collect_placement_event);
++    placement_did_change(report.realm, move(events));
+     return accepted;
+ }
+
+@@ -614,7 +664,7 @@ static Optional<u64> last_focused_window_for_testing(ViewImplementation const& v
+     for (auto const& [test_view_id, ui] : test_uis()) {
+         if (!ui.extension_uuids.contains(*uuid))
+             continue;
+-        auto window_id = FFI::web_extensions_window_model_last_focused_window_for_testing(&window_model(), test_view_id, background_page_may_be_private(view) == IsPrivate::Yes, [](u64 owner, u64 key) {
++        auto window_id = FFI::web_extensions_window_model_last_focused_window_for_testing(&window_model(0), test_view_id, background_page_may_be_private(view) == IsPrivate::Yes, [](u64 owner, u64 key) {
+             return test_window_owners().get(key) == owner;
+         });
+         if (window_id != 0)
+@@ -679,7 +729,7 @@ static void send_to_test_ui(u64 test_view_id, String request_json)
+ // NB: The answer comes after the reports of the change, but a tab that the UI opened for it may be one that extensions
+ //     hear of only once the event loop runs, so the call settles after that.
+ // NB: The page of the test that reported the window does its requests, or else the UI.
+-static void send_window_request(u64 window_key, WindowRequest request, WindowRequestCallback on_done)
++static void send_window_request(Extension const& extension, u64 window_key, WindowRequest request, WindowRequestCallback on_done)
+ {
+     auto test_view_id = test_window_owners().get(window_key);
+     if (!test_view_id.has_value() && !ui_window_request_handler()) {
+@@ -688,6 +738,7 @@ static void send_window_request(u64 window_key, WindowRequest request, WindowReq
+     }
+     static u64 s_next_request_id = 1;
+     request.id = s_next_request_id++;
++    request.realm = extension.realm();
+     if (test_view_id.has_value())
+         send_to_test_ui(*test_view_id, window_request_json(request));
+     else
+@@ -748,9 +799,9 @@ static void test_ui_did_close(u64 test_view_id)
+     Vector<FFI::FfiPlacementEvent> events;
+     for (auto key : keys) {
+         test_window_owners().remove(key);
+-        FFI::web_extensions_window_model_forget_window(&window_model(), key, has_ui(), now_in_milliseconds(), &events, collect_placement_event);
++        FFI::web_extensions_window_model_forget_window(&window_model(0), key, has_ui(), now_in_milliseconds(), &events, collect_placement_event);
+     }
+-    placement_did_change(move(events), DeliverEvents::Later);
++    placement_did_change(0, move(events), DeliverEvents::Later);
+     fail_unanswered_window_requests(test_view_id);
+ }
+
+@@ -787,7 +838,7 @@ static void report_window_for_testing(ViewImplementation& view, StringView repor
+         return;
+     }
+     // NB: A report that the browser would not take opens and closes no tabs.
+-    if (!FFI::web_extensions_window_model_takes_reports_of(&window_model(), report.window_key)) {
++    if (!FFI::web_extensions_window_model_takes_reports_of(&window_model(0), report.window_key)) {
+         answer("The browser did not take the report"_string);
+         return;
+     }
+@@ -948,8 +999,9 @@ void play_ui_for_testing(ViewImplementation& view, StringView action, StringView
+
+ Optional<ViewImplementation&> active_tab_of(u64 window_id)
+ {
+-    for (auto const& placed : placed_tab_views()) {
+-        if (placed.placement.window_id == window_id && placed.placement.active)
++    auto realm = window_id >> 32;
++    for (auto const& placed : placed_tab_views(realm)) {
++        if (scoped_window_id(realm, placed.placement.window_id) == window_id && placed.placement.active)
+             return *placed.view;
+     }
+     return {};
+@@ -957,14 +1009,14 @@ Optional<ViewImplementation&> active_tab_of(u64 window_id)
+
+ Optional<u64> window_key_of(u64 window_id)
+ {
+-    auto key = FFI::web_extensions_window_model_key_of(&window_model(), window_id);
++    auto key = FFI::web_extensions_window_model_key_of(&window_model(window_id >> 32), *script_window_id(window_id));
+     return key ? Optional<u64> { key } : Optional<u64> {};
+ }
+
+-Optional<u64> focused_window()
++Optional<u64> focused_window(u64 realm)
+ {
+-    auto window_id = FFI::web_extensions_window_model_focused_window(&window_model());
+-    return window_id != 0 ? Optional<u64> { window_id } : Optional<u64> {};
++    auto window_id = FFI::web_extensions_window_model_focused_window(&window_model(realm));
++    return window_id != 0 ? Optional<u64> { scoped_window_id(realm, window_id) } : Optional<u64> {};
+ }
+
+ Optional<u64> window_id_of(ViewImplementation const& view)
+@@ -976,7 +1028,7 @@ Optional<u64> window_id_of(ViewImplementation const& view)
+             if (auto window = last_focused_window_for_testing(view); window.has_value())
+                 return window;
+         }
+-        return last_focused_window(background_page_may_be_private(view));
++        return last_focused_window(realm_of(view), background_page_may_be_private(view));
+     }
+     // NB: A popup is in the window of the tab that it opened for.
+     if (view.is_extension_popup()) {
+@@ -984,7 +1036,7 @@ Optional<u64> window_id_of(ViewImplementation const& view)
+         return owner.has_value() ? window_id_of(*owner) : Optional<u64> {};
+     }
+     if (auto placement = placement_of(view); placement.has_value())
+-        return placement->window_id;
++        return scoped_window_id(realm_of(view), placement->window_id);
+     return {};
+ }
+
+@@ -1008,8 +1060,32 @@ static void place_opened_tab(WeakPtr<ViewImplementation> const& view)
+     if (!view || !is_tab(*view))
+         return;
+     Vector<FFI::FfiPlacementEvent> events;
+-    FFI::web_extensions_window_model_tab_opened(&window_model(), view->view_id(), view->is_private() == IsPrivate::Yes, has_ui(), now_in_milliseconds(), &events, collect_placement_event);
+-    placement_did_change(move(events));
++    FFI::web_extensions_window_model_tab_opened(&window_model(realm_of(*view)), view->view_id(), view->is_private() == IsPrivate::Yes, has_ui(), now_in_milliseconds(), &events, collect_placement_event);
++    placement_did_change(realm_of(*view), move(events));
++}
++
++Optional<ViewImplementation&> opener_in(BrowsingSession const& session)
++{
++    auto realm = session.extension_realm();
++    if (auto window_id = last_focused_window(realm, IsPrivate::No); window_id.has_value()) {
++        if (auto tab = active_tab_of(*window_id); tab.has_value())
++            return tab;
++    }
++    for (auto const& placed : placed_tab_views(realm))
++        return *placed.view;
++    return {};
++}
++
++void session_did_enable_extensions(BrowsingSession const& session)
++{
++    Vector<WeakPtr<ViewImplementation>> views;
++    ViewImplementation::for_each_view([&](ViewImplementation& view) {
++        if (&view.session() == &session && is_tab(view) && !placement_of(view).has_value())
++            views.append(view.make_weak_ptr());
++        return IterationDecision::Continue;
++    });
++    for (auto const& view : views)
++        place_opened_tab(view);
+ }
+
+ void view_did_open_from(ViewImplementation const& opener, ViewImplementation& view)
+@@ -1062,14 +1138,14 @@ void view_did_change(ViewImplementation const& view)
+     if (listening_documents().is_empty())
+         return;
+     if (auto tab = tab_of(view); tab.has_value() && !changes.is_empty()) {
+-        fire(Event::Updated, view.is_private(), "tabs.onUpdated"_string, [&](Extension const& extension) {
++        fire(Event::Updated, view.session(), "tabs.onUpdated"_string, [&](Extension const& extension) {
+             return extension.tab_updated_event_arguments(*tab, changes);
+         });
+     }
+     // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/onZoomChange
+     if (old_zoom != new_zoom) {
+         auto arguments = MUST(String::formatted("[{{\"tabId\":{},\"oldZoomFactor\":{},\"newZoomFactor\":{},\"zoomSettings\":{{\"mode\":\"automatic\",\"scope\":\"per-origin\",\"defaultZoomFactor\":{}}}}}]", view.view_id(), old_zoom, new_zoom, Application::settings().zoom_for_host({}, IsPrivate::No)));
+-        fire(Event::ZoomChange, view.is_private(), "tabs.onZoomChange"_string, [&](Extension const&) -> Optional<String> {
++        fire(Event::ZoomChange, view.session(), "tabs.onZoomChange"_string, [&](Extension const&) -> Optional<String> {
+             return arguments;
+         });
+     }
+@@ -1215,16 +1291,18 @@ void view_will_close(ViewImplementation const& view)
+     }
+     settle_awaited_tabs(view.view_id());
+     test_ui_did_close(view.view_id());
++    if (!window_models().contains(realm_of(view)))
++        return;
+     Vector<FFI::FfiPlacementEvent> events;
+-    FFI::web_extensions_window_model_tab_closed(&window_model(), view.view_id(), has_ui(), now_in_milliseconds(), &events, collect_placement_event);
+-    placement_did_change(move(events), DeliverEvents::Later);
++    FFI::web_extensions_window_model_tab_closed(&window_model(realm_of(view)), view.view_id(), has_ui(), now_in_milliseconds(), &events, collect_placement_event);
++    placement_did_change(realm_of(view), move(events), DeliverEvents::Later);
+ }
+
+ Vector<u64> tab_ids_of(Extension const& extension)
+ {
+     Vector<u64> ids;
+-    for (auto const& placed : placed_tab_views()) {
+-        if (extension.may_run_in(placed.view->is_private()))
++    for (auto const& placed : placed_tab_views(extension.realm())) {
++        if (extension.may_run_in(placed.view->session()))
+             ids.append(placed.view->view_id());
+     }
+     return ids;
+@@ -1233,7 +1311,7 @@ Vector<u64> tab_ids_of(Extension const& extension)
+ Vector<u64> tab_ids(IsPrivate is_private)
+ {
+     Vector<u64> ids;
+-    for (auto const& placed : placed_tab_views()) {
++    for (auto const& placed : placed_tab_views(0)) {
+         if (placed.view->is_private() == is_private)
+             ids.append(placed.view->view_id());
+     }
+@@ -1262,7 +1340,7 @@ ErrorOr<void, String> open_options_page(Extension const& extension, Optional<Vie
+     auto is_private = opener.has_value() ? opener->is_private() : IsPrivate::No;
+     Optional<ViewImplementation&> showing;
+     ViewImplementation::for_each_view([&](ViewImplementation& view) {
+-        if (!is_tab(view) || view.is_private() != is_private || !view.url().equals(*url, URL::ExcludeFragment::Yes))
++        if (!is_tab_of(extension, view) || view.is_private() != is_private || !view.url().equals(*url, URL::ExcludeFragment::Yes))
+             return IterationDecision::Continue;
+         showing = view;
+         return IterationDecision::Break;
+@@ -1503,7 +1581,7 @@ struct PendingCall {
+     void answer_with_window(u64 window_id, bool populate) const
+     {
+         auto arguments = MUST(String::formatted("[{},{{\"populate\":{}}}]", window_id, populate));
+-        auto action = extension->handle_tabs_request("windows.get"sv, arguments, placed_tabs(), window_model(), {});
++        auto action = extension->handle_tabs_request("windows.get"sv, arguments, placed_tabs(extension->realm()), window_model(extension->realm()), {});
+         if (action.kind == ExtensionTabsAction::Kind::Result)
+             respond({}, move(action.string));
+         else
+@@ -1522,7 +1600,7 @@ static void place_created_tab(PendingCall const& call, u64 view_id, u64 window_k
+         else
+             call.respond(MUST(String::formatted("Invalid tab ID: {}", view_id)));
+     };
+-    auto move_tab = [view_id, window_key, index, answer](Optional<String> error, Optional<u64>) mutable {
++    auto move_tab = [call, view_id, window_key, index, answer](Optional<String> error, Optional<u64>) mutable {
+         if (error.has_value() || !index.has_value()) {
+             answer({});
+             return;
+@@ -1531,8 +1609,8 @@ static void place_created_tab(PendingCall const& call, u64 view_id, u64 window_k
+         request.kind = WindowRequest::Kind::MoveTabs;
+         // NB: The strip may have changed since the call, such as by another tab that a call opened, so the index
+         //     becomes a position in it only now.
+-        request.moves.append({ view_id, window_key, FFI::web_extensions_window_model_strip_position(&window_model(), view_id, window_key, *index) });
+-        send_window_request(window_key, move(request), [answer = move(answer)](Optional<String> error, Optional<u64>) { answer(move(error)); });
++        request.moves.append({ view_id, window_key, FFI::web_extensions_window_model_strip_position(&window_model(call.extension->realm()), view_id, window_key, *index) });
++        send_window_request(call.extension, window_key, move(request), [answer = move(answer)](Optional<String> error, Optional<u64>) { answer(move(error)); });
+     };
+     if (!pinned) {
+         move_tab({}, {});
+@@ -1542,7 +1620,7 @@ static void place_created_tab(PendingCall const& call, u64 view_id, u64 window_k
+     request.kind = WindowRequest::Kind::SetTabPinned;
+     request.view_id = view_id;
+     request.pinned = true;
+-    send_window_request(window_key, move(request), move(move_tab));
++    send_window_request(call.extension, window_key, move(request), move(move_tab));
+ }
+
+ // A call of tabs.remove(). The tab of the page that made the call is checked last, so that the call answers before
+@@ -1632,7 +1710,7 @@ static void handle_request(WebContentPage& page, Extension const& extension, Can
+     else if (sender_view.has_value() && sender_view->is_extension_background_page() && Application::web_content_options().is_test_mode == IsTestMode::Yes)
+         sender_window_id = last_focused_window_for_testing(*sender_view);
+
+-    auto action = extension.handle_tabs_request(function_name, arguments_json, placed_tabs(), window_model(), sender_tab_id, sender_window_id);
++    auto action = extension.handle_tabs_request(function_name, arguments_json, placed_tabs(extension.realm()), window_model(extension.realm()), sender_tab_id, script_window_id(sender_window_id));
+     // NB: A tab that a page opened is named in other events, as of webNavigation, before the UI reports its window, so a
+     //     call that names such a tab runs again once it is placed or gone. That is soon, as a tab that the UI does not
+     //     report gets a window of its own. A call that also names an ID of no such tab fails at once.
+@@ -1681,8 +1759,8 @@ static void handle_request(WebContentPage& page, Extension const& extension, Can
+         }
+         // NB: A copy of a tab opens in the window of that tab, and a tab for a window opens as private as that window.
+         auto opener = action.tab_id != 0 ? Optional<ViewImplementation&> { *view_of_tab(action.tab_id) } : sender_view;
+-        if (auto window_id = action.window_key != 0 ? FFI::web_extensions_window_model_window_with_key(&window_model(), action.window_key) : 0; window_id != 0) {
+-            if (auto in_window = active_tab_of(window_id); in_window.has_value())
++        if (auto window_id = action.window_key != 0 ? FFI::web_extensions_window_model_window_with_key(&window_model(extension.realm()), action.window_key) : 0; window_id != 0) {
++            if (auto in_window = active_tab_of(scoped_window_id(extension.realm(), window_id)); in_window.has_value())
+                 opener = in_window;
+         }
+         auto view = opener.has_value() ? opener->open_blank_new_tab_for_extension(action.active == true ? Web::HTML::ActivateTab::Yes : Web::HTML::ActivateTab::No, opener->is_private()) : Optional<ViewImplementation&> {};
+@@ -1691,7 +1769,7 @@ static void handle_request(WebContentPage& page, Extension const& extension, Can
+             return;
+         }
+         view->load_from_browser_ui(action.url.value_or_lazy_evaluated([&] {
+-            return Application::extension_registry().new_tab_page_url(view->is_private(), Application::settings().new_tab_page_url());
++            return Application::extension_registry().new_tab_page_url(view->session(), Application::settings().new_tab_page_url());
+         }));
+         when_ready(*view, action.active == true, [call, opens_window = action.opens_window, window_key = action.window_key, pinned = action.pinned.value_or(false), moves = move(action.moves)](ViewImplementation const& view) {
+             auto placement = placement_of(view);
+@@ -1723,7 +1801,7 @@ static void handle_request(WebContentPage& page, Extension const& extension, Can
+             request.kind = WindowRequest::Kind::OpenWindow;
+             request.focused = true;
+             request.urls.append(url.release_value());
+-            send_window_request(action.window_key, move(request), [call](Optional<String> error, Optional<u64> new_window_key) {
++            send_window_request(extension, action.window_key, move(request), [call](Optional<String> error, Optional<u64> new_window_key) {
+                 if (!error.has_value() && !new_window_key.has_value())
+                     error = "The window could not be opened"_string;
+                 call.respond(move(error));
+@@ -1779,7 +1857,7 @@ static void handle_request(WebContentPage& page, Extension const& extension, Can
+             request.kind = WindowRequest::Kind::SetTabPinned;
+             request.view_id = action.tab_id;
+             request.pinned = *action.pinned;
+-            send_window_request(action.window_key, move(request), [call, tab_id = action.tab_id](Optional<String> error, Optional<u64>) {
++            send_window_request(extension, action.window_key, move(request), [call, tab_id = action.tab_id](Optional<String> error, Optional<u64>) {
+                 auto view = ViewImplementation::find_view_by_id(tab_id);
+                 if (!error.has_value() && view.has_value()) {
+                     call.answer_with_tab(*view);
+@@ -1875,7 +1953,7 @@ static void handle_request(WebContentPage& page, Extension const& extension, Can
+             request.window_key = window_key;
+             break;
+         }
+-        send_window_request(window_key, move(request), [call, action = move(action)](Optional<String> error, Optional<u64> new_window_key) {
++        send_window_request(extension, window_key, move(request), [call, action = move(action)](Optional<String> error, Optional<u64> new_window_key) {
+             if (error.has_value()) {
+                 call.respond(move(error));
+                 return;
+@@ -1898,7 +1976,7 @@ static void handle_request(WebContentPage& page, Extension const& extension, Can
+                 call.answer_with_window(action.window_id, action.populate);
+                 return;
+             case ExtensionTabsAction::Kind::OpenWindow: {
+-                auto window_id = new_window_key.has_value() ? FFI::web_extensions_window_model_window_with_key(&window_model(), *new_window_key) : 0;
++                auto window_id = new_window_key.has_value() ? FFI::web_extensions_window_model_window_with_key(&window_model(call.extension->realm()), *new_window_key) : 0;
+                 if (window_id == 0) {
+                     call.respond("The window could not be opened"_string);
+                     return;
+--- a/Libraries/LibWebView/ExtensionTabs.h
++++ b/Libraries/LibWebView/ExtensionTabs.h
+@@ -47,6 +47,8 @@ struct WindowReport {
+     Optional<u64> moved_view_id;
+     // Whether the window is a private one. The Hub takes no report whose tabs are not all as private as the window.
+     bool is_private { false };
++    // The realm of the tabs. The Hub takes no report with a tab of another realm.
++    u64 realm { 0 };
+ };
+
+ // A move of a tab that the Hub asks the UI for: to the index of the window with the key, which may be its own.
+@@ -92,6 +94,8 @@ struct WindowRequest {
+     bool draw_attention { false };
+     // Whether OpenWindow opens a private window.
+     bool is_private { false };
++    // The realm of the extension that asks, whose tabs and windows alone the request may touch.
++    u64 realm { 0 };
+ };
+
+ }
+@@ -112,7 +116,19 @@ bool is_tab(ViewImplementation const&);
+ // Whether the extension sees the view as a tab.
+ bool is_tab_of(Extension const&, ViewImplementation const&);
+
+-// The tabs of the sessions that are as private as given.
++// Each realm counts its windows on its own, and script sees that count. The Hub names a window of any realm with the
++// realm in the upper half, so that a window of one realm is never taken for one of another. Script that names a window
++// outside of its realm names none.
++constexpr u64 scoped_window_id(u64 realm, u64 script_window_id)
++{
++    return script_window_id == 0 || script_window_id > NumericLimits<u32>::max() ? 0 : (realm << 32) + script_window_id;
++}
++constexpr Optional<u64> script_window_id(Optional<u64> window_id)
++{
++    return window_id.has_value() ? Optional<u64> { *window_id & NumericLimits<u32>::max() } : Optional<u64> {};
++}
++
++// The tabs of the default or the private session, as private as given.
+ Vector<u64> tab_ids(IsPrivate);
+ // The tabs that the extension sees.
+ WEBVIEW_API Vector<u64> tab_ids_of(Extension const&);
+@@ -123,8 +139,8 @@ bool when_placed(WebContentPage&, ReadonlySpan<u64> tab_ids, Function<void()> ca
+ Optional<ViewImplementation&> active_tab_of(u64 window_id);
+ WEBVIEW_API Optional<u64> window_id_of(ViewImplementation const&);
+ WEBVIEW_API Optional<u64> window_key_of(u64 window_id);
+-// The window that has the focus, if one has.
+-Optional<u64> focused_window();
++// The window of the realm that has the focus, if one has.
++Optional<u64> focused_window(u64 realm);
+
+ // The UI reported one of its windows. Returns whether the Hub took the report.
+ WEBVIEW_API bool window_did_report(WindowReport const&);
+@@ -167,6 +183,13 @@ Optional<u64> tab_of_request(int client_id, Optional<u64> page_id);
+ // The tab that the page is in, if extensions see it.
+ Optional<u64> tab_of_page(WebContentPage const&);
+
++// The tab that a page of the session opens another one from if no window shows the page.
++Optional<ViewImplementation&> opener_in(BrowsingSession const&);
++
++// The session's tabs, which were open before the first extension came to run in it, become tabs that extensions see.
++void session_did_enable_extensions(BrowsingSession const&);
++void session_did_end(u64 realm);
++
+ // An extension loaded, whose documents may listen to the events of tabs.
+ void extension_did_load(Extension&);
+
+--- a/Libraries/LibWebView/ExtensionWebNavigation.cpp
++++ b/Libraries/LibWebView/ExtensionWebNavigation.cpp
+@@ -207,6 +207,7 @@ static Optional<ExtensionNavigation> navigation_of(CanonicalNavigable const& nav
+     ExtensionNavigation navigation;
+     navigation.tab_id = view->view_id();
+     navigation.is_private = view->is_private() == IsPrivate::Yes;
++    navigation.realm = view->session().extension_realm();
+     navigation.frame_id = navigable.extension_frame_id();
+     if (auto const* parent = navigable.parent())
+         navigation.parent_frame_id = parent->extension_frame_id();
+@@ -220,7 +221,7 @@ static void fire(StringView event_name, ExtensionNavigation const& navigation, O
+ {
+     auto full_event_name = MUST(String::formatted("webNavigation.{}", event_name));
+     for (auto const& extension : Application::extension_registry().extensions()) {
+-        if (!extension->uses_web_navigation() || !extension->may_run_in(navigation.is_private ? IsPrivate::Yes : IsPrivate::No))
++        if (!extension->uses_web_navigation() || extension->realm() != navigation.realm || (navigation.realm == 0 && !extension->may_run_in(navigation.is_private ? IsPrivate::Yes : IsPrivate::No)))
+             continue;
+         Vector<Web::HTML::CrossProcessId> documents;
+         HashMap<Web::HTML::CrossProcessId, NonnullRefPtr<WebContentPage>> pages;
+@@ -284,7 +285,7 @@ bool hold_parser_start(Web::HTML::CrossProcessId operation_id, CanonicalNavigabl
+         return false;
+     auto principal_url = ExtensionContentScripts::principal_url_of(navigable, document.origin());
+     auto holds = any_of(Application::extension_registry().extensions(), [&](auto const& extension) {
+-        if (!extension->uses_web_navigation() || !extension->may_run_in(page.client().is_private()))
++        if (!extension->uses_web_navigation() || !extension->may_run_in(page.client().session()))
+             return false;
+         Vector<Web::HTML::CrossProcessId> documents;
+         WebContentPage::for_each_extension_document(*extension, [&](WebContentPage&, Web::HTML::CrossProcessId document_id) { documents.append(document_id); }, WebContentPage::IncludeDocumentsToCommit::Yes);
+--- a/Libraries/LibWebView/ExtensionWebRequests.cpp
++++ b/Libraries/LibWebView/ExtensionWebRequests.cpp
+@@ -138,38 +138,58 @@
+
+ // NB: RequestServer asks about an event of a request only while a listener of the event exists, so that no request
+ //     waits for the Hub for nothing. Only the listeners of extensions that run in private sessions count for those.
+-static ObservedEvents& current_listened_events(IsPrivate is_private)
++//     Those of a copy count for its session alone, so the state is kept by what sees the same extensions.
++struct Audience {
++    u64 realm { 0 };
++    IsPrivate is_private { IsPrivate::No };
++
++    static Audience of(BrowsingSession const& session) { return { session.extension_realm(), session.is_private() }; }
++    static Audience of(ExtensionWebRequest const& request) { return { request.realm, request.is_private ? IsPrivate::Yes : IsPrivate::No }; }
++    bool has(Extension const& extension) const { return extension.realm() == realm && (realm != 0 || extension.may_run_in(is_private)); }
++    u64 key() const { return realm << 1 | (is_private == IsPrivate::Yes ? 1 : 0); }
++};
++
++struct Observed {
++    ObservedEvents events;
++    Vector<String> urls;
++};
++
++static HashMap<u64, Observed>& observed()
+ {
+-    static NeverDestroyed<ObservedEvents> events;
+-    static NeverDestroyed<ObservedEvents> private_events;
+-    return is_private == IsPrivate::Yes ? *private_events : *events;
++    static NeverDestroyed<HashMap<u64, Observed>> observed;
++    return *observed;
+ }
+
+ // Whether any extension keeps something for its documents, which it forgets as they go away.
+ static bool s_extensions_keep_state_of_documents = false;
+
+-ObservedEvents observed_events(IsPrivate is_private)
++static ObservedEvents observed_events(Audience const& audience)
+ {
+-    return current_listened_events(is_private);
++    auto it = observed().find(audience.key());
++    return it == observed().end() ? ObservedEvents {} : it->value.events;
+ }
+
+-static Vector<String>& observed_urls(IsPrivate is_private)
++ObservedEvents observed_events(BrowsingSession const& session)
+ {
+-    static NeverDestroyed<Vector<String>> urls;
+-    static NeverDestroyed<Vector<String>> private_urls;
+-    return is_private == IsPrivate::Yes ? *private_urls : *urls;
++    return observed_events(Audience::of(session));
+ }
+
+-ReadonlySpan<String> urls_that_extensions_observe(IsPrivate is_private)
++ObservedEvents observed_events(IsPrivate is_private)
++{
++    return observed_events(Audience { 0, is_private });
++}
++
++ReadonlySpan<String> urls_that_extensions_observe(BrowsingSession const& session)
+ {
+-    return observed_urls(is_private);
++    auto it = observed().find(Audience::of(session).key());
++    return it == observed().end() ? ReadonlySpan<String> {} : it->value.urls.span();
+ }
+
+-static void observed_urls_may_have_changed(IsPrivate is_private)
++static void observed_urls_may_have_changed(Audience const& audience)
+ {
+     Vector<String> urls;
+     for (auto const& extension : Application::extension_registry().extensions()) {
+-        if (extension->may_run_in(is_private))
++        if (audience.has(*extension))
+             urls.extend(extension->web_request_url_patterns());
+     }
+     quick_sort(urls);
+@@ -178,23 +198,24 @@
+         if (unique_urls.is_empty() || unique_urls.last() != url)
+             unique_urls.append(move(url));
+     }
+-    if (unique_urls == observed_urls(is_private))
++    auto& observed_urls = observed().ensure(audience.key()).urls;
++    if (unique_urls == observed_urls)
+         return;
+-    observed_urls(is_private) = move(unique_urls);
++    observed_urls = move(unique_urls);
+     WebContentClient::for_each_client([&](WebContentClient& client) {
+-        if (client.is_private() == is_private)
+-            client.async_set_urls_that_extensions_observe(observed_urls(is_private));
++        if (client.session().extensions_enabled() && Audience::of(client.session()).key() == audience.key())
++            client.async_set_urls_that_extensions_observe(observed_urls);
+         return IterationDecision::Continue;
+     });
+ }
+
+-static bool listened_events_may_have_changed(IsPrivate is_private)
++static bool listened_events_may_have_changed(Audience const& audience)
+ {
+-    observed_urls_may_have_changed(is_private);
++    observed_urls_may_have_changed(audience);
+
+     ObservedEvents listened_events;
+     for (auto const& extension : Application::extension_registry().extensions()) {
+-        if (!extension->may_run_in(is_private))
++        if (!audience.has(*extension))
+             continue;
+         listened_events.before_request |= extension->has_web_request_listeners("onBeforeRequest"sv);
+         listened_events.before_send_headers |= extension->has_web_request_listeners("onBeforeSendHeaders"sv);
+@@ -220,9 +241,10 @@
+     // NB: The Hub names a request, and the requests that follow its redirects, as RequestServer asks about their start.
+     //     So RequestServer asks about the start of each request for the listeners of any event.
+     listened_events.before_request |= listened_events.before_send_headers || listened_events.headers_received || listened_events.finished;
+-    if (current_listened_events(is_private) == listened_events)
++    auto& events = observed().ensure(audience.key()).events;
++    if (events == listened_events)
+         return false;
+-    current_listened_events(is_private) = move(listened_events);
++    events = move(listened_events);
+     return true;
+ }
+
+@@ -231,10 +253,24 @@
+     s_extensions_keep_state_of_documents = any_of(Application::extension_registry().extensions(), [](auto const& extension) {
+         return extension->keeps_state_of_documents();
+     });
+-    auto changed = listened_events_may_have_changed(IsPrivate::No);
+-    changed |= listened_events_may_have_changed(IsPrivate::Yes);
++    // NB: A session whose last copy went away is told once more.
++    HashTable<u64> realms;
++    realms.set(0);
++    for (auto const& extension : Application::extension_registry().extensions())
++        realms.set(extension->realm());
++    for (auto key : observed().keys())
++        realms.set(key >> 1);
++    bool changed = false;
++    for (auto realm : realms) {
++        changed |= listened_events_may_have_changed({ realm, IsPrivate::No });
++        if (realm == 0)
++            changed |= listened_events_may_have_changed({ realm, IsPrivate::Yes });
++    }
+     if (changed)
+         RequestServerManager::the().web_request_interception_changed();
++    observed().remove_all_matching([](u64, Observed const& state) {
++        return state.urls.is_empty() && state.events == ObservedEvents {};
++    });
+ }
+
+ static RefPtr<CanonicalDocument> hosted_document(int client_id, Optional<u64> page_id, Optional<u64> document_namespace_id, Optional<u64> document_local_id)
+@@ -612,9 +648,10 @@
+     //     them to start.
+     bool is_of_extension_page = request.document_url.has_value() && URL::is_extension_scheme(request.document_url->scheme());
+     auto is_private = request.is_private ? IsPrivate::Yes : IsPrivate::No;
++    auto audience = Audience::of(request);
+     if (!is_of_extension_page && !request.is_of_background_page) {
+         for (auto const& extension : Application::extension_registry().extensions()) {
+-            if (extension->may_run_in(is_private) && extension->web_request_holds_at_start(event_name, request.url, request.resource_type, is_private)) {
++            if (audience.has(*extension) && extension->web_request_holds_at_start(event_name, request.url, request.resource_type, is_private)) {
+                 held_dispatches().append({ event_name, request, web_request_id, move(on_decided), requester });
+                 if (auto* background_page = extension->background_page())
+                     background_page->request_waits_for_start();
+@@ -631,7 +668,7 @@
+     auto event_type = MUST(String::formatted("webRequest.{}", event_name));
+
+     for (auto const& extension : Application::extension_registry().extensions()) {
+-        if (!extension->uses_web_requests() || !extension->may_run_in(is_private))
++        if (!extension->uses_web_requests() || !audience.has(*extension))
+             continue;
+         Vector<Web::HTML::CrossProcessId> documents;
+         HashMap<Web::HTML::CrossProcessId, NonnullRefPtr<WebContentPage>> pages;
+@@ -858,11 +895,12 @@
+
+ void will_start_request(RefPtr<BrowsingSession> const& session, int client_id, DecisionID web_request_id, u64 web_request_chain_id, ExtensionWebRequest request, Requests::RequestControlClient::DecideWebRequest decide_request)
+ {
+-    if (!session || !observed_events(session->is_private()).before_request) {
++    if (!session || !session->extensions_enabled() || !observed_events(*session).before_request) {
+         decide_request({});
+         return;
+     }
+     request.is_private = session->is_private() == IsPrivate::Yes;
++    request.realm = session->extension_realm();
+     // NB: A request that follows a redirect has the name of the request that redirected. The random ID comes from the
+     //     process that makes the request, so it only names the requests of that process. The Hub makes the requests of
+     //     navigations itself, also when a redirect moves the navigation to another process.
+@@ -889,7 +927,7 @@
+ //        request fails, as the listener did not want the file to load.
+ void will_load_extension_resource(ExtensionWebRequest request, ResourceRequesterID requester, Function<void(bool may_load)> on_decided)
+ {
+-    if (!observed_events(request.is_private ? IsPrivate::Yes : IsPrivate::No).before_request) {
++    if (!observed_events(Audience::of(request)).before_request) {
+         on_decided(true);
+         return;
+     }
+@@ -923,11 +961,12 @@
+ // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/onSendHeaders
+ void will_send_headers(RefPtr<BrowsingSession> const& session, DecisionID web_request_id, ExtensionWebRequest request, Requests::RequestControlClient::DecideWebRequest decide_request)
+ {
+-    if (!session || !observed_events(session->is_private()).before_send_headers) {
++    if (!session || !session->extensions_enabled() || !observed_events(*session).before_send_headers) {
+         decide_request({});
+         return;
+     }
+     request.is_private = session->is_private() == IsPrivate::Yes;
++    request.realm = session->extension_realm();
+     dispatch_for_request_server("onBeforeSendHeaders"sv, web_request_id, move(request), move(decide_request), [](ExtensionWebRequest request, Decision decision, auto decide_request) {
+         if (decision.headers.has_value())
+             request.request_headers = *decision.headers;
+@@ -941,11 +980,12 @@
+ // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/onResponseStarted
+ void headers_received(RefPtr<BrowsingSession> const& session, DecisionID web_request_id, ExtensionWebRequest request, bool takes_supplied_credentials, Requests::RequestControlClient::DecideWebRequest decide_request)
+ {
+-    if (!session || !observed_events(session->is_private()).headers_received) {
++    if (!session || !session->extensions_enabled() || !observed_events(*session).headers_received) {
+         decide_request({});
+         return;
+     }
+     request.is_private = session->is_private() == IsPrivate::Yes;
++    request.realm = session->extension_realm();
+     dispatch_for_request_server("onHeadersReceived"sv, web_request_id, move(request), move(decide_request), [web_request_id, takes_supplied_credentials](ExtensionWebRequest request, Decision decision, auto decide_request) {
+         if (decision.redirect_url.has_value())
+             return decide_request(move(decision));
+@@ -1025,9 +1065,10 @@
+         for (auto token : tokens)
+             decide(token);
+     }
+-    if (!session || !observed_events(session->is_private()).finished)
++    if (!session || !session->extensions_enabled() || !observed_events(*session).finished)
+         return;
+     request.is_private = session->is_private() == IsPrivate::Yes;
++    request.realm = session->extension_realm();
+     if (request.id == 0)
+         request.id = Extension::allocate_event_token();
+     // NB: RequestServer reports a redirect that the client stopped as it followed it as one that was not stopped.
+--- a/Libraries/LibWebView/ExtensionWebRequests.h
++++ b/Libraries/LibWebView/ExtensionWebRequests.h
+@@ -47,10 +47,12 @@ struct ObservedEvents {
+
+     bool operator==(ObservedEvents const&) const = default;
+ };
++WEBVIEW_API ObservedEvents observed_events(BrowsingSession const&);
++// Those of the ordinary or the private session.
+ WEBVIEW_API ObservedEvents observed_events(IsPrivate);
+ // The match patterns of the URLs whose requests a webRequest listener of an extension may see, whose responses the
+ // processes of a session take from no memory cache. None in a private session.
+-WEBVIEW_API ReadonlySpan<String> urls_that_extensions_observe(IsPrivate);
++WEBVIEW_API ReadonlySpan<String> urls_that_extensions_observe(BrowsingSession const&);
+ // A page of an extension may have added or removed a webRequest listener, or registered or unregistered content scripts
+ // with contentScripts, or gone away.
+ void listeners_may_have_changed();

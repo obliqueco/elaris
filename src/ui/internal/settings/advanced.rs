@@ -44,7 +44,7 @@ const CONFIG_FILE: Entry = Entry::new(
 const CONFIG_FOLDER: Entry = Entry::new(
     "config-folder",
     "Configuration folder",
-    "Open the folder that contains this profile’s config.toml.",
+    "Open the folder that contains the config.toml used by this Space.",
 )
 .keywords(&["reveal", "finder", "directory", "show in folder"]);
 const RESET: Entry = Entry::new(
@@ -200,7 +200,7 @@ fn reset(cx: &mut PageContext) -> El {
         .build(&cx.kit);
     section(
         "Reset",
-        "Profile defaults",
+        "Default settings",
         cx.theme,
         [setting(cx, &RESET, control)],
     )
@@ -223,7 +223,7 @@ fn reset_dialog(cx: &mut PageContext) {
     let shared = if cx.state.shared_groups().is_empty() {
         ""
     } else {
-        " Shared settings reset in every profile."
+        " Settings shared across all Spaces reset everywhere."
     };
     Dialog::new("reset-settings", "Reset settings?")
         .open(true)
@@ -233,7 +233,7 @@ fn reset_dialog(cx: &mut PageContext) {
         .child(dialog_message(
             cx.theme,
             format!(
-                "This restores default settings and keyboard shortcuts for this profile. It also removes link rules, Shields exceptions, sites kept awake, and zoom and dark mode choices for individual sites.{shared} Site permissions, custom search engines and custom filters are kept."
+                "This resets settings and keyboard shortcuts for this Space and others that share its history. It also removes link rules, Shields exceptions, sites kept awake, and zoom and dark mode choices for individual sites.{shared} Site permissions, custom search engines and custom filters are kept."
             ),
         ))
         .child(dialog_actions(&kit, [keep, confirm]))
