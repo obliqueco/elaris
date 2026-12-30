@@ -202,8 +202,9 @@ fn decode(text: &str) -> String {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
         let entity = rest
-            .find(';')
-            .filter(|end| *end <= 8)
+            .bytes()
+            .take(9)
+            .position(|b| b == b';')
             .and_then(|end| Some((end, entity(&rest[1..end])?)));
         match entity {
             Some((end, c)) => {
