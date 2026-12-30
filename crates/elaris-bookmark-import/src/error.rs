@@ -19,6 +19,10 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotFound(name) => write!(f, "Couldn't find any {name} bookmarks on this device"),
+            Self::Denied(name) if cfg!(windows) => write!(
+                f,
+                "Elaris couldn't read the {name} profile. Close {name} and try again, or export bookmarks and use Import from a file."
+            ),
             Self::Denied(name) => write!(
                 f,
                 "{name} keeps its bookmarks where Elaris isn't allowed to read them. Allow Full Disk Access, or export them from {name} and use Import from a file"
@@ -32,6 +36,19 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Error {
+    pub(crate) fn file(error: std::io::Error, source: Option<crate::Source>) -> Self {
+        // Windows returns sharing or lock violations for files held open exclusively.
+        if error.kind() == std::io::ErrorKind::PermissionDenied
+            || cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
+        {
+            return match source {
+                Some(source) => Self::Denied(source.label()),
+                None => Self::invalid("it can't be read"),
+            };
+        }
+        Self::invalid(error)
+    }
+
     pub(crate) fn invalid(reason: impl fmt::Display) -> Self {
         Self::Invalid(reason.to_string())
     }

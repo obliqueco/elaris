@@ -223,7 +223,7 @@ impl BookmarkImport {
             from_file: self.from_file,
             message,
             failed: true,
-            needs_disk_access: denied,
+            needs_disk_access: cfg!(target_os = "macos") && denied,
             ..Default::default()
         });
     }

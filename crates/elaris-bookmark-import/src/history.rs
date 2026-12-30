@@ -47,15 +47,7 @@ impl Source {
         read: HistoryReader,
     ) -> Result<Vec<Visit>, Error> {
         let scratch = tempfile::tempdir().map_err(Error::invalid)?;
-        let database = open_copy(path, scratch.path()).map_err(|error| match error {
-            Error::Invalid(_)
-                if fs::File::open(path)
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) =>
-            {
-                Error::Denied(self.label())
-            }
-            other => other,
-        })?;
+        let database = open_copy(path, scratch.path(), Some(self))?;
         read(&database).map_err(Error::invalid)
     }
 
@@ -70,10 +62,7 @@ impl Source {
                 path.is_file().then_some((path, firefox))
             }
             Layout::Ardia => None,
-            layout => Some((
-                chromium_file(&layout.chromium_data()?, "History")?,
-                chromium,
-            )),
+            _ => Some((chromium_file(&self.chromium_data()?, "History")?, chromium)),
         }
     }
 }
@@ -81,21 +70,26 @@ impl Source {
 type HistoryReader = fn(&Connection) -> rusqlite::Result<Vec<Visit>>;
 
 /// Copies a database and its write-ahead log aside and opens the copy read-only.
-pub(crate) fn open_copy(path: &Path, dir: &Path) -> Result<Connection, Error> {
+pub(crate) fn open_copy(
+    path: &Path,
+    dir: &Path,
+    source: Option<Source>,
+) -> Result<Connection, Error> {
     let name = path
         .file_name()
         .ok_or_else(|| Error::invalid("no file name"))?;
     let copy = dir.join(name);
-    fs::copy(path, &copy).map_err(Error::invalid)?;
-    for suffix in ["-wal", "-shm"] {
-        let mut side = path.as_os_str().to_owned();
-        side.push(suffix);
-        let side = PathBuf::from(side);
-        if side.is_file() {
-            let mut target = copy.as_os_str().to_owned();
-            target.push(suffix);
-            fs::copy(&side, PathBuf::from(target)).map_err(Error::invalid)?;
-        }
+    let denied = |error| Error::file(error, source);
+    fs::copy(path, &copy).map_err(denied)?;
+    // SQLite rebuilds the shared-memory index from the WAL in our private directory.
+    let wal = |path: &Path| {
+        let mut name = path.as_os_str().to_owned();
+        name.push("-wal");
+        PathBuf::from(name)
+    };
+    let log = wal(path);
+    if log.is_file() {
+        fs::copy(log, wal(&copy)).map_err(denied)?;
     }
     Connection::open_with_flags(&copy, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(Error::invalid)
 }

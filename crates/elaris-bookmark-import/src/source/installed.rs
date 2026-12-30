@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 use super::Source;
 
 impl Source {
-    /// The installed app: its bundle on macOS, its desktop entry on Linux. Its icon comes from
-    /// here, and a browser without one isn't offered during setup.
+    /// The app bundle, Windows executable or desktop entry used for its icon.
     pub fn app(self) -> Option<PathBuf> {
+        if cfg!(windows) {
+            return super::windows::executable(self);
+        }
         let home = PathBuf::from(std::env::var_os("HOME")?);
         if cfg!(target_os = "macos") {
             let names = self.browser().bundles;

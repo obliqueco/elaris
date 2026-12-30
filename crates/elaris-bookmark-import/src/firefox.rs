@@ -3,10 +3,9 @@
 //! Firefox's `places.sqlite`.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 
 use crate::{Error, Import, Node};
 
@@ -23,17 +22,10 @@ struct Row {
     guid: String,
 }
 
-pub(crate) fn read(path: &Path) -> Result<Import, Error> {
+pub(crate) fn read(path: &Path, source: crate::Source) -> Result<Import, Error> {
     // Firefox keeps the database locked while it runs, so read a copy beside its write-ahead log.
     let scratch = tempfile::tempdir().map_err(Error::invalid)?;
-    let copy = scratch.path().join("places.sqlite");
-    fs::copy(path, &copy).map_err(Error::invalid)?;
-    let wal = path.with_extension("sqlite-wal");
-    if wal.is_file() {
-        fs::copy(&wal, scratch.path().join("places.sqlite-wal")).map_err(Error::invalid)?;
-    }
-    let database = Connection::open_with_flags(&copy, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(Error::invalid)?;
+    let database = crate::history::open_copy(path, scratch.path(), Some(source))?;
     query(&database).map_err(Error::invalid)
 }
 

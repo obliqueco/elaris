@@ -133,13 +133,11 @@ impl Source {
                     .cloned()
                     .or_else(|| paths.into_iter().find_map(protected))
             }
-            layout @ Layout::Dia => dia::session(&layout.chromium_data()?),
-            layout @ Layout::Chromium(..) => {
-                chromium::session(&chromium_profile(&layout.chromium_data()?)?)
-            }
+            Layout::Dia => dia::session(&self.chromium_data()?),
+            Layout::Chromium(..) => chromium::session(&chromium_profile(&self.chromium_data()?)?),
             Layout::Firefox(..) => {
                 let profile = self.firefox_profile()?;
-                firefox::session(&profile)
+                self.profile_session(&profile)
             }
         }
     }

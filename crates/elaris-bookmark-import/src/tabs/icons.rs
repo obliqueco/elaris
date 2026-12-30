@@ -30,7 +30,7 @@ pub(super) fn add(tabs: &mut [OpenTab], data: &Path) {
         .iter()
         .filter_map(|path| {
             let scratch = tempfile::tempdir().ok()?;
-            Some((open_copy(path, scratch.path()).ok()?, scratch))
+            Some((open_copy(path, scratch.path(), None).ok()?, scratch))
         })
         .collect();
     // The page's own icon in any profile comes before another page's of the same site. A

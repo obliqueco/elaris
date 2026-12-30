@@ -57,7 +57,16 @@ pub(crate) struct BrowserLogo {
 pub(crate) fn preload_installed() -> Arc<[BrowserLogo]> {
     let (logos, paths): (Vec<_>, Vec<_>) = Source::ALL
         .into_iter()
-        .filter_map(|source| source.app().map(|path| (BrowserLogo::new(source), path)))
+        .filter_map(|source| {
+            // Windows Store and portable browsers can have profiles without a discoverable exe.
+            let app = source.app();
+            let offer = if cfg!(windows) {
+                source.is_available()
+            } else {
+                app.is_some()
+            };
+            offer.then(|| (BrowserLogo::new(source), app))
+        })
         .unzip();
     let logos: Arc<[BrowserLogo]> = logos.into();
     if logos.is_empty() {
@@ -68,7 +77,7 @@ pub(crate) fn preload_installed() -> Arc<[BrowserLogo]> {
         .name("browser-logos".into())
         .spawn(move || {
             for (logo, path) in worker.iter().zip(paths) {
-                logo.load_blocking(Some(&path));
+                logo.load_blocking(path.as_deref());
             }
         })
         .is_err()

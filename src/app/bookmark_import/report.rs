@@ -150,7 +150,7 @@ impl Report {
             failed,
             from_file,
             partial: !failed && !self.warnings.is_empty(),
-            needs_disk_access: self.denied,
+            needs_disk_access: cfg!(target_os = "macos") && self.denied,
             dia_export: self.dia_export,
             nothing_new: added == 0,
             rows: if failed { Vec::new() } else { self.rows() },

@@ -75,6 +75,11 @@ pub struct Import {
 }
 
 impl Import {
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.bar.extend(other.bar);
+        self.other.extend(other.other);
+    }
+
     /// How many links have an address, counting those inside folders.
     pub fn link_count(&self) -> usize {
         fn count(nodes: &[Node]) -> usize {
