@@ -1152,6 +1152,49 @@ fn shields_keeps_legacy_choices_and_only_accepts_canonical_exceptions() {
 }
 
 #[test]
+fn shields_ad_sources_default_to_combined_and_round_trip_independently_of_ads() {
+    use crate::settings::AdSource;
+    use std::collections::BTreeSet;
+
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    fs::write(
+        &path,
+        "[content_blocking]\neasylist = false\ncustom_filters = '||ads.test^'\n",
+    )
+    .unwrap();
+    let legacy = load_or_create(&path).unwrap().settings.content_blocking;
+    assert_eq!(legacy.ad_sources, AdSource::ALL.into());
+    assert!(!legacy.lists.contains(&ContentBlockList::EasyList));
+    for sources in [
+        BTreeSet::from([AdSource::UBlockOrigin, AdSource::Brave]),
+        BTreeSet::new(),
+        AdSource::ALL.into(),
+    ] {
+        write_change(&path, &SettingsChange::ShieldsAdSources(sources.clone())).unwrap();
+        let loaded = load_or_create(&path).unwrap();
+        assert!(loaded.issues.is_empty());
+        let config = loaded.settings.content_blocking;
+        assert_eq!(config.ad_sources, sources);
+        assert_eq!(config.lists, legacy.lists);
+        assert_eq!(config.custom_filters, legacy.custom_filters);
+    }
+    let loaded =
+        parse("[content_blocking]\nad_sources = ['brave', 1, 'unknown', 'brave']").unwrap();
+    assert_eq!(loaded.issues.len(), 2);
+    assert_eq!(
+        loaded.settings.content_blocking.ad_sources,
+        BTreeSet::from([AdSource::Brave])
+    );
+    let invalid = parse("[content_blocking]\nad_sources = ['brvae']").unwrap();
+    assert_eq!(invalid.issues.len(), 1);
+    assert_eq!(
+        invalid.settings.content_blocking.ad_sources,
+        AdSource::ALL.into()
+    );
+}
+
+#[test]
 fn content_blocking_defaults_to_on_and_round_trips_its_lists() {
     let path = std::env::temp_dir().join(format!(
         "elaris-content-blocking-{}-{}.toml",

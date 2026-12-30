@@ -260,6 +260,9 @@ impl ProfileShared {
     pub(crate) fn publish_settings(&self, settings: &Settings) {
         self.set_own_settings(settings, |own| {
             let mut next = self.sharing.read().without_shared(settings, own);
+            next.content_blocking
+                .ad_sources
+                .clone_from(&own.content_blocking.ad_sources);
             next.extension_access.clone_from(&own.extension_access);
             next
         });
@@ -315,7 +318,13 @@ impl ProfileShared {
         {
             return self.save_sharing(storage);
         }
-        if let SettingsChange::ExtensionAccess(access) = &change {
+        if let SettingsChange::ShieldsAdSources(sources) = &change {
+            self.set_own_settings(settings, |own| {
+                let mut next = own.clone();
+                next.content_blocking.ad_sources.clone_from(sources);
+                next
+            });
+        } else if let SettingsChange::ExtensionAccess(access) = &change {
             self.set_own_settings(settings, |own| {
                 let mut next = own.clone();
                 next.extension_access.clone_from(access);

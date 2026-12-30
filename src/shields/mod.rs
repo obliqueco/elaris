@@ -5,8 +5,8 @@ mod worker;
 
 use elaris::engine_api::CustomContentBlockerList;
 use elaris_core::profiles::ProfileLease;
-use elaris_core::settings::ContentBlocking;
-use std::collections::BTreeSet;
+use elaris_core::settings::{AdSource, ContentBlocking};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Instant;
@@ -152,6 +152,7 @@ struct Published {
     revision: u64,
     rules: Option<Snapshot>,
     lists: Vec<CustomContentBlockerList>,
+    loaded_ads: BTreeMap<AdSource, usize>,
     status: String,
     pauses: [BTreeSet<String>; 2],
     private: PrivateFilters,
@@ -189,6 +190,7 @@ pub(crate) struct Window {
     pub starting: Option<crate::engine::Engine>,
     pub next_poll: Option<Instant>,
     pub status: String,
+    pub loaded_ads: BTreeMap<AdSource, usize>,
     revision: u64,
 }
 
@@ -377,6 +379,7 @@ impl Service {
         }
         window.revision = state.revision;
         window.status.clone_from(&state.status);
+        window.loaded_ads.clone_from(&state.loaded_ads);
         lists.clone_from(&state.lists);
         true
     }
@@ -515,6 +518,7 @@ mod tests {
             aggressive: false,
             disabled_sites: BTreeSet::from(["excluded.example".into()]),
             lists: BTreeSet::new(),
+            ad_sources: BTreeSet::new(),
             custom_filters: String::new(),
         };
         let policy = service.policy(&config, false);

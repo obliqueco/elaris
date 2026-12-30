@@ -77,6 +77,7 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &blocking::filter(ContentBlockList::EasyPrivacy),
     &blocking::filter(ContentBlockList::CookieNotices),
     &blocking::filter(ContentBlockList::Annoyances),
+    &blocking::AD_SOURCES,
     &blocking::filter(ContentBlockList::German),
     &blocking::filter(ContentBlockList::French),
     &blocking::filter(ContentBlockList::Spanish),

@@ -771,7 +771,7 @@ impl ContentBlockList {
 
     pub const fn description(self) -> &'static str {
         match self {
-            Self::EasyList => "Block ads with EasyList, uBlock Origin, Brave and URLhaus.",
+            Self::EasyList => "Block ads with the filter sources you choose below.",
             Self::EasyPrivacy => {
                 "Block known third-party trackers and fingerprinting scripts, even before lists download."
             }
@@ -784,6 +784,32 @@ impl ContentBlockList {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AdSource {
+    EasyList,
+    UBlockOrigin,
+    Brave,
+    UrlHaus,
+}
+
+impl AdSource {
+    pub const ALL: [Self; 4] = [
+        Self::EasyList,
+        Self::UBlockOrigin,
+        Self::Brave,
+        Self::UrlHaus,
+    ];
+
+    pub fn config_key(self) -> &'static str {
+        match self {
+            Self::EasyList => "easylist",
+            Self::UBlockOrigin => "ublock",
+            Self::Brave => "brave",
+            Self::UrlHaus => "urlhaus",
+        }
+    }
+}
+
 /// Whether the content blocker is on, which built-in lists it uses, and any user-authored rules.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContentBlocking {
@@ -791,6 +817,7 @@ pub struct ContentBlocking {
     pub aggressive: bool,
     pub disabled_sites: BTreeSet<String>,
     pub lists: BTreeSet<ContentBlockList>,
+    pub ad_sources: BTreeSet<AdSource>,
     /// User-authored filter rules in the engine's adblock syntax.
     pub custom_filters: String,
 }
@@ -802,6 +829,7 @@ impl Default for ContentBlocking {
             aggressive: false,
             disabled_sites: BTreeSet::new(),
             lists: BTreeSet::from([ContentBlockList::EasyList, ContentBlockList::EasyPrivacy]),
+            ad_sources: AdSource::ALL.into(),
             custom_filters: String::new(),
         }
     }
@@ -1373,6 +1401,7 @@ pub enum SettingsChange {
     ContentBlocking(bool),
     ShieldsAggressive(bool),
     ShieldsExceptions(BTreeSet<String>),
+    ShieldsAdSources(BTreeSet<AdSource>),
     ContentBlockingList(ContentBlockList, bool),
     ContentBlockingCustomFilters(String),
 }

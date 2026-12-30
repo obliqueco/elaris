@@ -85,6 +85,149 @@ fn custom_rule_order_is_stable_across_restarts() {
 }
 
 #[test]
+fn shields_ad_sources_limit_the_rules_published_from_a_warm_cache() {
+    use crate::shields::{Job, Service, Window};
+    use elaris_core::{context::ProfileId, paths::Paths, profiles::ProfileRegistry};
+    let home = tempfile::tempdir().unwrap();
+    let registry = ProfileRegistry::open(Paths::for_profile_root(home.path())).unwrap();
+    let lease = registry.acquire(ProfileId::DEFAULT).unwrap();
+    let root = lease.paths().application_dir.join("Shields");
+    let manager = Manager::open(&root, None).unwrap();
+    let ads = BTreeSet::from([ContentBlockList::EasyList]);
+    for list in manager.sources(&ads, false) {
+        let rule = format!("||{}.example^", list.identifier);
+        store::save(&root, &list, &rule, 0, None).unwrap();
+    }
+    let mut config = elaris_core::config::parse(
+        "[content_blocking]\neasyprivacy = false\nad_sources = ['brave']",
+    )
+    .unwrap()
+    .settings
+    .content_blocking;
+    let service = Service::default();
+    let lease = std::sync::Arc::new(lease);
+    let load = |config: &elaris_core::settings::ContentBlocking, private| {
+        service.configure(lease.clone(), config, private);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        assert!(service.submit(Job::Barrier(tx)));
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    };
+    load(&config, true);
+    let policy = service.policy(&config, true);
+    let rules = policy.filters().unwrap().to_str().unwrap();
+    assert!(rules.contains("||braveFirstParty.example^"), "{rules}");
+    assert!(
+        rules.lines().all(|rule| rule.starts_with("||brave")),
+        "{rules}"
+    );
+    let mut window = Window::default();
+    assert!(service.poll(&mut window, &mut Vec::new()));
+    assert_eq!(window.loaded_ads, BTreeMap::from([(AdSource::Brave, 5)]));
+
+    config.ad_sources = AdSource::ALL.into();
+    load(&config, false);
+    let combined = service.policy(&config, false);
+    let rules = combined.filters().unwrap().to_str().unwrap();
+    assert_eq!(rules.lines().count(), 11);
+    config.ad_sources = [AdSource::UBlockOrigin].into();
+    load(&config, false);
+    for private in [false, true] {
+        let policy = service.policy(&config, private);
+        let rules = policy.filters().unwrap().to_str().unwrap();
+        assert_eq!(rules.lines().count(), 4);
+        assert!(rules.lines().all(|rule| rule.starts_with("||uBlock")));
+    }
+    assert!(service.poll(&mut window, &mut Vec::new()));
+    assert_eq!(
+        window.loaded_ads,
+        BTreeMap::from([(AdSource::UBlockOrigin, 4)])
+    );
+}
+
+#[test]
+fn shields_ad_sources_control_cached_rules_and_both_update_queues() {
+    use AdSource::{Brave, EasyList, UBlockOrigin, UrlHaus};
+    let root = tempfile::tempdir().unwrap();
+    let mut manager = Manager::open(root.path(), None).unwrap();
+    let ads = BTreeSet::from([ContentBlockList::EasyList]);
+    let combined = manager.sources(&ads, false);
+    for list in &combined {
+        let rule = format!("||{}.example^", list.identifier);
+        store::save(root.path(), list, &rule, 0, Some(SystemTime::UNIX_EPOCH)).unwrap();
+    }
+    for (sources, prefixes, count) in [
+        (BTreeSet::from([EasyList]), &["easyList"][..], 1),
+        (BTreeSet::from([UrlHaus]), &["urlHaus"], 1),
+        (BTreeSet::from([UBlockOrigin]), &["uBlock"], 4),
+        (BTreeSet::from([Brave]), &["brave"], 5),
+        (
+            BTreeSet::from([UBlockOrigin, Brave]),
+            &["uBlock", "brave"],
+            9,
+        ),
+        (BTreeSet::new(), &[], 0),
+        (AdSource::ALL.into(), &[""], 11),
+    ] {
+        manager.ad_sources = sources;
+        let expected: Vec<_> = combined
+            .iter()
+            .filter(|list| {
+                prefixes
+                    .iter()
+                    .any(|prefix| list.identifier.starts_with(prefix))
+            })
+            .collect();
+        assert_eq!(expected.len(), count);
+        for force in [false, true] {
+            let pending = manager.pending(&ads, false, force);
+            assert_eq!(pending.iter().collect::<Vec<_>>(), expected);
+        }
+        let rules = manager.cached(&ads, false);
+        let expected: String = expected
+            .iter()
+            .map(|list| format!("||{}.example^\n", list.identifier))
+            .collect();
+        assert_eq!(rules, expected);
+    }
+    manager.ad_sources = [Brave].into();
+    for list in manager.pending(&ads, false, true) {
+        store::save(root.path(), &list, "||updated.example^", 0, None).unwrap();
+    }
+    assert!(manager.pending(&ads, false, false).is_empty());
+    assert_eq!(manager.pending(&ads, false, true).len(), 5);
+    assert_eq!(
+        manager.cached(&ads, false),
+        "||updated.example^\n".repeat(5)
+    );
+    manager.ad_sources.clear();
+    manager.import("Custom", "||custom.example^").unwrap();
+    let groups = BTreeSet::from([ContentBlockList::EasyList, ContentBlockList::EasyPrivacy]);
+    let rules = manager.cached(&groups, true);
+    assert!(rules.starts_with(elaris_core::shields::AGGRESSIVE_PRIVACY_RULES));
+    assert!(rules.ends_with("||custom.example^\n"));
+    assert_eq!(rules.matches("||uBlockQuickFixes.example^").count(), 1);
+    assert_eq!(rules.matches("||uBlockUnbreak.example^").count(), 1);
+    assert!(!rules.contains("||uBlockFilters.example^"));
+    let ids: Vec<_> = manager
+        .pending(&groups, true, true)
+        .into_iter()
+        .map(|list| list.identifier)
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "easyPrivacy",
+            "uBlockPrivacy",
+            "uBlockQuickFixes",
+            "uBlockUnbreak",
+            "peterLowe",
+            "fanboySocial",
+            "adguardTracking"
+        ]
+    );
+}
+
+#[test]
 fn selected_sources_and_aggressive_extras_are_independent() {
     let root = tempfile::tempdir().unwrap();
     let mut manager = Manager::open(root.path(), None).unwrap();

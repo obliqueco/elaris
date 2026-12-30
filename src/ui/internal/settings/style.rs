@@ -29,7 +29,7 @@ pub(super) fn section_icon(title: &str) -> &'static Icon {
         "Browsing data" => &icons::HISTORY,
         "Website privacy" => &icons::LOCK,
         "Elaris Shields" | "Sites without protection" => &icons::SHIELD,
-        "What to block" | "Custom filters" => &icons::FILTER,
+        "What to block" | "Ad filter sources" | "Custom filters" => &icons::FILTER,
         "Privacy notice" => &icons::INFO,
         "Help & feedback" => &icons::FEEDBACK,
         "Defaults" | "Configuration" | "Exceptions" => &icons::SLIDERS,

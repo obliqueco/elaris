@@ -88,6 +88,7 @@ pub(super) fn publish(
     current.status = status;
     if let Some(manager) = manager {
         current.lists = manager.lists();
+        current.loaded_ads.clone_from(&manager.loaded_ads);
     }
     if manager.is_none() && current.rules.is_none() {
         current.rules = Some(Err("Cannot open filter lists"));
@@ -104,6 +105,7 @@ fn install(
     failed: usize,
     configured: bool,
 ) {
+    manager.ad_sources.clone_from(&config.ad_sources);
     let mut rules = manager.cached(&config.lists, config.aggressive);
     let mut skipped = manager.skipped();
     if !config.custom_filters.trim().is_empty() {

@@ -7,10 +7,12 @@ use elaris_ui::{El, Key, ScrollSpec, col, row, text, text_input};
 use elaris_ui_kit::{Button, ButtonVariant, Dialog, ScrollBar, SegmentedControl, TextArea};
 
 use crate::app::AppState;
-use crate::ui::components::widgets::{actions, dialog_actions, setting, setting_with};
+use crate::ui::components::widgets::{
+    actions, dialog_actions, setting, setting_with, switch_setting,
+};
 use crate::ui::internal::PageContext;
 use crate::ui::theme;
-use elaris_core::settings::ContentBlockList;
+use elaris_core::settings::{AdSource, ContentBlockList};
 
 use super::entry::Entry;
 use super::row::{described, marked, setting as entry_row, toggle};
@@ -45,6 +47,27 @@ pub(super) const fn filter(list: ContentBlockList) -> Entry {
         .keywords(keywords)
         .when(blocking_on)
 }
+pub(super) const AD_SOURCES: Entry = Entry::new(
+    "ad-sources",
+    "Ad filter sources",
+    "All lists use the same blocking engine. Trackers can still use uBlock Origin filters.",
+)
+.keywords(&[
+    "easylist",
+    "ublock origin",
+    "brave",
+    "urlhaus",
+    "providers",
+    "restore combined",
+])
+.when(|state| {
+    blocking_on(state)
+        && state
+            .settings
+            .content_blocking
+            .lists
+            .contains(&ContentBlockList::EasyList)
+});
 pub(super) const MODE: Entry = Entry::new(
     "shields-mode",
     "Protection level",
@@ -170,7 +193,12 @@ pub(super) fn filter_lists(cx: &mut PageContext) -> Vec<El> {
     let mut regional = Vec::new();
     if blocking_on(cx.state) {
         for list in ContentBlockList::ALL {
-            let entry = filter(list);
+            let mut entry = filter(list);
+            if list == ContentBlockList::EasyList
+                && cx.state.settings.content_blocking.ad_sources.is_empty()
+            {
+                entry.description = "No ad filter sources selected.";
+            }
             let control = cx.switch(
                 entry.id,
                 entry.title,
@@ -188,10 +216,21 @@ pub(super) fn filter_lists(cx: &mut PageContext) -> Vec<El> {
     }
     let mut sections = Vec::new();
     if blocking_on(cx.state) {
-        sections.extend([
-            section("What to block", "Built-in filter lists", cx.theme, lists),
-            section("Regional filters", "By language", cx.theme, regional),
-        ]);
+        sections.push(section(
+            "What to block",
+            "Built-in filter lists",
+            cx.theme,
+            lists,
+        ));
+        if (AD_SOURCES.visible)(cx.state) {
+            sections.push(ad_sources(cx));
+        }
+        sections.push(section(
+            "Regional filters",
+            "By language",
+            cx.theme,
+            regional,
+        ));
     }
     if (EXCEPTIONS.visible)(cx.state) {
         let exceptions = &cx.state.settings.content_blocking.disabled_sites;
@@ -213,6 +252,42 @@ pub(super) fn filter_lists(cx: &mut PageContext) -> Vec<El> {
         ));
     }
     sections
+}
+
+fn ad_sources(cx: &mut PageContext) -> El {
+    let selected = &cx.state.settings.content_blocking.ad_sources;
+    let restore = Button::new("Restore Combined")
+        .variant(ButtonVariant::Neutral)
+        .disabled(selected.len() == AdSource::ALL.len())
+        .on_press(AppState::restore_ad_sources)
+        .build(&cx.kit)
+        .key("restore-ad-sources");
+    let rows = AdSource::ALL.map(|source| {
+        let title = match source {
+            AdSource::EasyList => "EasyList",
+            AdSource::UBlockOrigin => "uBlock Origin",
+            AdSource::Brave => "Brave",
+            AdSource::UrlHaus => "URLhaus",
+        };
+        let control = cx.switch(
+            &format!("ad-{}", source.config_key()),
+            &format!("{title} ad filters"),
+            move |s| s.settings.content_blocking.ad_sources.contains(&source),
+            move |state, next, _| state.set_ad_source(source, next),
+        );
+        let status = if !selected.contains(&source) {
+            "Off for Ads".to_owned()
+        } else {
+            match cx.state.shields.loaded_ads.get(&source) {
+                None => "Selected · Not loaded".to_owned(),
+                Some(1) => "1 list loaded".to_owned(),
+                Some(n) => format!("{n} lists loaded"),
+            }
+        };
+        switch_setting(cx, title, &status, control)
+    });
+    super::captioned_section(cx, AD_SOURCES.title, &AD_SOURCES, None, Some(restore), rows)
+        .key("ad-source-options")
 }
 
 /// The user's own lists and rules, which add to the built-in ones.

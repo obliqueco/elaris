@@ -150,11 +150,19 @@ Spaces that share history use the same Shields settings. Standard uses the selec
 hostnames, not URLs or wildcards. Temporary pauses and logs are never written.
 See [Elaris Shields](content-blocking.md) for updates and migration.
 
+`easylist` is the **Ads** switch. `ad_sources` chooses the lists it enables.
+Omit `ad_sources` for the combined default below, use `["ublock", "brave"]`
+for just those two sources, or `[]` for none. Turning Ads off preserves the
+selection. Elaris reports unknown entries and uses the recognised ones. If
+a nonempty list has no recognised entries, it keeps the combined default.
+`easyprivacy` controls **Trackers** independently.
+
 ```toml
 [content_blocking]
 enabled = true
 aggressive = false
 easylist = true
+ad_sources = ["easylist", "ublock", "brave", "urlhaus"]
 easyprivacy = true
 cookie_notices = false
 annoyances = false

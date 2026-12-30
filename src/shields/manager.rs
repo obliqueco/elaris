@@ -8,12 +8,12 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use elaris::engine_api::CustomContentBlockerList as List;
-use elaris_core::settings::ContentBlockList;
+use elaris_core::settings::{AdSource, ContentBlockList};
 
 use download::Downloader;
 
@@ -24,6 +24,8 @@ pub(super) struct Manager {
     custom: Vec<List>,
     read_only: bool,
     skipped: usize,
+    pub(super) ad_sources: BTreeSet<AdSource>,
+    pub(super) loaded_ads: BTreeMap<AdSource, usize>,
 }
 
 #[derive(Default)]
@@ -152,6 +154,21 @@ fn remote(id: &str, url: &str) -> List {
     }
 }
 
+fn ad_source(list: &List, trackers: bool) -> Option<AdSource> {
+    match list.identifier.as_str() {
+        "easyList" => Some(AdSource::EasyList),
+        "uBlockFilters" | "uBlockBadware" => Some(AdSource::UBlockOrigin),
+        "uBlockQuickFixes" | "uBlockUnbreak" if !trackers => Some(AdSource::UBlockOrigin),
+        "braveUnbreak"
+        | "braveFirstParty"
+        | "braveFirstPartyRegional"
+        | "braveFacebookEmbeds"
+        | "braveTwitterEmbeds" => Some(AdSource::Brave),
+        "urlHaus" => Some(AdSource::UrlHaus),
+        _ => None,
+    }
+}
+
 impl Manager {
     pub(super) fn open(root: &Path, legacy: Option<(&Path, &Path)>) -> Result<Self, String> {
         let mut builder = fs::DirBuilder::new();
@@ -176,6 +193,8 @@ impl Manager {
             custom: store::custom(root).map_err(|error| error.to_string())?,
             read_only: true,
             skipped: 0,
+            ad_sources: AdSource::ALL.into(),
+            loaded_ads: BTreeMap::new(),
         })
     }
 
@@ -186,6 +205,10 @@ impl Manager {
     fn sources(&self, selected: &BTreeSet<ContentBlockList>, aggressive: bool) -> Vec<List> {
         let mut lists: Vec<_> = selected.iter().copied().map(builtin).collect();
         lists.extend(supplements(selected));
+        let trackers = selected.contains(&ContentBlockList::EasyPrivacy);
+        lists.retain(|list| {
+            ad_source(list, trackers).is_none_or(|ad| self.ad_sources.contains(&ad))
+        });
         if aggressive {
             lists.push(remote(
                 "fanboySocial",
@@ -219,9 +242,17 @@ impl Manager {
             });
         }
         self.skipped = 0;
+        self.loaded_ads.clear();
+        let trackers = selected.contains(&ContentBlockList::EasyPrivacy);
         for list in self.sources(selected, aggressive) {
+            let start = rules.len();
             if let Ok(skipped) = store::append(&self.root, &list, &mut rules) {
                 self.skipped += skipped;
+                if rules.len() > start
+                    && let Some(source) = ad_source(&list, trackers)
+                {
+                    *self.loaded_ads.entry(source).or_default() += 1;
+                }
             }
         }
         rules
@@ -238,6 +269,17 @@ impl Manager {
         self.skipped
     }
 
+    fn pending(
+        &self,
+        selected: &BTreeSet<ContentBlockList>,
+        aggressive: bool,
+        force: bool,
+    ) -> Vec<List> {
+        let mut pending = self.sources(selected, aggressive);
+        pending.retain(|list| list.url.is_some() && (force || !store::fresh(&self.root, list)));
+        pending
+    }
+
     pub(super) fn refresh(
         &mut self,
         selected: &BTreeSet<ContentBlockList>,
@@ -249,8 +291,7 @@ impl Manager {
         if self.read_only {
             return result;
         }
-        let mut pending = self.sources(selected, aggressive);
-        pending.retain(|list| list.url.is_some() && (force || !store::fresh(&self.root, list)));
+        let pending = self.pending(selected, aggressive, force);
         if pending.is_empty() || cancelled() {
             return result;
         }

@@ -367,6 +367,77 @@ fn global_privacy_control_is_searchable_independent_of_shields_and_read_only_in_
 }
 
 #[test]
+fn shields_ad_sources_are_individually_selectable_in_settings() {
+    use elaris_core::context::ProfileId;
+    use elaris_core::paths::Paths;
+    use elaris_core::settings::{AdSource, ContentBlockList};
+    use std::collections::BTreeSet;
+
+    let home = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(home.path())).unwrap();
+    let services = host.services(ProfileId::DEFAULT).unwrap();
+    let mut ui = runtime(settings_state("settings-privacy"));
+    let press = |ui: &mut Runtime<AppState>, key: &str| {
+        ui.update(|_, tx| tx.scroll_center_in_instant(SCROLL, key));
+        ui.frame(0.016);
+        click(ui, key);
+    };
+    let sources = "setting-ad-sources";
+    assert_eq!(search("ublock", &ui.state, CATEGORIES)[0].target, sources);
+    assert!(rect(&ui, "jump-settings-section-What to block").is_some());
+    assert!(rect(&ui, "jump-settings-section-Ad filter sources").is_none());
+    let count = |ui: &Runtime<AppState>, status: &str| {
+        ui.elements()
+            .iter()
+            .filter(|e| !e.exiting && e.text.as_deref() == Some(status))
+            .count()
+    };
+    assert_eq!(count(&ui, "Selected · Not loaded"), 4);
+    ui.update(|state, _| {
+        state.shields.loaded_ads.insert(AdSource::Brave, 5);
+    });
+    for source in ["easylist", "ublock", "urlhaus"] {
+        press(&mut ui, &format!("page-switch-0-ad-{source}"));
+    }
+    let brave = BTreeSet::from([AdSource::Brave]);
+    assert_eq!(ui.state.settings.content_blocking.ad_sources, brave);
+    assert_eq!(count(&ui, "5 lists loaded"), 1);
+    assert_eq!(count(&ui, "Off for Ads"), 3);
+    let ads = "page-switch-0-easyList";
+    press(&mut ui, ads);
+    assert!(rect(&ui, sources).is_none());
+    press(&mut ui, ads);
+    assert!(rect(&ui, sources).is_some());
+    services.storage().flush_on_close().unwrap();
+    let saved = elaris_core::config::load_or_create(&services.paths().config_file).unwrap();
+    let saved = saved.settings.content_blocking;
+    assert_eq!(saved.ad_sources, brave);
+    assert!(saved.lists.contains(&ContentBlockList::EasyPrivacy));
+    crate::app::unregister_window(ui.state.window_id);
+    drop((ui, services, host));
+
+    let _restart = crate::profiles::host(Paths::for_profile_root(home.path())).unwrap();
+    let mut ui = runtime(settings_state("settings-privacy"));
+    assert_eq!(ui.state.settings.content_blocking.ad_sources, brave);
+    let mut private = AppState::new_private_window_with_url("elaris://settings/privacy");
+    private.restore_ad_sources();
+    private.set_ad_source(AdSource::Brave, false);
+    assert_eq!(private.settings.content_blocking.ad_sources, brave);
+    assert!(search("ublock", &private, CATEGORIES).is_empty());
+    let private = runtime(private);
+    assert!(rect(&private, sources).is_none());
+    press(&mut ui, "page-switch-0-ad-brave");
+    assert!(ui.state.settings.content_blocking.ad_sources.is_empty());
+    press(&mut ui, "restore-ad-sources");
+    assert_eq!(
+        ui.state.settings.content_blocking.ad_sources,
+        AdSource::ALL.into()
+    );
+    crate::app::unregister_window(private.state.window_id);
+    crate::app::unregister_window(ui.state.window_id);
+}
+
+#[test]
 fn privacy_exposes_filter_matches_and_only_clears_on_quit_by_choice() {
     let mut ui = runtime(settings_state("settings-privacy"));
     let saved = ui.state.settings.clear_on_quit.clone();

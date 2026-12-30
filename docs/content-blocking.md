@@ -1,9 +1,17 @@
 # Elaris Shields
 
 Open **Settings → Privacy & security → Elaris Shields** in a regular window.
-Standard enables Ads and Trackers. Ads combines EasyList with uBlock Origin,
-Brave and URLhaus filters. Trackers combines EasyPrivacy with uBlock Origin
-and Peter Lowe’s list. Both groups share uBlock Quick Fixes and Unbreak.
+Standard enables Ads and Trackers by default. With **Ads** on under **What to
+block**, choose EasyList, uBlock Origin, Brave or URLhaus under **Ad filter
+sources**. These are filter lists, not different blocking engines. The switches
+show your choices; the counts show lists loaded from saved copies. Turning Ads
+off or updating the lists keeps your choices. **Restore Combined** selects all
+four sources again.
+
+Trackers combines EasyPrivacy with uBlock Origin and Peter Lowe’s list.
+It still uses uBlock Privacy, Quick Fixes and Unbreak if you turn off uBlock
+Origin for Ads. When both groups need Quick Fixes and Unbreak, Shields loads
+each list once.
 Cookie Notices and Annoyances pair their Fanboy lists with the corresponding
 uBlock Origin filters. You can also add EasyList Germany, Liste FR or EasyList Spanish as
 needed. Aggressive keeps your selections and adds Fanboy Social and AdGuard

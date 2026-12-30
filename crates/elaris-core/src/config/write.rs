@@ -475,6 +475,15 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         }
         return Ok(());
     }
+    if let SettingsChange::ShieldsAdSources(sources) = change {
+        let keys = sources.iter().map(|source| source.config_key()).collect();
+        return set(
+            document,
+            "content_blocking",
+            "ad_sources",
+            Value::Array(keys),
+        );
+    }
     if let SettingsChange::ShieldsExceptions(sites) = change {
         let hosts = sites
             .iter()
@@ -512,6 +521,7 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         | SettingsChange::Toolbar(_)
         | SettingsChange::HorizontalToolbar(_)
         | SettingsChange::ContentBlockingCustomFilters(_)
+        | SettingsChange::ShieldsAdSources(_)
         | SettingsChange::ShieldsExceptions(_)
         | SettingsChange::SearchEngines(_)
         | SettingsChange::SearchKeyword(..)

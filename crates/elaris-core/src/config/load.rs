@@ -649,6 +649,27 @@ fn read(document: &DocumentMut) -> ConfigLoad {
     if let Some(value) = bool_value(document, "content_blocking", "aggressive", &mut issues) {
         settings.content_blocking.aggressive = value;
     }
+    if let Some(sources) = scalar_item(document, "content_blocking", "ad_sources", &mut issues) {
+        if let Some(sources) = sources.as_array() {
+            let mut selected = std::collections::BTreeSet::new();
+            for value in sources {
+                if let Some(source) = crate::settings::AdSource::ALL
+                    .into_iter()
+                    .find(|source| value.as_str() == Some(source.config_key()))
+                {
+                    selected.insert(source);
+                } else {
+                    issues
+                        .push("Ignored an unknown source in [content_blocking].ad_sources".into());
+                }
+            }
+            if sources.is_empty() || !selected.is_empty() {
+                settings.content_blocking.ad_sources = selected;
+            }
+        } else {
+            issues.push("[content_blocking].ad_sources must be an array of filter sources".into());
+        }
+    }
     if let Some(sites) = document
         .get("content_blocking")
         .and_then(|t| t.get("disabled_sites"))

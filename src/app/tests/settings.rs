@@ -540,6 +540,53 @@ fn content_blocking_settings_keep_the_enabled_lists() {
 }
 
 #[test]
+fn shields_ad_sources_edits_include_unpolled_changes_from_other_windows() {
+    use elaris_core::settings::AdSource::{self, Brave, EasyList, UBlockOrigin, UrlHaus};
+
+    let after = |edit: fn(&mut AppState)| {
+        let shared = crate::profiles::ProfileShared::detached();
+        let mut first = AppState::new_in(&shared, None);
+        let mut second = AppState::new_in(&shared, None);
+        first.set_ad_source(Brave, false);
+        edit(&mut second);
+        first.sync_shared_settings();
+        first.settings.content_blocking.ad_sources.clone()
+    };
+    assert_eq!(
+        after(|state| state.set_ad_source(UrlHaus, false)),
+        BTreeSet::from([EasyList, UBlockOrigin])
+    );
+    assert_eq!(after(AppState::restore_ad_sources), AdSource::ALL.into());
+    let without_brave = BTreeSet::from([EasyList, UBlockOrigin, UrlHaus]);
+    assert_eq!(
+        after(|state| state.set_split_all_titles(false)),
+        without_brave
+    );
+    assert_eq!(
+        after(|state| state.set_show_feedback_bar(false)),
+        without_brave
+    );
+    assert_eq!(
+        after(|state| {
+            state.set_content_blocking_list(ContentBlockList::EasyList, false);
+            state.set_content_blocking_list(ContentBlockList::EasyList, true);
+        }),
+        without_brave
+    );
+    assert_eq!(
+        after(|state| {
+            state.set_content_blocking(false);
+            state.set_content_blocking(true);
+        }),
+        without_brave
+    );
+    assert_eq!(
+        after(|state| state.set_aggressive_shields(true)),
+        without_brave
+    );
+}
+
+#[test]
 fn shields_exceptions_are_visible_when_disabled_but_not_in_private_windows() {
     for private in [false, true] {
         let mut state = AppState::new(Some("elaris://settings/privacy"));
