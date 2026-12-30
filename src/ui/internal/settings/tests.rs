@@ -871,6 +871,12 @@ fn arrow_keys_move_the_new_tab_button_and_split_choices_are_independent() {
     assert!(rect(&ui, "preview-new-tab").unwrap()[1] > rect(&ui, "preview-tabs").unwrap()[1]);
     choose_segment(&mut ui, "split-view-limit", 1);
     assert_eq!(ui.state.settings.split_view_limit, 3);
+    ui.pointer_move(0.0, 0.0);
+    ui.frame(0.016);
+    assert!(rect(&ui, "preview-second-pane").is_none());
+    press_key(&mut ui, elaris_ui::Key::Right);
+    assert_eq!(ui.state.settings.split_view_limit, 4);
+    assert!(rect(&ui, "preview-second-pane").is_some());
     let kept = ui.state.settings.collapsed_toolbar;
     choose_segment(&mut ui, "address-bar", 1);
     assert_eq!(ui.state.settings.address_bar, AddressBarPosition::Toolbar);

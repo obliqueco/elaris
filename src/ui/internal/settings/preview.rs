@@ -40,6 +40,13 @@ pub(crate) struct LayoutPreview {
     focused: Option<(TabId, Part)>,
 }
 
+impl LayoutPreview {
+    fn focus(&mut self, owner: (TabId, Part)) {
+        self.hovered = None;
+        self.focused = Some(owner);
+    }
+}
+
 pub(super) fn watch(tab: TabId, part: Part, row: El) -> El {
     let owner = (tab, part);
     row.on_hover_change(move |state: &mut AppState, inside, tx| {
@@ -51,11 +58,15 @@ pub(super) fn watch(tab: TabId, part: Part, row: El) -> El {
         }
         tx.animated();
     })
+    // Arrow keys can move between segments without leaving their row.
+    .on_key_preview(move |state: &mut AppState, _, _| {
+        state.layout_preview.focus(owner);
+        false
+    })
     .on_focus_within_change(move |state: &mut AppState, inside, tx| {
         let preview = &mut state.layout_preview;
         if inside && tx.focus_visible() {
-            preview.hovered = None;
-            preview.focused = Some(owner);
+            preview.focus(owner);
         } else if preview.focused == Some(owner) {
             preview.focused = None;
         }
