@@ -26,6 +26,7 @@ const POSITION: Entry = Entry::new("browser-layout", "Tab position (sidebar or t
     .keywords(&[
         "browser layout",
         "horizontal",
+        "dynamic",
         "vertical",
         "preset",
         "sidebar",
@@ -76,10 +77,11 @@ const CONNECTED_TABS: Entry = Entry::new(
 .when(two_rows);
 const EMPTY_STRIP: Entry = Entry::new(
     "show-tab-strip-when-empty",
-    "Show the tab strip in empty windows",
+    "Show the tab strip in empty windows (off for Dynamic)",
     "",
 )
-.keywords(&["dynamic", "horizontal", "hide"])
+.row_title("Show the tab strip in empty windows")
+.keywords(&["horizontal", "hide"])
 .when(two_rows);
 
 const AUTO_ARCHIVE: Entry = Entry::new(
@@ -123,11 +125,18 @@ const HORIZONTAL_PINNED: Entry = Entry::new(
     "",
 )
 .row_title("Show page titles")
-.keywords(&["favourites", "icons", "full tabs"])
+.keywords(&["layout for pinned tabs", "favourites", "icons", "full tabs"])
 .when(AppState::horizontal_tabs);
 const SIDEBAR_PINNED: Entry = Entry::new("sidebar-pinned-tabs", "Show pinned tabs as", "")
     .row_title("Show as")
-    .keywords(&["grid", "list", "icons", "tiles", "rows"])
+    .keywords(&[
+        "layout for pinned tabs",
+        "grid",
+        "list",
+        "icons",
+        "tiles",
+        "rows",
+    ])
     .when(vertical);
 const PINNED_CLOSE: Entry = Entry::new("pinned-close", "When closing a pinned tab", "")
     .row_title("When closed")

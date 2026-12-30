@@ -470,6 +470,7 @@ fn settings_search_distinguishes_actions_from_related_preferences() {
         ("tab", "browser-layout"),
         ("tabs", "browser-layout"),
         ("new tab button", "new-tab-button"),
+        ("dynamic", "browser-layout"),
         ("address bar", "address-bar"),
         ("write your own rules", "custom-filter-rules"),
         ("privacy notice", "privacy-notice"),
@@ -762,10 +763,9 @@ fn each_layout_keeps_pinned_tab_appearance_with_its_behaviour() {
             "{}",
             preset.label
         );
-        assert_eq!(
-            search("pinned tabs", &ui.state, CATEGORIES)[0].target,
-            layout
-        );
+        for query in ["pinned tabs", "layout for pinned tabs"] {
+            assert_eq!(search(query, &ui.state, CATEGORIES)[0].target, layout);
+        }
     }
 }
 
