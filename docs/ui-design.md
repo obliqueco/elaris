@@ -34,12 +34,13 @@ source-over on stable backgrounds and include the surfaces Elaris UI Kit derives
 
 ## Tab layout
 
-Tabs start in the sidebar. **Settings → Tabs & sidebar → Tabs and toolbar layout** offers
-vertical and horizontal layouts. Each preset sets the tab and address bar positions.
+Tabs start in the sidebar. **Settings → Tabs & sidebar → Layout** lets you choose the tab
+position and address bar separately. A sample window above the settings follows each change.
+Hover a row or focus its control to highlight the part of the window it affects.
 The [configuration guide](configuration.md#horizontal-tabs) lists the corresponding keys.
 
 With vertical tabs, **Settings → Tabs & sidebar → New Tab button** places the button at the
-top (the default) or bottom of the scrollable tab list, below any favourites. Choose **None**
+top (the default) or bottom of the scrollable tab list, below any favourites. Choose **Hidden**
 to hide it. The preference is stored as `[appearance].new_tab_position` in `config.toml`
 as `"top"`, `"bottom"` or `"none"`. With New Tab at the top, a tab opened from the omnibox
 lands directly below the button and the tabs under it move down.
@@ -143,7 +144,7 @@ overlays were not reached in this pass.
 
 ## Split view grid
 
-Split view opens with two panes. **Settings → Tabs & sidebar → Split view → Maximum panes**
+Split view opens with two panes. **Settings → Tabs & sidebar → Tabs → Split view panes**
 sets the limit between two and four. `[split_view].max_panes` in `config.toml` accepts
 values through 64. With three or more panes,
 panes share the width of their row.

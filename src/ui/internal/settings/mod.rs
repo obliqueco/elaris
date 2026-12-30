@@ -21,6 +21,8 @@ mod layout;
 mod link_routes;
 mod memory;
 mod nav;
+mod preview;
+pub(crate) use preview::LayoutPreview;
 mod privacy;
 mod profiles;
 mod results;
@@ -93,7 +95,7 @@ static CATEGORIES: &[Category] = &[
     },
     Category {
         nav: NavItem {
-            key: "settings-layout",
+            key: layout::CATEGORY,
             title: "Tabs & sidebar",
             short: "Tabs",
             icon: &icons::SIDEBAR,

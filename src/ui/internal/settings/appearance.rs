@@ -211,7 +211,7 @@ fn page(cx: &mut PageContext) -> El {
         "Page borders and dark mode",
         theme,
         [
-            visual::setting(cx, &PAGE_STYLE, state.connected_tabs().then_some("Connected tabs require edge-to-edge pages. To change this, go to Tabs & sidebar → Tab style and choose Separate."), styles, PageStyle::ALL.len()),
+            visual::setting(cx, &PAGE_STYLE, state.connected_tabs().then_some("Connected tabs require edge-to-edge pages. Turn off “Connect tabs to the toolbar” in Tabs & sidebar to change the page style."), styles),
             preference(
                 cx,
                 &FORCE_DARK,

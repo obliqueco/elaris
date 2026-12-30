@@ -296,7 +296,7 @@ Private windows start from the browser default and keep their own changes until 
 ## Pinned tabs in the sidebar
 
 With vertical tabs, go to **Settings → Tabs & sidebar → Pinned tabs**.
-Set **Layout for pinned tabs** to **Grid** to show pinned
+Set **Show as** to **Grid** to show pinned
 tabs as icons, up to four in a row. Folders and splits keep a full row, and the tabs in an open
 folder show as icons under it. Hover an icon to see its page. The default is **List**.
 
@@ -307,8 +307,10 @@ pinned_tabs_grid = true
 
 ## Horizontal tabs
 
-Choose **Horizontal** under **Settings → Tabs & sidebar → Tabs and toolbar layout** for tabs above
-the address bar. **Compact** puts both on one row. The vertical layout remains the default.
+In **Settings → Tabs & sidebar → Layout**, set **Tab position** to **Top**.
+Choose **Below tabs** or **Beside tabs** for the address bar. With the bar below the tabs,
+turn off **Show the tab strip in empty windows** for the Dynamic layout.
+The default is **Sidebar**.
 Switching layouts keeps your tabs, favourites, pins and folders.
 
 As the strip fills, tabs shorten their titles and then show just their icons.
@@ -347,12 +349,14 @@ Set `bookmarks_bar` to `false` (always hide, the default), `true` (always show)
 or `"new_tab"` (show only on the New Tab page). Press `mod+alt+shift+b` to
 toggle the bar. Vertical tabs keep their existing bookmarks menu.
 
-Choose **Connected** under **Tab style** (`horizontal_connected_tabs`) to curve the
+Turn on **Connect tabs to the toolbar** (`horizontal_connected_tabs`) to curve the
 active tab into the toolbar in Horizontal and Dynamic layouts. This uses edge-to-edge
 pages without changing the saved page style. Compact uses one row,
-so it keeps the flat tabs. Under **Pinned tabs**, set **Layout for pinned tabs** to **Full tabs**
-(`horizontal_full_pinned_tabs = true`) to show titles. When the strip hides in an empty window,
-the address bar fills the available space. The horizontal toolbar keeps its own button order on either side
+so it keeps the flat tabs. Under **Pinned tabs**, turn on **Show page titles**
+(`horizontal_full_pinned_tabs = true`) to include titles with the icons. When the strip hides in an
+empty window, the address bar fills the available space.
+
+The horizontal toolbar keeps its own button order on either side
 of the address bar. `extensions` groups all pinned actions, including address-bar pins,
 beside the puzzle button. Open it to run or pin an extension, view its details, or
 choose **Manage Extensions**. If you removed the group, **Pin to toolbar** on the Extensions

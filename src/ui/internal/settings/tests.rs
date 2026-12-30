@@ -28,25 +28,25 @@ fn settings_state(category: &'static str) -> AppState {
 }
 
 #[test]
-fn spacing_between_layout_previews_stays_even_when_selection_changes() {
-    for width in [640.0, 1001.0, 1280.0] {
-        let mut ui = runtime_sized(settings_state("settings-layout"), (width, 1200.0));
-        let keys = NewTabPosition::ALL.map(|p| format!("new-tab-button-{}", p.config_key()));
-        for key in &keys {
-            click(&mut ui, key);
-            let tiles = keys.each_ref().map(|key| rect(&ui, key).unwrap());
-            for pair in tiles.windows(2) {
-                let [x, y, w, h] = pair[0];
-                let [nx, ny, nw, nh] = pair[1];
-                assert!(
-                    w > 0.0 && (w - nw).abs() <= 1.0 && y == ny && h == nh,
-                    "{pair:?}"
-                );
-                assert!(
-                    (nx - x - w - crate::ui::theme::SETTINGS_OPTION_GAP).abs() <= 1.0,
-                    "{pair:?}"
-                );
-            }
+fn layout_preview_sits_above_the_rows_and_leaves_room_to_scroll() {
+    for (width, height) in [(640.0, 860.0), (1500.0, 1000.0), (720.0, 360.0)] {
+        let mut ui = runtime_sized(settings_state("settings-layout"), (width, height));
+        let preview = rect(&ui, "layout-preview").unwrap();
+        let [x, y, w, _] = rect(&ui, "settings-section-Layout").unwrap();
+        assert!((preview[0] - x).abs() < 1.0 && (preview[2] - w).abs() < 1.0);
+        assert!(preview[1] + preview[3] <= y);
+        ui.update(|_, tx| tx.scroll_into_view("setting-website-rules"));
+        for _ in 0..60 {
+            ui.frame(0.016);
+        }
+        let [_, top, _, h] = rect(&ui, SCROLL).unwrap();
+        let [_, button, _, bh] = rect(&ui, "route-add").unwrap();
+        assert!(
+            button >= top && button + bh <= top + h + 1.0,
+            "{width}: {button} outside {top}+{h}"
+        );
+        if width == 1500.0 {
+            assert_eq!(rect(&ui, "layout-preview").unwrap()[1], preview[1]);
         }
     }
 }
@@ -216,6 +216,17 @@ fn every_visible_entry_has_its_row_and_every_row_its_entry() {
         check("default", |_| {});
         check("private window", |state| state.browser.private = true);
         match category.nav.key {
+            "settings-layout" => {
+                check("compact toolbar", |s| {
+                    s.set_address_bar(AddressBarPosition::CompactToolbar)
+                });
+                check("top tabs", |s| {
+                    s.set_layout_preset(LayoutPresetId::Horizontal)
+                });
+                check("compact tabs", |s| {
+                    s.set_layout_preset(LayoutPresetId::Compact)
+                });
+            }
             "settings-appearance" => check("grain on, glass off", |state| {
                 state.settings.grain_enabled = true;
                 state.settings.glass_enabled = false;
@@ -749,35 +760,32 @@ fn each_layout_keeps_pinned_tab_appearance_with_its_behaviour() {
 }
 
 #[test]
-fn the_layout_selector_applies_a_preset_and_marks_a_custom_arrangement() {
-    // Tall enough that the address bar row is on screen.
-    let mut runtime = runtime_sized(settings_state("settings-layout"), (1280.0, 2400.0));
-    assert_eq!(
-        runtime.state.layout_preset(),
-        Some(LayoutPresetId::Vertical)
-    );
-    click(&mut runtime, "browser-layout-compact-toolbar");
-    assert_eq!(
-        runtime.state.layout_preset(),
-        Some(LayoutPresetId::CompactToolbar)
-    );
-    assert!(runtime.state.compact_toolbar());
-
-    // A hand-made combination matches no preset, so none is marked.
-    click(&mut runtime, "address-bar-toolbar");
-    assert_eq!(runtime.state.layout_preset(), None);
-    assert!(rect(&runtime, "setting-browser-layout").is_some());
-}
-
-#[test]
-fn horizontal_tab_style_previews_switch_the_active_tab_connection() {
-    let mut state = settings_state("settings-layout");
-    state.set_layout_preset(LayoutPresetId::Horizontal);
-    let mut runtime = runtime_sized(state, (1280.0, 860.0));
-    click(&mut runtime, "horizontal-connected-tabs-connected");
-    assert!(runtime.state.connected_tabs());
-    click(&mut runtime, "horizontal-connected-tabs-separate");
-    assert!(!runtime.state.connected_tabs());
+fn changing_tab_position_preserves_each_layout_preference() {
+    let mut ui = runtime_sized(settings_state("settings-layout"), (1500.0, 1400.0));
+    choose_segment(&mut ui, "address-bar", 2);
+    assert!(ui.state.compact_toolbar());
+    assert!(rect(&ui, "setting-compact-toolbar-style").is_some());
+    choose_segment(&mut ui, "sidebar-position", 1);
+    assert_eq!(ui.state.settings.sidebar_side, SidebarSide::Right);
+    choose_segment(&mut ui, "browser-layout", 1);
+    assert!(ui.state.horizontal_tabs());
+    assert!(rect(&ui, "setting-compact-toolbar-style").is_none());
+    assert!(rect(&ui, "setting-sidebar-position").is_none());
+    assert_eq!(ui.state.layout_preset(), Some(LayoutPresetId::Dynamic));
+    click(&mut ui, "page-switch-0-show-tab-strip-when-empty");
+    assert_eq!(ui.state.layout_preset(), Some(LayoutPresetId::Horizontal));
+    click(&mut ui, "page-switch-0-horizontal-connected-tabs");
+    assert!(ui.state.connected_tabs());
+    choose_segment(&mut ui, "address-bar", 1);
+    assert_eq!(ui.state.layout_preset(), Some(LayoutPresetId::Compact));
+    assert!(rect(&ui, "setting-horizontal-connected-tabs").is_none());
+    assert!(rect(&ui, "setting-show-tab-strip-when-empty").is_none());
+    choose_segment(&mut ui, "browser-layout", 0);
+    assert!(ui.state.compact_toolbar());
+    assert_eq!(ui.state.settings.sidebar_side, SidebarSide::Right);
+    assert!(ui.state.settings.compact_tabs);
+    assert!(ui.state.settings.horizontal_connected_tabs);
+    assert!(ui.state.settings.show_tab_strip_when_empty);
 }
 
 #[test]
@@ -789,106 +797,83 @@ fn appearance_keeps_the_page_style_and_leaves_the_layout_to_tabs_and_sidebar() {
     let hit = search("compact", &runtime.state, CATEGORIES)
         .into_iter()
         .next()
-        .expect("the layout presets");
+        .expect("the compact address bar");
     assert_eq!(
         (hit.category, hit.target.as_str()),
-        ("settings-layout", "setting-browser-layout")
+        ("settings-layout", "setting-address-bar")
     );
 }
 
-/// Presses a picture's drawing rather than its label: the whole picture picks the option.
-fn press_sketch(runtime: &mut Runtime<AppState>, option: &str) {
-    runtime.update(|_, tx| tx.scroll_center_in_instant(SCROLL, option));
-    runtime.frame(0.0);
-    let [ox, oy, ow, oh] = rect(runtime, option).unwrap_or_else(|| panic!("no {option}"));
-    let [x, y, width, height] = runtime
+fn choose_segment(ui: &mut Runtime<AppState>, row: &str, index: usize) {
+    let key = format!("setting-{row}");
+    ui.update(|_, tx| tx.scroll_center_in_instant(SCROLL, key.clone()));
+    ui.frame(0.0);
+    let [rx, ry, rw, rh] = rect(ui, &key).unwrap();
+    let segment = format!("segment{index}");
+    let [x, y, w, h] = ui
         .elements()
         .into_iter()
-        .filter(|element| element.key.as_deref() == Some("sketch") && !element.exiting)
-        .map(|element| element.rect)
-        .find(|[x, y, _, _]| *x >= ox && *x < ox + ow && *y >= oy && *y < oy + oh)
-        .unwrap_or_else(|| panic!("no drawing in {option}"));
-    let (x, y) = (x + width / 2.0, y + height / 2.0);
-    runtime.pointer_move(x, y);
-    runtime.pointer_down(x, y);
-    runtime.pointer_up(x, y);
-    for _ in 0..10 {
-        runtime.frame(0.016);
+        .filter(|e| !e.exiting && e.key.as_deref() == Some(&segment))
+        .map(|e| e.rect)
+        .find(|[x, y, _, _]| *x >= rx && *x < rx + rw && *y >= ry && *y < ry + rh)
+        .unwrap_or_else(|| panic!("no {segment} in {row}"));
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    ui.pointer_move(x, y);
+    ui.pointer_down(x, y);
+    ui.pointer_up(x, y);
+    for _ in 0..30 {
+        ui.frame(0.016);
     }
 }
 
 #[test]
-fn pressing_a_tabs_and_sidebar_drawing_picks_its_option() {
+fn keyboard_and_pointer_preview_the_affected_part_without_changing_settings() {
     let mut state = settings_state("settings-layout");
-    state.settings.split_all_titles = true;
-    let mut runtime = runtime(state);
-
-    press_sketch(&mut runtime, "new-tab-button-bottom");
-    assert_eq!(
-        runtime.state.settings.new_tab_position,
-        NewTabPosition::Bottom
-    );
-    press_sketch(&mut runtime, "sidebar-position-right");
-    assert_eq!(runtime.state.settings.sidebar_side, SidebarSide::Right);
-    press_sketch(&mut runtime, "split-all-titles-focused-title-only");
-    assert!(!runtime.state.settings.split_all_titles);
+    state.settings.reduce_motion = true;
+    state.settings.collapsed_toolbar = false;
+    let mut ui = runtime_sized(state, (1500.0, 1400.0));
+    let [x, y, _, h] = rect(&ui, "setting-hidden-sidebar").unwrap();
+    ui.pointer_move(x + 4.0, y + h / 2.0);
+    ui.frame(0.016);
+    assert!(rect(&ui, "preview-sidebar").is_none());
+    assert!(rect(&ui, "preview-address").is_none());
+    click(&mut ui, "page-switch-0-hidden-sidebar");
+    assert!(ui.state.settings.collapsed_toolbar);
+    assert!(rect(&ui, "preview-address").is_some());
+    ui.pointer_move(0.0, 0.0);
+    ui.frame(0.016);
+    assert!(rect(&ui, "preview-sidebar").is_some());
+    ui.update(|_, tx| tx.focus("page-switch-0-split-all-titles", true));
+    for _ in 0..30 {
+        ui.frame(0.016);
+    }
+    assert!(rect(&ui, "preview-second-pane").is_some());
+    let [x, y, _, h] = rect(&ui, "setting-hidden-sidebar").unwrap();
+    ui.pointer_move(x + 4.0, y + h / 2.0);
+    ui.frame(0.016);
+    assert!(rect(&ui, "preview-sidebar").is_none());
+    ui.pointer_move(0.0, 0.0);
+    ui.frame(0.016);
+    assert!(rect(&ui, "preview-second-pane").is_some());
+    press_key(&mut ui, elaris_ui::Key::Tab);
+    assert!(rect(&ui, "preview-second-pane").is_none());
+    assert_eq!(ui.state.settings.address_bar, AddressBarPosition::Sidebar);
 }
 
 #[test]
-fn arrow_keys_pick_the_next_picture() {
-    let mut runtime = runtime_sized(settings_state("settings-layout"), (1280.0, 2400.0));
-    click(&mut runtime, "new-tab-button-top");
-    let focused = runtime
-        .elements()
-        .into_iter()
-        .find(|element| element.focused)
-        .and_then(|element| element.key);
-    assert_eq!(focused.as_deref(), Some("new-tab-button-top"));
-    runtime.key(elaris_ui::KeyEvent {
-        key: elaris_ui::Key::Right,
-        mods: elaris_ui::Mods::default(),
-    });
-    runtime.frame(0.016);
-    assert_eq!(
-        runtime.state.settings.new_tab_position,
-        NewTabPosition::Bottom
-    );
-}
-
-#[test]
-fn split_limit_switch_and_address_choices_stay_separate() {
-    let mut runtime = runtime_sized(settings_state("settings-layout"), (1280.0, 2400.0));
-
-    // The limit is a 2, 3, 4 switch, not a picture.
-    let [rx, ry, rw, rh] = rect(&runtime, "setting-split-view-limit").expect("limit row");
-    let [x, y, width, height] = runtime
-        .elements()
-        .into_iter()
-        .filter(|element| element.key.as_deref() == Some("segment1") && !element.exiting)
-        .map(|element| element.rect)
-        .find(|[x, y, _, _]| *x >= rx && *x < rx + rw && *y >= ry && *y < ry + rh)
-        .expect("the 3 segment");
-    let (x, y) = (x + width / 2.0, y + height / 2.0);
-    runtime.pointer_down(x, y);
-    runtime.pointer_up(x, y);
-    runtime.frame(0.016);
-    assert_eq!(runtime.state.settings.split_view_limit, 3);
-
-    // Where the address bar sits and what a hidden sidebar leaves are two choices.
-    let kept = runtime.state.settings.collapsed_toolbar;
-    click(&mut runtime, "address-bar-toolbar");
-    assert_eq!(
-        runtime.state.settings.address_bar,
-        AddressBarPosition::Toolbar
-    );
-    assert_eq!(runtime.state.settings.collapsed_toolbar, kept);
-    click(&mut runtime, "address-bar-sidebar");
-    click(&mut runtime, "hidden-sidebar-fill-window");
-    assert!(!runtime.state.settings.collapsed_toolbar);
-    assert_eq!(
-        runtime.state.settings.address_bar,
-        AddressBarPosition::Sidebar
-    );
+fn arrow_keys_move_the_new_tab_button_and_split_choices_are_independent() {
+    let mut ui = runtime_sized(settings_state("settings-layout"), (1280.0, 1600.0));
+    choose_segment(&mut ui, "new-tab-button", 0);
+    press_key(&mut ui, elaris_ui::Key::Right);
+    assert_eq!(ui.state.settings.new_tab_position, NewTabPosition::Bottom);
+    assert!(rect(&ui, "preview-new-tab").unwrap()[1] > rect(&ui, "preview-tabs").unwrap()[1]);
+    choose_segment(&mut ui, "split-view-limit", 1);
+    assert_eq!(ui.state.settings.split_view_limit, 3);
+    let kept = ui.state.settings.collapsed_toolbar;
+    choose_segment(&mut ui, "address-bar", 1);
+    assert_eq!(ui.state.settings.address_bar, AddressBarPosition::Toolbar);
+    assert_eq!(ui.state.settings.collapsed_toolbar, kept);
+    assert!(rect(&ui, "setting-hidden-sidebar").is_none());
 }
 
 #[test]
@@ -1065,12 +1050,16 @@ fn current_sidebar_section_follows_clicks_and_scrolling() {
 
 #[test]
 fn jumping_to_a_section_taller_than_the_pane_reveals_its_heading() {
-    let mut ui = runtime_sized(settings_state("settings-layout"), (1280.0, 540.0));
+    let mut state = settings_state("settings-layout");
+    state.settings.link_routes = (0..10)
+        .map(|i| (format!("site{i}.example"), String::new()))
+        .collect();
+    let mut ui = runtime_sized(state, (1280.0, 540.0));
     let [_, top, _, height] = rect(&ui, SCROLL).unwrap();
-    let target = "settings-section-Sidebar";
+    let target = "settings-section-Links";
     let [_, start, _, h] = rect(&ui, target).unwrap();
     assert!(h > height && start > top + height);
-    click(&mut ui, "jump-settings-section-Sidebar");
+    click(&mut ui, "jump-settings-section-Links");
     let y = rect(&ui, target).unwrap()[1];
     assert!((top..top + height).contains(&y), "{y}");
 }

@@ -446,7 +446,7 @@ fn split_view(
     Some(group)
 }
 
-pub(in crate::ui) fn active_tab(connected: bool, tile: El, theme: &Theme) -> El {
+fn active_tab(connected: bool, tile: El, theme: &Theme) -> El {
     if !connected {
         return surface::current_tab(tile, theme);
     }

@@ -307,6 +307,7 @@ impl AppState {
             tab_selection: Vec::new(),
             tab_drag: crate::ui::TabDragState::default(),
             settings_search: TextEdit::default(),
+            layout_preview: Default::default(),
             expanded_search_groups: Vec::new(),
             clear_on_quit_expanded: false,
             route_editor: Default::default(),

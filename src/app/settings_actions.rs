@@ -158,11 +158,15 @@ impl super::AppState {
             .iter()
             .find(|preset| {
                 self.settings.tab_layout == preset.tab_layout
-                    && self.settings.address_bar == preset.address_bar
-                    && (preset.tab_layout == TabLayout::Vertical
-                        || (self.settings.compact_tabs == preset.compact_tabs
-                            && self.settings.show_tab_strip_when_empty
-                                == preset.show_tab_strip_when_empty))
+                    && match preset.tab_layout {
+                        TabLayout::Vertical => self.settings.address_bar == preset.address_bar,
+                        TabLayout::Horizontal => {
+                            self.settings.compact_tabs == preset.compact_tabs
+                                && (preset.compact_tabs
+                                    || self.settings.show_tab_strip_when_empty
+                                        == preset.show_tab_strip_when_empty)
+                        }
+                    }
             })
             .map(|preset| preset.id)
     }

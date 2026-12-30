@@ -22,7 +22,7 @@ use crate::tab::{TabId, TabSection};
 use crate::ui::toolbar::{self as areas, Bar};
 pub(in crate::ui) use columns::reveal_key;
 use elaris_core::settings::{ToolbarArea, ToolbarItem};
-pub(in crate::ui) use tab::{active_tab, icon_only};
+pub(in crate::ui) use tab::icon_only;
 use tab::{divider, section_view};
 use toolbar::{navigation, navigation_contents, new_tab_button};
 pub(in crate::ui) use widths::full_tab;

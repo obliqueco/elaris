@@ -483,9 +483,9 @@ impl NewTabPosition {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Top => "Top",
-            Self::Bottom => "Bottom",
-            Self::None => "None",
+            Self::Top => "Above",
+            Self::Bottom => "Below",
+            Self::None => "Hidden",
         }
     }
 

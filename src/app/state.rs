@@ -317,6 +317,7 @@ pub(crate) struct AppState {
     pub(crate) tab_drag: crate::ui::TabDragState,
     /// The query typed into Settings' search field.
     pub(crate) settings_search: TextEdit,
+    pub(crate) layout_preview: crate::ui::internal::LayoutPreview,
     pub(crate) expanded_search_groups: Vec<&'static str>,
     pub(crate) clear_on_quit_expanded: bool,
     pub(crate) route_editor: super::link_routes::RouteEditor,

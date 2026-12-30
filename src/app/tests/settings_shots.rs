@@ -307,6 +307,8 @@ pub(super) fn cases(
                 "horizontal-connected",
                 "settings-tab-style",
                 "settings-preview-pinned",
+                "settings-preview-empty",
+                "settings-preview-compact",
                 "settings-preview-sidebar",
                 "settings-preview-split",
                 "settings-preview-page",
@@ -547,17 +549,27 @@ pub(super) fn stage(
     let preview = match key {
         "containers-settings" => Some("container-1-5-make-space"),
         "page-extensions-works-in" => Some("extension-works-in-bitwarden@example.com"),
+        "settings-preview-empty" => Some("setting-show-tab-strip-when-empty"),
         "settings-preview-pinned" => Some("setting-horizontal-pinned-tabs"),
         "settings-preview-sidebar" => Some("setting-hidden-sidebar"),
         "settings-preview-split" => Some("setting-split-all-titles"),
         "settings-preview-page" => Some("setting-page-style"),
         "settings-space-theme" => Some("setting-grain"),
-        "settings-preview-layout" => Some("setting-new-tab-button"),
         _ => None,
     };
     if let Some(target) = preview {
         runtime.frame(0.0);
-        runtime.update(|_, tx| tx.scroll_into_view(target));
+        runtime.update(|_, tx| {
+            tx.scroll_into_view(target);
+            match key {
+                "settings-preview-empty" => {
+                    tx.focus("page-switch-0-show-tab-strip-when-empty", true)
+                }
+                "settings-preview-sidebar" => tx.focus("page-switch-0-hidden-sidebar", true),
+                "settings-preview-split" => tx.focus("page-switch-0-split-all-titles", true),
+                _ => {}
+            }
+        });
     }
     if key == "settings-tab-style" && size_name == "min" {
         runtime.frame(0.0);
@@ -565,7 +577,13 @@ pub(super) fn stage(
     }
     if key.starts_with("tab-routing") {
         runtime.frame(0.0);
-        runtime.update(|_, tx| tx.scroll_into_view("setting-link-routes"));
+        runtime.update(|_, tx| {
+            tx.scroll_into_view(if key == "tab-routing-editor" {
+                "route-save"
+            } else {
+                "route-github.com"
+            })
+        });
     }
     if key.starts_with("profiles") {
         runtime.frame(0.0);
@@ -1654,7 +1672,23 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             state.show_settings_category("settings-appearance");
             state.set_space_theme(Some(elaris_session::spaces::SpaceTheme::default()));
         }
-        "settings-preview-layout" | "settings-preview-sidebar" | "settings-preview-split" => {
+        "settings-preview-compact" | "settings-preview-empty" => {
+            state.set_layout_preset(if key == "settings-preview-compact" {
+                elaris_core::settings::LayoutPresetId::Compact
+            } else {
+                elaris_core::settings::LayoutPresetId::Dynamic
+            });
+            state.show_settings_category("settings-layout");
+        }
+        "settings-preview-layout" => {
+            state
+                .settings
+                .set_accent_color(elaris_core::appearance::AccentColor::Purple);
+            state.settings.pinned_tabs_grid = true;
+            state.set_layout_preset(elaris_core::settings::LayoutPresetId::CompactToolbar);
+            state.show_settings_category("settings-layout");
+        }
+        "settings-preview-sidebar" | "settings-preview-split" => {
             state.show_settings_category("settings-layout");
         }
         "settings-tab-style" | "settings-preview-pinned" => {

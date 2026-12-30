@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{layout::LINK_ROUTES, row::setting, section_content, settings_rows};
+use super::{
+    layout::{LINK_ROUTES, WEBSITE_RULES, control_width},
+    row::setting,
+};
 use crate::app::AppState;
 use crate::ui::components::menu::Dropdown;
 use crate::ui::internal::PageContext;
@@ -22,7 +25,7 @@ fn destinations(state: &AppState) -> Vec<(String, String)> {
         .collect()
 }
 
-pub(super) fn view(cx: &mut PageContext) -> El {
+pub(super) fn rows(cx: &mut PageContext) -> Vec<El> {
     let state = cx.state;
     let theme = cx.theme;
     let options = destinations(state);
@@ -33,17 +36,22 @@ pub(super) fn view(cx: &mut PageContext) -> El {
         String::new()
     };
     let picker = Dropdown::setting("route-default", LINK_ROUTES.title)
+        .width(control_width(cx))
         .options(options)
         .current(current)
         .on_choose(AppState::set_default_link_space)
         .build(state, theme, cx.overlays);
     let mut rows = vec![setting(cx, &LINK_ROUTES, picker)];
-    let add = (!state.route_editor.open).then(|| {
-        Button::new("Add Rule")
+    let add = if state.route_editor.open {
+        elaris_ui::el()
+    } else {
+        Button::new("Add rule")
+            .variant(ButtonVariant::Neutral)
             .on_press_tx(|state: &mut AppState, tx| state.edit_link_route(None, tx))
             .build(&cx.kit)
             .key("route-add")
-    });
+    };
+    rows.push(setting(cx, &WEBSITE_RULES, add));
     if state.route_editor.open {
         rows.push(editor(cx));
     }
@@ -128,13 +136,7 @@ pub(super) fn view(cx: &mut PageContext) -> El {
         };
         rows.push(rule.key(format!("route-{host}")).w_full());
     }
-    section_content(
-        "Links from other apps",
-        "",
-        theme,
-        add,
-        settings_rows(theme, rows),
-    )
+    rows
 }
 
 fn editor(cx: &mut PageContext) -> El {
