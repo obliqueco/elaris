@@ -58,7 +58,9 @@ class ChangedPathsTests(unittest.TestCase):
                 ("services/feedback/a.js", True, False, False),
                 ("src/lib.rs", False, True, False),
                 ("unknown", False, False, False),
-                ("src/browser/history.rs", False, False, False),
+                ("src/browser/history.rs", False, True, False),
+                ("src/ui/internal/settings/shell.rs", False, True, False),
+                ("src/app/profile_actions.rs", False, True, False),
                 ("src/platform/linux/menu.rs", False, False, False),
                 ("src/platform/macos/menu.rs", False, True, False),
                 ("crates/elaris-ui-gpu/src/lib.rs", False, True, False),
@@ -72,7 +74,7 @@ class ChangedPathsTests(unittest.TestCase):
             ):
                 file = Path(folder) / path
                 file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_text('#[cfg(target_os = "macos")]' if path == "src/app/window.rs" else "fixture")
+                file.write_text("fixture")
                 git("add", path)
                 output.write_text("")
                 subprocess.run(["bash", "-euc", script], cwd=folder, check=True,
