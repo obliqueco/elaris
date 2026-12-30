@@ -1,5 +1,6 @@
 """Tests that routine browser builds skip bridge test executables."""
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,7 +11,7 @@ from elaris_cli import engine
 
 
 class EngineBuildTargetTests(unittest.TestCase):
-    def build_targets(self, include_tests: bool) -> tuple[str, ...]:
+    def build_targets(self, include_tests: bool, *, observe=None) -> tuple[str, ...]:
         with tempfile.TemporaryDirectory() as directory:
             engine_dir = Path(directory) / "ladybird"
             (engine_dir / ".git").mkdir(parents=True)
@@ -22,13 +23,23 @@ class EngineBuildTargetTests(unittest.TestCase):
                 patch.object(engine, "require"),
                 patch.object(engine.cpp, "cpp_configure"),
                 patch.object(engine.subprocess, "run"),
-                patch.object(engine, "run_step") as run_step,
+                patch.object(engine, "run_step", side_effect=observe) as run_step,
             ):
                 engine.build_for_elaris("6", include_tests=include_tests)
 
         arguments = run_step.call_args.args
         target_index = arguments.index("--target")
         return arguments[target_index + 1 :]
+
+    def test_ccache_dispatch_is_scoped_to_native_build(self):
+        for hosts, prefix in (("", None), ("localhost", "distcc")):
+            with self.subTest(hosts=hosts), patch.dict(os.environ, {"DISTCC_HOSTS": hosts}, clear=True):
+                def observe(*_):
+                    self.assertEqual(os.environ["CCACHE_BASEDIR"], str(engine.ROOT))
+                    self.assertEqual(os.environ.get("CCACHE_PREFIX"), prefix)
+
+                self.build_targets(False, observe=observe)
+                self.assertEqual(dict(os.environ), {"DISTCC_HOSTS": hosts})
 
     def test_default_build_only_builds_browser_runtime_targets(self) -> None:
         targets = self.build_targets(include_tests=False)

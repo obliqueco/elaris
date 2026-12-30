@@ -5,6 +5,12 @@ set(ELARIS_BRIDGE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 include("${ELARIS_BRIDGE_DIR}/Peek.cmake")
 
+# Keep the build directory in debug info stable across checkouts for ccache.
+if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    get_filename_component(elaris_root "${ELARIS_BRIDGE_DIR}" DIRECTORY)
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fdebug-prefix-map=${elaris_root}=.>")
+endif()
+
 set(pdfjs_source "${ELARIS_VCPKG_PREFIX}/share/pdfjs")
 if(EXISTS "${pdfjs_source}/web/viewer.html")
     set(PDFJS_DIR "${CMAKE_BINARY_DIR}/elaris-pdfjs")

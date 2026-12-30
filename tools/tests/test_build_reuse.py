@@ -12,6 +12,36 @@ from elaris_cli import common, cpp, engine, project, shots
 
 
 class NativeBuildTests(unittest.TestCase):
+    def test_debug_tools_are_scoped_and_respect_caller_settings(self):
+        with patch.dict(os.environ, {"ELARIS_JOBS": "2"}, clear=True), patch.object(sys, "platform", "linux"), \
+             patch.object(common, "command_path", side_effect=lambda name: name):
+            with common.cargo_environment("debug"):
+                self.assertEqual(os.environ["CARGO_BUILD_JOBS"], "2")
+                self.assertEqual(os.environ["RUSTC_WRAPPER"], "sccache")
+                self.assertIn("-fuse-ld=mold", os.environ["RUSTFLAGS"])
+            self.assertEqual(dict(os.environ), {"ELARIS_JOBS": "2"})
+            os.environ.update(CARGO_BUILD_JOBS="7", RUSTC_WRAPPER="", RUSTFLAGS="-g")
+            with common.cargo_environment("debug"):
+                self.assertEqual(os.environ["CARGO_BUILD_JOBS"], "7")
+                self.assertEqual(os.environ["RUSTC_WRAPPER"], "")
+                self.assertEqual(os.environ["RUSTFLAGS"], "-g")
+
+    def test_plain_build_skips_only_current_native_runtime(self):
+        args = parser().parse_args(["build"])
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \
+             patch.object(project, "sync_workspace_lockfile"), patch.object(project, "_configure_bridge_environment"), \
+             patch.object(project, "bridge_lib_dir"), \
+             patch.object(project, "_build_stamp", return_value=Path(folder) / "stamp"), \
+             patch.object(engine, "local_runtime_is_current", side_effect=[True, False]), \
+             patch.object(engine, "build_for_elaris") as native, patch.object(project, "run_step") as cargo:
+            project.build(args)
+            native.assert_not_called()
+            cargo.assert_called_once()
+            project.build(args)
+            native.assert_called_once()
+            project.build(parser().parse_args(["build", "--ladybird"]))
+            self.assertEqual(native.call_count, 2)
+
     def test_fast_build_reuses_runtime_or_stops_before_compilation(self):
         args = parser().parse_args(["build", "--fast"])
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \
@@ -65,11 +95,21 @@ class NativeBuildTests(unittest.TestCase):
                 self.assertEqual(engine._default_jobs(), expected)
             sysconf.side_effect = OSError()
             self.assertEqual(engine._default_jobs(), 4)
-            with patch.object(sys, "platform", "linux"), patch.object(engine, "_linux_limits") as limits:
+            with patch.object(sys, "platform", "linux"), patch.object(engine, "_linux_available_memory"), \
+                 patch.object(engine, "_linux_limits") as limits:
                 for cpus, gib, expected in ((2, 24, 2), (16, 6, 2), (0, 24, 1)):
                     sysconf.side_effect = [24 * 1024**2 // 4, 4096]
                     limits.return_value = (cpus, gib * 1024**3)
                     self.assertEqual(engine._default_jobs(), expected)
+
+    def test_linux_memory_excludes_busy_pages_and_counts_reclaimable_cache(self):
+        with tempfile.TemporaryDirectory() as folder:
+            meminfo = Path(folder) / "meminfo"
+            meminfo.write_text("MemFree: 100 kB\nMemAvailable: 4096 kB\n")
+            self.assertEqual(engine._linux_available_memory(8192 * 1024, meminfo), 4096 * 1024)
+            self.assertEqual(engine._linux_available_memory(2048 * 1024, meminfo), 2048 * 1024)
+            meminfo.write_text("MemFree: 100 kB\n")
+            self.assertEqual(engine._linux_available_memory(8192 * 1024, meminfo), 8192 * 1024)
 
     def test_linux_jobs_follow_parent_limits_and_allow_unrestricted_hosts(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -141,7 +181,7 @@ class NativeBuildTests(unittest.TestCase):
 
 
 class PreviewBuildTests(unittest.TestCase):
-    def test_debug_build_uses_cargo_defaults_without_changing_the_stamp_or_release_channel(self):
+    def test_build_limits_jobs_without_changing_the_stamp_or_release_channel(self):
         paths = {"SDKROOT": "/sdk", "CPATH": "/include", "LIBRARY_PATH": "/lib"}
         for release, caller, injected, expected in (
             (False, {}, True, {}),
@@ -153,9 +193,10 @@ class PreviewBuildTests(unittest.TestCase):
             with self.subTest(release=release, caller=caller), tempfile.TemporaryDirectory() as folder, \
                  patch.dict(os.environ, {**paths, **caller}, clear=True), \
                  patch.object(project, "ROOT", Path(folder)), patch.object(common, "_XCRUN_DEFAULTS", injected), \
+                 patch.object(engine, "_default_jobs", return_value=3), patch.object(common, "command_path", return_value=None), \
                  patch.object(project.packaging, "macos_release_channel", return_value="beta"), \
                  patch.object(project, "sync_workspace_lockfile"), \
-                 patch.object(project, "run_step", side_effect=lambda *_: self.assertEqual(dict(os.environ), expected)):
+                 patch.object(project, "run_step", side_effect=lambda *_: self.assertEqual(dict(os.environ), {**expected, "CARGO_BUILD_JOBS": "3"})):
                 executable = project._executable(profile)
                 executable.parent.mkdir(parents=True)
                 executable.touch()

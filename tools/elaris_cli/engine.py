@@ -15,6 +15,7 @@ from .common import (
     ENGINE,
     ROOT,
     VCPKG_INSTALLED,
+    environment_defaults,
     prepare_ladybird_paths,
     require,
     run_step,
@@ -162,16 +163,15 @@ def build_for_elaris(jobs: Optional[str] = None, *, include_tests: bool = False)
         build_dependencies(jobs)
     cpp.cpp_configure(argparse.Namespace(force=False))
     targets = (*RUNTIME_TARGETS, *TEST_TARGETS) if include_tests else RUNTIME_TARGETS
-    run_step(
-        "Elaris bridge and helpers",
-        "cmake",
-        "--build",
-        str(CPP_BUILD_DIR),
-        "--parallel",
-        jobs,
-        "--target",
-        *targets,
-    )
+    defaults = {"CCACHE_BASEDIR": str(ROOT)}
+    if os.environ.get("DISTCC_HOSTS") and "CCACHE_PREFIX" not in os.environ:
+        require("ccache", "distcc")
+        defaults["CCACHE_PREFIX"] = "distcc"
+    with environment_defaults(**defaults):
+        run_step(
+            "Elaris bridge and helpers", "cmake", "--build", str(CPP_BUILD_DIR),
+            "--parallel", jobs, "--target", *targets,
+        )
 
 
 def build_dependencies(jobs: str) -> None:
@@ -218,6 +218,13 @@ def _linux_limits(cpus: int, memory: int, root: Path, membership: Path) -> tuple
         group = group.parent
 
 
+def _linux_available_memory(total: int, meminfo: Path = Path("/proc/meminfo")) -> int:
+    for line in meminfo.read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return min(total, int(line.split()[1]) * 1024)
+    return total
+
+
 def _default_jobs() -> int:
     """Leave room for the engine's nested Cargo builds on memory-constrained hosts."""
     cpus = os.cpu_count() or 4
@@ -226,7 +233,7 @@ def _default_jobs() -> int:
             cpus = min(cpus, len(os.sched_getaffinity(0)))
         memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
         if sys.platform.startswith("linux"):
-            cpus, memory = _linux_limits(cpus, memory, Path("/sys/fs/cgroup"), Path("/proc/self/cgroup"))
+            cpus, memory = _linux_limits(cpus, _linux_available_memory(memory), Path("/sys/fs/cgroup"), Path("/proc/self/cgroup"))
     except (AttributeError, ValueError, OSError):
         return max(1, min(cpus, 4))
     return max(1, min(cpus, memory // (3 * 1024**3), 12))

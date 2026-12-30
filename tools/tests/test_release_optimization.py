@@ -8,6 +8,12 @@ from tools.elaris_cli import cpp
 
 
 class ReleaseOptimizationTests(unittest.TestCase):
+    def test_mold_only_for_linux_development_when_available(self):
+        for system, linker, enabled in (("Linux", "ld.mold", True), ("Linux", None, False), ("Darwin", "ld.mold", False)):
+            with patch.dict(os.environ, clear=True), patch.object(cpp.platform, "system", return_value=system), \
+                 patch.object(cpp, "command_path", return_value=linker):
+                self.assertEqual("-DLAGOM_USE_LINKER=mold" in cpp.optimization_flags(), enabled)
+
     def test_release_flags_and_platform_linker(self):
         with tempfile.NamedTemporaryFile() as profile, patch.dict(
             os.environ, ELARIS_RELEASE_PGO_PROFILE=profile.name

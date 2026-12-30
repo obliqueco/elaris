@@ -86,10 +86,12 @@ def configured_version_is_current() -> bool:
 def optimization_flags() -> list[str]:
     profile = os.environ.get("ELARIS_RELEASE_PGO_PROFILE")
     if not profile:
+        mold = platform.system() == "Linux" and command_path("ld.mold")
         return [
             "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
             "-ULADYBIRD_ENABLE_LTO", "-ULADYBIRD_GENERATE_SYMBOL_FILES",
-            "-ULADYBIRD_PGO_PROFILE", "-ULAGOM_LINK_POOL_SIZE", "-ULAGOM_USE_LINKER",
+            "-ULADYBIRD_PGO_PROFILE", "-ULAGOM_LINK_POOL_SIZE",
+            "-DLAGOM_USE_LINKER=mold" if mold else "-ULAGOM_USE_LINKER",
             "-UJOB_POOLS", "-UCMAKE_JOB_POOL_LINK",
         ]
     if not Path(profile).is_file() or not Path(profile).stat().st_size:

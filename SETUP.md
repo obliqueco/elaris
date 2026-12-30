@@ -182,7 +182,15 @@ ELARIS_LOG=off ./elaris run                       # silence
 
 Subsystems are `storage`, `engine`, `browser`, `lifecycle`, `platform`, `commands` and `ui`. Add `-v` to `./elaris run` to stream the application's output; without it a macOS bundle run writes to `build/elaris-run.log`.
 
-Pass `--jobs N` to `setup --build`, `setup --run`, `engine build`, `build`, `run`, or a `linux-*` command. Otherwise Cargo chooses its own default and Ladybird uses `ELARIS_JOBS` if set. Native builds default to one job per available CPU, capped at one per 3 GiB of memory and 12 jobs total. Docker commands default to four jobs. Native builds also cap the default at four when resource detection fails or Linux uses legacy cgroups. Use `./elaris --verbose build` to stream full output. Interactive build steps save their output to `build/logs/`.
+Pass `--jobs N` to `setup --build`, `setup --run`, `engine build`, `build`, `run`, or a `linux-*` command. Otherwise Cargo respects `CARGO_BUILD_JOBS`, then both Cargo and Ladybird use `ELARIS_JOBS` or one job per available CPU, capped at one per 3 GiB of memory and 12 jobs total. Linux also caps jobs using available memory at the start of each build. The cap falls to four when detection fails or Linux uses legacy cgroups. Docker commands default to four jobs. Use `./elaris --verbose build` to stream full output. Interactive build steps save their output to `build/logs/`.
+
+### Faster development builds
+
+Install `sccache` for Rust and `ccache` for C++ on your PATH. Their per-user caches serve branches and worktrees while each checkout keeps its own build outputs. Check reuse with `sccache --show-stats` and `ccache -s`. Incremental Rust crates still use Cargo's local artifacts. Linux development builds prefer `mold` when `ld.mold` is available. macOS uses the default Xcode linker. Explicit Rust wrapper and flag environment variables take precedence.
+
+After a local engine build, `./elaris build` skips native compilation when the pinned revision, dependencies, configuration, runtime files and Ninja dry run are current. Use `./elaris build --fast` to rule out a source build entirely.
+
+For optional distributed C++ compilation, install `distcc` locally and on a trusted SSH host with a matching compiler, target and CPU features. Verify SSH access and that the remote shell can find `distccd`. For example, run `DISTCC_HOSTS="user@builder/4 localhost/2" ./elaris build --ladybird --jobs 6`. Cache misses can send preprocessed source to that host. Leave `DISTCC_HOSTS` unset for local builds. Rust compilation and linking stay local with this setup.
 
 For an isolated full-browser test, keep the [Space catalog and container data](docs/profiles-spaces-containers-plan.md) and Ladybird's storage in the same temporary directory. The explicit Ladybird directory override protects the test even if your shell already points Ladybird elsewhere:
 

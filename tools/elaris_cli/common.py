@@ -35,13 +35,40 @@ def vcpkg_triplet() -> Optional[str]:
 
 
 @contextmanager
-def cargo_environment(profile: str) -> Iterator[None]:
-    """Undo the Apple Python launcher's implicit compiler paths, not the caller's settings."""
+def environment_defaults(**defaults: str) -> Iterator[None]:
+    added = defaults.keys() - os.environ.keys()
+    try:
+        for key in added:
+            os.environ[key] = defaults[key]
+        yield
+    finally:
+        for key in added:
+            os.environ.pop(key, None)
+
+
+@contextmanager
+def cargo_environment(profile: str, jobs: Optional[str] = None) -> Iterator[None]:
+    from . import engine
+
+    defaults = {}
+    if not jobs and "CARGO_BUILD_JOBS" not in os.environ:
+        defaults["CARGO_BUILD_JOBS"] = engine._jobs(None)
+    if profile == "debug":
+        if command_path("sccache") and "CARGO_BUILD_RUSTC_WRAPPER" not in os.environ and "RUSTC_WRAPPER" not in os.environ:
+            defaults["RUSTC_WRAPPER"] = "sccache"
+            defaults["SCCACHE_BASEDIRS"] = str(ROOT)
+        if sys.platform == "linux" and command_path("ld.mold") and not any(
+            key in ("CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_TARGET")
+            or (key.startswith("CARGO_TARGET_") and key.endswith(("_RUSTFLAGS", "_LINKER")))
+            for key in os.environ
+        ):
+            defaults["RUSTFLAGS"] = "-C link-arg=-fuse-ld=mold"
     saved = {}
     if _XCRUN_DEFAULTS and profile == "debug":
         saved = {key: os.environ.pop(key) for key in ("SDKROOT", "CPATH", "LIBRARY_PATH") if key in os.environ}
     try:
-        yield
+        with environment_defaults(**defaults):
+            yield
     finally:
         os.environ.update(saved)
 
