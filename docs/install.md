@@ -54,8 +54,11 @@ your system's update settings. The AppImage updater never replaces these install
 
 ### MP4 video playback
 
-If WebM plays but an MP4 video won’t start, check the system codecs. Elaris includes VP9 and AV1
-decoders but uses the system FFmpeg library (`libavcodec` 60–63) for H.264 video and AAC audio.
+If WebM plays but an unprotected MP4 won’t start, check the system codecs. Codecs decode audio
+and video but don’t decrypt [protected streams](#protected-streaming).
+
+Elaris includes VP9 and AV1 decoders but uses the system FFmpeg library (`libavcodec` 60–63)
+for H.264 video and AAC audio.
 The `.deb` and `.rpm` recommend this library, so APT and DNF normally install it automatically.
 
 For an AppImage, tarball, older release or install without recommended packages, run the command
@@ -159,3 +162,14 @@ The archive still uses the system's C library, C++ runtime and graphics stack. Y
 `${XDG_DATA_HOME:-$HOME/.local/share}/elaris` for new installs, separate from the install. Existing
 profiles in the uppercase `Elaris` directory stay there. Leave your profile directory in place when
 upgrading or moving the browser.
+
+## Protected streaming
+
+Elaris doesn’t support DRM-protected subscription streams on macOS or Linux. A generic
+playback error alone doesn’t tell you whether DRM is the cause.
+
+Sites can detect Encrypted Media Extensions (EME), but Ladybird recognizes only the Clear Key
+system and can’t create media keys for playback.
+
+The platform or browser package must also provide a licensed content decryption module (CDM)
+that the service accepts. Elaris doesn’t ship one.
