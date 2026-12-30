@@ -27,6 +27,7 @@ jobs:
     outputs:
       skip-macos: ${{ steps.changes.outputs.skip-macos }}
       skip-native: ${{ steps.changes.outputs.skip-native }}
+      skip-codeql: ${{ steps.changes.outputs.skip-codeql }}
       skip-browser: ${{ steps.changes.outputs.skip-browser }}
       skip-bridge: ${{ steps.changes.outputs.skip-bridge }}
       skip-framework: ${{ steps.changes.outputs.skip-framework }}
@@ -45,9 +46,9 @@ jobs:
             --jq '.workflow_runs[0].head_sha') || exit 0
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - id: changes
-        if: github.event_name == 'pull_request' || steps.baseline.outputs.sha != ''
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         env:
-          BASE: ${{ github.event.pull_request.base.sha || steps.baseline.outputs.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || steps.baseline.outputs.sha || (github.ref != 'refs/heads/main' && github.event.before) }}
         run: |
           if [[ ! "$BASE" =~ ^[0-9a-f]{40}$ || "$BASE" =~ ^0+$ ]]; then
             exit 0
@@ -65,6 +66,17 @@ jobs:
               echo "$output=true" >> "$GITHUB_OUTPUT"
             fi
           }
+          # Compare the full diff, including both sides of renames and files beyond GitHub's 300-path limit.
+          docs=(':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' ':(exclude,glob).agents/skills/**/*.md'
+                ':(exclude,glob).agents/skills/*/agents/openai.yaml' ':(exclude).github/pull_request_template.md'
+                ':(exclude,glob).github/ISSUE_TEMPLATE/**/*.md' ':(exclude).github/PULL_REQUEST_TEMPLATE.md')
+          if git diff --quiet --no-renames "$BASE" HEAD -- . "${docs[@]}"; then
+            for job in codeql browser updater macos native bridge framework; do
+              echo "skip-$job=true" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != refs/heads/main ]]; then exit 0; fi
           native=(bridge vendor/ladybird .gitmodules .clang-tidy .cargo Cargo.toml Cargo.lock rust-toolchain.toml \
             build.rs elaris tools/cli.py tools/elaris_cli tools/pgo src/ladybird src/engine examples 'tests/ladybird_*' \
             .github/fetch-engine.sh .github/actions/bridge-runtime .github/actions/release-engine .github/actions/release-setup-macos \
@@ -81,8 +93,8 @@ jobs:
               ':(exclude,glob)crates/**/platform/wayland/**' ':(exclude,glob)crates/**/platform/x11/**'
           fi
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then exit 0; fi
-          unchanged skip-browser . ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' \
-            ':(exclude)services' ':(exclude)tools/tests' ':(exclude).github/ISSUE_TEMPLATE' ':(exclude).github/PULL_REQUEST_TEMPLATE.md'
+          unchanged skip-browser . "${docs[@]}" \
+            ':(exclude)services' ':(exclude)tools/tests' ':(exclude).github/ISSUE_TEMPLATE'
           unchanged skip-bridge bridge vendor/ladybird .gitmodules .clang-format elaris tools/elaris_cli \
             tools/cli.py .github/fetch-engine.sh .github/workflows/ci.yml
           unchanged skip-framework crates vendor .cargo Cargo.toml Cargo.lock rust-toolchain.toml \
@@ -92,6 +104,13 @@ jobs:
             vendor .cargo Cargo.toml Cargo.lock rust-toolchain.toml build.rs clippy.toml .clippy.toml \
             tools ':(exclude)tools/tests' .github/actions .github/workflows/ci.yml
 
+  codeql:
+    needs: changes
+    if: needs.changes.outputs.skip-codeql != 'true'
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
 
   ui-source:
     name: Verify UI source

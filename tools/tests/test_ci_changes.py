@@ -33,18 +33,17 @@ class WorkspaceLockfileTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("bash"), "requires bash")
 class ChangedPathsTests(unittest.TestCase):
-    def test_pushes_only_filter_mac_against_last_successful_main(self):
+    def test_main_uses_last_successful_baseline(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         step = workflow.split("      - id: changes\n", 1)[1].split("        run: |\n", 1)[0]
-        self.assertIn("if: github.event_name == 'pull_request' || steps.baseline.outputs.sha != ''", step)
+        self.assertIn("if: github.event_name == 'pull_request' || github.event_name == 'push'", step)
         self.assertIn("branch=main&event=push&status=success", workflow)
-        self.assertIn("BASE: ${{ github.event.pull_request.base.sha || steps.baseline.outputs.sha }}", step)
-        self.assertNotIn("github.event.before", step)
+        self.assertIn("BASE: ${{ github.event.pull_request.base.sha || steps.baseline.outputs.sha || (github.ref != 'refs/heads/main' && github.event.before) }}", step)
 
     def test_browser_exclusions_use_real_git_paths(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         script = workflow.split("      - id: changes\n", 1)[1].split("        run: |\n", 1)[1]
-        script = "unchanged() {" + script.split("unchanged() {", 1)[1].split("\n  ui-source:", 1)[0]
+        script = "unchanged() {" + script.split("unchanged() {", 1)[1].split("\n  codeql:", 1)[0]
         script = script.replace('"$BASE" HEAD', "--cached")
         with tempfile.TemporaryDirectory() as folder:
             def git(*args):
@@ -53,6 +52,11 @@ class ChangedPathsTests(unittest.TestCase):
             git("init", "-q")
             output = Path(folder) / "outputs"
             for path, skip, mac, native in (
+                (".agents/skills/elaris-ui/SKILL.md", True, False, False),
+                (".agents/skills/elaris-ui/agents/openai.yaml", True, False, False),
+                (".agents/skills/elaris-ui/scripts/check.py", False, False, False),
+                (".agents/skills/elaris-ui/action.yaml", False, False, False),
+                (".github/workflows/codeql.yml", False, False, False),
                 ("SETUP.md", True, False, False),
                 ("docs/how/to.md", True, False, False),
                 ("services/feedback/a.js", True, False, False),
@@ -78,9 +82,49 @@ class ChangedPathsTests(unittest.TestCase):
                 subprocess.run(["bash", "-euc", script], cwd=folder, check=True,
                                env={**os.environ, "GITHUB_EVENT_NAME": "pull_request", "GITHUB_OUTPUT": str(output)})
                 self.assertEqual("skip-browser=true" in output.read_text(), skip, path)
+                self.assertEqual("skip-codeql=true" in output.read_text(), skip and not path.startswith("services/"), path)
                 self.assertEqual("skip-macos=true" not in output.read_text(), mac, path)
                 self.assertEqual("skip-native=true" not in output.read_text(), native, path)
                 git("rm", "--cached", path)
+
+    def test_skill_only_and_mixed_changes(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        script = workflow.split("      - id: changes\n", 1)[1].split("        run: |\n", 1)[1]
+        script = textwrap.dedent(script.split("\n  codeql:", 1)[0])
+        with tempfile.TemporaryDirectory() as folder:
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=folder, text=True).strip()
+
+            git("init", "-q")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.org")
+            git("config", "commit.gpgsign", "false")
+
+            def skips(event):
+                output = Path(folder) / "outputs"
+                output.write_text("")
+                subprocess.run(["bash", "-euc", script], cwd=folder, check=True,
+                               env={**os.environ, "BASE": base, "GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/heads/main", "GITHUB_OUTPUT": str(output)})
+                return set(output.read_text().splitlines())
+
+            for name in ("src/lib.rs", ".agents/skills/ui/SKILL.md", ".agents/skills/ui/agents/openai.yaml", "docs/ui.md"):
+                file = Path(folder) / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(name)
+            git("add", "src")
+            git("commit", "-qm", "fixture")
+            base = git("rev-parse", "HEAD")
+            git("add", ".agents", "docs")
+            git("commit", "-qm", "fixture")
+            for event in ("push", "pull_request"):
+                self.assertEqual(skips(event), {f"skip-{job}=true" for job in
+                                                ("codeql", "browser", "updater", "macos", "native", "bridge", "framework")})
+            git("mv", "src/lib.rs", "docs/old.md")
+            git("commit", "-qm", "fixture")
+            for event in ("push", "pull_request"):
+                outputs = skips(event)
+                self.assertNotIn("skip-codeql=true", outputs)
+                self.assertNotIn("skip-browser=true", outputs)
 
     def test_mac_gate_only_accepts_an_intentional_skip(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -94,7 +138,7 @@ class ChangedPathsTests(unittest.TestCase):
     def test_shallow_comparison_and_unavailable_base(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         script = workflow.split("      - id: changes\n", 1)[1].split("        run: |\n", 1)[1]
-        script = textwrap.dedent(script.split("\n  ui-source:", 1)[0])
+        script = textwrap.dedent(script.split("\n  codeql:", 1)[0])
         git = """
         git() {
             case "$1" in
@@ -102,7 +146,7 @@ class ChangedPathsTests(unittest.TestCase):
               fetch) [[ "$*" == "fetch --no-tags --no-recurse-submodules --depth=1 origin $AVAILABLE" ]] || return 1
                      fetched=true ;;
               diff) [[ "$fetched" == true && "$4" == "$BASE" && "$5" == HEAD ]] || exit 2
-                    [[ " $* " != *" $TOUCHED "* ]] ;;
+                    [[ " $* " != *" . "* && " $* " != *" $TOUCHED "* ]] ;;
               *) exit 3 ;;
             esac
         }
@@ -114,7 +158,7 @@ class ChangedPathsTests(unittest.TestCase):
                 output.write_text("")
                 subprocess.run(["bash", "-euc", git + script], cwd=folder, check=True, capture_output=True,
                                env={**os.environ, "BASE": commit, "AVAILABLE": base, "TOUCHED": touched,
-                                    "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(output)})
+                                    "GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/heads/main", "GITHUB_OUTPUT": str(output)})
                 return set(output.read_text().splitlines())
 
             self.assertEqual(changes(base, "."), {"skip-bridge=true", "skip-updater=true", "skip-framework=true",
