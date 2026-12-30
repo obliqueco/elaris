@@ -65,16 +65,20 @@ impl PinnedExtensions {
 
     /// Pins or unpins `id`. A new pin goes last. Returns whether anything changed.
     pub fn set_pinned(&mut self, id: &str, name: &str, pinned: bool) -> bool {
-        if pinned == self.is_pinned(id) {
-            return false;
-        }
         if pinned {
+            if self.0.iter().any(|pin| pin.id == id && !pin.address_bar) {
+                return false;
+            }
+            self.0.retain(|pin| pin.id != id);
             self.0.push(PinnedExtension {
                 id: id.to_owned(),
                 name: name.to_owned(),
                 address_bar: false,
             });
         } else {
+            if !self.is_pinned(id) {
+                return false;
+            }
             self.0.retain(|pin| pin.id != id);
         }
         true
@@ -171,6 +175,10 @@ mod tests {
         assert_eq!(ids(&pinned), ["b", "a"]);
         assert!(pinned.in_address_bar("a"));
         assert!(!pinned.set_address_pin("a", "A", true));
+        assert!(pinned.set_pinned("a", "A", true));
+        assert!(pinned.is_pinned("a") && !pinned.in_address_bar("a"));
+        assert!(!pinned.set_pinned("a", "A", true));
+        assert!(pinned.set_address_pin("a", "A", true));
         assert!(!pinned.set_address_pin("b", "B", false));
         assert!(pinned.set_address_pin("a", "A", false));
         assert_eq!(ids(&pinned), ["b"]);

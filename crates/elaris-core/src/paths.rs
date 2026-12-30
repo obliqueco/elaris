@@ -226,6 +226,7 @@ pub fn parse_xdg_download_directory(line: &str, home: &Path) -> Option<PathBuf> 
         .strip_prefix('"')?;
     let (prefix, rest) = value
         .strip_prefix("$HOME")
+        .filter(|rest| rest.starts_with('/') || rest.starts_with('"'))
         .map(|rest| (Some(home), rest))
         .or_else(|| value.starts_with('/').then_some((None, value)))?;
     let mut path = prefix
@@ -713,6 +714,14 @@ mod resolution_tests {
         assert_eq!(
             parse_xdg_download_directory("XDG_DOWNLOAD_DIR=\"/mnt/files\"", home),
             Some(PathBuf::from("/mnt/files"))
+        );
+        assert_eq!(
+            parse_xdg_download_directory("XDG_DOWNLOAD_DIR=\"$HOME\"", home),
+            Some(home.to_path_buf())
+        );
+        assert_eq!(
+            parse_xdg_download_directory("XDG_DOWNLOAD_DIR=\"$HOME_ALT/Downloads\"", home),
+            None
         );
         assert_eq!(
             parse_xdg_download_directory("XDG_DOWNLOAD_DIR=\"$(touch /tmp/pwned)\"", home),
