@@ -97,16 +97,17 @@ class BridgeTestInputs(unittest.TestCase):
         # Only a workflow that rebuilds the tests on every hit may leave them out of its key.
         self.assertIn("$(python3 -m tools.elaris_cli.release_engine prepare --bridge-tests)", action)
         self.assertIn('"$(python3 -m tools.elaris_cli.release_engine prepare)"',
-                      (ROOT / ".github/workflows/release-engine.yml").read_text())
+                      (ROOT / ".github/actions/release-engine/action.yml").read_text())
         # Pull requests may only read what main saved.
         self.assertRegex(action, r"event_name == 'push' && github\.ref == 'refs/heads/main'\n      uses: actions/cache@")
-        self.assertRegex(action, r"event_name == 'pull_request'\n      uses: actions/cache/restore@")
+        self.assertRegex(action, r"event_name != 'push' \|\| github\.ref != 'refs/heads/main'\)\n      uses: actions/cache/restore@")
         for name in ("linux", "macos"):
             workflow = (ROOT / f".github/workflows/ladybird-bridge-{name}.yml").read_text()
             build = workflow.index("tools.elaris_cli.bridge_tests")
             step = workflow[workflow.rindex("- name:", 0, build):build]
             # A cold run must exercise the relink too, or it would first break on the next cache hit.
-            self.assertNotIn("if:", step)
+            self.assertEqual([line.strip() for line in step.splitlines() if "if:" in line],
+                             ["if: inputs.native"] if name == "macos" else [])
             self.assertGreater(build, workflow.index("./elaris engine build"))
             self.assertLess(build, workflow.index("run: ctest" if name == "macos" else "ctest --test-dir"))
 

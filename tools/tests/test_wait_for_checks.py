@@ -21,7 +21,8 @@ class ParseTests(unittest.TestCase):
 
     def test_unfiltered_and_filtered_triggers(self):
         self.assertIsNone(self.workflow("ci.yml").paths)
-        bridge = self.workflow("ladybird-bridge-macos.yml")
+        bridge = self.workflow("ladybird-bridge-linux.yml")
+        self.assertFalse(self.workflow("ladybird-bridge-macos.yml").triggered_by_pull_request)
         self.assertIn("bridge/**", bridge.paths)
         self.assertTrue(bridge.triggered_by_pull_request)
         self.assertFalse(self.workflow("release.yml").triggered_by_pull_request)
@@ -36,7 +37,8 @@ class ParseTests(unittest.TestCase):
         flows = [self.workflow(p.name) for p in sorted(WORKFLOWS.glob("*.yml"))]
         docs = w.expected_workflows(flows, ["docs/README.md"])
         self.assertIn("CI", docs)
-        self.assertNotIn("Ladybird bridge (macOS)", docs)
+        self.assertNotIn("macOS validation", docs)
+        self.assertNotIn("macOS validation", w.expected_workflows(flows, ["bridge/src/bridge.cpp"]))
 
     def test_bridge_docs_do_not_require_a_native_run_unless_sources_also_changed(self):
         bridge = self.workflow("ladybird-bridge-linux.yml")

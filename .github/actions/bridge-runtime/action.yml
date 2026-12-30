@@ -13,7 +13,6 @@ runs:
   using: composite
   steps:
     - id: inputs
-      if: github.event_name != 'workflow_dispatch' && github.run_attempt == '1'
       shell: bash
       env:
         RECIPE: ${{ hashFiles('.github/actions/bridge-runtime/action.yml', '.github/workflows/ladybird-bridge-*.yml', 'tools/elaris_cli/bridge_tests.py', '.clang-tidy', 'bridge/.clang-tidy') }}
@@ -54,7 +53,7 @@ runs:
         restore-keys: ${{ steps.inputs.outputs.prefix }}
         path: ${{ steps.inputs.outputs.paths }}
     - id: pr
-      if: steps.inputs.outputs.key && github.event_name == 'pull_request'
+      if: steps.inputs.outputs.key && (github.event_name != 'push' || github.ref != 'refs/heads/main')
       uses: actions/cache/restore@v4
       with:
         key: ${{ steps.inputs.outputs.key }}

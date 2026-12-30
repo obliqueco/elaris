@@ -223,10 +223,25 @@ class ExactReleaseEngine(unittest.TestCase):
                 self.assertNotEqual(native.run_key(), cold)
             native.restore(native.run_key())
 
+    def test_release_tests_the_installed_runtime_before_signing_and_publication(self):
+        release = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text()
+        self.assertEqual(release.count("runs-on: macos-26"), 2)
+        bundle, signing = release.split("\n  macos-sign:\n")
+        self.assertNotIn("uses: ./.github/workflows/release-engine.yml", bundle)
+        self.assertLess(bundle.index("./elaris bundle"), bundle.index("--test ladybird_forms"))
+        self.assertLess(bundle.index("--test ladybird_forms"), bundle.index("Save the engine"))
+        step = bundle.split("--test ladybird_forms")[0].rsplit("      - name:", 1)[1]
+        self.assertNotIn("if:", step)
+        self.assertNotIn("continue-on-error:", step)
+        self.assertIn("needs: [verify, macos]", signing)
+        self.assertEqual(signing.count("needs: [verify, macos-sign, linux, linux-arm64]"), 2)
+
     def test_shared_engine_cache_is_gated_by_runtime_checks(self):
         workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
         producer = (workflows / "release-engine.yml").read_text()
-        self.assertIn("steps.engine-key.outputs.cacheable == 'true' && steps.build.outcome == 'success'", producer)
+        action = (workflows.parent / "actions/release-engine/action.yml").read_text()
+        self.assertIn("save-key: ${{ steps.runtime.outputs.save-key }}", producer)
+        self.assertIn("steps.engine-key.outputs.cacheable == 'true' && steps.build.outcome == 'success'", action)
         cache = "uses: actions/cache/save@v4\n        with:\n          path: build/release-engine-cache"
         self.assertLess(producer.index("id: development"), producer.index(cache))
         self.assertIn("inputs.warm && github.ref == 'refs/heads/main' && steps.development.outputs.name != ''",
@@ -236,7 +251,8 @@ class ExactReleaseEngine(unittest.TestCase):
             self.assertLess(workflow.index("Smoke test the packaged browser"), workflow.index(cache))
             if file == "release-linux.yml":
                 self.assertLess(workflow.index("Check the Linux glibc baseline"), workflow.index(cache))
-            self.assertIn("github.ref == 'refs/heads/main' && needs.engine.outputs.save-key != ''", workflow.split(cache)[0])
+            source = "needs" if file == "release-linux.yml" else "steps"
+            self.assertIn(f"github.ref == 'refs/heads/main' && {source}.engine.outputs.save-key != ''", workflow.split(cache)[0])
 
     def test_retries_validate_the_cache_unless_this_run_asked_for_a_rebuild(self):
         workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
@@ -246,7 +262,8 @@ class ExactReleaseEngine(unittest.TestCase):
             producer,
         )
         self.assertNotIn("github.run_attempt ==", producer)
-        steps = {step.split("\n", 1)[0]: step for step in producer.split("\n      - name: ")[1:]}
+        action = (workflows.parent / "actions/release-engine/action.yml").read_text()
+        steps = {step.split("\n", 1)[0]: step for step in action.split("\n    - name: ")[1:]}
         guards = {
             "Announce a clean build": "env.REBUILD_ENGINE == 'true'",
             "Restore exact Ladybird release outputs":
@@ -257,14 +274,15 @@ class ExactReleaseEngine(unittest.TestCase):
             "Compile the pinned engine, Elaris bridge and helpers": "steps.validated.outputs.hit != 'true'",
         }
         for name, guard in guards.items():
-            self.assertIn(f"\n        if: {guard}\n", steps[name])
+            self.assertIn(f"\n      if: {guard}\n", steps[name])
         self.assertIn("env.REBUILD_ENGINE != 'true'", steps["Save Ladybird compiler and vcpkg archives"])
         # Any restore added later needs a guard above.
         for name, step in steps.items():
             if "uses: actions/cache/restore@" in step:
                 self.assertIn("env.REBUILD_ENGINE != 'true'", guards.get(name, ""), name)
         release, linux = ((workflows / name).read_text() for name in ("release.yml", "release-linux.yml"))
-        self.assertIn("rebuild: ${{ inputs.rebuild_engine || false }}", release)
+        self.assertIn("REBUILD_ENGINE: ${{ inputs.rebuild_engine || vars[format('ELARIS_REBUILD_ENGINE_{0}', github.run_id)] == 'true' }}", release)
+        self.assertIn("uses: ./.github/actions/release-engine", release)
         self.assertEqual(release.count("      rebuild_engine: ${{ inputs.rebuild_engine || false }}"),
                          release.count("uses: ./.github/workflows/release-linux.yml"))
         self.assertIn("rebuild: ${{ inputs.rebuild_engine }}", linux)
@@ -448,6 +466,7 @@ class ExactReleaseEngine(unittest.TestCase):
                 paths = command[4:]
                 self.assertIn("tools/elaris_cli/engine.py", paths)
                 self.assertIn(".github/workflows/release-engine.yml", paths)
+                self.assertIn(".github/actions/release-engine/action.yml", paths)
                 self.assertIn(".github/actions/release-setup-linux", paths)
                 self.assertNotIn("tools/elaris_cli", paths)
                 self.assertNotIn("tools/elaris_cli/macos_sign.py", paths)

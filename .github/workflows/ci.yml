@@ -6,12 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
-# A newer push supersedes the run in flight, on main as well as in a PR, so the latest commit never waits behind an
-# older one. Only runs on main save the Cargo cache pull requests restore, and only when they finish, so it can lag
-# while merges land close together.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -22,9 +19,14 @@ env:
 jobs:
   changes:
     name: Detect changes
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
+      skip-macos: ${{ steps.changes.outputs.skip-macos }}
+      skip-native: ${{ steps.changes.outputs.skip-native }}
       skip-browser: ${{ steps.changes.outputs.skip-browser }}
       skip-bridge: ${{ steps.changes.outputs.skip-bridge }}
       skip-framework: ${{ steps.changes.outputs.skip-framework }}
@@ -34,12 +36,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      # A push can supersede an unfinished run for earlier code changes. Always check
-      # the full branch tip; only PRs can safely skip unrelated jobs against their base.
-      - id: changes
-        if: github.event_name == 'pull_request'
+      - id: baseline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha') || exit 0
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - id: changes
+        if: github.event_name == 'pull_request' || steps.baseline.outputs.sha != ''
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || steps.baseline.outputs.sha }}
         run: |
           if [[ ! "$BASE" =~ ^[0-9a-f]{40}$ || "$BASE" =~ ^0+$ ]]; then
             exit 0
@@ -57,6 +65,22 @@ jobs:
               echo "$output=true" >> "$GITHUB_OUTPUT"
             fi
           }
+          native=(bridge vendor/ladybird .gitmodules .clang-tidy .cargo Cargo.toml Cargo.lock rust-toolchain.toml \
+            build.rs elaris tools/cli.py tools/elaris_cli tools/pgo src/ladybird src/engine examples 'tests/ladybird_*' \
+            .github/fetch-engine.sh .github/actions/bridge-runtime .github/actions/release-engine .github/actions/release-setup-macos \
+            .github/workflows/ladybird-bridge-macos.yml .github/workflows/release-engine.yml \
+            ':(exclude,glob)bridge/**/*.md')
+          unchanged skip-native "${native[@]}"
+          if git diff --quiet --no-renames "$BASE" HEAD -G 'macos|target_vendor = "apple"|AppKit|SwiftUI' -- src; then
+            unchanged skip-macos "${native[@]}" src/platform src/main.rs src/lib.rs crates vendor packaging/macos \
+              scripts/vendor-accesskit-macos.sh .clippy.toml clippy.toml \
+              ':(glob)**/*.swift' ':(glob)**/*.metal' ':(glob)**/build.rs' ':(glob)**/Cargo.toml' \
+              tools/check_swiftui_release_link.py tools/ci_rust_cache.py .github/actions/ui-package \
+              .github/actions/rust-path-cache .github/workflows/ci.yml .github/workflows/release.yml \
+              ':(exclude)src/platform/linux' ':(exclude,glob)crates/**/platform/linux/**' \
+              ':(exclude,glob)crates/**/platform/wayland/**' ':(exclude,glob)crates/**/platform/x11/**'
+          fi
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then exit 0; fi
           unchanged skip-browser . ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' \
             ':(exclude)services' ':(exclude)tools/tests' ':(exclude).github/ISSUE_TEMPLATE' ':(exclude).github/PULL_REQUEST_TEMPLATE.md'
           unchanged skip-bridge bridge vendor/ladybird .gitmodules .clang-format elaris tools/elaris_cli \
@@ -67,7 +91,7 @@ jobs:
           unchanged skip-updater crates/elaris-updater ':(glob)crates/*/Cargo.toml' packaging \
             vendor .cargo Cargo.toml Cargo.lock rust-toolchain.toml build.rs clippy.toml .clippy.toml \
             tools ':(exclude)tools/tests' .github/actions .github/workflows/ci.yml
-      # Only change detection gates the platform jobs.
+
 
   ui-source:
     name: Verify UI source
@@ -84,6 +108,13 @@ jobs:
       - name: Test feedback relay
         run: node --test services/feedback/worker.test.mjs
 
+  macos:
+    needs: changes
+    if: needs.changes.outputs.skip-macos != 'true'
+    uses: ./.github/workflows/ladybird-bridge-macos.yml
+    with:
+      native: ${{ needs.changes.outputs.skip-native != 'true' }}
+
   check:
     name: Check (${{ matrix.os }})
     needs: changes
@@ -95,7 +126,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-26.04, ubuntu-26.04-arm]
+        os: [ubuntu-26.04, ubuntu-26.04-arm]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,7 +134,6 @@ jobs:
       - run: bash .github/fetch-engine.sh ladybird
         if: matrix.os == 'ubuntu-26.04' && needs.changes.outputs.skip-bridge != 'true'
       - name: Install Linux system libraries
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev pkg-config
       - name: Install clang-format for the shared formatting check
         if: matrix.os == 'ubuntu-26.04' && needs.changes.outputs.skip-bridge != 'true'
@@ -137,10 +167,6 @@ jobs:
       - name: Check package
         if: matrix.os == 'ubuntu-26.04-arm'
         run: cargo check --locked
-      - name: Build and smoke-test macOS UI package
-        if: runner.os == 'macOS'
-        timeout-minutes: 20
-        uses: ./.github/actions/ui-package
       - name: Verify contributor UI setup
         if: github.event_name != 'workflow_dispatch' && matrix.os == 'ubuntu-26.04'
         run: ./elaris setup --ui --skip-system-deps
@@ -151,8 +177,7 @@ jobs:
         if: runner.os == 'Linux' && runner.arch == 'X64'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check the unwrap, expect and todo ratchet
-        # The native backend warning counts differ on Linux and macOS. Ratchet both.
-        if: needs.changes.outputs.skip-framework != 'true' && (runner.os == 'macOS' || (runner.os == 'Linux' && runner.arch == 'X64'))
+        if: needs.changes.outputs.skip-framework != 'true' && runner.arch == 'X64'
         run: ./elaris check --only ui-lints
 
   # Link the browser tests in parallel with workspace Clippy. Neither the
@@ -237,7 +262,7 @@ jobs:
   gate:
     name: PR gate
     if: always()
-    needs: [changes, ui-source, check, browser-tests, linux-updater]
+    needs: [changes, ui-source, macos, check, browser-tests, linux-updater]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -245,6 +270,8 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           SOURCE: ${{ needs.ui-source.result }}
+          MACOS: ${{ needs.macos.result }}
+          SKIP_MACOS: ${{ needs.changes.outputs.skip-macos }}
           PLATFORMS: ${{ needs.check.result }}
           TESTS: ${{ needs.browser-tests.result }}
           SKIP_BROWSER: ${{ needs.changes.outputs.skip-browser }}
@@ -253,6 +280,10 @@ jobs:
         run: |
           test "$CHANGES" = success
           test "$SOURCE" = success
-          [[ "$PLATFORMS" == success || ( "$SKIP_BROWSER" == true && "$PLATFORMS" == skipped ) ]]
-          [[ "$TESTS" == success || ( "$SKIP_BROWSER" == true && "$TESTS" == skipped ) ]]
-          [[ "$UPDATER" == success || ( "$SKIP_UPDATER" == true && "$UPDATER" == skipped ) ]]
+          require_check() {
+            [[ "$1" == success || ( "$2" == true && "$1" == skipped ) ]] || exit 1
+          }
+          require_check "$MACOS" "$SKIP_MACOS"
+          require_check "$PLATFORMS" "$SKIP_BROWSER"
+          require_check "$TESTS" "$SKIP_BROWSER"
+          require_check "$UPDATER" "$SKIP_UPDATER"

@@ -34,8 +34,8 @@ jobs:
     runs-on: ${{ inputs.target == 'macos-arm64' && 'macos-26' || inputs.target == 'linux-x86_64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 300
     outputs:
-      key: ${{ steps.engine-key.outputs.key }}
-      save-key: ${{ steps.engine-key.outputs.cacheable == 'true' && steps.build.outcome == 'success' && steps.engine-cache.outputs.cache-hit != 'true' && steps.engine-key.outputs.key || '' }}
+      key: ${{ steps.runtime.outputs.key }}
+      save-key: ${{ steps.runtime.outputs.save-key }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.archive.outputs.sha256 }}
     env:
@@ -48,140 +48,34 @@ jobs:
       # A repository variable named after the run gives a tag or canary run, which take no inputs, a clean retry.
       REBUILD_ENGINE: ${{ inputs.rebuild || vars[format('ELARIS_REBUILD_ENGINE_{0}', github.run_id)] == 'true' }}
     steps:
-      - name: Announce a clean build
-        if: env.REBUILD_ENGINE == 'true'
-        run: echo "::notice::Compiling Ladybird from source without restoring the engine, ccache or vcpkg caches."
-
-      - name: Verify native target
-        env:
-          ELARIS_ENGINE_TARGET: ${{ inputs.target }}
-        run: |
-          case "$ELARIS_ENGINE_TARGET" in
-            macos-arm64) test "$(uname -sm)" = "Darwin arm64"; echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV" ;;
-            linux-x86_64|linux-aarch64) test "$(uname -sm)" = "Linux $ELARIS_LINUX_ARCH" ;;
-            *) exit 1 ;;
-          esac
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - id: native-source
-        run: bash .github/fetch-engine.sh ladybird
-      - uses: ./.github/actions/release-setup-linux
-        id: linux
-        if: runner.os == 'Linux'
-      - uses: ./.github/actions/release-setup-macos
-        id: macos
-        if: runner.os == 'macOS'
-
-      - name: Identify exact Ladybird build inputs
-        id: engine-key
-        shell: bash
-        run: |
-          key="$(python3 -m tools.elaris_cli.release_engine prepare)"
-          if [ -n "$key" ]; then
-            echo "cacheable=true" >> "$GITHUB_OUTPUT"
-          else
-            # An unaudited pin or unavailable probe can still build, never reuse.
-            key="$(python3 -m tools.elaris_cli.release_engine run-key)"
-          fi
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-
-      - name: Require a reusable fingerprint when prewarming
-        if: inputs.warm && steps.engine-key.outputs.cacheable != 'true'
-        run: |
-          echo "::error::No cacheable Ladybird key. Check the pin and input probe above."
-          exit 1
-
-      - name: Restore exact Ladybird release outputs
-        id: engine-cache
-        # Retries reuse the runtime too. If it fails a packaged-browser check, see "Replacing a bad engine" in
-        # docs/release.md.
-        if: steps.engine-key.outputs.cacheable == 'true' && env.REBUILD_ENGINE != 'true'
-        continue-on-error: true
-        uses: actions/cache/restore@v4
+      - id: runtime
+        uses: ./.github/actions/release-engine
         with:
-          path: build/release-engine-cache
-          key: ${{ steps.engine-key.outputs.key }}
-
-      - name: Reuse only a complete runtime for this exact key
-        id: validated
-        if: steps.engine-cache.outputs.cache-hit == 'true'
-        env:
-          KEY: ${{ steps.engine-key.outputs.key }}
-        run: |
-          if python3 -m tools.elaris_cli.release_engine validate "$KEY"; then
-            echo "hit=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Rejected Ladybird cache. Rebuilding from source."
-          fi
-
-      - name: Restore Ladybird compiler and vcpkg archives
-        id: native-cache
-        if: steps.validated.outputs.hit != 'true' && env.REBUILD_ENGINE != 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            .release-ccache
-            .git/modules/Build/caches/vcpkg-binary-cache
-          key: ${{ steps.linux.outputs.prefix || steps.macos.outputs.prefix }}-${{ steps.native-source.outputs.trees }}
-          restore-keys: ${{ steps.linux.outputs.prefix || steps.macos.outputs.prefix }}-
-
-      - name: Compile the pinned engine, Elaris bridge and helpers
-        id: build
-        if: steps.validated.outputs.hit != 'true'
-        shell: bash
-        env:
-          ELARIS_ENGINE_TARGET: ${{ inputs.target }}
-        run: |
-          profiles="tools/pgo/$(git rev-parse HEAD:vendor/ladybird)"
-          (cd "$profiles" && shasum -a 256 -c SHA256SUMS)
-          export ELARIS_RELEASE_PGO_PROFILE="$RUNNER_TEMP/ladybird.profdata"
-          unzip -p "$profiles/$ELARIS_ENGINE_TARGET.zip" ladybird.profdata > "$ELARIS_RELEASE_PGO_PROFILE"
-          if [ "$RUNNER_OS" = Linux ]; then
-            mkdir -p "$RUNNER_TEMP/linker"
-            ln -sf "$(command -v ld.lld-22)" "$RUNNER_TEMP/linker/ld.lld"
-            export PATH="$RUNNER_TEMP/linker:$PATH"
-            ld.lld --version
-          fi
-          bash .github/fetch-engine.sh vcpkg
-          ccache --zero-stats
-          mkdir -p build/release-engine-inputs
-          export ELARIS_RELEASE_HSTS_DIR="$GITHUB_WORKSPACE/build/release-engine-inputs"
-          if [ "$RUNNER_OS" = macOS ]; then
-            ./elaris engine build --tests
-          else
-            ./elaris engine build
-          fi
-
-      - name: Smoke test macOS Ladybird runtime and helpers on native builds
-        if: runner.os == 'macOS' && steps.build.outcome == 'success'
-        run: ctest --test-dir build/cpp-ladybird --output-on-failure --no-tests=error -R '^elaris_ladybird_(admission|smoke|engine_features|download_smoke)$'
-
-      - name: Export runtime files only
-        if: steps.build.outcome == 'success'
-        env:
-          KEY: ${{ steps.engine-key.outputs.key }}
-        run: python3 -m tools.elaris_cli.release_engine export "$KEY"
+          target: ${{ inputs.target }}
+          warm: ${{ inputs.warm }}
 
       - name: Package and test a relocatable developer runtime
         if: inputs.warm && github.ref == 'refs/heads/main'
         id: development
         shell: bash
         env:
-          KEY: ${{ steps.engine-key.outputs.key }}
-          RESTORE: ${{ steps.validated.outputs.hit }}
+          KEY: ${{ steps.runtime.outputs.key }}
+          RESTORE: ${{ steps.runtime.outputs.hit }}
         run: |
           args=()
           if [ "$RESTORE" = true ]; then args+=(--restore); fi
           python3 -m tools.elaris_cli.dev_engine "$KEY" "${args[@]}"
 
       - name: Save a warmed engine only after its relocation and launch checks
-        if: inputs.warm && github.ref == 'refs/heads/main' && steps.development.outputs.name != '' && steps.build.outcome == 'success' && steps.engine-cache.outputs.cache-hit != 'true'
+        if: inputs.warm && github.ref == 'refs/heads/main' && steps.development.outputs.name != '' && steps.runtime.outputs.save-key != ''
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: build/release-engine-cache
-          key: ${{ steps.engine-key.outputs.key }}
+          key: ${{ steps.runtime.outputs.key }}
 
       - name: Share the developer runtime with authenticated contributors
         if: steps.development.outputs.name != ''
@@ -218,20 +112,3 @@ jobs:
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
-
-      - name: Report compiler cache hits
-        if: always() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
-        continue-on-error: true
-        run: ccache --show-stats
-
-      - name: Save Ladybird compiler and vcpkg archives
-        if: >-
-          always() && github.ref == 'refs/heads/main' && env.REBUILD_ENGINE != 'true' && steps.native-cache.outputs.cache-hit != 'true' &&
-          (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            .release-ccache
-            .git/modules/Build/caches/vcpkg-binary-cache
-          # Partial builds can seed a retry without occupying the complete key.
-          key: ${{ steps.native-cache.outputs.cache-primary-key }}${{ steps.build.outcome == 'failure' && '-partial' || '' }}

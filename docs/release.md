@@ -142,14 +142,14 @@ under `tools/pgo/<full-pin>/` as `macos-arm64.zip`, `linux-x86_64.zip` and
 GitHub's artifact digests and save that output as `SHA256SUMS`. Replace the
 previous pin's directory. A missing profile stops a cold release build.
 
-Keep using **Release** or pushing a version tag. Release calls [Build release Ladybird](../.github/workflows/release-engine.yml)
-once per target (macOS arm64, Linux x86-64 and Linux arm64). Each Elaris job links against its own runtime and
+Keep using **Release** or pushing a version tag. The [Ladybird action](../.github/actions/release-engine/action.yml)
+prepares each runtime in the macOS bundle job or a dedicated Linux engine job. Each Elaris job links against its own runtime and
 embeds the libraries, helpers and resources in the package. There is no first-launch download.
 
 [Warm release Ladybird](../.github/workflows/warm-release-engine.yml) runs on changes to native inputs on
 `main`. To prime all three targets without building, signing or publishing Elaris, run **Actions → Warm release
 Ladybird → Run workflow** on `main`. Tags can read these caches but cannot share caches written by other tags.
-An expired cache or a changed input triggers a native build in the Ladybird workflow, not in the Elaris job.
+An expired cache or a changed input triggers a native build for that target.
 
 On `main`, the warmer also creates [development runtimes](../SETUP.md#work-on-the-ui-with-real-web-pages).
 It uses the existing release packagers with a small C link probe, checks relocation and launches the probe.
@@ -175,10 +175,12 @@ Each architecture has two exact caches:
   bytes, executable mode, architecture and checksum. The commit is embedded in the binary, so even a docs-only commit
   needs a new Elaris executable, but should still reuse Ladybird when its inputs match.
 
-The native workflow receives no signing secrets. It validates cache hits before use, builds missing or rejected
-outputs from source and runs the macOS native smoke tests on cold builds. It passes a short-lived tarball to the
-Elaris job by artifact ID within the same run. That job checks the SHA-256, recomputes the key using the same
-preload bytes, validates the manifest, and refuses a mismatched handoff instead of silently recompiling Ladybird.
+The engine action receives no signing secrets. It validates cache hits before use, builds missing or rejected
+outputs from source and runs the macOS C++ smoke tests on cold builds. Linux transfers a short-lived tarball by
+artifact ID within the same run and checks its SHA-256. macOS installs the exported runtime on the same runner.
+Both recompute the key using the same preload bytes and reject a mismatched manifest. On macOS, even a cache
+hit must pass `ladybird_forms` against the installed runtime and the packaged-browser smoke test before the
+separate signing job can start. Tag and canary publication both require successful signing.
 Only `main` writes the shared engine cache. The warmer saves after the relocated link probe passes; a release
 build saves only after smoke-testing the packaged browser and, on Linux, checking the glibc baseline. These
 are separate checks: a successful warm build does not prove that Elaris will launch. If a warmed engine fails

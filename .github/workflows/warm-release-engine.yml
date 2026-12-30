@@ -20,6 +20,7 @@ on:
       - rust-toolchain.toml
       - .gitmodules
       - .github/workflows/release-engine.yml
+      - .github/actions/release-engine/action.yml
       - .github/fetch-engine.sh
       - .github/actions/release-setup-*/action.yml
       - tools/cli.py
