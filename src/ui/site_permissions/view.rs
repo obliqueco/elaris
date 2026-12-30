@@ -40,6 +40,7 @@ pub(crate) fn view(
             .color(theme.panel_fill(state)),
     );
     let panel = Panel {
+        switch_drag: &state.switch_drag,
         site: &presentation,
         page: state.site_controls_page.clone(),
         done: state.site_action_done.map(|(action, _)| action),

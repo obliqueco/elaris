@@ -15,7 +15,7 @@ use crate::ui::theme::{self, Theme};
 use crate::ui::{icons, site_control_style as design};
 use elaris::engine_api::{FileDragStage, MouseKind};
 use elaris_ui::{El, Phase, PointerButton, Spring, Transition, col, el, icon, row, text};
-use elaris_ui_kit::{Button, ButtonVariant, Switch};
+use elaris_ui_kit::{Button, ButtonVariant};
 
 pub(in crate::ui) fn page_hover(page: El, tab: &crate::tab::Tab, theme: &Theme) -> El {
     use elaris_ui::tok::{radius, space, type_};
@@ -192,10 +192,7 @@ fn element_picker(state: &AppState, theme: &Theme) -> El {
             .checked(on)
             .label(label)
             .child(
-                Switch::new(on)
-                    .label(label)
-                    .hide_label()
-                    .build(&kit)
+                crate::ui::components::liquid_switch::indicator(&kit, on)
                     .focusable(false)
                     .inert()
                     .a11y_hidden(),

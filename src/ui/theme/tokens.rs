@@ -688,3 +688,11 @@ pub(crate) const SPACE_DIM_OPACITY: f32 = 0.45;
 pub(crate) const SPACE_SETTLE: Spring = Spring::new(0.2, 0.0);
 /// Critically damped so a long flight to the dock stops at the mark without overshooting the window.
 pub(crate) const SPACE_CREATOR_LAND: Spring = Spring::new(0.4, 0.0);
+
+pub(crate) const SWITCH_WIDTH: f32 = 36.0;
+pub(crate) const SWITCH_HEIGHT: f32 = 18.0;
+pub(crate) const SWITCH_INSET: f32 = 2.0;
+pub(crate) const SWITCH_PRESS: f32 = 4.0;
+pub(crate) const SWITCH_STRETCH: f32 = 7.0;
+pub(crate) const SWITCH_LEAD: Spring = Spring::new(0.13, 0.0);
+pub(crate) const SWITCH_TRAIL: Spring = Spring::new(0.24, 0.12);

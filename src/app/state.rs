@@ -305,6 +305,7 @@ pub(crate) struct AppState {
     pub(crate) space_swipe_motion: Box<crate::ui::viewport::SwipeMotion>,
     /// The tab whose split pane menu is open.
     pub(crate) pane_menu: Option<TabId>,
+    pub(crate) switch_drag: crate::ui::components::liquid_switch::SwitchDrag,
     pub(crate) pane_drag: Option<crate::ui::viewport::PaneDrag>,
     /// The split as a divider press found it. A cancelled drag puts the stored split back to it
     /// while only that divider has changed.

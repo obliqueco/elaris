@@ -2,9 +2,7 @@
 
 use super::{AppState, Gallery, PALETTES, PageContext, SCENES, SKIES, theme, widgets};
 use elaris_ui::{El, row, text, tok::space};
-use elaris_ui_kit::{
-    Button, Progress, ProgressCircle, SegmentedControl, Slider, Switch, TextInput,
-};
+use elaris_ui_kit::{Button, Progress, ProgressCircle, SegmentedControl, Slider, TextInput};
 
 const WIDTH: f32 = theme::PAGE_CONTROL_WIDTH;
 
@@ -170,11 +168,14 @@ pub(super) fn details(cx: &mut PageContext) -> El {
         .on_edit(|s: &mut AppState| &mut s.gallery.title)
         .build(&cx.kit);
     let menu = choice(cx, "Landscape", &SCENES, g.scene, |g, i| g.scene = i);
-    let toggle = Switch::new(g.stars)
-        .label("Show stars")
-        .hide_label()
-        .on_toggle(|s: &mut AppState| s.gallery.stars = !s.gallery.stars)
-        .build(&cx.kit);
+    let toggle = cx.state.switch_drag.switch(
+        &cx.kit,
+        "stars",
+        "Show stars",
+        g.stars,
+        true,
+        |s: &mut AppState, _| s.gallery.stars = !s.gallery.stars,
+    );
     let step = stepper(cx);
     let disabled = !g.stars;
     let menu_label = if g.native {

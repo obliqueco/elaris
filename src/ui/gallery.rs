@@ -18,7 +18,7 @@ use crate::ui::{
     icons, theme,
 };
 use elaris_ui::{Cx, El, ScrollSpec, col, icon, row, text};
-use elaris_ui_kit::{Button, ButtonVariant, Switch};
+use elaris_ui_kit::{Button, ButtonVariant};
 use std::cell::Cell;
 
 pub(crate) const SEARCH: &str = "gallery-search";
@@ -63,7 +63,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
                 .color(t.text)
                 .role("heading"),
         )
-        .child(appearance(t, compact, dark))
+        .child(appearance(state, t, compact, dark))
         .child(search(state, t))
         .child(buttons(t, compact))
         .child(switches(t, compact))
@@ -116,13 +116,18 @@ fn state_row(t: &theme::Theme, compact: bool, caption: &str, control: El) -> El 
         .child(control)
 }
 
-fn appearance(t: &theme::Theme, compact: bool, dark: bool) -> El {
+fn appearance(state: &AppState, t: &theme::Theme, compact: bool, dark: bool) -> El {
     let kit = t.kit(t.settings_surface);
-    let switch = Switch::new(dark)
-        .label("Dark theme")
-        .hide_label()
-        .on_toggle_tx(move |_: &mut AppState, _| DARK.set(Some(!dark)))
-        .build(&kit)
+    let switch = state
+        .switch_drag
+        .switch(
+            &kit,
+            THEME_SWITCH,
+            "Dark theme",
+            dark,
+            true,
+            move |_: &mut AppState, _| DARK.set(Some(!dark)),
+        )
         .key(THEME_SWITCH);
     section(
         "gallery-appearance",
@@ -352,7 +357,7 @@ fn switches(t: &theme::Theme, compact: bool) -> El {
             t,
             compact,
             caption,
-            Switch::new(on).label(caption).hide_label().build(&kit),
+            super::components::liquid_switch::indicator(&kit, on),
         )
     });
     section("gallery-switches", "Switches", t, rows)

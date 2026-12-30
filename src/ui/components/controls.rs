@@ -8,7 +8,7 @@ use elaris_ui::{
     Color, Cx, El, Icon, NativeControlSize, NativeSwitch, NativeValue, Transition, Tx, el, icon,
     row, text,
 };
-use elaris_ui_kit::{Button, ButtonVariant, Kit, Switch, list_nav::NavStep};
+use elaris_ui_kit::{Button, ButtonVariant, Kit, list_nav::NavStep};
 
 use super::hover_highlight;
 use crate::app::AppState;
@@ -55,11 +55,14 @@ pub(crate) fn switch(
 ) -> El {
     let value = read(state);
     let toggle = set.clone();
-    let fallback = Switch::new(value)
-        .label(label)
-        .hide_label()
-        .on_toggle_tx(move |state: &mut AppState, tx| toggle(state, !read(state), tx))
-        .build(kit);
+    let fallback = state.switch_drag.switch(
+        kit,
+        &key,
+        label,
+        value,
+        true,
+        move |state: &mut AppState, tx| toggle(state, !read(state), tx),
+    );
     cx.native_view(
         key,
         NativeSwitch::new(value)

@@ -301,6 +301,7 @@ impl AppState {
             swipe_motion: Default::default(),
             space_swipe_motion: Default::default(),
             pane_menu: None,
+            switch_drag: Default::default(),
             pane_drag: None,
             divider_drag_start: None,
             pane_drag_card: elaris_ui::Live::new([0.0, 0.0]),

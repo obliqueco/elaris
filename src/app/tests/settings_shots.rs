@@ -847,6 +847,7 @@ fn site_panel(state: &AppState, cx: &mut elaris_ui::Cx<AppState>) -> elaris_ui::
         ..Default::default()
     });
     let panel = Panel {
+        switch_drag: &state.switch_drag,
         site: &site,
         page: state.site_controls_page.clone(),
         done: None,

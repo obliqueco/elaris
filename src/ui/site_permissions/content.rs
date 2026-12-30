@@ -25,6 +25,7 @@ pub(crate) type Apply<S> = fn(&mut S, SiteControlEvent, &SiteControlPresentation
 
 /// Where the panel's controls send their edits, and the site they were drawn for.
 pub(super) struct Edit<'a, S> {
+    pub(super) switch_drag: &'a crate::ui::components::liquid_switch::SwitchDrag,
     apply: Apply<S>,
     site: &'a SiteControlPresentation,
 }
@@ -47,6 +48,7 @@ impl<S: 'static> Edit<'_, S> {
 
 /// What the panel draws.
 pub(crate) struct Panel<'a> {
+    pub(crate) switch_drag: &'a crate::ui::components::liquid_switch::SwitchDrag,
     pub(crate) site: &'a SiteControlPresentation,
     pub(crate) page: SiteControlsPage,
     /// The action showing its confirmation.
@@ -76,6 +78,7 @@ pub(crate) fn shell(theme: &Theme, reduced_motion: bool, child: El) -> El {
 /// The page the panel is on. Its width is the popover's less its padding.
 pub(crate) fn content<S: 'static>(cx: &mut elaris_ui::Cx<S>, panel: &Panel, apply: Apply<S>) -> El {
     let apply = Edit {
+        switch_drag: panel.switch_drag,
         apply,
         site: panel.site,
     };

@@ -23,6 +23,7 @@ use crate::ui::site_control_style as design;
 use crate::ui::site_permissions::{self, Panel};
 
 struct Popover {
+    switch_drag: crate::ui::components::liquid_switch::SwitchDrag,
     appearance: Appearance,
     /// The site shown, once there is one.
     site: Option<SiteControlPresentation>,
@@ -74,6 +75,7 @@ pub(crate) fn install(app: &mut App<AppState>) {
     let handle = app.overlay(
         spec,
         Popover {
+            switch_drag: Default::default(),
             appearance: Appearance::default(),
             site: None,
             page: SiteControlsPage::default(),
@@ -95,6 +97,7 @@ fn view(popover: &Popover, cx: &mut Cx<Popover>) -> El {
     let theme = popover.appearance.palette(cx.system_dark());
     let reduced = popover.appearance.settings.reduce_motion || cx.is_reduced_motion();
     let panel = Panel {
+        switch_drag: &popover.switch_drag,
         site,
         page: popover.page.clone(),
         done: popover.done,

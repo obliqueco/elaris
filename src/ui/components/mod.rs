@@ -13,6 +13,7 @@ pub(crate) mod grain;
 pub(crate) mod hover_highlight;
 pub(super) mod identity;
 pub(crate) mod keycap;
+pub(crate) mod liquid_switch;
 pub(crate) mod menu;
 pub(crate) mod rule;
 pub(crate) mod surface;

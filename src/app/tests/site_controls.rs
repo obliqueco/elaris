@@ -28,6 +28,7 @@ fn panel(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let page = content(
         cx,
         &Panel {
+            switch_drag: &state.switch_drag,
             site: &site,
             page: state.site_controls_page.clone(),
             done: None,
@@ -390,6 +391,7 @@ fn shields_only_shows_available_counts_and_keeps_logs_out_of_private_windows() {
         |site, cx| {
             let theme = crate::ui::theme::palette(false, false, 100);
             let panel = Panel {
+                switch_drag: &Default::default(),
                 site,
                 page: SiteControlsPage::Shields,
                 done: None,

@@ -387,20 +387,11 @@ impl Theme {
         kit.elevation = kit.elevation.with_input(input);
         kit.elevation.button_neutral.clear();
         kit.elevation.button_contrast.clear();
-        let mut sizes = elaris_ui_kit::SwitchMetrics::NS_SWITCH;
-        sizes.mini = sizes.small;
-        kit.metrics.switch = Some(sizes);
-        kit.metrics.switch_look = Some(elaris_ui_kit::SwitchLook::flat(&kit));
-        kit.elevation.switch_off.clear();
-        kit.elevation.switch_on.clear();
         let c = &mut kit.c;
         c.knob = Color::WHITE;
         c.knob_on = Color::WHITE;
         c.bg_accent = c.bg_accent.alpha(1.0);
-        c.layer_04 = c
-            .bg_base
-            .alpha(1.0)
-            .mix(c.text_base.alpha(1.0), if kit.dark { 0.14 } else { 0.13 });
+        c.layer_04 = oklch(if kit.dark { 0.57 } else { 0.69 }, 0.022, HUE);
         kit.metrics.dialog = Some(elaris_ui_kit::DialogMetrics {
             radius: DIALOG_RADIUS,
             padding: DIALOG_INSET,
