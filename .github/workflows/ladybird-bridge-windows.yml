@@ -39,6 +39,8 @@ jobs:
         uses: ./.github/actions/ui-package
       - name: Test profiles
         run: cargo test --locked -p elaris-core --lib profiles::tests
+      - name: Test browser imports on Windows
+        run: cargo test --locked -p elaris-bookmark-import
       - name: Test the browser on Windows
         env:
           RUNE_PAINT_KEEP_STRICT: "1"
