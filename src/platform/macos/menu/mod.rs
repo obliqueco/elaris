@@ -27,6 +27,10 @@ pub(crate) use self::quit::{quit_cancelled, quit_confirmed};
 pub(crate) use self::window::refresh;
 pub(crate) use self::window::{register_window, set_active_window, unregister_window};
 
+pub(super) fn active_window() -> Option<u64> {
+    ACTIVE_WINDOW.get()
+}
+
 thread_local! {
     static MENU_ITEMS: RefCell<Vec<Retained<NSMenuItem>>> = const { RefCell::new(Vec::new()) };
     static MENU_TARGET: RefCell<Option<Retained<ProtocolObject<dyn NSMenuDelegate>>>> = const { RefCell::new(None) };

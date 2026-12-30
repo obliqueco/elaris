@@ -14,6 +14,9 @@ use elaris_ui::{
     App, Cx, El, NativePopover, OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec,
     PopoverEdge, Side, Tx,
 };
+use objc2_05::rc::Weak;
+use objc2_app_kit_02::{NSApplication, NSView};
+use objc2_foundation_02::MainThreadMarker;
 
 use crate::app::AppState;
 use crate::ui::customize::{self, Change, ColorInput, Mixer};
@@ -46,6 +49,7 @@ struct Shown {
 
 struct Host {
     handle: OverlayHandle<Popover>,
+    view: Option<Weak<NSView>>,
     /// The window that opened the popover.
     owner: Option<u64>,
     shown: Option<Shown>,
@@ -78,6 +82,21 @@ pub(crate) fn install(app: &mut App<AppState>) {
         popover: Some(NativePopover::new([0.0; 4])),
         ..OverlayOptions::default()
     })
+    .on_created(|created| {
+        let (Some(main), Some(number)) = (MainThreadMarker::new(), created.window_number) else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(main);
+        // SAFETY: Rune just created this panel on the main thread. Its view moves to the
+        // NSPopover's own window on show, so the panel number cannot tell us who has the keys.
+        let panel = unsafe { app.windowWithWindowNumber(number as isize) };
+        let view = panel.and_then(|panel| panel.contentView());
+        HOST.with_borrow_mut(|host| {
+            if let Some(host) = host {
+                host.view = view.as_ref().map(Weak::from_retained);
+            }
+        });
+    })
     .on_key(key);
     let handle = app.overlay(
         spec,
@@ -90,6 +109,7 @@ pub(crate) fn install(app: &mut App<AppState>) {
     );
     HOST.replace(Some(Host {
         handle,
+        view: None,
         owner: None,
         shown: None,
         showing: 0,
@@ -106,7 +126,7 @@ fn key(popover: &mut Popover, event: &elaris_ui::KeyEvent, tx: &mut Tx) -> bool 
 
 pub(super) fn menu_key(event: elaris_ui::KeyEvent) -> bool {
     HOST.with_borrow(|host| {
-        let Some(host) = host.as_ref().filter(|host| host.shown.is_some()) else {
+        let Some(host) = host.as_ref().filter(|host| host.owns_keys()) else {
             return false;
         };
         host.handle.update(deliver_key(host.showing, event));
@@ -116,7 +136,13 @@ pub(super) fn menu_key(event: elaris_ui::KeyEvent) -> bool {
 
 fn deliver_key(showing: u64, event: elaris_ui::KeyEvent) -> impl FnOnce(&mut Popover, &mut Tx) {
     move |popover, tx| {
-        if popover.showing == showing && popover.color_input.draft.focused {
+        if popover.showing == showing
+            && popover.color_input.draft.focused
+            && HOST.with_borrow(|host| {
+                host.as_ref()
+                    .is_some_and(|host| host.showing == showing && host.owns_keys())
+            })
+        {
             tx.send_key(event);
         }
     }
@@ -280,6 +306,84 @@ fn native_colour_entry_applies_to_the_owner_and_escape_restores_the_opening_mix(
 
 #[cfg(test)]
 #[test]
+fn menu_edits_recheck_the_focused_draft_and_show_before_delivery() {
+    use elaris_ui::{Env, Key, KeyEvent, Runtime};
+
+    let mut app = App::new(crate::app_spec(AppState::new_window, false));
+    install(&mut app);
+    let mut owner = AppState::new(None);
+    let show = |owner: &mut AppState| {
+        owner.open_customize();
+        owner.customize.as_mut().unwrap().screen_anchor = Some([0., 0., 1., 1.]);
+        poll(owner);
+        HOST.with_borrow(|host| host.as_ref().unwrap().showing)
+    };
+    let showing = show(&mut owner);
+    let popover = Popover {
+        settings: owner.drawn_settings(),
+        mixer: owner.customize.unwrap().mixer,
+        color_input: ColorInput::default(),
+        showing,
+    };
+    let mut ui = Runtime::new(popover, view, customize::size(), Env::default());
+    let clipboard = elaris_ui::clipboard::memory();
+    clipboard.set_text("#FF8000");
+    ui.use_clipboard(&clipboard);
+    ui.frame(0.016);
+    let event = |key| KeyEvent {
+        key: Key::Command(key),
+        mods: elaris_ui::Mods {
+            cmd: true,
+            logo: true,
+            ..Default::default()
+        },
+    };
+    let send = |ui: &mut Runtime<Popover>, key| {
+        ui.update(deliver_key(showing, event(key)));
+        for _ in 0..3 {
+            ui.frame(0.016);
+        }
+    };
+    send(&mut ui, 'v');
+    assert!(ui.state.color_input.draft.text.is_empty());
+    assert!(ui.state.mixer.theme.is_none());
+    ui.update(|_, tx| tx.focus("customize-color-input", true));
+    ui.frame(0.016);
+    super::menu::set_active_window(owner.window_id, true);
+    send(&mut ui, 'v');
+    assert!(ui.state.mixer.theme.is_none());
+    super::menu::set_active_window(owner.window_id, false);
+    send(&mut ui, 'v');
+    assert_eq!(
+        ui.state.mixer.theme.unwrap().colors[0].rgb,
+        Some([255, 128, 0])
+    );
+    send(&mut ui, 'a');
+    assert_eq!(ui.state.color_input.draft.selected(), "#FF8000");
+    clipboard.set_text("fixture");
+    send(&mut ui, 'c');
+    assert_eq!(clipboard.content().unwrap().text(), "#FF8000");
+    send(&mut ui, 'x');
+    assert!(ui.state.color_input.draft.text.is_empty());
+    DISMISSED.set(Some(showing));
+    assert!(!menu_key(event('v')));
+    send(&mut ui, 'v');
+    assert!(ui.state.color_input.draft.text.is_empty());
+    poll(&mut owner);
+    let reopened = show(&mut owner);
+    assert_ne!(showing, reopened);
+    send(&mut ui, 'v');
+    assert!(ui.state.color_input.draft.text.is_empty());
+    ui.state.showing = reopened;
+    send(&mut ui, 'v');
+    assert!(ui.state.color_input.draft.text.is_empty());
+    HOST.with_borrow_mut(|host| host.as_mut().unwrap().view = Some(Weak::default()));
+    assert!(!menu_key(event('v')));
+    HOST.replace(None);
+}
+
+#[cfg(test)]
+#[test]
 fn a_pending_popover_edit_cannot_overwrite_a_new_catalog_colour() {
     let root = tempfile::tempdir().unwrap();
     let _profiles =
@@ -429,6 +533,26 @@ pub(crate) fn poll(state: &mut AppState) -> bool {
 }
 
 impl Host {
+    fn owns_keys(&self) -> bool {
+        let Some(owner) = self.owner else {
+            return false;
+        };
+        let active = super::menu::active_window();
+        if self.shown.is_none()
+            || DISMISSED.get() == Some(self.showing)
+            || active.is_some_and(|window| window != owner)
+        {
+            return false;
+        }
+        match &self.view {
+            Some(view) => view
+                .load()
+                .and_then(|view| view.window())
+                .is_some_and(|window| window.isKeyWindow()),
+            None => active.is_none(),
+        }
+    }
+
     fn show(&mut self, next: Shown, mixer: Mixer) {
         let previous = self.shown.replace(next.clone());
         if previous.as_ref() == Some(&next) {

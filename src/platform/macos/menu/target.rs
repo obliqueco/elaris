@@ -2,8 +2,6 @@
 
 //! The Objective-C action target that receives menu clicks and menu-open refreshes.
 
-use std::cell::Cell;
-
 use objc2_05::runtime::{AnyClass, AnyObject, AnyProtocol, ClassBuilder, Sel};
 use objc2_05::{ClassType, msg_send, sel};
 use objc2_app_kit_02::{NSApplication, NSEventModifierFlags, NSEventType};
@@ -12,14 +10,13 @@ use objc2_foundation_02::MainThreadMarker;
 use super::dispatch::perform_action;
 use super::items::{Action, EditAction, action_from_id};
 use super::window::apply_menu_state;
-use super::{ACTIVE_WINDOW, APP_HANDLES, MENU_STATE};
+use super::{APP_HANDLES, MENU_STATE, active_window};
 use crate::app::AppState;
 use crate::shortcuts::Shortcut;
 
 fn menu_window() -> Option<elaris_ui::AppHandle<AppState>> {
     APP_HANDLES.with_borrow(|handles| {
-        ACTIVE_WINDOW
-            .with(Cell::get)
+        active_window()
             .and_then(|id| handles.get(&id))
             .or_else(|| handles.values().next())
             .cloned()
@@ -139,6 +136,54 @@ fn edit_menu_bypasses_the_page_while_customize_is_showing() {
         customize::poll(state);
     });
     assert_eq!(window_action(action_id(paste)), Some(paste));
+}
+
+#[cfg(all(test, elaris_ui = "macos"))]
+#[test]
+fn edit_menu_follows_the_key_browser_while_customize_is_still_shown() {
+    use super::items::action_id;
+    use crate::platform::macos::customize;
+    use elaris_ui::{App, Env, Runtime};
+
+    let mut app = App::new(crate::app_spec(AppState::new_window, false));
+    customize::install(&mut app);
+    let mut page = Runtime::new(
+        AppState::new(Some("https://example.com")),
+        crate::ui::view,
+        (1280., 800.),
+        Env::default(),
+    );
+    page.frame(0.016);
+    page.update(|state, tx| {
+        crate::shortcuts::dispatch(state, Shortcut::CustomizeAppearance, tx);
+        state.customize.as_mut().unwrap().screen_anchor = Some([0., 0., 1., 1.]);
+        customize::poll(state);
+        crate::app::on_window_focus(state, true, tx);
+        crate::shortcuts::dispatch(state, Shortcut::FocusOmnibox, tx);
+    });
+    page.frame(0.016);
+    page.update(|state, tx| {
+        assert!(state.customize.is_some());
+        assert_eq!(tx.focused(), Some("omnibox-input"));
+    });
+    let mut other = AppState::new(None);
+    for browser in [&mut page.state, &mut other] {
+        crate::app::on_window_focus(browser, true, &mut Default::default());
+        for edit in [
+            EditAction::Paste,
+            EditAction::Cut,
+            EditAction::Copy,
+            EditAction::SelectAll,
+            EditAction::Undo,
+            EditAction::Redo,
+        ] {
+            let action = Action::Edit(edit);
+            assert_eq!(window_action(action_id(action)), Some(action));
+        }
+        crate::app::on_window_focus(browser, false, &mut Default::default());
+    }
+    page.state.close_customize();
+    customize::poll(&mut page.state);
 }
 
 unsafe extern "C" fn refresh_from_menu(_: &AnyObject, _: Sel, _: &AnyObject) {
