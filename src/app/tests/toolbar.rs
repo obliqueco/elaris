@@ -2258,3 +2258,54 @@ fn compact_toolbar_zoom_and_translate_fade_where_they_were() {
         }
     }
 }
+
+#[cfg(all(elaris_ui = "linux", not(target_os = "windows")))]
+#[test]
+fn window_controls_keep_their_targets_and_follow_maximized_state() {
+    let mut state = AppState::new(Some("one.example"));
+    state.titlebar = crate::app::LinuxTitlebar::hover_for_tests();
+    state.titlebar.set_top_hovered(true);
+    let mut window = runtime(state);
+    for (maximized, label) in [
+        (false, "Maximize window"),
+        (true, "Restore window"),
+        (false, "Maximize window"),
+    ] {
+        window.set_maximized(maximized);
+        settle(&mut window);
+        let elements = window.elements();
+        for (key, expected) in [
+            ("minimize-window", "Minimize window"),
+            ("maximize-window", label),
+            ("close-window", "Close window"),
+        ] {
+            if key == "minimize-window" && !window.state.titlebar.can_minimize() {
+                continue;
+            }
+            let (index, button) = elements
+                .iter()
+                .enumerate()
+                .find(|(_, el)| el.key.as_deref() == Some(key) && !el.exiting)
+                .unwrap();
+            assert_eq!(button.label.as_deref(), Some(expected));
+            assert!(button.focusable);
+            let [x, y, w, h] = button.rect;
+            assert_eq!([w, h], [28.0, 28.0]);
+            assert!(elements.iter().any(|el| el.parent == Some(index)
+                && el.rect == [x + 2.0, y + 2.0, 24.0, 24.0]
+                && el.radius == 12.0
+                && el.opacity > 0.0));
+        }
+    }
+    let [x, y, _, _] = rect(&window, "maximize-window").unwrap();
+    window.pointer_move(x + 1.0, y + 14.0);
+    window.pointer_down(x + 1.0, y + 14.0);
+    settle(&mut window);
+    assert!(
+        window
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("maximize-window") && el.press > 0.0)
+    );
+    window.pointer_up(x + 1.0, y + 14.0);
+}

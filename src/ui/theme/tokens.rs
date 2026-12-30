@@ -230,6 +230,10 @@ pub(crate) const ASLEEP_ICON_OPACITY: f32 = 0.55;
 pub(crate) const ASLEEP_FILL: f32 = 0.3;
 pub(crate) const PREVIEW_STATUS_ICON: f32 = 12.0;
 pub(crate) const CLOSE_BUTTON: f32 = 24.0;
+#[cfg(elaris_ui = "linux")]
+pub(crate) const WINDOW_BUTTON_INACTIVE_OPACITY: f32 = 0.48;
+#[cfg(elaris_ui = "linux")]
+pub(crate) const WINDOW_BUTTON_PRESS_BRIGHTNESS: f32 = 0.8;
 /// Aligns an icon button's glyph with the sidebar rows' icon column (`ROW_PADDING` minus the button's own margin).
 pub(crate) const ICON_BUTTON_INSET: f32 = ROW_PADDING - (ICON_BUTTON - ICON) / 2.0;
 pub(crate) const AUDIO_BUTTON: f32 = 20.0;

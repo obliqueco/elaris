@@ -57,7 +57,7 @@ icon_module!(lock, LOCK);
 #[cfg(elaris_ui = "linux")]
 mod maximize;
 #[cfg(elaris_ui = "linux")]
-pub(crate) use maximize::MAXIMIZE;
+pub(crate) use maximize::{MAXIMIZE, RESTORE, WINDOW_MAXIMIZE};
 icon_module!(microphone, MICROPHONE);
 icon_module!(minimize, MINIMIZE);
 icon_module!(more, MORE);

@@ -146,7 +146,7 @@ fn toolbar(state: &AppState, theme: &Theme, cx: &mut Cx<AppState>) -> El {
     }
     #[cfg(elaris_ui = "linux")]
     {
-        bar = bar.children(header::linux_window_controls(state, theme));
+        bar = bar.children(header::linux_window_controls(state, theme, cx));
     }
     bar
 }

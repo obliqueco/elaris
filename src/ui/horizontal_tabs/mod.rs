@@ -110,7 +110,7 @@ pub(super) fn collapsed_bar(
         .children(navigation_contents(state, cx, theme, overlays, reduced));
     #[cfg(elaris_ui = "linux")]
     {
-        bar = bar.children(header::linux_window_controls(state, theme));
+        bar = bar.children(header::linux_window_controls(state, theme, cx));
     }
     bar
 }
@@ -127,7 +127,7 @@ pub(super) fn view(
     #[cfg(not(any(elaris_ui = "macos", elaris_ui = "linux")))]
     let inset = 0.0;
     #[cfg(elaris_ui = "linux")]
-    let window_controls = header::linux_window_controls(state, theme);
+    let window_controls = header::linux_window_controls(state, theme, cx);
     #[cfg(elaris_ui = "linux")]
     let inset = (theme::ICON_BUTTON + theme::NAV_GAP) * window_controls.len() as f32;
     let mut strip = titlebar_row("horizontal-tab-strip", inset, theme)

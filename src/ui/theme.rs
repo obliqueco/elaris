@@ -154,6 +154,23 @@ pub(crate) struct Theme {
 }
 
 impl Theme {
+    #[cfg(elaris_ui = "linux")]
+    pub(crate) fn window_button_colors(&self, close: bool) -> (Color, Color) {
+        let (rest, hover) = if self.dark {
+            (oklch(0.317, 0.008, 265.0), oklch(0.416, 0.011, 265.0))
+        } else {
+            (oklch(0.913, 0.010, 265.0), oklch(0.866, 0.015, 265.0))
+        };
+        (
+            rest,
+            if close {
+                oklch(0.57, 0.19, 22.0)
+            } else {
+                hover
+            },
+        )
+    }
+
     pub(crate) fn web_page(&self) -> Color {
         self.wash.map_or(self.page, |wash| wash.web_page)
     }

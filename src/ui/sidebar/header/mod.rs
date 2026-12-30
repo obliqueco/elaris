@@ -480,7 +480,7 @@ fn fading_window_controls(state: &AppState, theme: &Theme, cx: &mut Cx<AppState>
     } else {
         Transition::opacity().springs(motion::pair::SNAP)
     };
-    linux_window_controls(state, theme)
+    linux_window_controls(state, theme, cx)
         .into_iter()
         .map(|control| control.transition(fade))
         .collect()
@@ -604,43 +604,68 @@ pub(super) fn compact_controls_width(state: &AppState) -> f32 {
 }
 
 #[cfg(elaris_ui = "linux")]
-pub(in crate::ui) fn linux_window_controls(state: &AppState, theme: &Theme) -> Vec<El> {
-    let mut controls = Vec::new();
-    // The compositor owns the frame, or the window manager tiles it and wants no controls.
+pub(in crate::ui) fn linux_window_controls(
+    state: &AppState,
+    theme: &Theme,
+    cx: &Cx<AppState>,
+) -> Vec<El> {
     if crate::app::LinuxDecorations::current() == crate::app::LinuxDecorations::System {
-        return controls;
+        return Vec::new();
     }
+
+    let button = |key, label, glyph| {
+        if cfg!(target_os = "windows") {
+            return icon_button(key, label, glyph, theme::ICON_BUTTON, theme);
+        }
+        let close = key == "close-window";
+        let (rest, hover) = theme.window_button_colors(close);
+        let size = theme::CLOSE_BUTTON;
+        let inset = (theme::ICON_BUTTON - size) / 2.0;
+        let face = |color| el().size(size, size).radius(size / 2.0).fill(color);
+        let mut mark = elaris_ui::icon(glyph, theme::ICON).color(theme.icon);
+        if close {
+            mark = mark.group_color(elaris_ui::Color::WHITE);
+        }
+        crate::ui::components::controls::keyboard_reachable(el())
+            .key(key)
+            .label(label)
+            .help(label)
+            .size(theme::ICON_BUTTON, theme::ICON_BUTTON)
+            .center()
+            .radius(theme::ICON_BUTTON / 2.0)
+            .focus_ring(theme::FOCUS_WIDTH, -inset, theme.focus)
+            .hover_group_pointer()
+            .press_scale(theme::PRESS_SCALE)
+            .press_brightness(theme::WINDOW_BUTTON_PRESS_BRIGHTNESS)
+            .opacity(if state.browser.window_focused() {
+                1.0
+            } else {
+                theme::WINDOW_BUTTON_INACTIVE_OPACITY
+            })
+            .child(face(rest).absolute(inset, inset))
+            .child(face(hover).absolute(inset, inset).group_opacity(0.0, 1.0))
+            .child(mark)
+    };
+    let mut controls = Vec::with_capacity(3);
     if state.titlebar.can_minimize() {
         controls.push(
-            icon_button(
-                "minimize-window",
-                "Minimize window",
-                &icons::MINIMIZE,
-                theme::ICON_BUTTON,
-                theme,
-            )
-            .on_press_tx_any(elaris_ui::Tx::minimize),
+            button("minimize-window", "Minimize window", &icons::MINIMIZE)
+                .on_press_tx_any(elaris_ui::Tx::minimize),
         );
     }
+    let (label, glyph) = if cfg!(target_os = "windows") {
+        ("Maximize or restore window", &icons::MAXIMIZE)
+    } else if cx.is_maximized() {
+        ("Restore window", &icons::RESTORE)
+    } else {
+        ("Maximize window", &icons::WINDOW_MAXIMIZE)
+    };
     controls.push(
-        icon_button(
-            "maximize-window",
-            "Maximize or restore window",
-            &icons::MAXIMIZE,
-            theme::ICON_BUTTON,
-            theme,
-        )
-        .on_press_tx_any(elaris_ui::Tx::toggle_maximized),
+        button("maximize-window", label, glyph).on_press_tx_any(elaris_ui::Tx::toggle_maximized),
     );
     controls.push(
-        icon_button(
-            "close-window",
-            "Close window",
-            &icons::CLOSE,
-            theme::ICON_BUTTON,
-            theme,
-        )
-        .on_press_tx(AppState::request_window_close),
+        button("close-window", "Close window", &icons::CLOSE)
+            .on_press_tx(AppState::request_window_close),
     );
     controls
 }
