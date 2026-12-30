@@ -49,13 +49,15 @@ Example: “Fix keyboard focus after closing the active tab. Include a regressio
 
 ## Acceptance and delivery
 
-Verify the requested outcome directly. For a bug, reproduce it and check the same case after the fix. Apply every relevant row below. See [the contributor checks](CONTRIBUTING.md#check-your-change) for commands and platform coverage.
+Always include before-and-after proof in the PR and final handoff. Capture the baseline before editing. For a bug, show the reported failure. Repeat the same steps on the final change. State what changed, link the evidence and report the checks that prove it. For nonvisual work, show comparable test output, measurements or concrete examples. If evidence is missing, explain the blocker and mark the affected criterion unverified.
+
+Apply every relevant row below. See [the contributor checks](CONTRIBUTING.md#check-your-change) for commands and platform coverage.
 
 | Change | Evidence |
 | --- | --- |
 | Documentation or prompts only | Review the diff, validate references and check the instructions against a representative task. |
 | Code | Run `./elaris check` and exercise changed behavior on macOS and Linux where available. |
-| Visible UI | Inspect the affected states in the app or gallery and compare captures when useful. |
+| Visible UI | Record the same interaction before and after the change and link both videos, even for layout fixes. Match the platform, window size, scale and theme. Include [matching screenshots](docs/ui-design.md#screenshots-and-comparisons) for visual details and label headless or simulated input. |
 | Ladybird bridge | Follow the [bridge test guide](bridge/README.md) and check the UI-only build. |
 | Cargo manifests | Use TOML 1.0 dependency subtables or single-line inline tables. Run `cargo metadata --locked --no-deps --format-version 1`. |
 
