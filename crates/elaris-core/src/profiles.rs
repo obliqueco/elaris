@@ -354,6 +354,7 @@ impl ProfileRegistry {
                 .open(root.join(OWNER_FILE))?;
             marker.write_all(&owner)?;
             marker.sync_all()?;
+            #[cfg(unix)]
             File::open(&root)?.sync_all()?;
             if !container {
                 Paths::for_profile_root(&root).create_directories()?;
@@ -727,7 +728,9 @@ impl ProfileRegistry {
             file.write_all(&bytes)?;
             file.sync_all()?;
             fs::rename(&temporary, self.registry_file())?;
-            File::open(&self.directory)?.sync_all()
+            #[cfg(unix)]
+            File::open(&self.directory)?.sync_all()?;
+            Ok(())
         })();
         if result.is_err() {
             let _ = fs::remove_file(&temporary);
