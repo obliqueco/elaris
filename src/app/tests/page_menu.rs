@@ -736,6 +736,32 @@ fn key_menu(tab: TabId) -> Update {
 }
 
 #[test]
+fn a_keyboard_menu_follows_the_scrolled_responsive_preview() {
+    let (mut runtime, fake, tab) = window(false);
+    runtime.set_system_reduced_motion(true);
+    runtime.update(|s, _| {
+        s.browser.toggle_devtools(tab, false);
+        let preview = &mut s.browser.devtools_mut(tab).unwrap().responsive;
+        preview.enabled = true;
+        preview.density = Some(2);
+        preview.zoom = Some(150);
+    });
+    focus_page(&mut runtime);
+    runtime.update(|_, tx| tx.scroll_to_instant("responsive-stage", 20., 80.));
+    runtime.frame(0.26);
+    let [x, y, ..] = runtime.presented("responsive-frame").unwrap().0;
+    press_key(&mut runtime, Key::ContextMenu);
+    let menu = PageMenu {
+        key_point: Some([120, 240]),
+        ..link("https://target.example/a")
+    };
+    poll(&mut runtime, &fake, vec![Update::ContextMenu(tab, menu)]);
+    runtime.frame(0.51);
+    let rect = runtime.presented("page-context-menu-menu").unwrap().0;
+    assert_eq!(rect[..2], [x + 90., y + 180.]);
+}
+
+#[test]
 fn a_right_click_supersedes_a_key_even_if_the_page_cancels_the_click() {
     let (mut runtime, fake, tab) = window(false);
     focus_page(&mut runtime);

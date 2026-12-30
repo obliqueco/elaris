@@ -40,6 +40,11 @@ pub(in crate::ui) fn page_transform(state: &AppState) -> Option<([f32; 2], f32)>
     ))
 }
 
+pub(in crate::ui) fn page_point(state: &AppState, [x, y]: [i32; 2]) -> Option<[f32; 2]> {
+    let ([left, top], scale) = page_transform(state)?;
+    Some([left + x as f32 * scale, top + y as f32 * scale])
+}
+
 fn menu(key: &'static str, label: &str, title: &str, state: &AppState, theme: &Theme) -> Menu {
     let content = if label.is_empty() {
         icon(&icons::PHONE, 16.0).color(theme.icon)

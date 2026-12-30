@@ -155,8 +155,8 @@ fn reply(state: &mut AppState, tab: TabId, request_id: u64, response: Option<Vec
 }
 
 fn page_point(state: &AppState, x: i32, y: i32, reduced_motion: bool) -> [f32; 2] {
-    if let Some(([left, top], scale)) = super::devtools::responsive::page_transform(state) {
-        return [left + x as f32 * scale, top + y as f32 * scale];
+    if let Some(point) = super::devtools::responsive::page_point(state, [x, y]) {
+        return point;
     }
     let point = [x, y].map(|v| v as f32 / state.browser.scale());
     if let Some(panel) = &state.browser.extension_sidebar

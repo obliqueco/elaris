@@ -396,7 +396,11 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
     if state.page_menu.reader_deadline.is_some() {
         return;
     }
-    let mut menu = context_menu(KEY, el(), Some(*point), crate::ui::window::size(state)[1])
+    let point = info
+        .key_point
+        .and_then(|pixels| crate::ui::devtools::responsive::page_point(state, pixels))
+        .map_or(*point, |[x, y]| PointerPress { x, y });
+    let mut menu = context_menu(KEY, el(), Some(point), crate::ui::window::size(state)[1])
         .native(move |s| s.page_menu.answers(id, request))
         .focus_return(super::page_focus_key(&state.browser))
         .on_close(|s: &mut AppState| s.dismiss_page_menu());
