@@ -49,13 +49,15 @@ fn corner(width: f32, height: f32, center: [f32; 2], scale: f32, color: Color) -
 fn banner_planet() -> El {
     thread_local! {
         static PLANET: Pixels = elaris_ui::image::svg_rgba(
-            include_bytes!("../../../assets/brand-kit/monotone-planet.svg"), 32,
+            include_bytes!("../../../assets/brand-kit/monotone-planet.svg"),
+            (theme::PAGE_HEADER_ICON * 2.0) as u32,
         )
         .map(|(w, h, bytes)| Pixels::from_rgba(w, h, bytes))
         .unwrap_or_else(|_| Pixels::new());
     }
     PLANET.with(|image| {
-        el().size(theme::ICON, theme::ICON * 779. / 1146.)
+        let (width, height) = image.size();
+        el().size(width as f32 / 2.0, height as f32 / 2.0)
             .pixels(image)
             .a11y_hidden()
     })
@@ -83,15 +85,17 @@ fn default_browser(
             Button::new("Keep Elaris").on_press(AppState::keep_default_browser),
         ),
     };
-    let mut kit = theme.kit(theme.settings_panel);
+    let mut kit = theme.kit(theme.settings_panel.alpha(1.0));
     kit.c.border_muted = theme.separator;
-    kit.c.bg_button_neutral = theme.overlay_control;
-    let primary = primary.build(&kit).key("default-browser-primary");
+    let primary = primary
+        .variant(ButtonVariant::Contrast)
+        .build(&kit)
+        .key("default-browser-primary");
     let message = state.default_browser_error.as_deref().unwrap_or(message);
     let trial = banner == DefaultBrowserBanner::Offer && state.default_browser_error.is_none();
     let copy = row()
         .center_y()
-        .gap(space::S2)
+        .gap(space::S3)
         .child(banner_planet())
         .child(
             col()
@@ -100,8 +104,8 @@ fn default_browser(
                 .gap(theme::PAGE_ROW_COPY_GAP)
                 .child(widgets::row_title(message, theme).wrap_anywhere())
                 .children(trial.then(|| {
-                    text("After the trial, choose whether to keep Elaris or switch back.")
-                        .font(type_::BODY)
+                    text("Try it for 7 days, then keep Elaris or switch back.")
+                        .font(type_::LABEL)
                         .color(theme.text_muted)
                         .wrap()
                 })),
@@ -154,7 +158,7 @@ fn default_browser(
         .child(
             widgets::group(theme)
                 .max_w(theme::PAGE_CONTENT_WIDTH)
-                .padding(space::S2)
+                .padding(space::S3)
                 .child(content.w_full()),
         )
 }
