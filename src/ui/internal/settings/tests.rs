@@ -52,6 +52,16 @@ fn layout_preview_sits_above_the_rows_and_leaves_room_to_scroll() {
 }
 
 #[test]
+fn narrow_layout_choices_fit_their_row_even_in_an_overflow_pane() {
+    for width in [520.0, 570.0] {
+        let ui = runtime_sized(settings_state("settings-layout"), (width, 860.0));
+        let [x, _, w, _] = ui.presented("setting-address-bar").unwrap().0;
+        let [sx, _, sw, _] = ui.presented("setting-address-bar/segment2").unwrap().0;
+        assert!(sx + sw <= x + w + 1.0, "{width}: {} > {}", sx + sw, x + w);
+    }
+}
+
+#[test]
 fn webpage_themes_switch_is_searchable_and_reversible() {
     let mut state = settings_state("settings-experimental");
     state.set_space_theme(Some(Default::default()));
@@ -808,15 +818,7 @@ fn choose_segment(ui: &mut Runtime<AppState>, row: &str, index: usize) {
     let key = format!("setting-{row}");
     ui.update(|_, tx| tx.scroll_center_in_instant(SCROLL, key.clone()));
     ui.frame(0.0);
-    let [rx, ry, rw, rh] = rect(ui, &key).unwrap();
-    let segment = format!("segment{index}");
-    let [x, y, w, h] = ui
-        .elements()
-        .into_iter()
-        .filter(|e| !e.exiting && e.key.as_deref() == Some(&segment))
-        .map(|e| e.rect)
-        .find(|[x, y, _, _]| *x >= rx && *x < rx + rw && *y >= ry && *y < ry + rh)
-        .unwrap_or_else(|| panic!("no {segment} in {row}"));
+    let [x, y, w, h] = ui.presented(&format!("{key}/segment{index}")).unwrap().0;
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     ui.pointer_move(x, y);
     ui.pointer_down(x, y);

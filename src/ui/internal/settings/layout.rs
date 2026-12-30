@@ -6,6 +6,7 @@ use elaris_core::settings::{
     AddressBarPosition, BookmarksBar, CompactToolbarStyle, NewTabPosition, PeekClick, PinnedClose,
     SidebarSide, TabLayout,
 };
+use elaris_ui::tok::space;
 use elaris_ui::{El, text};
 use elaris_ui_kit::SegmentedControl;
 
@@ -269,7 +270,10 @@ fn section(cx: &PageContext, title: &str, rows: impl IntoIterator<Item = (Part, 
 }
 
 pub(super) fn control_width(cx: &PageContext) -> f32 {
-    cx.theme.widen(272.0)
+    let padding = super::super::layout::inset(cx) + theme::PAGE_GROUP_PADDING + space::S1;
+    cx.theme
+        .widen(272.0)
+        .min(cx.width.max(theme::PAGE_MIN_WIDTH) - 2.0 * padding)
 }
 
 fn choice<T: Copy + PartialEq + 'static, const N: usize>(
