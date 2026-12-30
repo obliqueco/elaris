@@ -75,7 +75,7 @@ extern "C" int32_t elaris_ladybird_test_pause_transfer(ElarisLadybirdView* handl
 // Only inspect closed stores. A query error or a surviving row leaves the identity fenced.
 static bool empty_store(std::filesystem::path const& path, char const* query) {
     sqlite3* db{};
-    int rc = sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr);
+    int rc = sqlite3_open_v2(path.string().c_str(), &db, SQLITE_OPEN_READONLY, nullptr);
     sqlite3_stmt* statement{};
     bool empty = rc == SQLITE_OK && sqlite3_prepare_v2(db, query, -1, &statement, nullptr) == SQLITE_OK &&
                  sqlite3_step(statement) == SQLITE_DONE;
@@ -109,7 +109,7 @@ extern "C" int32_t elaris_ladybird_test_crash_in_session_write(ElarisLadybird* b
         return fail("unknown session");
     auto path = session_data_root(bridge, id) / "Ladybird.db";
     sqlite3* db{};
-    if (sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK)
+    if (sqlite3_open_v2(path.string().c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK)
         return fail("cannot open the session database");
     sqlite3_busy_timeout(db, 2000);
     bool started =
@@ -130,7 +130,7 @@ extern "C" int32_t elaris_ladybird_test_session_database_intact(ElarisLadybird* 
         return fail("unknown session");
     auto path = session_data_root(bridge, id) / "Ladybird.db";
     sqlite3* db{};
-    if (sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+    if (sqlite3_open_v2(path.string().c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
         sqlite3_close(db);
         return fail("cannot open the session database");
     }
@@ -159,13 +159,13 @@ extern "C" int32_t elaris_ladybird_test_clear_session(ElarisLadybird* bridge, ui
     auto& session = *bridge->sessions.at(id);
     if (category != ClearCategory::HttpCache && category != ClearCategory::SiteData)
         return fail("unknown clear category");
-    if (session.file_downloader().has_active_downloads() || !session.pending_download_fetches.is_empty())
+    if (session.file_downloader().has_active_downloads())
         return fail("clear blocked by downloads");
     auto& roots = *bridge->roots.at(id);
     if (!bridge->clearing.contains(id)) {
         auto root = roots.data.path();
         auto marker = clear_marker(root, category);
-        if (session.retired() || !roots.valid() || ::mkdirat(roots.data.fd(), marker.filename().c_str(), 0700))
+        if (session.retired() || !roots.valid() || !roots.data.create_marker(marker))
             return fail("cannot fence session");
         bridge->clearing.emplace(id, ElarisLadybird::PendingClear{marker, category});
     }
@@ -198,7 +198,7 @@ extern "C" int32_t elaris_ladybird_test_clear_session(ElarisLadybird* bridge, ui
     if (category == ClearCategory::HttpCache) {
         if (!roots.data.valid() || !roots.cache.clear_cache())
             return fail("HTTP cache clear incomplete");
-        if (!roots.valid() || ::unlinkat(roots.data.fd(), marker.filename().c_str(), AT_REMOVEDIR))
+        if (!roots.valid() || !roots.data.remove_marker(marker))
             return fail("cannot commit HTTP cache clear");
         return succeed();
     }
@@ -214,7 +214,7 @@ extern "C" int32_t elaris_ladybird_test_clear_session(ElarisLadybird* bridge, ui
     std::error_code ec;
     if (!fs::is_empty(root / "FileSystem/files", ec) || ec)
         return fail("file system contents clear incomplete");
-    if (!roots.valid() || ::unlinkat(roots.data.fd(), marker.filename().c_str(), AT_REMOVEDIR))
+    if (!roots.valid() || !roots.data.remove_marker(marker))
         return fail("cannot commit site data clear");
     return succeed();
 }
@@ -317,9 +317,12 @@ extern "C" uint64_t elaris_ladybird_test_session_child(ElarisLadybirdView* handl
                 return IterationDecision::Continue;
             });
         }
-        if (child && terminate && ::kill(process.pid(), SIGKILL) != 0)
-            child = 0;
     });
+    if (child && terminate &&
+        WebView::Application::process_manager()
+            .terminate_child(child, Core::Process::TerminationMode::Forceful)
+            .is_error())
+        return 0;
     return child;
 }
 
