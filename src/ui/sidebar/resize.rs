@@ -91,6 +91,7 @@ pub(crate) fn handle(state: &AppState, inset: f32) -> El {
         .on_drag(move |state: &mut AppState, drag, tx| match drag.phase {
             // The width at the press, kept for the gesture.
             elaris_ui::Phase::Down => {
+                state.browser.release_sidebar_resize();
                 let min = toolbar::sidebar_min_width(state);
                 let motion = &mut state.sidebar.resize_motion;
                 motion.input_origin = tx.input_time();

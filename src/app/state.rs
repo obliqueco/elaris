@@ -196,7 +196,7 @@ pub(crate) struct AppState {
     #[cfg(target_os = "linux")]
     pub(super) requested_backdrop: Option<elaris_ui::WindowBackdrop>,
     #[cfg(target_os = "linux")]
-    pub(crate) blur: crate::platform::linux::appearance::Blur,
+    pub(crate) compositor: crate::platform::linux::appearance::Compositor,
     /// Whether the floating Find in Page bar is mounted.
     pub(crate) find_open: bool,
     pub(crate) tab_switcher: Option<crate::ui::tab_switcher::Switcher>,

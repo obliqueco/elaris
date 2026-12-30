@@ -52,6 +52,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let tab_count = state.browser.tabs().len();
     let previous_fullscreen = state.browser.fullscreen_tab().is_some();
     state.browser.expire_fullscreen_resize(clock);
+    state.browser.expire_sidebar_resize(clock);
     let mut polled = poll_browser(state, tx);
     if !state.reduced_motion() {
         state
@@ -326,7 +327,7 @@ fn poll_services(state: &mut AppState, clock: f64, tx: &mut Tx, polled: &mut Pol
     changed |= state.poll_omnibox_history();
     super::super::memory_saver::note_tab_memory(polled);
     changed |= state.poll_task_manager(polled, tx);
-    changed |= state.poll_extensions(polled);
+    changed |= state.poll_extensions(polled, tx);
     state.poll_memory_saver(tx);
     changed |= state.poll_bookmarks();
     changed |= state.poll_bookmark_edit(tx);

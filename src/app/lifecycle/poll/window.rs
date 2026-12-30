@@ -153,9 +153,9 @@ pub(super) fn sync_fullscreen(
 pub(super) fn poll_backdrop(state: &mut AppState, tx: &mut Tx, page_fullscreen: bool) -> bool {
     use elaris_ui::WindowBackdrop;
 
-    let changed = state.blur.poll();
+    let changed = state.compositor.poll();
     let enabled = crate::ui::theme::window_glass_requested(state);
-    let backdrop = if enabled && !state.blur.disabled() && !page_fullscreen {
+    let backdrop = if enabled && !state.compositor.blur_disabled() && !page_fullscreen {
         WindowBackdrop::Blur
     } else {
         WindowBackdrop::None

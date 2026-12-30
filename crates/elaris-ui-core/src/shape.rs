@@ -370,16 +370,20 @@ impl Shape {
         for op in &self.ops {
             match op {
                 Op::Stroke { points, closed, width, cap, color } => {
-                    let l = len(points, *closed);
-                    let (lo, hi) = (from.max(done), at.min(done + l));
-                    if lo <= done && hi >= done + l {
+                    let offset = done;
+                    done += len(points, *closed);
+                    if t <= start {
+                        continue;
+                    }
+                    let (lo, hi) = (from.max(offset), at.min(done));
+                    if lo <= offset && hi >= done {
                         ops.push(op.clone());
                     } else if hi > lo {
                         let mut ring = points.clone();
                         if *closed {
                             ring.push(points[0]);
                         }
-                        let cut = slice(&ring, lo - done, hi - done);
+                        let cut = slice(&ring, lo - offset, hi - offset);
                         if cut.len() >= 2 {
                             ops.push(Op::Stroke {
                                 points: cut,
@@ -390,7 +394,6 @@ impl Shape {
                             });
                         }
                     }
-                    done += l;
                 }
                 Op::Fill { points, color } => {
                     let a = fill_fade(total, done, at, t);

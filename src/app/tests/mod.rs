@@ -91,6 +91,7 @@ mod omnibox;
 mod omnibox_cache;
 mod omnibox_focus_regressions;
 mod omnibox_keywords;
+mod omnibox_motion;
 mod page_input;
 mod page_keys;
 mod page_menu;

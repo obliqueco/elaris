@@ -23,6 +23,7 @@ use super::AppState;
 use crate::browser::Polled;
 use crate::engine::ExtensionTarget;
 use crate::tab::{ExtensionPageWait, TabId};
+use crate::toast::Toast;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ExtensionFilter {
@@ -132,7 +133,7 @@ impl AppState {
     }
 
     /// Lists the extensions when the page is shown, and takes in the engine's answers.
-    pub(super) fn poll_extensions(&mut self, polled: &mut Polled) -> bool {
+    pub(super) fn poll_extensions(&mut self, polled: &mut Polled, tx: &mut Tx) -> bool {
         let icons = self.browser.extension_icons();
         let icons_changed = match (&icons, &self.extensions_page.installed_icons) {
             (Some(current), Some(old)) => !std::sync::Arc::ptr_eq(current, old),
@@ -159,6 +160,7 @@ impl AppState {
         }
         if polled.engine_restarted {
             polled.extensions.clear();
+            polled.extension_installs.clear();
             self.extensions_page.list = None;
             self.extensions_page.removing = None;
         }
@@ -190,6 +192,10 @@ impl AppState {
             {
                 self.request_extensions(tab, ExtensionManagement::List);
             }
+        }
+        for (name, tabs) in std::mem::take(&mut polled.extension_installs) {
+            self.suggest_reloading_tabs(&name, &tabs, tx);
+            changed = true;
         }
         for (tab, target, result) in std::mem::take(&mut polled.extensions) {
             changed = true;
@@ -249,6 +255,18 @@ impl AppState {
             self.advance_extension_review(tab);
         }
         self.poll_catalog() || changed || icons_changed
+    }
+
+    /// Ladybird runs a new extension only in pages loaded after it, so the open ones need a reload.
+    pub(super) fn suggest_reloading_tabs(&mut self, name: &str, tabs: &[TabId], tx: &mut Tx) {
+        if self.browser.has_open_extension_website(tabs) {
+            self.toasts.show(
+                tx,
+                Toast::new(format!("{name} installed"))
+                    .detail("Reload open tabs to use it there")
+                    .persistent(),
+            );
+        }
     }
 
     /// Only reconcile the requested extension: another window may have pinned a new install

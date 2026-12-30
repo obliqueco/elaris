@@ -4,6 +4,7 @@
 use elaris_core::address::SearchEngineRef;
 use elaris_core::context::ProfileId;
 use elaris_ui::TextEdit;
+use std::cell::Cell;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -55,9 +56,10 @@ pub(crate) struct State {
     pub(crate) open: bool,
     /// The profile the text, scope and completion were typed for.
     pub(crate) owner: ProfileId,
-    pub(crate) from_compact_launcher: bool,
     pub(crate) mode: Mode,
     pub(crate) scope: Scope,
+    /// Maximum visible height of the results in the last layout.
+    pub(crate) results_limit: Cell<f32>,
     pub(crate) input: TextEdit,
     pub(crate) selected: usize,
     pub(crate) selection_moved: bool,
@@ -82,9 +84,9 @@ impl State {
         Self {
             open: false,
             owner,
-            from_compact_launcher: false,
             mode: Mode::default(),
             scope: Scope::default(),
+            results_limit: Cell::new(f32::INFINITY),
             input: TextEdit::default(),
             selected: 0,
             selection_moved: false,
@@ -101,7 +103,6 @@ impl State {
     pub(crate) fn open(&mut self, query: &str, select_all: bool) {
         self.selection_moved = false;
         self.open = true;
-        self.from_compact_launcher = false;
         self.scope = Scope::All;
         self.input.replace_text(query.to_owned());
         if select_all {

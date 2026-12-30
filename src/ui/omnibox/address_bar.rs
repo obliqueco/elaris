@@ -575,6 +575,7 @@ fn suggestions_panel(
             suggestions,
             theme,
             available - 2.0 * theme::TOOLBAR_RESULTS_PADDING,
+            cx.is_reduced_motion(),
         ));
     let panel = if state.horizontal_bar() {
         panel

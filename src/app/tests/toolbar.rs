@@ -881,6 +881,115 @@ fn sidebar_content_fills_an_empty_top_row_on_linux_unless_a_spacer_keeps_it() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn the_address_bar_follows_the_windows_corner_only_when_it_sits_in_it() {
+    use crate::platform::linux::appearance::{Backdrop, Compositor, WindowLook};
+    use elaris_core::settings::{AddressBarPosition, SidebarSide};
+    type Setup<'a> = &'a dyn Fn(&mut Runtime<AppState>);
+
+    // How much of each corner is cut away: top left, top right, bottom right, bottom left.
+    let measure = |window: &mut Runtime<AppState>| {
+        let bar = window.capture_subtree_pixels("omnibox-launcher").unwrap();
+        let (width, height) = bar.size();
+        let alpha = |x: u32, y: u32| f32::from(bar.rgba()[((y * width + x) * 4 + 3) as usize]);
+        let solid = alpha(width / 2, 2);
+        let cut = |right: bool, bottom: bool| {
+            (0..18)
+                .flat_map(|x| (0..18).map(move |y| (x, y)))
+                .map(|(x, y)| {
+                    let x = if right { width - 1 - x } else { x };
+                    let y = if bottom { height - 1 - y } else { y };
+                    (1.0 - alpha(x, y) / solid).max(0.0)
+                })
+                .sum::<f32>()
+        };
+        [
+            cut(false, false),
+            cut(true, false),
+            cut(true, true),
+            cut(false, true),
+        ]
+    };
+    let look = |corner_radius| WindowLook {
+        backdrop: Backdrop::Unasked,
+        corner_radius,
+    };
+    let cuts = |radius: Option<f32>, setup: Setup| {
+        let mut state = AppState::new(Some("one.example"));
+        state.settings.address_bar = AddressBarPosition::Sidebar;
+        state.settings.toolbar.start.clear();
+        state.compositor = Compositor::subscribe(tokio::sync::watch::channel(look(radius)).1);
+        let mut window = runtime(state);
+        setup(&mut window);
+        window.frame(2.0);
+        window.frame(3.0);
+        measure(&mut window)
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 1.0;
+    let docked = |_: &mut Runtime<AppState>| {};
+    let on_right = |window: &mut Runtime<AppState>| {
+        window.update(|state, _| state.settings.sidebar_side = SidebarSide::Right);
+    };
+
+    let plain = cuts(None, &docked);
+    assert!(plain.iter().all(|&cut| near(cut, plain[0])), "{plain:?}");
+
+    let left = cuts(Some(20.0), &docked);
+    assert!(left[0] > 2.0 * plain[0], "{left:?}");
+    assert!((1..4).all(|at| near(left[at], plain[at])), "{left:?}");
+    let right = cuts(Some(20.0), &on_right);
+    assert!(near(right[1], left[0]), "{right:?}");
+    assert!([0, 2, 3].iter().all(|&at| near(right[at], plain[at])));
+
+    // The compositor's own radius decides how round it is, and never makes it sharper.
+    assert!(cuts(Some(17.0), &docked)[0] < left[0] - 5.0);
+    for square in [0.0, 10.0] {
+        assert!(near(cuts(Some(square), &docked)[0], plain[0]), "{square}");
+    }
+
+    // An open window follows the setting as it changes, with the backdrop left as it was.
+    let mut state = AppState::new(Some("one.example"));
+    state.settings.address_bar = AddressBarPosition::Sidebar;
+    state.settings.toolbar.start.clear();
+    let (desktop, changes) = tokio::sync::watch::channel(look(Some(20.0)));
+    state.compositor = Compositor::subscribe(changes);
+    let mut window = runtime(state);
+    window.poll = Some(crate::app::poll);
+    for (at, radius) in [17.0, 20.0, 0.0].into_iter().enumerate() {
+        desktop.send(look(Some(radius))).unwrap();
+        window.frame(2.0 + 2.0 * at as f64);
+        window.frame(3.0 + 2.0 * at as f64);
+        let expected = cuts(Some(radius), &docked)[0];
+        let cut = measure(&mut window)[0];
+        assert!(near(cut, expected), "live {radius}: {cut} for {expected}");
+    }
+
+    let loading = cuts(Some(20.0), &|window| {
+        window.update(|state, _| {
+            let tab = state.browser.active_tab().unwrap().id();
+            let tab = state.browser.tab_mut(tab).unwrap();
+            tab.load_progress.value = 0.9;
+        });
+    });
+    assert!(near(loading[0], left[0]), "loading: {loading:?}");
+
+    let elsewhere: [(&str, Setup); 4] = [
+        ("maximized", &|window| window.set_maximized(true)),
+        ("full screen", &|window| window.set_full_screen(true)),
+        ("a button above", &|window| {
+            window.update(|state, _| state.settings.toolbar.start = vec![ToolbarItem::Back]);
+        }),
+        ("a spacer above", &|window| {
+            window.update(|state, _| state.settings.toolbar.start = vec![ToolbarItem::Spacer]);
+        }),
+    ];
+    for (name, setup) in elsewhere {
+        let cuts = cuts(Some(20.0), setup);
+        assert!(near(cuts[0], plain[0]), "{name}: {cuts:?}");
+    }
+}
+
 #[cfg(elaris_ui = "linux")]
 #[test]
 fn window_controls_stay_clear_of_sidebar_content_in_the_top_row() {

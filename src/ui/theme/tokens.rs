@@ -291,6 +291,39 @@ pub(in crate::ui) fn overlay_reveal(reduced_motion: bool) -> Transition {
     .springs(PRESENCE)
 }
 
+/// The centred omnibox drops into place as one unit and leaves the way it came. It starts part
+/// visible, so the first frame already shows what is typed.
+///
+/// Native glass keeps its size and strength: AppKit draws it, resizing rebuilds its swapchain, and
+/// fading a glass view stops it sampling the page. There the glass slides in while its contents
+/// fade, and it leaves at once.
+pub(in crate::ui) fn omnibox_reveal(reduced_motion: bool, native_glass: bool) -> Transition {
+    const ENTER: Spring = Spring::new(0.17, 0.0);
+    if reduced_motion {
+        return Transition::none();
+    }
+    let mut enter = Transition::offset(0.0, -8.0);
+    enter.insertion.opacity = 0.4;
+    if native_glass {
+        return Transition::asymmetric(enter, Transition::identity())
+            .springs(SpringPair::new(ENTER, Spring::NONE));
+    }
+    (enter.insertion.scale, enter.removal.scale) = (0.97, 0.97);
+    enter.springs(SpringPair::new(ENTER, Spring::new(0.12, 0.0)))
+}
+
+/// The dim behind the omnibox fades on its own: a fade around the panel would isolate the glass
+/// from the page it blurs.
+pub(in crate::ui) fn omnibox_dim_reveal(reduced_motion: bool) -> Transition {
+    if reduced_motion {
+        return Transition::none();
+    }
+    Transition::opacity().springs(SpringPair::new(
+        Spring::new(0.16, 0.0),
+        Spring::new(0.12, 0.0),
+    ))
+}
+
 pub(crate) const PAGE_TITLE: elaris_ui::TextStyle = elaris_ui::TextStyle::new(26.0, 600.0).lh(32.0);
 pub(crate) const PAGE_SECTION_TITLE: elaris_ui::TextStyle =
     elaris_ui::TextStyle::new(14.0, 600.0).lh(19.0);
@@ -369,6 +402,15 @@ pub(crate) const OMNIBOX_TOP_OFFSET: f32 = 150.0;
 pub(crate) const OMNIBOX_MOTION: Spring = Spring::new(0.24, 0.0);
 /// Retains a small outside-dismissal cue without darkening a native glass panel's backdrop.
 pub(crate) const NATIVE_GLASS_SCRIM_FACTOR: f32 = 0.25;
+/// The new tab omnibox dims the page about twice as much as other panels so it stands out
+/// against pages of the same colour. Much more would make a white page flash on every new tab.
+pub(crate) const OMNIBOX_SCRIM_DARK: f32 = 0.30;
+pub(crate) const OMNIBOX_SCRIM_LIGHT: f32 = 0.22;
+/// How much of that dim native glass keeps, since it also darkens what the glass samples.
+pub(crate) const OMNIBOX_NATIVE_SCRIM_FACTOR: f32 = 0.5;
+/// The omnibox's height as its list shortens, and the highlight moving between its rows.
+pub(crate) const OMNIBOX_SHRINK_MOTION: Spring = Spring::new(0.14, 0.0);
+pub(crate) const OMNIBOX_GLIDE_MOTION: Spring = Spring::new(0.16, 0.0);
 pub(crate) const OMNIBOX_LABEL_HEIGHT: f32 = 22.0;
 pub(crate) const OMNIBOX_PADDING: f32 = space::S1 + space::S1 / 2.0;
 /// Tall enough for the search button with an even inset above and below it.
@@ -383,6 +425,11 @@ pub(crate) const OMNIBOX_BORDER_WIDTH: f32 = 1.0;
 pub(crate) const OMNIBOX_FOCUS_BORDER_WIDTH: f32 = 2.0;
 pub(crate) const OMNIBOX_SHADOW_Y: f32 = 10.0;
 pub(crate) const OMNIBOX_SHADOW_BLUR: f32 = 22.0;
+/// The omnibox floats higher than other panels: a tight contact shadow under a wide soft one.
+/// Each is its y offset, blur and share of the theme's shadow strength.
+pub(crate) const OMNIBOX_DEPTH: [(f32, f32, f32); 2] = [(2.0, 6.0, 0.55), (20.0, 48.0, 0.95)];
+/// The top-lit rim in dark mode, from the top edge's strength to the bottom's.
+pub(crate) const OMNIBOX_RIM: (f32, f32) = (0.26, 0.07);
 pub(crate) const OMNIBOX_BACKDROP_BLUR: f32 = 24.0;
 pub(crate) const OMNIBOX_SEARCH_ICON: f32 = 16.0;
 pub(crate) const OMNIBOX_SEARCH_BUTTON_HEIGHT: f32 = 28.0;

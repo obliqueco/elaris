@@ -674,6 +674,8 @@ fn target(browser: &Browser, shortcut: Shortcut) -> Option<TabId> {
 
 /// Cmd+T toggles only the vertical layout's native omnibox.
 fn toggle_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
+    // A menu command isn't input to the window, and would otherwise apply without motion.
+    tx.animated();
     if !state.horizontal_tabs() && state.omnibox.open && state.browser.extension_new_tab().is_none()
     {
         state.omnibox.close();
@@ -685,6 +687,7 @@ fn toggle_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
 
 /// Opens the omnibox over the active page, whether or not the sidebar is shown.
 fn focus_omnibox(state: &mut AppState, tx: &mut Tx) {
+    tx.animated();
     state.open_omnibox(crate::omnibox::Mode::Current);
     tx.focus("omnibox-input", false);
 }

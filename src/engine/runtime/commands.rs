@@ -3,8 +3,8 @@
 use super::session_settings::shields_rejected;
 use super::view_commands::apply_to_view;
 use super::{
-    Command, ContextKey, PrivateForceDarkChange, Runtime, Stage, TabUpdate, Update, ViewCommand,
-    configure_download_directory, perf, restore_frame,
+    Command, ContextKey, PrivateForceDarkChange, Runtime, Stage, TabId, TabUpdate, Update,
+    ViewCommand, configure_download_directory, perf, restore_frame,
 };
 
 impl Runtime {
@@ -211,12 +211,15 @@ impl Runtime {
                 });
                 Some(Update::Processes(tab, processes))
             }
-            Command::Extensions(tab, generation, target, action) => Some(Update::Extensions(
-                tab,
-                generation,
-                target,
-                self.ladybird.manage_extensions(action),
-            )),
+            Command::Extensions(tab, generation, target, action) => {
+                let (result, installed) = crate::engine::manage_extensions(action, |action| {
+                    self.ladybird.manage_extensions(action)
+                });
+                if let Some(name) = installed {
+                    self.queue_extension_install(generation, name);
+                }
+                Some(Update::Extensions(tab, generation, target, result))
+            }
             Command::EndProcess(tab, id, pid) => self
                 .end_process(id, pid)
                 .err()
@@ -247,6 +250,38 @@ impl Runtime {
             self.report_surfaces();
         }
         update.or(failure)
+    }
+
+    pub(super) fn queue_extension_install(&mut self, generation: u64, name: String) {
+        // Commands can raise callbacks before the next wait. Keep earlier commits
+        // ahead of the install and commits from the next pump behind it.
+        if !self.events.borrow().is_empty() {
+            let earlier = self.collect_updates();
+            self.pending_updates.extend(earlier);
+        }
+        let tabs: Vec<_> = self
+            .views
+            .iter()
+            .filter(|(_, view)| {
+                view.has_committed_document && view.view.context().key() == ContextKey::DEFAULT
+            })
+            .map(|(&tab, _)| tab)
+            .collect();
+        if !tabs.is_empty() {
+            self.pending_updates
+                .push(Update::ExtensionInstalled(generation, name, tabs));
+        }
+    }
+
+    /// The UI can poll between any two updates in a single engine batch.
+    pub(super) fn cancel_install_reminders(&mut self, tab: TabId) {
+        self.pending_updates.retain_mut(|update| {
+            if let Update::ExtensionInstalled(_, _, tabs) = update {
+                tabs.retain(|&id| id != tab);
+                return !tabs.is_empty();
+            }
+            true
+        });
     }
 
     fn apply_tab_command(&mut self, command: Command) -> Option<Update> {

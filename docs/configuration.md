@@ -418,6 +418,8 @@ is never narrower than its rows need.
 
 On Linux, an empty `start` row gives its space to the sidebar's content. Add a `spacer` to keep the
 row without any buttons. On macOS the row always stays, since it holds the window controls.
+With the row empty, the address bar's outer corner follows the window's rounded corner on Hyprland and
+Umbriel, which report their corner radius setting. A window rule that changes it for Elaris alone is not seen.
 
 An area left out of the file keeps its default buttons, except those the other area lists. A button
 listed in both areas stays in `start`.

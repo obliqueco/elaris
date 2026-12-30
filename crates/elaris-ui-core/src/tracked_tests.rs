@@ -96,3 +96,41 @@ fn all_hold_checks_batches_and_detects_single_change() {
     let updated = [(Tracked::id(&a), Tracked::version(&a)), (Tracked::id(&b), Tracked::version(&b))];
     assert!(super::all_hold(&updated));
 }
+
+#[test]
+fn partial_eq_records_both_operands() {
+    let mut a = Tracked::new(1u32);
+    let mut b = Tracked::new(1u32);
+    let (same, reads) = tracked_reads(|| a == b);
+    assert!(same);
+    assert!(!reads.changed());
+    *a = 2;
+    assert!(reads.changed());
+
+    let (same, reads) = tracked_reads(|| a == b);
+    assert!(!same);
+    assert!(!reads.changed());
+    *b = 2;
+    assert!(reads.changed());
+}
+
+#[test]
+fn caught_panic_preserves_inner_reads_and_restores_recording() {
+    let mut ready = Tracked::new(false);
+    let (value, outer) = tracked_reads(|| {
+        std::panic::catch_unwind(|| {
+            tracked_reads(|| {
+                assert!(*ready);
+                "ready"
+            })
+            .0
+        })
+        .unwrap_or("fallback")
+    });
+    assert_eq!(value, "fallback");
+    assert_eq!(super::RECORDING.get(), 0);
+    assert!(super::READS.with_borrow(Vec::is_empty));
+    assert!(!outer.changed());
+    *ready = true;
+    assert!(outer.changed());
+}
