@@ -50,7 +50,7 @@ pub(super) fn view(id: TabId, t: &State, theme: &Theme) -> El {
         .gap(space::S1)
         .child(
             button("Clear", theme, false)
-                .on_press(move |s: &mut AppState| tools(s, id).log.clear()),
+                .on_press(move |s: &mut AppState| tools(s, id).clear_log()),
         )
         .child(filter(id, t, theme, "Filter console"))
         .child(
@@ -115,9 +115,16 @@ pub(super) fn view(id: TabId, t: &State, theme: &Theme) -> El {
         .min_w(0.0)
         .label("Evaluate JavaScript")
         .placeholder("Evaluate JavaScript", theme.text_muted)
+        .help("Use Up and Down to recall earlier expressions")
         .caret(theme.text, theme.selection)
         .color(theme.text)
         .on_edit(move |s: &mut AppState| &mut tools(s, id).prompt)
+        .on_key_preview(move |s: &mut AppState, event, _| {
+            use elaris_ui::Key;
+            event.mods == Default::default()
+                && matches!(event.key, Key::Up | Key::Down)
+                && tools(s, id).recall(event.key == Key::Up)
+        })
         .on_submit(move |s: &mut AppState, tx| {
             run(s, id, State::evaluate);
             tx.scroll_to_bottom_instant("devtools-log");

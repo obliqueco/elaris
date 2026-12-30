@@ -105,6 +105,7 @@ pub(crate) struct State {
     pub value: TextEdit,
     pub filter: TextEdit,
     pub prompt: TextEdit,
+    history: Option<(u64, String)>,
     pub log: VecDeque<Message>,
     pub log_revision: u64,
     pub level: usize,
@@ -314,12 +315,53 @@ impl State {
             return None;
         }
         self.prompt.replace_text("");
+        self.history = None;
         self.push(Message {
             level: "input".into(),
             message: text.clone(),
             ..Message::default()
         });
         Some(Command::Evaluate { text })
+    }
+
+    pub fn clear_log(&mut self) {
+        self.log.clear();
+        self.history = None;
+        self.log_revision += 1;
+    }
+
+    pub fn recall(&mut self, previous: bool) -> bool {
+        let prompt = &mut self.prompt;
+        if prompt.is_composing()
+            || prompt.anchor != prompt.focus
+            || previous && prompt.text[..prompt.focus].contains('\n')
+            || !previous && prompt.text[prompt.focus..].contains('\n')
+        {
+            return false;
+        }
+        let first = self.log_revision - self.log.len() as u64;
+        let cursor = self.history.as_ref().map_or(self.log_revision, |h| h.0);
+        let mut inputs = self.log.iter().enumerate().filter_map(|(i, entry)| {
+            let key = first + i as u64;
+            (entry.level == "input" && if previous { key < cursor } else { key > cursor })
+                .then_some((key, &entry.message))
+        });
+        let next = if previous {
+            inputs.next_back()
+        } else {
+            inputs.next()
+        };
+        if let Some((key, text)) = next {
+            self.history
+                .get_or_insert_with(|| (key, prompt.text.clone()))
+                .0 = key;
+            prompt.replace_text(text);
+        } else if !previous && let Some((_, draft)) = self.history.take() {
+            prompt.replace_text(draft);
+        } else {
+            return false;
+        }
+        true
     }
 
     pub fn receive(&mut self, document: u64, event: Event) -> Option<Command> {

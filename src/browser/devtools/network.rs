@@ -28,6 +28,7 @@ pub(crate) struct Network {
     pub entries: VecDeque<Entry>,
     pub selected: Option<u64>,
     pub paused: bool,
+    pub failed_only: bool,
     pub detail: usize,
     pub revision: u64,
 }

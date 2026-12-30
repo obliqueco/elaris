@@ -262,6 +262,85 @@ fn network_follows_navigation_filters_and_ignores_cleared_transfers() {
     assert!(t.network.entries.is_empty() && t.network.selected.is_none() && t.network.paused);
 }
 
+#[test]
+fn failed_requests_include_http_and_transport_errors_and_respect_the_filter() {
+    let mut state = AppState::new(Some("example.com"));
+    let id = state.browser.active_tab().unwrap().id();
+    state.browser.toggle_devtools(id, false);
+    switch(&mut state, id, 3);
+    let t = tools(&mut state, id);
+    t.receive(1, Event::Reset);
+    for i in 1..=4 {
+        t.receive(1, serde_json::from_str(&format!(
+            r#"{{"kind":"network","phase":"start","id":{i},"url":"/api/{i}","method":"GET","initiator":"fetch","headers":[]}}"#
+        )).unwrap());
+    }
+    for event in [
+        r#"{"kind":"network","phase":"headers","id":1,"status":200,"cache":"","headers":[]}"#,
+        r#"{"kind":"network","phase":"headers","id":2,"status":404,"cache":"","headers":[]}"#,
+        r#"{"kind":"network","phase":"finish","id":3,"size":0,"elapsed":7,"dns":0,"connect":0,"wait":3,"download":4,"error":"timeout"}"#,
+    ] {
+        t.receive(1, serde_json::from_str(event).unwrap());
+    }
+    t.width = 304.0;
+    let mut ui = Runtime::new(state, crate::ui::view, (1000.0, 640.0), Env::new(true, 1.0));
+    ui.set_system_reduced_motion(true);
+    for _ in 0..5 {
+        ui.frame(0.016);
+    }
+    click(&mut ui, "network-failed");
+    let found = |ui: &Runtime<AppState>| {
+        (1..=4)
+            .filter(|i| ui.presented(&format!("request-{i}")).is_some())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found(&ui), [2, 3]);
+    ui.update(|s, _| tools(s, id).filter.replace_text("404"));
+    ui.frame(0.016);
+    assert_eq!(found(&ui), [2]);
+    ui.update(|s, _| tools(s, id).filter.replace_text(""));
+    click(&mut ui, "network-failed");
+    assert_eq!(found(&ui), [1, 2, 3, 4]);
+}
+
+#[test]
+fn console_recalls_inputs_not_page_logs_and_restores_the_draft() {
+    use elaris_ui::{Key, KeyEvent, Mods};
+    let mut state = AppState::new(Some("example.com"));
+    let id = state.browser.active_tab().unwrap().id();
+    state.browser.toggle_devtools(id, false);
+    switch(&mut state, id, 1);
+    let t = tools(&mut state, id);
+    for input in ["document.title", "innerWidth"] {
+        t.prompt.replace_text(input);
+        t.evaluate().unwrap();
+        t.push(Default::default());
+    }
+    t.prompt.replace_text("draft");
+    let mut ui = Runtime::new(state, crate::ui::view, (1024.0, 640.0), Env::new(true, 1.0));
+    ui.frame(0.0);
+    click(&mut ui, "devtools-prompt");
+    for (key, expected) in [
+        (Key::Up, "innerWidth"),
+        (Key::Up, "document.title"),
+        (Key::Down, "innerWidth"),
+        (Key::Down, "draft"),
+    ] {
+        ui.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        ui.frame(0.016);
+        assert_eq!(inspector(&ui.state, id).prompt.text, expected);
+    }
+    let t = tools(&mut ui.state, id);
+    t.prompt.replace_text("first\nsecond");
+    assert!(!t.recall(true));
+    t.clear_log();
+    t.prompt.replace_text("");
+    assert!(!t.recall(true));
+}
+
 fn click(ui: &mut Runtime<AppState>, key: &str) {
     let ([x, y, w, h], _) = ui.presented(key).unwrap_or_else(|| panic!("missing {key}"));
     let (x, y) = (x + w / 2.0, y + h / 2.0);

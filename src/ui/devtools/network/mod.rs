@@ -6,7 +6,6 @@ use super::*;
 use crate::browser::devtools::network::Entry;
 use crate::ui::components::controls::icon_button_style;
 use elaris_ui::{Color, GrowthSpec};
-use std::rc::Rc;
 
 fn size(bytes: u64) -> String {
     match bytes {
@@ -54,6 +53,18 @@ fn bar(id: TabId, t: &State, theme: &Theme) -> El {
                 .on_press(move |s: &mut AppState| tools(s, id).network.clear()),
         )
         .child(filter(id, t, theme, "Filter requests"))
+        .child(
+            button("Failed", theme, t.network.failed_only)
+                .key("network-failed")
+                .role("switch")
+                .checked(t.network.failed_only)
+                .label("Show only failed requests")
+                .help("Show network errors and HTTP status codes of 400 or higher")
+                .on_press(move |s: &mut AppState| {
+                    let log = &mut tools(s, id).network;
+                    log.failed_only = !log.failed_only;
+                }),
+        )
         .child(
             icon_button_style("network-reload", "Reload page", &icons::RELOAD, 26.0, theme)
                 .on_press(move |s: &mut AppState| s.browser.reload(id)),
@@ -145,8 +156,8 @@ fn columns(entry: Option<&Entry>, theme: &Theme, width: f32) -> El {
     cells.child(cell(&duration, ink).w(65.0))
 }
 
-fn requests(id: TabId, t: &State, theme: &Theme, width: f32, indices: Vec<usize>) -> El {
-    if indices.is_empty() {
+fn requests(id: TabId, t: &State, theme: &Theme, width: f32, indices: Rows) -> El {
+    if indices.len == 0 {
         let label = if !t.network.entries.is_empty() {
             "No matching requests"
         } else if t.network.paused {
@@ -162,22 +173,21 @@ fn requests(id: TabId, t: &State, theme: &Theme, width: f32, indices: Vec<usize>
             .padding(space::S3)
             .child(text(label).font(type_::LABEL).color(theme.text_muted));
     }
-    let indices = Rc::new(indices);
-    let keys = Rc::clone(&indices);
+    let keys = indices.clone();
     let look = theme.clone();
     let rows = col()
         .w_full()
         .growth(GrowthSpec::default())
         .virtual_rows(
-            indices.len(),
+            indices.len,
             26.0,
             move |s: &AppState, i| {
-                let key = inspector(s, id).network.entries[keys[i]].request.id;
+                let key = inspector(s, id).network.entries[keys.index(i)].request.id;
                 format!("request-{key}").into()
             },
             move |s: &AppState, i| {
                 let log = &inspector(s, id).network;
-                let entry = &log.entries[indices[i]];
+                let entry = &log.entries[indices.index(i)];
                 let key = entry.request.id;
                 let fill = if log.selected == Some(key) {
                     look.selection
@@ -197,6 +207,7 @@ fn requests(id: TabId, t: &State, theme: &Theme, width: f32, indices: Vec<usize>
         .virtual_rows_version((
             t.network.revision,
             t.network.selected,
+            t.network.failed_only,
             t.filter.text.clone(),
             width.to_bits(),
         ));
@@ -206,19 +217,24 @@ fn requests(id: TabId, t: &State, theme: &Theme, width: f32, indices: Vec<usize>
 pub(super) fn view(id: TabId, t: &State, theme: &Theme, width: f32) -> El {
     let log = &t.network;
     let query = t.filter.text.trim().to_lowercase();
-    let mut indices = Vec::new();
+    let indices = Rows::new(
+        log.entries.len(),
+        log.failed_only || !query.is_empty(),
+        |i| {
+            let entry = &log.entries[i];
+            (!log.failed_only || entry.failed()) && entry.matches(&query)
+        },
+    );
+    let count = indices.len;
     let mut bytes = 0;
     let mut selected = None;
-    for (i, entry) in log.entries.iter().enumerate() {
-        if entry.matches(&query) {
-            indices.push(i);
-            bytes += entry.transfer.as_ref().map_or(0, |t| t.size);
-            if Some(entry.request.id) == log.selected {
-                selected = Some(entry);
-            }
+    for i in 0..count {
+        let entry = &log.entries[indices.index(i)];
+        bytes += entry.transfer.as_ref().map_or(0, |t| t.size);
+        if Some(entry.request.id) == log.selected {
+            selected = Some(entry);
         }
     }
-    let count = indices.len();
     let summary = if count == log.entries.len() {
         format!("{count} request{}", if count == 1 { "" } else { "s" })
     } else {

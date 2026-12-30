@@ -148,12 +148,14 @@ macOS. For the Performance Inspector, use Command-Option-Shift-I on macOS or
 Control-Alt-Shift-I on Linux. The dock belongs to the tab. Use
 the crosshair to pick an element. Click a CSS declaration to draft an inline
 override, or select an attribute to edit it. Press Enter or Apply to update
-the live document. The Console and
-Sources → Snippet run JavaScript in that page; only run code you trust.
+the live document. The Console and Sources → Snippet run JavaScript in that
+page; only run code you trust. In the Console, Up and Down recall expressions
+from the current log and return to your unfinished draft.
 
 Network records while the dock is open, including while another panel is
 selected. Reload to capture the page load. Filter by URL, method, initiator
-or status, then select a request for headers, text payloads, response and
+or status. **Failed** limits results to network failures and HTTP errors
+(400 and above). Select a request for headers, text payloads, response and
 timing. Pause stops new recordings; in-flight requests can finish. The last
 256 requests stay in memory across navigation until cleared or closed.
 Text previews are limited to 32 KiB each. The bridge masks cookie,
@@ -170,8 +172,10 @@ the same callbacks and is only available when the dock is closed.
 The [invalidation patch](patches/devtools-invalidation.patch) lets Elements ask
 WebContent for one change notification without serializing the mutated subtree.
 The bridge rearms it when requesting the next snapshot, spacing automatic updates
-from 400 ms to 2 s based on tree size. Other panels stop the watch. Standard
-Ladybird mutation listeners still receive full records. Remove this patch when
+from 400 ms to 2 s based on tree size. Switching panels or tabs stops the watch
+until Elements is visible again. Console and Network still record in the
+background without redrawing the dock. Standard Ladybird mutation listeners
+still receive full records. Remove this patch when
 upstream provides a lightweight one-shot DOM watch.
 
 The [overlay patch](patches/devtools-overlay.patch) adds one opt-in layout query
