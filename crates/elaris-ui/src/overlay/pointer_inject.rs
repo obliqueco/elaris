@@ -398,6 +398,7 @@ impl OverlayCore {
         point: Option<(f32, f32)>,
         mods: Mods,
     ) {
+        app.rt_mut().set_held_modifiers(mods);
         match button {
             PointerButton::Primary => {
                 if pressed {

@@ -11,6 +11,7 @@ impl RuntimeCore {
         let [lx, ly] = self.to_local(i, x, y);
         Drag {
             phase: Phase::Down,
+            mods: self.kbd.held_mods,
             x: lx,
             y: ly,
             w: r[2] - r[0],
@@ -362,7 +363,7 @@ impl RuntimeCore {
         if has_drag {
             let (dx, dy) = (x - at.0, y - at.1);
             let [lx, ly] = self.to_local(i, x, y);
-            self.frame.queue.push(Action::Drag(path.clone(), Drag { phase: Phase::Up, x: lx, y: ly, dx, dy, window: [x, y], screen: self.screen_at(x, y), ..d }, button));
+            self.frame.queue.push(Action::Drag(path.clone(), Drag { phase: Phase::Up, mods: self.kbd.held_mods, x: lx, y: ly, dx, dy, window: [x, y], screen: self.screen_at(x, y), ..d }, button));
         }
         // A press that travelled past `CLICK_SLOP` (mouse) or `TOUCH_SLOP` (touch) latched
         // `moved = true` in `move_pointer`: even if it returns before release, it is a drag.

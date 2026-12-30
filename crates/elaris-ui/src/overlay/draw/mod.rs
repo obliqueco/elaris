@@ -149,6 +149,7 @@ impl OverlayCore {
                 return;
             }
             Input::Focus(focused) => {
+                if !focused { self.mods = Default::default(); }
                 app.window_focus(focused);
                 if !focused && self.options.keys.takes_keys() {
                     self.ime.clear();
@@ -195,6 +196,9 @@ impl OverlayCore {
                 return;
             }
             Input::Physical(event, fallback, logical_modifier) => {
+                if let crate::PhysicalInput::Modifiers(m) = &event {
+                    self.mods = crate::input::host_events::modifiers_from_flags(m.shift, m.ctrl, m.alt, m.logo);
+                }
                 let keep = matches!(event, crate::PhysicalInput::Key { pressed: true, .. }) || app.rt().wants_key_up();
                 let media_keys = app.rt().media_keys();
                 if app.physical_with_modifier(

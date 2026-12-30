@@ -87,6 +87,31 @@ fn normal_release_is_neither_cancelled_nor_escaped() {
 }
 
 #[test]
+fn batched_drag_phases_keep_their_own_modifiers_while_tx_reports_held_keys() {
+    type Log = Vec<(Phase, Mods, Mods)>;
+    let view = |_: &Log, _: &mut Cx<Log>| {
+        el().size(100.0, 100.0).on_drag(|log: &mut Log, d, tx| log.push((d.phase, d.mods, tx.mods())))
+    };
+    let none = Mods::default();
+    let shift = Mods { shift: true, ..none };
+    let alt = Mods { alt: true, ..none };
+    let both = Mods { alt: true, ..shift };
+    for cancel in [false, true] {
+        let mut rt = Runtime::new(Log::new(), view, (100.0, 100.0), Env::default());
+        rt.frame(0.0);
+        rt.physical_observation(PhysicalInput::Modifiers(shift));
+        rt.pointer_down(10.0, 10.0);
+        rt.physical_observation(PhysicalInput::Modifiers(alt));
+        rt.pointer_move(30.0, 10.0);
+        rt.physical_observation(PhysicalInput::Modifiers(both));
+        if cancel { rt.cancel_pointer(); } else { rt.pointer_up(30.0, 10.0); }
+        rt.physical_observation(PhysicalInput::Modifiers(none));
+        rt.frame(0.016);
+        assert_eq!(rt.state, [(Phase::Down, shift, none), (Phase::Move, alt, none), (Phase::Up, both, none)]);
+    }
+}
+
+#[test]
 fn escape_paths_mark_drag_cancelled_and_escaped_and_consume_key() {
     // 1. Logical Runtime::key(Escape) mid-drag.
     let mut rt = Runtime::new(DragLog::shown(), plain_view, (200.0, 200.0), Env::new(true, 1.0));

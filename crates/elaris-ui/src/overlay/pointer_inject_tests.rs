@@ -333,6 +333,49 @@ fn native_and_injected_pointer_streams_produce_identical_handler_traces() {
 }
 
 #[test]
+fn injected_drag_phases_keep_the_button_events_modifiers() {
+    use crate::Phase::{Down, Up};
+    use PointerButton::{Middle, Primary, Secondary};
+    type Log = Vec<(crate::Phase, Mods)>;
+    fn view(_: &Log, _: &mut Cx<Log>) -> El {
+        el().size(100.0, 60.0).pointer_buttons([Middle, Secondary])
+            .on_drag(|log: &mut Log, d, _| log.push((d.phase, d.mods)))
+    }
+    let app = AppSpec::new("mods", (100.0, 60.0), Log::new, view);
+    let (mut overlay, handle) = Overlay::new(OverlaySpec::new("mods", app.size, view), Log::new(), &app);
+    overlay.presence = Presence::Shown { occluded: false };
+    overlay.rt.frame(0.0);
+    let none = Mods::default();
+    let shift = Mods { shift: true, ..none };
+    for button in [Primary, Secondary, Middle] {
+        handle.send_pointer(PointerInput::Down { x: 20.0, y: 20.0, button, mods: shift });
+        handle.send_pointer(PointerInput::up(20.0, 20.0, button));
+        handle.send_pointer(PointerInput::down(20.0, 20.0, button));
+        handle.send_pointer(PointerInput::Up { x: 20.0, y: 20.0, button, mods: shift });
+        overlay.drain_injected_pointers();
+        overlay.rt.frame(0.016);
+        assert_eq!(overlay.rt.state, [(Down, shift), (Up, none), (Down, none), (Up, shift)], "{button:?}");
+        overlay.rt.state.clear();
+    }
+    overlay.left_button(true, Some((20.0, 20.0)));
+    overlay.left_button(false, Some((20.0, 20.0)));
+    overlay.rt.frame(0.016);
+    assert_eq!(overlay.rt.state, [(Down, none), (Up, none)], "native click after injected Shift+Up");
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use crate::platform::layer_shell::Input;
+        overlay.rt.state.clear();
+        overlay.surface_input(Input::Physical(crate::PhysicalInput::Modifiers(shift), None, None));
+        overlay.surface_input(Input::Button(true));
+        overlay.surface_input(Input::Button(false));
+        overlay.surface_input(Input::Physical(crate::PhysicalInput::Modifiers(none), None, None));
+        overlay.rt.frame(0.016);
+        assert_eq!(overlay.rt.state, [(Down, shift), (Up, shift)], "layer surface click");
+    }
+}
+
+#[test]
 fn injected_input_bypasses_click_through_and_drops_when_hidden_or_fading() {
     #[derive(Default)]
     struct S { clicks: u32, cancelled: u32 }

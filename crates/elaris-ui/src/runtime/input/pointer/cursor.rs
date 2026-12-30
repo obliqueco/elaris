@@ -98,7 +98,7 @@ impl RuntimeCore {
         if has_drag && drag_move {
             let (dx, dy) = (x - at.0, y - at.1);
             let [lx, ly] = self.to_local(i, x, y);
-            let d = Drag { phase: Phase::Move, x: lx, y: ly, dx, dy, window: [x, y], screen: self.screen_at(x, y), ..d };
+            let d = Drag { phase: Phase::Move, mods: self.kbd.held_mods, x: lx, y: ly, dx, dy, window: [x, y], screen: self.screen_at(x, y), ..d };
             self.frame.queue.push(Action::Drag(path, d, button));
         }
     }

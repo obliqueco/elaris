@@ -93,14 +93,18 @@ impl RuntimeCore {
         matches!(event, PhysicalInput::Key { key: PhysicalKeyCode::Escape, pressed: true, .. })
             && (self.escape_drag() || self.release_pointer_lock())
     }
+    /// Switching between native and injected pointer input need not send a keyboard event.
+    pub(crate) fn set_held_modifiers(&mut self, mods: crate::Mods) {
+        self.edit.set_shift(mods.shift);
+        self.kbd.held_mods = mods;
+    }
     /// Shift held now decides whether the next press extends a text selection, ahead of the
     /// queue the press itself skips. A key press hides a tooltip.
     fn observe_mods(&mut self, event: &PhysicalInput) {
         match event {
-            PhysicalInput::Modifiers(m) => { self.edit.set_shift(m.shift); self.kbd.held_mods = *m; }
+            PhysicalInput::Modifiers(m) => self.set_held_modifiers(*m),
             PhysicalInput::FocusLost => {
-                self.edit.set_shift(false);
-                self.kbd.held_mods = Default::default();
+                self.set_held_modifiers(Default::default());
                 self.kbd.key_modifier_state = self.kbd.key_modifier_state.with_alt_graph(false).with_hyper(false).with_xkb_meta(false);
                 self.dismiss_help();
             }

@@ -97,6 +97,7 @@ impl RuntimeCore {
         let [sx, sy] = self.to_local(i, origin.0, origin.1);
         Drag {
             phase,
+            mods: self.kbd.held_mods,
             x: lx,
             y: ly,
             w: r[2] - r[0],
@@ -172,6 +173,7 @@ impl RuntimeCore {
                         let (dx, dy) = (pos.0 - active.origin.0, pos.1 - active.origin.1);
                         Drag {
                             phase: Phase::Up,
+                            mods: self.kbd.held_mods,
                             x: active.last_drag.start_x + dx,
                             y: active.last_drag.start_y + dy,
                             dx,
@@ -220,6 +222,7 @@ impl RuntimeCore {
                 let (dx, dy) = (pos.0 - active.origin.0, pos.1 - active.origin.1);
                 Drag {
                     phase: Phase::Up,
+                    mods: self.kbd.held_mods,
                     x: active.last_drag.start_x + dx,
                     y: active.last_drag.start_y + dy,
                     dx,
