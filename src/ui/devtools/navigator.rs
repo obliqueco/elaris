@@ -3,7 +3,6 @@
 use super::*;
 use elaris::engine_api::devtools::Source;
 use elaris_ui::{GrowthSpec, icon};
-use std::rc::Rc;
 
 fn title(source: &Source) -> String {
     let name = source.url.rsplit('/').next().unwrap_or_default();
@@ -83,35 +82,22 @@ fn file_row(id: TabId, t: &State, theme: &Theme, index: usize, previous: Option<
 
 pub(super) fn view(id: TabId, t: &State, theme: &Theme, width: f32) -> El {
     let query = t.filter.text.to_lowercase();
-    let matches = (!query.is_empty()).then(|| {
-        Rc::new(
-            t.sources
-                .iter()
-                .enumerate()
-                .filter(|(_, source)| {
-                    source.url.to_lowercase().contains(&query)
-                        || title(source).to_lowercase().contains(&query)
-                })
-                .map(|(i, _)| i)
-                .collect::<Vec<_>>(),
-        )
+    let rows = Rows::new(t.sources.len(), !query.is_empty(), |i| {
+        let source = &t.sources[i];
+        source.url.to_lowercase().contains(&query) || title(source).to_lowercase().contains(&query)
     });
-    let count = matches
-        .as_ref()
-        .map_or(t.sources.len(), |items| items.len());
     let look = theme.clone();
     let files = scroll("devtools-scripts").child(
         col()
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
-                count,
+                rows.len,
                 24.0,
                 move |_: &AppState, i| format!("script-{i}").into(),
                 move |s: &AppState, i| {
-                    let t = s.browser.tab(id).unwrap().devtools.as_ref().unwrap();
-                    let index = |i: usize| matches.as_ref().map_or(i, |items| items[i]);
-                    file_row(id, t, &look, index(i), i.checked_sub(1).map(index))
+                    let previous = i.checked_sub(1).map(|j| rows.index(j));
+                    file_row(id, inspector(s, id), &look, rows.index(i), previous)
                 },
             )
             .virtual_rows_version((t.document, t.source_revision, t.source, query)),

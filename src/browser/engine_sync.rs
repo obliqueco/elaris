@@ -416,12 +416,17 @@ impl Browser {
                 }
                 Update::FindSelection(..) => {}
                 Update::DevTools(id, document, event) => {
-                    if let Some(tools) = self.devtools_mut(id) {
-                        let command = tools.receive(document, *event);
-                        polled.changed = true;
-                        if let Some(command) = command {
-                            self.inspect(id, command);
-                        }
+                    let Some(index) = tab_index else { continue };
+                    let tab = &mut self.tabs[index];
+                    let Some(tools) = &mut tab.devtools else {
+                        continue;
+                    };
+                    polled.changed |= self.selection.active() == Some(id)
+                        && !self.window.suspended
+                        && !tab.web_fullscreen
+                        && tools.affects_view(document, &event);
+                    if let Some(command) = tools.receive(document, *event) {
+                        self.inspect(id, command);
                     }
                 }
                 Update::ElementOverlay(id, request, json) => {

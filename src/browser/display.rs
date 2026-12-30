@@ -183,6 +183,13 @@ impl Browser {
             if tab.is_internal() || !tab.engine.opened {
                 continue;
             }
+            if !closing
+                && let Some(tools) = &mut tab.devtools
+                && let Some(command) = tools.watch_elements(false)
+            {
+                let command = ViewCommand::DevTools(tools.document, command);
+                engine.send(Command::View(tab.id(), command));
+            }
             if tab.engine.focused {
                 tab.engine.focused = false;
                 engine.send(Command::View(tab.id(), ViewCommand::Focus(false)));

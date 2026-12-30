@@ -88,6 +88,7 @@ pub(crate) struct State {
     pub document: u64,
     pub width: f32,
     pub panel: Panel,
+    watching: bool,
     pub detail: usize,
     pub tree: Tree,
     pub selected: i64,
@@ -97,8 +98,9 @@ pub(crate) struct State {
     pub overlay: Overlay,
     pub pointer: [f32; 4],
     pub styles: Value,
-    pub computed: Value,
-    pub layout: Value,
+    pub computed: Vec<(String, String)>,
+    pub layout: Vec<(String, String)>,
+    pub properties_revision: u64,
     pub name: TextEdit,
     pub value: TextEdit,
     pub filter: TextEdit,
@@ -131,7 +133,46 @@ impl State {
     pub fn open() -> Self {
         Self {
             width: 464.0,
+            watching: true,
             ..Self::default()
+        }
+    }
+
+    pub fn watch_elements(&mut self, active: bool) -> Option<Command> {
+        let visible = active && self.panel == Panel::Elements;
+        if self.watching == visible {
+            return None;
+        }
+        self.watching = visible;
+        self.hover = 0;
+        Some(Command::Elements { visible })
+    }
+
+    pub fn affects_view(&self, document: u64, event: &Event) -> bool {
+        match event {
+            Event::Reset | Event::Unavailable => true,
+            _ if self.document != document => false,
+            Event::Console(_) => self.panel == Panel::Console,
+            Event::Network(_) => self.panel == Panel::Network,
+            Event::Sources { .. } => self.panel == Panel::Sources,
+            Event::Source {
+                document, script, ..
+            } => self.panel == Panel::Sources && self.source == Some((*document, *script)),
+            Event::Styles { node, .. } => {
+                self.watching && *node == self.selected && self.detail == 0
+            }
+            Event::Computed { node, .. } => {
+                self.watching && *node == self.selected && self.detail == 1
+            }
+            Event::Layout { node, .. } => {
+                self.watching && *node == self.selected && self.detail == 2
+            }
+            Event::Tree { .. } => self.watching,
+            Event::Hover { node, value } => {
+                self.watching && (*node != self.hover || *value != self.overlay)
+            }
+            Event::Picked { .. } | Event::Error { .. } => true,
+            Event::Edited => false,
         }
     }
 
@@ -191,8 +232,8 @@ impl State {
         self.selected = node;
         self.error = None;
         self.styles = Value::Null;
-        self.computed = Value::Null;
-        self.layout = Value::Null;
+        self.computed.clear();
+        self.layout.clear();
         self.edit(if element { "style" } else { "" });
         element.then_some(Command::Inspect { node })
     }
@@ -290,6 +331,7 @@ impl State {
                 *self = Self {
                     document,
                     panel: self.panel,
+                    watching: self.watching,
                     width: self.width,
                     detail: self.detail,
                     network: std::mem::take(&mut self.network),
@@ -298,7 +340,7 @@ impl State {
                 return (self.panel == Panel::Sources).then_some(Command::Sources);
             }
             _ if self.document != document => return None,
-            Event::Tree { nodes } if self.panel == Panel::Elements => {
+            Event::Tree { nodes } if self.watching => {
                 return self.update_tree(nodes);
             }
             Event::Picked { node } => {
@@ -311,13 +353,19 @@ impl State {
                 self.pending_pick = Some(node);
                 return Some(Command::Refresh);
             }
-            Event::Hover { node, value } => {
+            Event::Hover { node, value } if self.watching => {
                 self.hover = node;
                 self.overlay = value;
             }
-            Event::Layout { node, value } if node == self.selected => self.layout = value,
+            Event::Layout { node, value } if node == self.selected => {
+                self.layout = properties(value);
+                self.properties_revision += 1;
+            }
             Event::Styles { node, value } if node == self.selected => self.styles = value,
-            Event::Computed { node, value } if node == self.selected => self.computed = value,
+            Event::Computed { node, value } if node == self.selected => {
+                self.computed = properties(value);
+                self.properties_revision += 1;
+            }
             Event::Console(message) => self.push(message),
             Event::Network(event) => self.network.receive(event),
             Event::Sources { sources } => {
@@ -355,6 +403,24 @@ impl State {
     }
 }
 
+fn properties(value: Value) -> Vec<(String, String)> {
+    let Value::Object(values) = value else {
+        return Vec::new();
+    };
+    values
+        .into_iter()
+        .map(|(key, value)| {
+            (
+                key,
+                match value {
+                    Value::String(text) => text,
+                    other => other.to_string(),
+                },
+            )
+        })
+        .collect()
+}
+
 impl Browser {
     pub(crate) fn devtools_mut(&mut self, id: TabId) -> Option<&mut State> {
         self.tab_mut(id)?.devtools.as_deref_mut()
@@ -380,6 +446,7 @@ impl Browser {
         } else {
             let tools = tab.devtools.get_or_insert_with(|| Box::new(State::open()));
             tools.panel = Panel::Elements;
+            tools.watching = true;
             self.inspect(id, Command::Open { context });
         }
     }

@@ -108,18 +108,35 @@ pub(super) fn rules(id: TabId, t: &State, theme: &Theme, query: &str) -> El {
     list
 }
 
-pub(super) fn properties(t: &State, theme: &Theme, query: &str) -> El {
-    let mut list = col().w_full().gap(space::S1);
-    let values = if t.detail == 1 {
-        &t.computed
-    } else {
-        &t.layout
-    };
-    for (name, v) in values.as_object().into_iter().flatten() {
-        let value = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
-        if matches(query, name, &value) {
-            list = list.child(property(name, &value, theme));
-        }
-    }
-    list
+pub(super) fn properties(id: TabId, t: &State, theme: &Theme, query: String) -> El {
+    let detail = t.detail;
+    let values = if detail == 1 { &t.computed } else { &t.layout };
+    let rows = Rows::new(values.len(), !query.is_empty(), |i| {
+        matches(&query, &values[i].0, &values[i].1)
+    });
+    let keys = rows.clone();
+    let look = theme.clone();
+    col()
+        .w_full()
+        .growth(elaris_ui::GrowthSpec::default())
+        .virtual_rows(
+            rows.len,
+            type_::MONO_CAPTION.line_px() + space::S1,
+            move |_: &AppState, i| format!("property-{}", keys.index(i)).into(),
+            move |s: &AppState, i| {
+                let t = inspector(s, id);
+                let values = if detail == 1 { &t.computed } else { &t.layout };
+                let (key, value) = &values[rows.index(i)];
+                property(key, value, &look).pb(space::S1)
+            },
+        )
+        .virtual_rows_version((
+            id,
+            t.document,
+            t.selected,
+            detail,
+            t.properties_revision,
+            query,
+            theme.digest(),
+        ))
 }

@@ -131,7 +131,7 @@ pub struct Message {
     pub line: usize,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Overlay {
     pub x: f32,

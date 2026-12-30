@@ -25,6 +25,30 @@ use elaris::engine_api::devtools::Command;
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{Anim, Cursor, Cx, El, Phase, ScrollSpec, Spring, Transition, col, el, row, text};
 use elaris_ui_kit::TextInput;
+use std::rc::Rc;
+
+#[derive(Clone)]
+struct Rows {
+    len: usize,
+    indices: Option<Rc<[usize]>>,
+}
+
+impl Rows {
+    fn new(len: usize, filtered: bool, matches: impl Fn(usize) -> bool) -> Self {
+        if !filtered {
+            return Self { len, indices: None };
+        }
+        let indices: Rc<[usize]> = (0..len).filter(|&i| matches(i)).collect();
+        Self {
+            len: indices.len(),
+            indices: Some(indices),
+        }
+    }
+
+    fn index(&self, i: usize) -> usize {
+        self.indices.as_ref().map_or(i, |indices| indices[i])
+    }
+}
 
 fn tools(state: &mut AppState, id: TabId) -> &mut State {
     state.browser.devtools_mut(id).expect("mounted inspector")
@@ -100,19 +124,14 @@ fn switch(state: &mut AppState, id: TabId, index: usize) {
     if tools.panel == panel {
         return;
     }
-    let elements_changed = tools.panel == Panel::Elements || panel == Panel::Elements;
     tools.panel = panel;
     tools.picking = false;
     tools.hover = 0;
     tools.filter = Default::default();
+    let subscription = tools.watch_elements(true);
     state.browser.inspect(id, Command::Clear);
-    if elements_changed {
-        state.browser.inspect(
-            id,
-            Command::Elements {
-                visible: panel == Panel::Elements,
-            },
-        );
+    if let Some(command) = subscription {
+        state.browser.inspect(id, command);
     }
     if panel == Panel::Sources {
         state.browser.inspect(id, Command::Sources);

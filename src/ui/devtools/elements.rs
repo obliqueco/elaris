@@ -75,7 +75,7 @@ pub(super) fn view(id: TabId, t: &State, theme: &Theme) -> El {
             let details = if t.detail == 0 {
                 styles::rules(id, t, theme, &query)
             } else {
-                styles::properties(t, theme, &query)
+                styles::properties(id, t, theme, query)
             };
             lower = lower
                 .child(tabs)

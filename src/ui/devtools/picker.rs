@@ -30,7 +30,7 @@ pub(in crate::ui) fn highlight(t: &State, zoom: f32, theme: &Theme) -> Option<El
     )
 }
 
-fn hint(t: &State, zoom: f32, theme: &Theme) -> El {
+fn hint_placement(t: &State, zoom: f32) -> (f32, f32, Option<f32>, Option<f32>) {
     let [x, y, w, h] = t.pointer;
     let rect = &t.overlay;
     let width = 240.0_f32.min((w - 16.0).max(140.0));
@@ -48,6 +48,12 @@ fn hint(t: &State, zoom: f32, theme: &Theme) -> El {
     } else {
         (Some(y + 22.0), None)
     };
+    (width, left, start, end)
+}
+
+fn hint(t: &State, zoom: f32, theme: &Theme) -> El {
+    let (width, left, start, end) = hint_placement(t, zoom);
+    let rect = &t.overlay;
     let mut card = col()
         .key("devtools-hint")
         .instant_changes()
@@ -134,8 +140,13 @@ pub(in crate::ui) fn picker(
             s.browser.layout_page_origin(Some(side), rect);
             tx.live_only();
         })
-        .on_pointer_move_local(move |s: &mut AppState, p, _| {
-            tools(s, id).pointer = [p.x, p.y, p.w, p.h];
+        .on_pointer_move_local(move |s: &mut AppState, p, tx| {
+            let t = tools(s, id);
+            let before = hint_placement(t, zoom);
+            t.pointer = [p.x, p.y, p.w, p.h];
+            if hint_placement(t, zoom) == before {
+                tx.live_only();
+            }
             let [x, y] = [p.x, p.y].map(|v| crate::input::device(v, s.browser.scale()));
             s.browser.inspect(id, Command::Hover { x, y });
         })

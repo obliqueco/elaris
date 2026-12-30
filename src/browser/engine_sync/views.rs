@@ -170,6 +170,12 @@ impl Browser {
             }
             let applied = &mut tab.engine;
             let send = |command| engine.send(Command::View(id, command));
+            if let Some(tools) = &mut tab.devtools
+                && let Some(command) =
+                    tools.watch_elements(on_screen && selected == Some(id) && !tab.web_fullscreen)
+            {
+                send(ViewCommand::DevTools(tools.document, command));
+            }
             let origin = if is_peek {
                 peek_origin
             } else if panel_size.is_some() {

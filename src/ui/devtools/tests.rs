@@ -6,6 +6,148 @@ use elaris::engine_api::devtools::Event;
 use elaris_ui::{Env, Runtime};
 
 #[test]
+fn background_traffic_is_recorded_without_invalidating_the_window() {
+    use elaris::engine_api::devtools::Message;
+
+    let mut state = AppState::new(Some("example.com"));
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let id = state.browser.active_tab().unwrap().id();
+    state.browser.toggle_devtools(id, false);
+    tools(&mut state, id).receive(9, Event::Reset);
+    state.browser.poll();
+    let send = |event| {
+        fake.updates
+            .send(Update::DevTools(id, 9, Box::new(event)))
+            .unwrap()
+    };
+    let mut redraws = 0;
+    for i in 0..100 {
+        send(Event::Console(Message::default()));
+        send(serde_json::from_str(&format!(
+            r#"{{"kind":"network","phase":"start","id":{i},"url":"/","method":"GET","initiator":"fetch","headers":[]}}"#
+        )).unwrap());
+        redraws += usize::from(state.browser.poll().changed);
+    }
+    assert_eq!(tools(&mut state, id).log.len(), 100);
+    assert_eq!(tools(&mut state, id).network.entries.len(), 100);
+    assert_eq!(redraws, 0);
+    switch(&mut state, id, 1);
+    send(Event::Console(Message::default()));
+    assert!(state.browser.poll().changed);
+    let other = state.browser.open_tab("example.org").unwrap();
+    state.browser.activate_tab(other);
+    state.browser.poll();
+    send(Event::Console(Message::default()));
+    assert!(!state.browser.poll().changed);
+    assert_eq!(tools(&mut state, id).log.len(), 102);
+}
+
+#[test]
+fn switching_tabs_pauses_dom_work_and_ignores_late_snapshots() {
+    let mut state = AppState::new(Some("example.com"));
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let id = state.browser.active_tab().unwrap().id();
+    state.browser.toggle_devtools(id, false);
+    tools(&mut state, id).receive(9, Event::Reset);
+    state.browser.poll();
+    let subscriptions = || {
+        fake.commands
+            .try_iter()
+            .filter_map(|cmd| match cmd {
+                Request::View(tab, ViewCommand::DevTools(9, Command::Elements { visible }))
+                    if tab == id =>
+                {
+                    Some(visible)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let other = state.browser.open_tab("example.org").unwrap();
+    state.browser.activate_tab(other);
+    state.browser.poll();
+    state.browser.poll();
+    assert_eq!(subscriptions(), [false]);
+    fake.updates
+        .send(Update::DevTools(id, 9, Box::new(tree())))
+        .unwrap();
+    assert!(!state.browser.poll().changed);
+    assert!(inspector(&state, id).tree.visible.is_empty());
+    state.browser.activate_tab(id);
+    state.browser.poll();
+    state.browser.poll();
+    assert_eq!(subscriptions(), [true]);
+    fake.updates
+        .send(Update::DevTools(id, 9, Box::new(tree())))
+        .unwrap();
+    assert!(state.browser.poll().changed);
+    assert_eq!(inspector(&state, id).selected, 5);
+    state.browser.suspend_window();
+    assert_eq!(subscriptions(), [false]);
+    state.browser.resume_window();
+    state.browser.poll();
+    assert_eq!(subscriptions(), [true]);
+}
+
+#[test]
+fn stale_inspections_hidden_details_and_duplicate_hover_do_not_rebuild() {
+    let mut t = State::open();
+    t.receive(9, Event::Reset);
+    t.receive(9, tree());
+    let computed = Event::Computed {
+        node: 5,
+        value: serde_json::json!({"color": "blue"}),
+    };
+    assert!(!t.affects_view(9, &computed));
+    t.detail = 1;
+    assert!(t.affects_view(9, &computed));
+    assert!(!t.affects_view(8, &computed));
+    t.select(6);
+    assert!(!t.affects_view(9, &computed));
+    let hover = || Event::Hover {
+        node: 6,
+        value: Default::default(),
+    };
+    assert!(t.affects_view(9, &hover()));
+    t.receive(9, hover());
+    assert!(!t.affects_view(9, &hover()));
+}
+
+#[test]
+fn computed_styles_only_mount_visible_properties_and_can_filter_to_the_last_row() {
+    let mut state = AppState::new(Some("example.com"));
+    let id = state.browser.active_tab().unwrap().id();
+    state.browser.toggle_devtools(id, false);
+    let t = tools(&mut state, id);
+    t.receive(9, Event::Reset);
+    t.receive(9, tree());
+    t.detail = 1;
+    let values = (0..1000)
+        .map(|i| (format!("--prop-{i:03}"), serde_json::json!(i)))
+        .collect();
+    t.receive(
+        9,
+        Event::Computed {
+            node: 5,
+            value: serde_json::Value::Object(values),
+        },
+    );
+    let mut ui = Runtime::new(state, crate::ui::view, (1200.0, 800.0), Env::new(true, 1.0));
+    ui.set_system_reduced_motion(true);
+    for _ in 0..5 {
+        ui.frame(0.016);
+    }
+    assert!(ui.presented("property-0").is_some());
+    assert!(ui.presented("property-999").is_none());
+    ui.update(|s, _| tools(s, id).filter.replace_text("PROP-999"));
+    ui.frame(0.016);
+    assert!(ui.presented("property-999").is_some());
+    assert!(ui.presented("property-0").is_none());
+}
+
+#[test]
 fn overflow_opens_network_and_keeps_the_selection_when_resized() {
     let mut state = AppState::new(Some("example.com"));
     let (engine, _fake) = Engine::fake();

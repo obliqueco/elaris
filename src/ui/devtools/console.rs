@@ -3,7 +3,6 @@
 use super::*;
 use elaris::engine_api::devtools::Message;
 use elaris_ui::{Color, GrowthSpec};
-use std::rc::Rc;
 
 fn message(entry: &Message, theme: &Theme) -> El {
     let [blue, orange, _] = theme.syntax();
@@ -63,40 +62,35 @@ pub(super) fn view(id: TabId, t: &State, theme: &Theme) -> El {
                 }),
         );
     let query = t.filter.text.to_lowercase();
-    let indices = Rc::new(
-        t.log
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| match t.level {
-                1 => entry.level == "warn",
-                2 => entry.level == "error",
-                _ => true,
-            })
-            .filter(|(_, entry)| {
-                query.is_empty()
-                    || entry.message.to_lowercase().contains(&query)
-                    || entry.file.to_lowercase().contains(&query)
-            })
-            .map(|(i, _)| i)
-            .collect::<Vec<_>>(),
-    );
+    let rows = Rows::new(t.log.len(), t.level != 0 || !query.is_empty(), |i| {
+        let entry = &t.log[i];
+        let level = match t.level {
+            1 => entry.level == "warn",
+            2 => entry.level == "error",
+            _ => true,
+        };
+        level
+            && (query.is_empty()
+                || entry.message.to_lowercase().contains(&query)
+                || entry.file.to_lowercase().contains(&query))
+    });
     let look = theme.clone();
-    let no_matches = indices.is_empty() && !t.log.is_empty();
-    let keys = Rc::clone(&indices);
+    let no_matches = rows.len == 0 && !t.log.is_empty();
+    let keys = rows.clone();
     let first = t.log_revision - t.log.len() as u64;
     let messages = col()
         .w_full()
         .growth(GrowthSpec::default())
         .virtual_rows(
-            indices.len(),
+            rows.len,
             26.0,
-            move |_: &AppState, i| format!("log-{}", first + keys[i] as u64).into(),
+            move |_: &AppState, i| format!("log-{}", first + keys.index(i) as u64).into(),
             move |s: &AppState, i| {
-                let t = s.browser.tab(id).unwrap().devtools.as_ref().unwrap();
+                let t = inspector(s, id);
                 col()
                     .w_full()
                     .pb(3.0)
-                    .child(message(&t.log[indices[i]], &look))
+                    .child(message(&t.log[rows.index(i)], &look))
             },
         )
         .virtual_rows_version((t.document, t.log_revision, t.level, query));
