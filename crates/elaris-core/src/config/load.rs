@@ -182,14 +182,6 @@ fn read(document: &DocumentMut) -> ConfigLoad {
     if let Some(value) = bool_value(
         document,
         "appearance",
-        "horizontal_address_bar_full_width",
-        &mut issues,
-    ) {
-        settings.horizontal_address_bar_full_width = value;
-    }
-    if let Some(value) = bool_value(
-        document,
-        "appearance",
         "horizontal_full_pinned_tabs",
         &mut issues,
     ) {

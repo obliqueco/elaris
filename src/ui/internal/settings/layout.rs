@@ -76,13 +76,6 @@ const LAST_TAB: Entry = Entry::new(
 )
 .keywords(&["quit", "window", "new tab", "keep open", "horizontal"])
 .when(horizontal);
-const EMPTY_ADDRESS_BAR: Entry = Entry::new(
-    "empty-window-address-bar",
-    "Address bar width",
-    "This only affects empty windows.",
-)
-.keywords(&["centred", "centered", "full width", "empty window"])
-.when(horizontal);
 const NEW_TAB_BUTTON: Entry = Entry::new(
     "new-tab-button",
     "New Tab button",
@@ -249,7 +242,6 @@ fn compact_toolbar_choice(state: &AppState) -> bool {
 pub(super) const ENTRIES: &[&Entry] = &[
     &LAYOUT,
     &CONNECTED_TABS,
-    &EMPTY_ADDRESS_BAR,
     &BOOKMARKS_BAR,
     &NEW_TAB_BUTTON,
     &SIDEBAR_SIDE,
@@ -332,23 +324,6 @@ fn layout(cx: &mut PageContext) -> El {
                 None,
             ));
         }
-        rows.push(visual::pictures(
-            cx,
-            &EMPTY_ADDRESS_BAR,
-            None,
-            Some(settings.horizontal_address_bar_full_width),
-            [(false, "Centred"), (true, "Full width")]
-                .map(|(full, label)| {
-                    (
-                        full,
-                        label,
-                        visual::empty_address_sketch(state, theme, full),
-                    )
-                })
-                .into(),
-            AppState::set_horizontal_address_bar_full_width,
-            Some(theme::SIDEBAR_TOGGLE),
-        ));
         let bar = Dropdown::setting("settings-bookmarks-bar", BOOKMARKS_BAR.title)
             .options([
                 (BookmarksBar::Always, "Always show"),

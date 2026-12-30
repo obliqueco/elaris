@@ -530,20 +530,6 @@ pub(super) fn pinned_sketch(state: &AppState, theme: &Theme, full: bool) -> El {
     )
 }
 
-pub(super) fn empty_address_sketch(state: &AppState, theme: &Theme, full_width: bool) -> El {
-    let spacer = || (!full_width).then(|| el().w(0.0).grow(0.5));
-    let bar = row()
-        .children(spacer())
-        .child(mini_address(theme).w(0.0).grow(1.0))
-        .children(spacer());
-    mini_window(
-        theme,
-        col()
-            .child(bar)
-            .child(below_toolbar(theme, state.settings.page_style, false)),
-    )
-}
-
 pub(super) fn hidden_sidebar_sketch(state: &AppState, theme: &Theme, keep_toolbar: bool) -> El {
     mini_window(
         theme,

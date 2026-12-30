@@ -534,11 +534,6 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         SettingsChange::ShowTabStripWhenEmpty(value) => {
             ("appearance", "show_tab_strip_when_empty", value.to_string())
         }
-        SettingsChange::HorizontalAddressBarFullWidth(value) => (
-            "appearance",
-            "horizontal_address_bar_full_width",
-            value.to_string(),
-        ),
         SettingsChange::BookmarksBar(mode) => {
             let value = match mode {
                 BookmarksBar::Hidden => Value::from(false),
@@ -689,7 +684,6 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         || key == "ask_where_to_save"
         || key == "hide_idle_button"
         || key == "show_tab_strip_when_empty"
-        || key == "horizontal_address_bar_full_width"
         || key == "horizontal_full_pinned_tabs"
         || key == "pinned_tabs_grid"
         || key == "horizontal_connected_tabs"

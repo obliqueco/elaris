@@ -122,7 +122,6 @@ groups! {
         CompactTabs => compact_tabs,
         CollapsedToolbar => collapsed_toolbar,
         ShowTabStripWhenEmpty => show_tab_strip_when_empty,
-        HorizontalAddressBarFullWidth => horizontal_address_bar_full_width,
         HorizontalFullPinnedTabs => horizontal_full_pinned_tabs,
         HorizontalConnectedTabs => horizontal_connected_tabs,
         PinnedTabsGrid => pinned_tabs_grid,

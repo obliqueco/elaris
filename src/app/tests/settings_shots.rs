@@ -547,7 +547,7 @@ pub(super) fn stage(
     let preview = match key {
         "containers-settings" => Some("container-1-5-make-space"),
         "page-extensions-works-in" => Some("extension-works-in-bitwarden@example.com"),
-        "settings-preview-pinned" => Some("setting-empty-window-address-bar"),
+        "settings-preview-pinned" => Some("setting-horizontal-pinned-tabs"),
         "settings-preview-sidebar" => Some("setting-hidden-sidebar"),
         "settings-preview-split" => Some("setting-split-all-titles"),
         "settings-preview-page" => Some("setting-page-style"),

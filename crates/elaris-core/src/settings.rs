@@ -121,7 +121,6 @@ pub struct LayoutPreset {
     pub tab_layout: TabLayout,
     pub address_bar: AddressBarPosition,
     pub compact_tabs: bool,
-    pub horizontal_address_bar_full_width: bool,
     pub show_tab_strip_when_empty: bool,
 }
 
@@ -143,7 +142,6 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 5] = [
         tab_layout: TabLayout::Horizontal,
         address_bar: AddressBarPosition::Toolbar,
         compact_tabs: false,
-        horizontal_address_bar_full_width: true,
         show_tab_strip_when_empty: true,
     },
     LayoutPreset {
@@ -152,7 +150,6 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 5] = [
         tab_layout: TabLayout::Horizontal,
         address_bar: AddressBarPosition::Toolbar,
         compact_tabs: false,
-        horizontal_address_bar_full_width: true,
         show_tab_strip_when_empty: false,
     },
     LayoutPreset {
@@ -161,7 +158,6 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 5] = [
         tab_layout: TabLayout::Horizontal,
         address_bar: AddressBarPosition::Toolbar,
         compact_tabs: true,
-        horizontal_address_bar_full_width: false,
         show_tab_strip_when_empty: false,
     },
     LayoutPreset {
@@ -170,7 +166,6 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 5] = [
         tab_layout: TabLayout::Vertical,
         address_bar: AddressBarPosition::CompactToolbar,
         compact_tabs: false,
-        horizontal_address_bar_full_width: true,
         show_tab_strip_when_empty: false,
     },
     LayoutPreset {
@@ -179,7 +174,6 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 5] = [
         tab_layout: TabLayout::Vertical,
         address_bar: AddressBarPosition::Sidebar,
         compact_tabs: false,
-        horizontal_address_bar_full_width: true,
         show_tab_strip_when_empty: false,
     },
 ];
@@ -886,8 +880,6 @@ pub struct Settings {
     pub collapsed_toolbar: bool,
     /// Keeps the horizontal tab row visible when no tabs are open.
     pub show_tab_strip_when_empty: bool,
-    /// Lets the horizontal layout's address field use the full width in an empty window.
-    pub horizontal_address_bar_full_width: bool,
     /// The horizontal layout shows pinned tabs as full tabs with titles instead of icons.
     pub horizontal_full_pinned_tabs: bool,
     /// The sidebar shows pinned tabs as a grid of icons instead of one row each.
@@ -992,7 +984,6 @@ impl Default for Settings {
             follow_desktop_font: true,
             collapsed_toolbar: true,
             show_tab_strip_when_empty: false,
-            horizontal_address_bar_full_width: true,
             horizontal_full_pinned_tabs: true,
             pinned_tabs_grid: false,
             bookmarks_bar: BookmarksBar::default(),
@@ -1324,7 +1315,6 @@ pub enum SettingsChange {
     Font(String),
     CollapsedToolbar(bool),
     ShowTabStripWhenEmpty(bool),
-    HorizontalAddressBarFullWidth(bool),
     HorizontalFullPinnedTabs(bool),
     PinnedTabsGrid(bool),
     BookmarksBar(BookmarksBar),

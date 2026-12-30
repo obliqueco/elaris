@@ -1778,6 +1778,7 @@ fn empty_horizontal_header_does_not_double_the_bottom_padding() {
     settle(&mut window);
     let field = rect(&window, "toolbar-address-bar");
     let page = rect(&window, "page-layout");
+    assert!(field[2] > theme::COMPACT_ADDRESS_WIDTH);
     assert_eq!(page[1] - field[1] - field[3], field[1]);
     assert_eq!(page[1], theme::HORIZONTAL_STRIP_HEIGHT);
     assert_eq!(page[..2], crate::ui::viewport::page_origin(&window.state));
@@ -2214,17 +2215,11 @@ fn horizontal_spaces_switch_reorder_and_open_the_editor() {
 
 #[test]
 fn horizontal_spaces_fit_before_window_controls_even_with_a_long_name() {
-    for (compact, empty, full) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (false, true, true),
-    ] {
+    for (compact, empty) in [(false, false), (true, false), (false, true)] {
         let mut state = AppState::new(Some("one.example"));
         state.set_tab_layout(TabLayout::Horizontal);
         state.set_compact_tabs(compact);
         state.set_show_tab_strip_when_empty(false);
-        state.set_horizontal_address_bar_full_width(full);
         state
             .browser
             .rename_space(state.browser.active_space(), &"W".repeat(60));
@@ -2256,7 +2251,7 @@ fn horizontal_spaces_fit_before_window_controls_even_with_a_long_name() {
             let [mx, my, mw, _] = rect(&window, "toolbar-spaces-menu");
             assert!(
                 my >= y + h && mx >= 0.0 && mx + mw <= x + w + 0.5,
-                "{width}, compact={compact}, empty={empty}, full={full}: menu {mx}+{mw} at {my}, trigger {x}+{w} at {y}+{h}, controls {controls}"
+                "{width}, compact={compact}, empty={empty}: menu {mx}+{mw} at {my}, trigger {x}+{w} at {y}+{h}, controls {controls}"
             );
             click(&mut window, "toolbar-spaces-item0");
         }

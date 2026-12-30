@@ -50,7 +50,7 @@ fn write_autoplay(
 }
 
 #[test]
-fn keys_of_the_removed_horizontal_layout_load_without_issues() {
+fn retired_keys_leave_horizontal_layout_preferences_intact() {
     let parsed = parse(
         "[appearance]\ntab_layout = 'horizontal'\ncompact_tabs = true\nopen_tab_on_startup = true\n\
          show_tab_strip_when_empty = true\nhorizontal_address_bar_full_width = false\n\
@@ -60,6 +60,10 @@ fn keys_of_the_removed_horizontal_layout_load_without_issues() {
     .unwrap();
     assert!(parsed.issues.is_empty(), "{:?}", parsed.issues);
     assert_eq!(parsed.settings.address_bar, AddressBarPosition::Toolbar);
+    assert!(parsed.settings.compact_tabs);
+    assert!(parsed.settings.show_tab_strip_when_empty);
+    assert!(parsed.settings.horizontal_full_pinned_tabs);
+    assert_eq!(parsed.settings.bookmarks_bar, BookmarksBar::Hidden);
 }
 
 #[test]

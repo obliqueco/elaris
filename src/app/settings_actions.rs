@@ -162,9 +162,7 @@ impl super::AppState {
                     && (preset.tab_layout == TabLayout::Vertical
                         || (self.settings.compact_tabs == preset.compact_tabs
                             && self.settings.show_tab_strip_when_empty
-                                == preset.show_tab_strip_when_empty
-                            && self.settings.horizontal_address_bar_full_width
-                                == preset.horizontal_address_bar_full_width))
+                                == preset.show_tab_strip_when_empty))
             })
             .map(|preset| preset.id)
     }
@@ -178,7 +176,6 @@ impl super::AppState {
         }
         self.set_compact_tabs(preset.compact_tabs);
         self.set_show_tab_strip_when_empty(preset.show_tab_strip_when_empty);
-        self.set_horizontal_address_bar_full_width(preset.horizontal_address_bar_full_width);
         self.ensure_horizontal_start_tab();
     }
 
@@ -319,14 +316,6 @@ impl super::AppState {
             self.reset_chrome();
             self.settings.show_tab_strip_when_empty = shown;
             self.save_setting(SettingsChange::ShowTabStripWhenEmpty(shown));
-        }
-    }
-
-    pub(crate) fn set_horizontal_address_bar_full_width(&mut self, full_width: bool) {
-        if self.settings.horizontal_address_bar_full_width != full_width {
-            self.reset_chrome();
-            self.settings.horizontal_address_bar_full_width = full_width;
-            self.save_setting(SettingsChange::HorizontalAddressBarFullWidth(full_width));
         }
     }
 
@@ -620,7 +609,6 @@ impl super::AppState {
                 settings.address_bar,
                 settings.compact_tabs,
                 settings.collapsed_toolbar,
-                settings.horizontal_address_bar_full_width,
                 settings.horizontal_full_pinned_tabs,
                 settings.pinned_tabs_grid,
             )

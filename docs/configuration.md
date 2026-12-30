@@ -331,7 +331,6 @@ Tabs in other Spaces count, so the window stays open while any remain.
 tab_layout = "horizontal"
 compact_tabs = false
 show_tab_strip_when_empty = true
-horizontal_address_bar_full_width = true
 horizontal_full_pinned_tabs = false
 bookmarks_bar = false
 horizontal_connected_tabs = false
@@ -352,9 +351,8 @@ Choose **Connected** under **Tab style** (`horizontal_connected_tabs`) to curve 
 active tab into the toolbar in Horizontal and Dynamic layouts. This uses edge-to-edge
 pages without changing the saved page style. Compact uses one row,
 so it keeps the flat tabs. Under **Pinned tabs**, set **Layout for pinned tabs** to **Full tabs**
-(`horizontal_full_pinned_tabs = true`) to show titles. If the strip hides when
-empty, `horizontal_address_bar_full_width` controls whether the idle address bar fills
-the available space. The horizontal toolbar keeps its own button order on either side
+(`horizontal_full_pinned_tabs = true`) to show titles. When the strip hides in an empty window,
+the address bar fills the available space. The horizontal toolbar keeps its own button order on either side
 of the address bar. `extensions` groups all pinned actions, including address-bar pins,
 beside the puzzle button. Open it to run or pin an extension, view its details, or
 choose **Manage Extensions**. If you removed the group, **Pin to toolbar** on the Extensions
