@@ -681,7 +681,7 @@ fn ui_only_badge(theme: &Theme) -> El {
         .fill(theme.overlay_panel)
         .border(theme::OMNIBOX_BORDER_WIDTH, theme.overlay_border)
         .child(
-            text("UI Only Mode")
+            text("UI-only mode")
                 .font(type_::LABEL)
                 .color(theme.text_muted),
         )

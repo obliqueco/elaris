@@ -14,6 +14,15 @@ enum Width {
     Fill,
     /// Equal segments, each as wide as the widest segment needs.
     Fit,
+    /// [`Width::Fit`], and at least this many points.
+    AtLeast(f32),
+}
+
+impl Width {
+    /// Whether layout sizes the segments to their labels.
+    fn fits(self) -> bool {
+        matches!(self, Width::Fit | Width::AtLeast(_))
+    }
 }
 
 #[derive(Default)]
@@ -101,9 +110,27 @@ impl SegmentedControl {
         self.width = w.map_or(Width::Fill, Width::Points);
         self
     }
-    /// Equal segments, each as wide as the widest segment needs (any language, any font).
+    /// Equal segments, each as wide as the widest segment needs (any language, any font). In a
+    /// tight parent, shorter segments give way, then padding shrinks before labels truncate.
     pub fn fit(mut self) -> Self {
         self.width = Width::Fit;
+        self
+    }
+    /// [`Self::fit`], but never narrower than `w` points: equal segments that share `w` while
+    /// their labels fit it, and widen with the labels in a wider font. A parent with less room
+    /// narrows the segments as in [`Self::fit`].
+    ///
+    /// ```
+    /// # use elaris_ui_kit::{Kit, SegmentedControl};
+    /// # let k = Kit::neutral(true);
+    /// # let _ =
+    /// SegmentedControl::new(&["Comments", "Checks"], Some(0))
+    ///     .min_width(210.0)
+    ///     .build(&k)
+    /// # ;
+    /// ```
+    pub fn min_width(mut self, w: f32) -> Self {
+        self.width = Width::AtLeast(w);
         self
     }
     /// Force a segment's visual state (hover, focus, disabled).
@@ -288,9 +315,9 @@ impl SegmentedControl {
 
     /// Whether every label reads whole at this width, in equal or label-sized segments
     /// ([`Self::width`]); when not, the labels are cut short with an ellipsis, so a caller can
-    /// show icons instead ([`Self::icon`], [`Self::help`]). Always true for [`Self::fit`], for
-    /// a width that fills the parent, and when a segment has a trailing element (its width isn't
-    /// known before layout).
+    /// show icons instead ([`Self::icon`], [`Self::help`]). Always true for [`Self::fit`]
+    /// and [`Self::min_width`], for a width that fills the parent, and when a segment has a
+    /// trailing element (its width isn't known before layout).
     pub fn labels_fit(&self, k: &Kit) -> bool {
         match self.width {
             Width::Points(w) => self.needs(k).is_none_or(|need| {
@@ -302,7 +329,7 @@ impl SegmentedControl {
                     need.iter().all(|&x| x <= share + 0.01)
                 }
             }),
-            Width::Fill | Width::Fit => true,
+            Width::Fill | Width::Fit | Width::AtLeast(_) => true,
         }
     }
 
@@ -396,7 +423,8 @@ impl SegmentedControl {
         root = match self.width {
             Width::Points(w) => root.w(w),
             Width::Fill => root.w_full(),
-            Width::Fit => root.equal_columns(n),
+            Width::Fit => root.fitted_columns(n).shrink(),
+            Width::AtLeast(w) => root.fitted_columns(n).min_w(w).shrink(),
         };
         let indicator =
             || selection(el().key("indicator").h(inner_h).radius(inner_r)).token_motion(k.motion.control).a11y_hidden();
@@ -412,7 +440,7 @@ impl SegmentedControl {
                 root = root.child(indicator().w(seg).absolute(x, inset));
             }
             // The indicator shares the selected segment's cell and slides between cells.
-            (Some(sel), Width::Fit) => root = root.child(indicator().grid_cell(sel)),
+            (Some(sel), Width::Fit | Width::AtLeast(_)) => root = root.child(indicator().grid_cell(sel)),
             _ => {}
         }
         let seg_role = if self.as_tabs { "tab" } else { "radio" };
@@ -439,12 +467,15 @@ impl SegmentedControl {
                 .focus_selected(on)
                 .disabled(st == State::Disabled)
                 .position_in_set(i + 1, n)
-                .shrink()
                 .h(inner_h)
                 .px(padding_x)
                 .gap(6.0)
                 .center()
                 .radius(inner_r);
+            // In a tight parent, equal cells give way so the longest label still reads whole.
+            if !self.width.fits() {
+                seg = seg.shrink();
+            }
             seg = match &sized {
                 Some(ws) => seg.w(ws[i]),
                 None => seg.grow(1.0),
@@ -493,7 +524,7 @@ impl SegmentedControl {
                 seg = seg.child(trailing);
             }
             let mut seg = k.focus_ring_state(seg, 2.0, -2.0, st == State::Focus);
-            if self.width == Width::Fit {
+            if self.width.fits() {
                 seg = seg.grid_cell(i);
             }
             if self.width == Width::Fill && on {

@@ -24,6 +24,7 @@ use crate::ui::components::controls::{
     row_button_titled,
 };
 use crate::ui::components::surface;
+use crate::ui::horizontal_tabs::hold_for_close;
 use crate::ui::icons;
 use crate::ui::profiles;
 use crate::ui::sidebar::hover;
@@ -60,6 +61,7 @@ pub(in crate::ui) fn close_pressed(state: &mut AppState, id: TabId, tx: &mut ela
     if state.tab_drag.is_hidden(id) {
         return;
     }
+    hold_for_close(state, id);
     state.close(id);
     close_motion(state, id, tx);
 }
@@ -130,6 +132,7 @@ fn end_buttons(
         .no_focus_ring()
         .on_press_tx(move |state: &mut AppState, tx| {
             if action == EndAction::CloseNow {
+                hold_for_close(state, id);
                 state.close_now(id);
                 close_motion(state, id, tx);
             } else {

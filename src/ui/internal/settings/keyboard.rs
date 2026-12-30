@@ -68,23 +68,21 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
 }
 
 /// How to change a shortcut, what the last change did, or what conflicts in `config.toml`,
-/// beside Reset All.
+/// beside Reset All Shortcuts.
 fn overview(cx: &PageContext, conflicts: &[Conflict]) -> El {
     let theme = cx.theme;
     let recorder = &cx.state.shortcut_recorder;
     let unlisted = conflicts
         .iter()
         .find(|conflict| conflict.shortcut.is_none());
-    let detail = match (&recorder.notice, conflicts.len(), unlisted) {
+    // A refused key is explained in the row that is listening, which may be far below.
+    let news = recorder.notice.as_ref().filter(|_| !recorder.problem);
+    let detail = match (news, conflicts.len(), unlisted) {
         (Some(notice), _, _) => text(notice.as_str())
             .font(type_::BODY)
-            .color(if recorder.problem {
-                theme.danger
-            } else {
-                theme.text
-            })
+            .color(theme.text)
             .wrap()
-            .role(if recorder.problem { "alert" } else { "status" }),
+            .role("status"),
         (None, 1, Some(conflict)) => problem(&conflict.message, cx),
         (None, 0, _) => {
             text("Select a shortcut and press the new keys. Use Backspace to remove it or Escape to cancel.")
@@ -103,9 +101,13 @@ fn overview(cx: &PageContext, conflicts: &[Conflict]) -> El {
             cx,
         ),
     };
-    let reset = Button::new("Reset All")
+    let resettable = !conflicts.is_empty()
+        || shortcuts::settings_list()
+            .iter()
+            .any(|(_, shortcut, _)| cx.state.shortcut_customized(*shortcut));
+    let reset = Button::new("Reset All Shortcuts")
         .variant(ButtonVariant::Neutral)
-        .disabled(cx.state.settings.keybindings.is_empty())
+        .disabled(!resettable)
         .on_press(|state: &mut AppState| state.reset_all_shortcuts())
         .build(&cx.kit);
     let filter = super::row::filter(
@@ -138,15 +140,21 @@ struct Keys<'a> {
     pending: bool,
     customized: bool,
     conflict: Option<&'a str>,
+    /// Why the key just pressed for this action was refused.
+    refused: Option<&'a str>,
 }
 
 impl<'a> Keys<'a> {
-    fn new(state: &AppState, shortcut: Shortcut, conflicts: &'a [Conflict]) -> Self {
+    fn new(state: &'a AppState, shortcut: Shortcut, conflicts: &'a [Conflict]) -> Self {
         let recorder = &state.shortcut_recorder;
         let recording = recorder.recording == Some(shortcut);
         let pending = recorder
             .pending
             .filter(|(_, other)| recording || *other == shortcut);
+        let conflict = conflicts
+            .iter()
+            .find(|conflict| conflict.shortcut == Some(shortcut))
+            .map(|conflict| conflict.message.as_str());
         Self {
             chord: if recording {
                 pending.map(|(chord, _)| chord)
@@ -155,20 +163,26 @@ impl<'a> Keys<'a> {
             },
             recording,
             pending: pending.is_some(),
-            customized: state.shortcut_customized(shortcut),
-            conflict: conflicts
-                .iter()
-                .find(|conflict| conflict.shortcut == Some(shortcut))
-                .map(|conflict| conflict.message.as_str()),
+            customized: conflict.is_some() || state.shortcut_customized(shortcut),
+            conflict,
+            refused: recorder
+                .notice
+                .as_deref()
+                .filter(|_| recording && recorder.problem),
         }
     }
 }
 
-/// One action: its title, any conflict its `config.toml` keys have, a reset button while it has
-/// its own keys, and its keys.
+/// One action: its title, why the key just pressed was refused or any conflict its `config.toml`
+/// keys have, a reset button while its keys aren't the defaults, and its keys.
 fn action(cx: &PageContext, shortcut: Shortcut, name: &str, title: &str, keys: &Keys) -> El {
     let mut copy = row_title(title, cx.theme).wrap();
-    if let Some(conflict) = keys.conflict {
+    if let Some(refused) = keys.refused {
+        copy = col()
+            .gap(theme::PAGE_ROW_COPY_GAP)
+            .child(copy)
+            .child(problem(refused, cx));
+    } else if let Some(conflict) = keys.conflict {
         let reason = conflict
             .split_once(": ")
             .map_or(conflict, |(_, reason)| reason);
@@ -199,8 +213,8 @@ fn action(cx: &PageContext, shortcut: Shortcut, name: &str, title: &str, keys: &
 /// The action's keys as a field. Pressing it listens for new ones: the field holds focus as a
 /// modal until a chord arrives, Escape or Backspace, or a click outside.
 ///
-/// Its border turns red while its keys conflict: in `config.toml`, or with a chord just pressed
-/// for another action, which marks both.
+/// Its border turns red after a refused key, and while its keys conflict: in `config.toml`, or
+/// with a chord just pressed for another action, which marks both.
 fn recorder(cx: &PageContext, shortcut: Shortcut, title: &str, name: &str, keys: &Keys) -> El {
     let theme = cx.theme;
     let (shown, field) = if let Some(chord) = keys.chord {
@@ -231,7 +245,7 @@ fn recorder(cx: &PageContext, shortcut: Shortcut, title: &str, name: &str, keys:
         // listening, or that its keys conflict.
         .border(
             1.0,
-            if keys.pending || keys.conflict.is_some() {
+            if keys.pending || keys.refused.is_some() || keys.conflict.is_some() {
                 theme.danger
             } else if keys.recording {
                 theme.focus
@@ -249,7 +263,9 @@ fn recorder(cx: &PageContext, shortcut: Shortcut, title: &str, name: &str, keys:
         .on_press(move |state: &mut AppState| state.toggle_recording(shortcut));
     if keys.recording {
         field
-            .on_key(|state: &mut AppState, event, tx| tx.key_repeat() || state.record_key(event))
+            .on_key(|state: &mut AppState, event, tx| {
+                tx.key_repeat() || state.record_key(event, tx.key_base())
+            })
             .modal(true, |state: &mut AppState| state.stop_recording())
     } else {
         field

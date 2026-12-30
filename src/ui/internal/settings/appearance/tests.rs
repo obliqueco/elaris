@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use elaris_core::context::ProfileId;
+use elaris_session::spaces::SpaceTheme;
 use elaris_ui::{Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::app::AppState;
@@ -150,4 +152,215 @@ fn appearance_keeps_accent_and_glass_without_window_colours_or_themes() {
             assert!(ui.find(key).is_none(), "{key}");
         }
     }
+}
+
+fn themed(noise: u8, noise_only: bool) -> Option<SpaceTheme> {
+    Some(SpaceTheme {
+        noise,
+        noise_only,
+        ..SpaceTheme::default()
+    })
+}
+
+const GRAIN_SWITCH: &str = "page-switch-0-grain";
+
+#[test]
+fn grain_controls_edit_the_active_spaces_own_grain() {
+    for noise_only in [false, true] {
+        let mut ui = appearance(1280.0, true);
+        ui.update(|state, _| {
+            state.settings.grain_enabled = true;
+            state.settings.grain = 52;
+            state.set_space_theme(themed(30, noise_only));
+        });
+        ui.frame(0.016);
+        assert_eq!(ui.state.space_grain(), (true, 30));
+
+        click(&mut ui, "grain-slider");
+        assert_eq!(ui.state.space_theme(), themed(50, noise_only));
+        press(&mut ui, Key::Right);
+        assert_eq!(ui.state.space_theme(), themed(51, noise_only));
+
+        // Off is 0%, where the dial shows it too, and on brings the strength back.
+        click(&mut ui, GRAIN_SWITCH);
+        assert_eq!(ui.state.space_theme(), themed(0, noise_only));
+        click(&mut ui, GRAIN_SWITCH);
+        assert_eq!(ui.state.space_theme(), themed(51, noise_only));
+
+        // Reaching 0% keeps the slider under the pointer.
+        click(&mut ui, "grain-slider");
+        press(&mut ui, Key::Home);
+        assert_eq!(ui.state.space_grain(), (false, 0));
+        press(&mut ui, Key::Right);
+        assert_eq!(ui.state.space_theme(), themed(1, noise_only));
+
+        assert!(ui.state.settings.grain_enabled);
+        assert_eq!(ui.state.settings.grain, 52);
+    }
+}
+
+#[test]
+fn each_space_remembers_its_own_grain() {
+    let mut state = AppState::new(None);
+    let first = state.browser.active_space();
+    state.set_space_theme(themed(70, false));
+    state.set_space_grain_enabled(false);
+
+    let second = state
+        .browser
+        .create_space("Second", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    state.browser.focus_space(second);
+    assert_eq!(state.browser.active_space(), second);
+    state.set_space_theme(themed(20, false));
+    state.set_space_grain_enabled(false);
+    state.set_space_grain_enabled(true);
+    assert_eq!(state.space_grain(), (true, 20));
+
+    // Previewing another strength, then cancelling, keeps the one to bring back.
+    state.set_space_grain_enabled(false);
+    state.open_customize();
+    state.apply_customize(crate::ui::customize::Change::Noise(60));
+    state.apply_customize(crate::ui::customize::Change::Cancel);
+    assert_eq!(state.space_grain(), (false, 0));
+    state.set_space_grain_enabled(true);
+    assert_eq!(state.space_grain(), (true, 20));
+
+    // A space whose grain was never turned off here starts from the profile's strength.
+    let third = state
+        .browser
+        .create_space("Third", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    state.browser.focus_space(third);
+    for (profile, expected) in [(45, 45), (0, SpaceTheme::default().noise)] {
+        state.set_space_theme(themed(0, false));
+        state.settings.grain = profile;
+        state.set_space_grain_enabled(true);
+        assert_eq!(state.space_grain(), (true, expected));
+    }
+
+    state.browser.focus_space(first);
+    assert_eq!(state.space_grain(), (false, 0));
+    state.set_space_grain_enabled(true);
+    assert_eq!(state.space_grain(), (true, 70));
+}
+
+#[test]
+fn customize_and_appearance_share_a_themed_spaces_grain() {
+    use crate::ui::customize::Change;
+
+    let mut state = AppState::new(None);
+    state.set_space_theme(themed(10, false));
+    state.open_customize();
+    state.apply_customize(Change::Noise(64));
+    assert_eq!(state.space_grain(), (true, 64));
+
+    // Neither Escape nor the mixer's older copy may undo the edit made in Appearance.
+    state.grain_owner().set(&mut state, 35);
+    state.apply_customize(Change::Cancel);
+    assert_eq!(state.space_theme(), themed(35, false));
+    state.open_customize();
+    assert_eq!(state.customize.unwrap().mixer.theme, themed(35, false));
+}
+
+#[test]
+fn grain_stays_the_profiles_without_a_space_theme_or_with_webpage_themes() {
+    use crate::engine::TabUpdate;
+
+    let mut state = AppState::new(Some("https://one.example/"));
+    let tab = state.browser.active_tab().unwrap().id();
+    let grain = |state: &mut AppState, strength| {
+        state.set_space_grain_enabled(false);
+        assert!(!state.settings.grain_enabled);
+        state.set_space_grain_enabled(true);
+        state.grain_owner().set(state, strength);
+        assert!(state.settings.grain_enabled);
+        assert_eq!(state.settings.grain, strength);
+    };
+    grain(&mut state, 33);
+    assert_eq!(state.space_theme(), None);
+
+    let saved = themed(12, false);
+    state.set_space_theme(saved);
+    state
+        .browser
+        .tab_mut(tab)
+        .unwrap()
+        .update(TabUpdate::ThemeColor(Some([0, 0, 255])));
+    state.set_webpage_themes(true);
+    assert!(state.space_theme().is_some());
+    grain(&mut state, 44);
+    assert!(!(super::SPACE_THEME.visible)(&state));
+    state.set_webpage_themes(false);
+    assert_eq!(state.space_theme(), saved);
+}
+
+#[test]
+fn a_removed_grain_owner_cannot_restore_a_theme_or_write_the_profile() {
+    let mut state = AppState::new(None);
+    state.set_space_theme(themed(70, false));
+    let owner = state.grain_owner();
+    let profile = state.settings.grain;
+    state.set_space_theme(None);
+    owner.set(&mut state, 70);
+    assert_eq!(state.space_theme(), None);
+    assert_eq!(state.settings.grain, profile);
+}
+
+#[test]
+fn switching_spaces_cancels_grain_on_the_original_owner() {
+    use crate::shortcuts::{Shortcut, dispatch};
+
+    for theme in [themed(70, false), None] {
+        let mut ui = appearance(1280.0, true);
+        let first = ui.state.browser.active_space();
+        ui.update(|state, _| {
+            state.settings.grain_enabled = true;
+            state.settings.grain = if theme.is_some() { 52 } else { 70 };
+            state.set_space_theme(theme);
+            let second = state
+                .browser
+                .create_space("Second", None, None, ProfileId::DEFAULT)
+                .unwrap();
+            state.browser.set_space_theme(second, themed(20, true));
+        });
+        ui.frame(0.016);
+        let profile = ui.state.settings.grain;
+        let [x, y, _, h] = rect(&ui, "grain-slider");
+        let x = x + super::SLIDER_KNOB / 2.0 + super::SLIDER_TRAVEL * 0.4;
+        ui.pointer_move(x, y + h / 2.0);
+        ui.pointer_down(x, y + h / 2.0);
+        ui.frame(0.016);
+        assert_eq!(ui.state.space_grain(), (true, 40));
+
+        ui.update(|state, tx| dispatch(state, Shortcut::NextSpace, tx));
+        ui.frame(0.016);
+        ui.frame(0.016);
+        ui.pointer_up(x, y + h / 2.0);
+        ui.frame(0.016);
+        assert_eq!(ui.state.space_theme(), themed(20, true));
+        assert_eq!(ui.state.browser.spaces().get(first).unwrap().theme, theme);
+        assert_eq!(ui.state.settings.grain, profile);
+    }
+}
+
+#[test]
+fn cancelling_a_grain_drag_keeps_the_strength_to_turn_back_on_at() {
+    let mut ui = appearance(1280.0, true);
+    ui.update(|state, _| {
+        state.set_space_theme(themed(70, false));
+        state.set_space_grain_enabled(false);
+    });
+    ui.frame(0.016);
+    let [x, y, w, h] = rect(&ui, "grain-slider");
+    ui.pointer_move(x + w / 2.0, y + h / 2.0);
+    ui.pointer_down(x + w / 2.0, y + h / 2.0);
+    ui.frame(0.016);
+    assert_eq!(ui.state.space_grain(), (true, 50));
+    press(&mut ui, Key::Escape);
+    ui.pointer_up(x + w / 2.0, y + h / 2.0);
+    ui.frame(0.016);
+    assert_eq!(ui.state.space_grain(), (false, 0));
+    ui.update(|state, _| state.set_space_grain_enabled(true));
+    assert_eq!(ui.state.space_grain(), (true, 70));
 }

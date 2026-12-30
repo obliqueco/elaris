@@ -89,8 +89,13 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
         "Tab archive"
     };
     let switch = SegmentedControl::new(&["Visits", archive], Some(usize::from(history.archive)))
-        .label("History view")
-        .width((!cx.narrow()).then_some(210.0))
+        .label("History view");
+    let switch = if cx.narrow() {
+        switch.width(None)
+    } else {
+        switch.min_width(210.0)
+    };
+    let switch = switch
         .on_pick(|state: &mut AppState, index, tx| {
             if state.history_page.archive != (index == 1) {
                 state.toggle_archive(tx);
@@ -98,22 +103,28 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
         })
         .build(kit)
         .key("history-archive-toggle");
-    let tools = if cx.compact { col() } else { row().center_y() }
-        .w_full()
-        .gap(space::S2)
-        .child(switch)
-        .children((!actions.is_empty()).then(|| {
-            let line = if cx.compact {
-                row().w_full()
-            } else {
-                row().grow(1.0)
-            };
-            line.justify_end()
-                .flex_wrap()
-                .gap(space::S2)
-                .center_y()
-                .children(actions)
-        }));
+    let tools = if cx.compact && !cx.narrow() {
+        col().items_start()
+    } else if cx.compact {
+        col()
+    } else {
+        row().center_y()
+    }
+    .w_full()
+    .gap(space::S2)
+    .child(switch)
+    .children((!actions.is_empty()).then(|| {
+        let line = if cx.compact {
+            row().w_full()
+        } else {
+            row().grow(1.0)
+        };
+        line.justify_end()
+            .flex_wrap()
+            .gap(space::S2)
+            .center_y()
+            .children(actions)
+    }));
     let toolbar = col()
         .key("history-header")
         .w_full()

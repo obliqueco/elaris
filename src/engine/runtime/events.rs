@@ -350,8 +350,10 @@ impl Runtime {
                             TabUpdate::Navigation(url)
                         }
                         Event::NavigationCommitted(url) => {
+                            view.has_committed_document = true;
                             view.preview_committed = true;
                             view.background_color = None;
+                            self.cancel_install_reminders(tab);
                             TabUpdate::NavigationCommitted(url)
                         }
                         _ => unreachable!(),

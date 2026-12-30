@@ -252,6 +252,10 @@ pub(super) const RESERVED: &[(Chord, &str)] = &[
     (Chord::new('h', false, true), "Hide Others"),
     #[cfg(target_os = "macos")]
     (Chord::new('m', false, false), "Minimize"),
+    #[cfg(not(target_os = "macos"))]
+    (Chord::alt('\t', false), "switching windows"),
+    #[cfg(not(target_os = "macos"))]
+    (Chord::alt('\t', true), "switching windows"),
 ];
 
 /// An action, its name in `[keybindings]` and its title in Settings.

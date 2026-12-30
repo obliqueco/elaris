@@ -45,6 +45,13 @@ impl El {
         self.style.set_equal_columns(n);
         self
     }
+    /// Like [`Self::equal_columns`] for a single row of padded cells. When their minimums
+    /// overflow, compress horizontal padding before allowing the cells to shrink.
+    #[doc(hidden)]
+    pub fn fitted_columns(mut self, n: usize) -> Self {
+        self.style.set_fitted_columns(n);
+        self
+    }
     /// Lay children out in as many equal columns of at least `min_width` points as fit the
     /// element's width (CSS `grid-template-columns: repeat(auto-fit, minmax(min_width, 1fr))`).
     ///

@@ -10,7 +10,7 @@ from elaris_cli import project, shots
 
 
 def arguments(**overrides) -> argparse.Namespace:
-    values = {"out": Path("out"), "only": None, "gallery": False, "baseline": None, "scale": None, "tolerance": None}
+    values = {"out": Path("out"), "only": None, "gallery": False, "baseline": None, "scale": None, "tolerance": None, "font": None}
     return argparse.Namespace(**{**values, **overrides})
 
 
@@ -20,12 +20,13 @@ class ShotsTests(unittest.TestCase):
 
     def test_options_become_the_variables_the_capture_test_reads(self) -> None:
         environment = shots.shots_environment(
-            arguments(only="tabs", baseline=Path("before"), scale=1.25, tolerance=0)
+            arguments(only="tabs", baseline=Path("before"), scale=1.25, tolerance=0, font="IBM Plex Mono")
         )
         self.assertEqual(environment["ELARIS_SETTINGS_ONLY"], "tabs")
         self.assertEqual(environment["ELARIS_SHOTS_BASELINE"], str(Path("before").resolve()))
         self.assertEqual(environment["ELARIS_SETTINGS_SCALE"], "1.25")
         self.assertEqual(environment["ELARIS_SHOTS_TOLERANCE"], "0")
+        self.assertEqual(environment["ELARIS_SETTINGS_FONT"], "IBM Plex Mono")
 
     def test_gallery_flag_selects_the_gallery_surfaces(self) -> None:
         self.assertEqual(shots.shots_environment(arguments(gallery=True))["ELARIS_SETTINGS_ONLY"], "gallery")

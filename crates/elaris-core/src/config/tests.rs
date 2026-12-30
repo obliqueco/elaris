@@ -914,7 +914,8 @@ fn search_engines_and_keybindings_tables_round_trip() {
         std::process::id(),
         NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
     ));
-    fs::write(&path, "# mine\n[keybindings]\nfind = \"mod+j\"\n").unwrap();
+    let original = "# mine\n[keybindings]\nfind = [\"mod+g\", \"alt+1\"]\nreload = \"alt+2\"\n";
+    fs::write(&path, original).unwrap();
     let mut settings = Settings::default();
     settings
         .add_custom_search_engine("Kagi Search", "https://kagi.com/search?q=%s", "k\"1")
@@ -922,7 +923,12 @@ fn search_engines_and_keybindings_tables_round_trip() {
     for (engine, keyword) in [(SearchEngine::Google, "@goo"), (SearchEngine::Bing, "")] {
         settings.set_search_keyword(engine, keyword).unwrap();
     }
-    let mut bindings = crate::keybindings::KeyBindings::new();
+    let mut bindings = parse(original).unwrap().settings.keybindings;
+    assert_eq!(
+        bindings["find"],
+        [Chord::new('g', false, false), Chord::alt('1', false)]
+    );
+    assert_eq!(bindings["reload"], [Chord::alt('2', false)]);
     bindings.insert("new_tab".to_owned(), vec![Chord::new('k', true, false)]);
     bindings.insert("copy_address".to_owned(), Vec::new());
     bindings.insert(

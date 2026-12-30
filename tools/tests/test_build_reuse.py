@@ -12,6 +12,23 @@ from elaris_cli import common, cpp, engine, project, shots
 
 
 class NativeBuildTests(unittest.TestCase):
+    def test_fast_build_reuses_runtime_or_stops_before_compilation(self):
+        args = parser().parse_args(["build", "--fast"])
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \
+             patch.object(project, "sync_workspace_lockfile"), \
+             patch.object(project, "_build_stamp", return_value=Path(folder) / "stamp"), \
+             patch.object(engine, "local_runtime_is_current", return_value=False), \
+             patch.object(project.dev_engine, "resolve", return_value=None) as resolve, \
+             patch.object(engine, "build_for_elaris") as native, patch.object(project, "run_step") as cargo:
+            os.environ.pop("ELARIS_LADYBIRD_LIB_DIR", None)
+            with self.assertRaisesRegex(SystemExit, "setup --build"):
+                project.build(args)
+            cargo.assert_not_called()
+            resolve.return_value = Path(folder)
+            project.build(args)
+            self.assertIn("--features", cargo.call_args.args)
+            native.assert_not_called()
+
     def test_cmake_inputs_with_preserved_timestamps_invalidate_configuration(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

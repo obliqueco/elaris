@@ -26,6 +26,7 @@ pub(in crate::ui) use tab::{active_tab, icon_only};
 use tab::{divider, section_view};
 use toolbar::{navigation, navigation_contents, new_tab_button};
 pub(in crate::ui) use widths::full_tab;
+pub(in crate::ui) use widths::{StripWidths, hold_for_close};
 use widths::{Widths, unit_width};
 
 pub(crate) const SCROLL: &str = "horizontal-tabs-scroll";
@@ -128,13 +129,24 @@ pub(super) fn view(
     let window_controls = header::linux_window_controls(state, theme);
     #[cfg(elaris_ui = "linux")]
     let inset = (theme::ICON_BUTTON + theme::NAV_GAP) * window_controls.len() as f32;
-    let mut strip = titlebar_row("horizontal-tab-strip", inset, theme).on_layout_tx(
-        |state: &mut AppState, rect, tx| {
+    let mut strip = titlebar_row("horizontal-tab-strip", inset, theme)
+        .on_layout_tx(|state: &mut AppState, rect, tx| {
             state.tab_drag.set_strip_rect(rect);
             state.sidebar.horizontal_strip_width = Some(rect[2]);
             tx.live_only();
-        },
-    );
+        })
+        .on_hover_change(|state: &mut AppState, inside, tx| {
+            if state
+                .sidebar
+                .strip_widths
+                .get_mut()
+                .set_pointer_inside(inside)
+            {
+                tx.animated();
+            } else {
+                tx.live_only();
+            }
+        });
 
     // Compact tabs share their row with the toolbar: its start area and the address bar lead,
     // the tabs follow, and its end area trails.
@@ -426,7 +438,7 @@ pub(super) fn view(
         0.0
     };
     let spare = viewport_width - reserve - minimum;
-    widths.fit(state, &hidden, spare);
+    widths.fit(state, &hidden, spare, strip_for);
     let content_width = if spare > 0.0 {
         measure(&widths.tabs)
     } else {
@@ -441,6 +453,7 @@ pub(super) fn view(
         .h(theme::HORIZONTAL_TAB_HEIGHT)
         .center_y();
     let widths = Rc::new(widths);
+    state.sidebar.strip_widths.borrow_mut().show(&widths);
     let mut tracker = overflow::Tracker::new(overflow, &hidden);
     if overflow && !cx.system_screen_reader() && !state.browser.accessibility_active() {
         tracker.columns = columns::Columns::new(state, &regular, &widths, &tracker.folded);

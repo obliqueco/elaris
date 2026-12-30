@@ -6,7 +6,6 @@ now evolves on its own around what a browser needs. The decision is recorded in
 [ADR 0001](adr/0001-internalise-rune-as-elaris-ui.md).
 
 Elaris UI is internal. It is not published, has no public API guarantees, and Elaris is its only consumer.
-The proposed component-first application API is described in the [simpler API plan](elaris-ui-api-plan.md).
 See [SwiftUI in Rune](swiftui.md) for custom native views and [native surfaces](native-surfaces.md)
 for popovers, glass and presentation.
 
@@ -174,9 +173,6 @@ Elaris UI is first-party code. It keeps Rune's lint strictness where the code al
   `elaris-ui-media` 328, `elaris-ui-gpu` 104, `elaris-ui-text` 52, `elaris-ui-image` 38, `elaris-ui-spell` 16, `elaris-ui-core` 12,
   others 1-2 or none. Invariants have not been audited line by line.
 
-## Architecture review
-
-[`elaris-ui-review.md`](elaris-ui-review.md) records the migration-time review: dependencies, duplicated code, resource-lifetime and
-performance leads, existing motion and instrumentation, and candidate browser-specific primitives. It lists findings only.
+## Architecture
 
 [Phase 3 architecture](ui-architecture-phase-3.md) describes the implemented API and ownership changes and the motion follow-ups.

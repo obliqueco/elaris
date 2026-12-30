@@ -166,11 +166,11 @@ impl CompactStyle {
 
     #[inline(always)]
     pub fn eq_style(&self, other: &Style) -> bool {
-        !self.whole_rows() && self.eq_style_ignoring_whole(other)
+        self.justify_content_u8 & JUSTIFY_FLAGS == 0 && self.eq_style_ignoring_flags(other)
     }
 
     #[inline(always)]
-    fn eq_style_ignoring_whole(&self, other: &Style) -> bool {
+    fn eq_style_ignoring_flags(&self, other: &Style) -> bool {
         if let Some(extra) = &self.extra {
             return &**extra == other;
         }
@@ -182,7 +182,7 @@ impl CompactStyle {
             && self.box_flags == pack_box_flags(other.flex_direction, wrap_code, other.overflow.x, other.overflow.y)
             && self.align_items_u8 == pack_align_items(other.align_items)
             && self.align_self_u8 == pack_align_self(other.align_self)
-            && (self.justify_content_u8 & !JUSTIFY_WHOLE_ROWS) == pack_align_content(other.justify_content)
+            && (self.justify_content_u8 & !JUSTIFY_FLAGS) == pack_align_content(other.justify_content)
             && self.align_content_u8 == pack_align_content(other.align_content)
             && FlexboxItemStyle::flex_grow(self) == other.flex_grow
             && FlexboxItemStyle::flex_shrink(self) == other.flex_shrink
@@ -253,18 +253,18 @@ impl CompactStyle {
     #[cold]
     #[inline(never)]
     fn eq_cold(&self, other: &Self) -> bool {
-        if self.whole_rows() != other.whole_rows() {
+        if (self.justify_content_u8 ^ other.justify_content_u8) & JUSTIFY_FLAGS != 0 {
             return false;
         }
         match (&self.extra, &other.extra) {
             (Some(a), Some(b)) => a == b,
             (Some(a), None) => {
-                (other.justify_content_u8 & !JUSTIFY_WHOLE_ROWS) == pack_align_content(a.justify_content)
-                    && other.eq_style_ignoring_whole(a)
+                (other.justify_content_u8 & !JUSTIFY_FLAGS) == pack_align_content(a.justify_content)
+                    && other.eq_style_ignoring_flags(a)
             }
             (None, Some(b)) => {
-                (self.justify_content_u8 & !JUSTIFY_WHOLE_ROWS) == pack_align_content(b.justify_content)
-                    && self.eq_style_ignoring_whole(b)
+                (self.justify_content_u8 & !JUSTIFY_FLAGS) == pack_align_content(b.justify_content)
+                    && self.eq_style_ignoring_flags(b)
             }
             (None, None) => unreachable!(),
         }

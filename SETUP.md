@@ -2,6 +2,8 @@
 
 These steps build Elaris from source. To try the public beta without compiling it, follow the [install guide](docs/install.md).
 
+**Already set up?** Use `./elaris build --fast` to compile the debug browser without launching it. It uses a current local Ladybird or a verified prebuilt runtime and stops if neither is available. Use `./elaris build --ui` for interface work, `./elaris build --ladybird` for just the engine and bridge, or `./elaris build` to compile both from source.
+
 ## 1. Install the bootstrap tools
 
 You need Git and Python 3.9 or newer before `./elaris` can run.
@@ -51,6 +53,7 @@ With [GitHub CLI](https://cli.github.com/) signed in to github.com and read acce
 ```sh
 ./elaris setup --run       # first time
 ./elaris run               # after editing Elaris
+./elaris build --fast      # compile without launching or rebuilding Ladybird
 ```
 
 A compatible Ladybird already built locally is used first, even if your Rust UI changed. Otherwise, a matching
@@ -61,7 +64,9 @@ newer, at least the producer's macOS version. Keep Xcode selected for app icons 
 The CLI never prompts for GitHub credentials. A verified engine in `build/dev-engines/` works offline for up
 to seven days from the actual native build, not from any later artifact upload. UI-only edits do not invalidate it.
 
-Without a fresh match, the CLI asks before compiling Ladybird. This is expected on a feature branch that
+Without a fresh match, `build --fast` stops instead of starting an engine build. Run `./elaris setup --build` to install prerequisites and build both from source, or `./elaris build` if the prerequisites are already installed.
+
+`setup --run` and `run` ask before compiling Ladybird. This is expected on a feature branch that
 changes native inputs before a matching build exists on main. The default answer is no. Noninteractive runs
 never start the build unless you explicitly allow it:
 
@@ -161,7 +166,7 @@ For editor integration, open the repository as a [Dev Container](.devcontainer/d
 
 `./elaris build --ui` and `cargo build --locked` share the debug build. On macOS the launcher keeps Apple's implicit Python SDK paths out of debug Cargo commands and respects explicit compiler settings. `./elaris run --linux-ui` shares intermediate files but keeps its executable under `target/linux-ui/`, separate from the normal executable.
 
-If `target/` reaches 50 GiB, the CLI has a 10% chance of running `cargo clean` before a build. For a repeatable warm build, use `ELARIS_AUTO_CLEAN_CHANCE=0 ./elaris build --ui`. To preview what you can reclaim without clearing the entire build, run `./elaris clean --stale --dry-run`.
+Builds preserve Cargo’s cache by default. Preview old incremental caches with `./elaris clean --stale --dry-run`. To opt back into a 10% chance of a full clean once `target/` reaches 50 GiB, set `ELARIS_AUTO_CLEAN_CHANCE=0.1`.
 
 `./elaris build --ladybird` skips unchanged dependency and configure steps and lets Ninja check which targets need rebuilding.
 

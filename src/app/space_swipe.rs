@@ -32,8 +32,8 @@ const BAND_REACH: f32 = 0.5;
 
 /// Past the last space, Arc offers a new one (`NewSpaceSwipe`): the tab list overscrolls on a
 /// band softer than the space swipe's own, and the feedback at the edge is fully out at
-/// `NEW_SHOW` points of it and its ring full at `NEW_FILL`. A lift makes a space if the ring had
-/// been full for `NEW_HOLD`.
+/// `NEW_SHOW` points of it. A lift makes a space after holding at or beyond `NEW_FILL` for
+/// `NEW_HOLD`.
 pub(crate) const NEW_SHOW: f32 = 15.0;
 pub(crate) const NEW_FILL: f32 = 22.5;
 const NEW_HOLD: Duration = Duration::from_millis(100);
@@ -54,7 +54,7 @@ pub(crate) enum Outcome {
     Stay,
     /// To the space this many places on: `-1` is the one before.
     Switch(isize),
-    /// Past the last space with the ring full: a space is made.
+    /// Past the last space with the pull held: a space is made.
     NewSpace,
 }
 
@@ -88,7 +88,7 @@ pub(crate) struct SpaceSwipe {
     samples: VecDeque<(Instant, f32)>,
     /// The lift or last momentum delta of a released swipe.
     coasting: Option<Instant>,
-    /// Since when the pull past the last space has had its ring full, if it has.
+    /// Since when the pull past the last space has reached the threshold, if it has.
     full_since: Option<Instant>,
 }
 
@@ -174,7 +174,7 @@ impl SpaceSwipe {
                 {
                     self.samples.pop_front();
                 }
-                // The ring fills as the overscroll passes `NEW_FILL`, and starts over if it
+                // The hold starts as the overscroll passes `NEW_FILL`, and starts over if it
                 // falls back.
                 let pulled = if after {
                     0.0

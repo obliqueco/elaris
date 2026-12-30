@@ -18,6 +18,7 @@ def shots_environment(args: argparse.Namespace) -> dict:
         ("ELARIS_SETTINGS_ONLY", only),
         ("ELARIS_SHOTS_BASELINE", args.baseline.resolve() if args.baseline else None),
         ("ELARIS_SETTINGS_SCALE", args.scale),
+        ("ELARIS_SETTINGS_FONT", args.font),
         ("ELARIS_SHOTS_TOLERANCE", args.tolerance),
     ):
         if value is not None:
@@ -63,5 +64,6 @@ def register_commands(commands) -> None:
     command.add_argument("--out", type=Path, default=DEFAULT_OUTPUT, help=f"Where to write captures (default {DEFAULT_OUTPUT.relative_to(ROOT)})")
     command.add_argument("--baseline", type=Path, help="Folder of earlier captures to compare with")
     command.add_argument("--scale", type=float, help="Device scale; fractional values such as 1.25 test pixel snapping")
+    command.add_argument("--font", help="Interface font to capture in, such as 'IBM Plex Mono' (bundled, and much wider than Inter)")
     command.add_argument("--tolerance", type=int, help="Per-channel difference to ignore, 0-255 (default 2)")
     command.set_defaults(handler=shots)

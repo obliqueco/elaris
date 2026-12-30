@@ -12,6 +12,15 @@ use elaris_ui::{Cx, El, Env, Runtime};
 
 const ORIGIN: &str = "https://example.com";
 
+pub(super) fn window_with_site_controls(state: &AppState, cx: &mut Cx<AppState>) -> El {
+    let window = crate::ui::view(state, cx);
+    #[cfg(elaris_ui = "macos")]
+    if state.site_permissions_open {
+        return window.child(panel(state, cx).absolute(0.0, 0.0));
+    }
+    window
+}
+
 /// The panel alone, on the page the state is on, applying edits to the state as the Rune popover does.
 fn panel(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let site = SiteControlPresentation::from_state(state);
@@ -1241,4 +1250,51 @@ fn moving_a_tab_between_spaces_keeps_its_extension_actions() {
     state.browser.activate_tab(tab);
     let panel = runtime(state);
     assert!(panel.presented("extension-1").is_some());
+}
+
+// macOS shows both natively.
+#[cfg(not(elaris_ui = "macos"))]
+#[test]
+fn the_panel_and_the_right_click_menu_share_one_look() {
+    use elaris_session::spaces::SpaceTheme;
+
+    for dark in [false, true] {
+        for space in [None, Some(SpaceTheme::default())] {
+            let mut state = extension_site(1);
+            let id = state.browser.active_tab().unwrap().id();
+            state
+                .browser
+                .tab_mut(id)
+                .unwrap()
+                .update(TabUpdate::NavigationCommitted(ORIGIN.into()));
+            state.settings.glass_enabled = false;
+            state.set_space_theme(space);
+            state.site_permissions_open = true;
+            let env = Env::new(dark, 1.0);
+            let mut ui = Runtime::new(state, window_with_site_controls, (900.0, 700.0), env);
+            let fill = |ui: &mut Runtime<AppState>, key: &str| {
+                for _ in 0..60 {
+                    ui.frame(1.0 / 60.0);
+                }
+                ui.elements()
+                    .into_iter()
+                    .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("{key} is not shown"))
+                    .fill
+            };
+            let theme = crate::ui::theme::for_window(&ui.state, dark);
+            for tile in ["site-action-0", "extension-1", "site-extensions-add"] {
+                assert_eq!(fill(&mut ui, tile), theme.overlay_control, "{tile}");
+            }
+            assert_eq!(fill(&mut ui, "site-controls-popover"), theme.overlay_panel);
+            ui.update(|state, _| {
+                state.site_permissions_open = false;
+                state.open_context_menu(None, elaris_ui::PointerPress { x: 60.0, y: 60.0 });
+            });
+            assert_eq!(
+                fill(&mut ui, "sidebar-context-menu-menu"),
+                theme.overlay_panel
+            );
+        }
+    }
 }

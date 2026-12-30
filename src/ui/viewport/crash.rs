@@ -60,7 +60,7 @@ pub(super) fn crash_page(tab: &Tab, theme: &Theme) -> Option<El> {
             tab,
             theme,
             &icons::SHIELD,
-            "This Page Was Blocked",
+            "This page was blocked",
             format!(
                 "Elaris Shields stopped {host} from loading. Allow Anyway pauses Shields for this site for the rest of this session."
             ),
@@ -85,7 +85,9 @@ pub(super) fn crash_page(tab: &Tab, theme: &Theme) -> Option<El> {
         (
             &icons::INFO,
             "This page crashed",
-            format!("Something went wrong while showing {site}. Reloading usually brings it back."),
+            format!(
+                "The page process for {site} stopped unexpectedly. Reloading usually brings it back."
+            ),
         )
     };
     Some(error_card(tab, theme, glyph, title, detail, None, true))

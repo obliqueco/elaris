@@ -1045,3 +1045,125 @@ fn moving_a_tab_out_of_the_split_picker_leaves_no_empty_pane_behind() {
     assert!(browser.split.is_none());
     assert_eq!(browser.active_tab().map(Tab::id), Some(stays));
 }
+
+#[test]
+fn a_space_returns_to_its_shared_favourite_after_switching_spaces() {
+    let (mut browser, work) = two_spaces();
+    let home = browser.spaces().first();
+    let empty = browser
+        .create_space("Empty", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    let _home_tab = browser.open_tab("https://home.example/").unwrap();
+    let fav = favourite(&mut browser, "https://fav.example/");
+    browser.focus_space(work);
+    let work_tab = browser.open_tab("https://work.example/").unwrap();
+
+    browser.focus_space(home);
+    browser.activate_tab(fav);
+    browser.focus_space(work);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(work_tab));
+
+    browser.focus_space(home);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(fav));
+
+    // A direct jump to a tab in another space also remembers the shared favourite.
+    browser.activate_tab(work_tab);
+    assert_eq!(browser.active_space(), work);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(work_tab));
+    browser.focus_space(home);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(fav));
+
+    // An unvisited empty space still opens blank rather than adopting a shared favourite.
+    browser.focus_space(empty);
+    assert!(browser.active_tab().is_none());
+    // Leaving an empty space on a shared favourite still brings it back on return.
+    browser.activate_tab(fav);
+    browser.focus_space(work);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(work_tab));
+    browser.focus_space(empty);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(fav));
+}
+
+#[test]
+fn a_space_falls_back_when_its_remembered_favourite_is_closed_or_removed() {
+    // Closed while in another space.
+    let (mut browser, work) = two_spaces();
+    let home = browser.spaces().first();
+    let home_tab = browser.open_tab("https://home.example/").unwrap();
+    let fav = favourite(&mut browser, "https://fav.example/");
+    browser.focus_space(work);
+    let _work_tab = browser.open_tab("https://work.example/").unwrap();
+    browser.focus_space(home);
+    browser.activate_tab(fav);
+    browser.focus_space(work);
+    browser.close_tab(fav);
+    browser.focus_space(home);
+    assert_eq!(browser.active_space(), home);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(home_tab));
+
+    // Unfavourited (moved to Regular) while in another space.
+    let (mut browser, work) = two_spaces();
+    let home = browser.spaces().first();
+    let home_tab = browser.open_tab("https://home.example/").unwrap();
+    let fav = favourite(&mut browser, "https://fav.example/");
+    browser.focus_space(work);
+    let _work_tab = browser.open_tab("https://work.example/").unwrap();
+    browser.focus_space(home);
+    browser.activate_tab(fav);
+    browser.focus_space(work);
+    browser.move_tab_to(fav, TabSection::Regular, 0).unwrap();
+    browser.focus_space(home);
+    assert_eq!(browser.active_space(), home);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(home_tab));
+
+    // Separate favourites enabled while in another space so the favourite belongs there.
+    let (mut browser, work) = two_spaces();
+    let home = browser.spaces().first();
+    let home_tab = browser.open_tab("https://home.example/").unwrap();
+    let fav = favourite(&mut browser, "https://fav.example/");
+    browser.focus_space(work);
+    let _work_tab = browser.open_tab("https://work.example/").unwrap();
+    browser.focus_space(home);
+    browser.activate_tab(fav);
+    browser.focus_space(work);
+    browser.set_separate_favourites(true);
+    assert_eq!(browser.tab(fav).unwrap().favourite_space(), Some(work));
+    browser.focus_space(home);
+    assert_eq!(browser.active_space(), home);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(home_tab));
+}
+
+#[test]
+fn separate_favourites_return_when_switching_back_and_fall_back_if_closed() {
+    let (mut browser, work) = two_spaces();
+    let home = browser.spaces().first();
+    browser.set_separate_favourites(true);
+    let home_tab = browser.open_tab("https://home.example/").unwrap();
+    let home_fav = favourite(&mut browser, "https://home-fav.example/");
+    browser.focus_space(work);
+    let work_tab = browser.open_tab("https://work.example/").unwrap();
+    let work_fav = favourite(&mut browser, "https://work-fav.example/");
+
+    browser.focus_space(home);
+    browser.activate_tab(home_fav);
+    browser.focus_space(work);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(work_tab));
+    browser.activate_tab(work_fav);
+    browser.focus_space(home);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(home_fav));
+    browser.focus_space(work);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(work_fav));
+
+    // Removing the home favourite while away makes Home fall back to its own tab.
+    browser.close_tab(home_fav);
+    browser.focus_space(home);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(home_tab));
+}
+
+#[test]
+fn remember_space_tab_accepts_a_shared_favourite_from_another_space() {
+    let (mut browser, work) = two_spaces();
+    let fav = favourite(&mut browser, "https://fav.example/");
+    browser.remember_space_tab(work, fav);
+    assert_eq!(browser.remembered_tab(work), Some(fav));
+}

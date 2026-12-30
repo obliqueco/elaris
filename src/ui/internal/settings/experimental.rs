@@ -14,9 +14,16 @@ const EXPERIMENTS: &[Experiment] = &[Experiment {
     entry: Entry::new(
         "webpage-themes",
         "Use webpage themes",
-        "Match the window to the active page’s colour. Turn this off to use your space theme again.",
+        "Match the window to the active page’s colour instead of your space theme.",
     )
-    .keywords(&["experimental", "labs", "website", "theme-color", "tint", "custom"]),
+    .keywords(&[
+        "experimental",
+        "labs",
+        "website",
+        "theme-color",
+        "tint",
+        "custom",
+    ]),
     enabled: |s| s.settings.webpage_themes,
     set: AppState::set_webpage_themes,
 }];

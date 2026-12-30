@@ -23,7 +23,7 @@ fn window(private: bool) -> (Runtime<AppState>, FakeEngine, TabId) {
     state.browser.connect(engine);
     let mut runtime = Runtime::new(
         state,
-        crate::ui::view,
+        super::site_controls::window_with_site_controls,
         (1080.0, 720.0),
         Env::new(false, 1.0),
     );

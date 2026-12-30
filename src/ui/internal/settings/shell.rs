@@ -124,7 +124,8 @@ fn content(
 }
 
 pub(super) fn control_width(cx: &PageContext) -> f32 {
-    theme::PAGE_CONTROL_WIDTH
+    cx.theme
+        .widen(theme::PAGE_CONTROL_WIDTH)
         .min(cx.width - 2.0 * (inset(cx) + theme::PAGE_GROUP_PADDING + space::S1))
 }
 

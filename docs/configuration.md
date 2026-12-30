@@ -56,9 +56,12 @@ transparency, Elaris uses a solid background. On Hyprland, Elaris also checks th
 blur switch once a second, even when another window has focus. While the switch is off or
 cannot be read, the window is solid and asks for no blur. Glass returns when blur is on again.
 
-The tint keeps a minimum strength even at maximum transparency, so text stays readable over any
-wallpaper. In dark mode that minimum is much stronger unless Hyprland confirms standard dynamic
-range blending, because HDR and linear blending let more of a bright wallpaper through.
+Without Increase Contrast, Glass has no minimum tint strength so the transparency slider reaches
+clear blurred glass on every compositor; if text is hard to read over a bright or busy wallpaper,
+lower transparency or turn Increase Contrast on. With Increase Contrast on, the tint keeps a
+minimum strength even at maximum transparency, so text stays readable over any wallpaper. In dark
+mode that minimum is stronger unless Hyprland confirms standard dynamic range blending, because
+HDR and linear blending let more of a bright wallpaper through.
 
 ## Spare renderer
 
@@ -229,8 +232,9 @@ Under **Settings → Privacy & security → Clear data on quit**, choose **Show 
 Select what Elaris should clear on a normal quit. Nothing is selected by default. Each profile used
 during the session has its own selection. Closing a window doesn't trigger cleanup, but a
 profile whose windows were all closed earlier is still cleared on quit if you opted in.
-Clearing cookies and site data signs you out. Clearing history or finished download records
-does not remove bookmarks, open tabs, or downloaded files.
+Clearing cookies and site data signs you out. Clearing history also removes archived tabs, and
+regular tabs won’t reopen the next time you start Elaris. Bookmarks, favourites and pinned tabs
+stay. Clearing finished download records does not remove the downloaded files.
 Force quit and power loss can interrupt cleanup. Elaris reports an unconfirmed cleanup in
 Privacy settings the next time it starts.
 
@@ -258,9 +262,9 @@ In **Settings → General → Downloads**, select **Choose Folder…** next to *
 **Ask where to save each file** is off by default. Turn it on to choose
 a name and folder for each download. The dialog starts in the profile’s folder each time.
 
-**Hide the Downloads button at startup** keeps the button hidden until the first download
-of the session. You can still open the history with **Command+Shift+J** on macOS or
-**Ctrl+J** on Linux.
+**Show the Downloads button only after a download** keeps the button hidden at startup
+until the first download of the session. You can still open the history with
+**Command+Shift+J** on macOS or **Ctrl+J** on Linux.
 
 ```toml
 [downloads]
@@ -414,6 +418,8 @@ is never narrower than its rows need.
 
 On Linux, an empty `start` row gives its space to the sidebar's content. Add a `spacer` to keep the
 row without any buttons. On macOS the row always stays, since it holds the window controls.
+With the row empty, the address bar's outer corner follows the window's rounded corner on Hyprland and
+Umbriel, which report their corner radius setting. A window rule that changes it for Elaris alone is not seen.
 
 An area left out of the file keeps its default buttons, except those the other area lists. A button
 listed in both areas stays in `start`.
@@ -530,7 +536,7 @@ defaults.
 ```toml
 [keybindings]
 new_tab = "mod+k"                          # one chord
-toggle_sidebar = ["mod+shift+s", "mod+e"]  # several; menus show the first
+toggle_sidebar = ["mod+shift+s", "mod+e"]  # menus show the first usable chord
 copy_address = ""                          # no keys at all
 ```
 
@@ -541,19 +547,29 @@ key as `plus`. Use `ctrl` for physical Control on either platform. Named keys in
 `pageup` and `pagedown`. Function keys `f1` to `f19` can be used alone or with `shift`.
 Modifier names are case-insensitive.
 
+On Linux a chord can also use `alt` alone or with `shift`. Write the unshifted key on your
+layout, for example `alt+shift+1` for Alt+Shift+1 on a US keyboard, even though Shift+1 types
+`!`. The browser gets a matching shortcut before a web page or extension, unless the desktop
+takes it first. AltGr still types characters.
+
+On macOS, Option types characters. Elaris reports and skips Alt-only chords but keeps them
+in the file when you edit other shortcuts. For example, `find = ["mod+g", "alt+1"]` binds
+Command+G on macOS. If every chord for an action is Alt-only, its default keys stay active
+on macOS. Clearing or resetting the action still replaces or removes its entire entry.
+
 Overrides win: a chord you assign is removed from whichever action had it by default. These are
 reported in Settings and skipped:
 
 - an unknown action name;
 - two actions claiming the same chord (the first in alphabetical order keeps it);
 - a chord reserved for editing or the application: `mod` with `z`, `shift+z`, `x`, `c`, `v`, `a`
-  or `q`, and on macOS `h` and `m`.
+  or `q`, on macOS `h` and `m`, and on Linux `alt+tab`.
 
 By default, Control+Page Up and Control+Page Down switch immediately to the previous or
 next tab in the current space. Control+Tab and Control+Shift+Tab preview recently used
 tabs until you release Control. Rebind each direction separately in **Settings → Keyboard shortcuts**.
 With a `mod` binding, release Command on macOS or Control on Linux to select the tab.
-Function keys without a primary modifier switch immediately.
+Function keys and Linux `alt` chords without a primary modifier switch immediately.
 
 Escape remains contextual. Use `mod+k` to search commands by name, including
 ones without a default shortcut. Numbered shortcuts follow the current order of tabs and spaces.

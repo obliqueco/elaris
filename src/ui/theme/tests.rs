@@ -82,57 +82,144 @@ fn equal_strength_washes_keep_even_lightness_around_the_wheel() {
     }
 }
 
+struct SystemPrefsGuard;
+
+impl Drop for SystemPrefsGuard {
+    fn drop(&mut self) {
+        SRGB_DESKTOP.set(false);
+        follow_compositor_blur(false);
+        follow_system_contrast(false);
+    }
+}
+
 #[test]
 fn mixed_chrome_stays_legible_at_the_edges_of_the_wheel() {
     let settings = Settings::default();
+    let _guard = SystemPrefsGuard;
     follow_compositor_blur(true);
-    for (dark, srgb, intensity) in [false, true]
-        .into_iter()
-        .flat_map(|dark| {
-            [false, true].map(|srgb| [1, 50, 100].map(|intensity| (dark, srgb, intensity)))
-        })
-        .flatten()
-    {
-        SRGB_DESKTOP.set(srgb);
-        for hue in (0..360).step_by(10) {
-            let mix = SpaceTheme {
-                colors: [0, 95, 200].map(|offset| ThemePoint {
-                    hue: (hue + offset) % 360,
-                    saturation: 100,
-                }),
-                mode: if dark {
-                    ThemeMode::Dark
-                } else {
-                    ThemeMode::Light
-                },
-                intensity,
-                ..Default::default()
-            };
-            let theme = for_mix(&settings, mix, !dark);
-            for stop in theme.wash.unwrap().colors {
-                let background = if dark && !srgb {
-                    paint(stop, Color::WHITE)
-                } else {
-                    srgb_over(stop, if dark { Color::WHITE } else { Color::BLACK })
+    let contrast_modes: &[bool] = if cfg!(elaris_ui = "macos") {
+        &[false, true]
+    } else {
+        &[true]
+    };
+    for &increased_contrast in contrast_modes {
+        follow_system_contrast(increased_contrast);
+        for (dark, srgb, intensity) in [false, true]
+            .into_iter()
+            .flat_map(|dark| {
+                [false, true].map(|srgb| [1, 50, 100].map(|intensity| (dark, srgb, intensity)))
+            })
+            .flatten()
+        {
+            SRGB_DESKTOP.set(srgb);
+            for hue in (0..360).step_by(10) {
+                let mix = SpaceTheme {
+                    colors: [0, 95, 200].map(|offset| ThemePoint {
+                        hue: (hue + offset) % 360,
+                        saturation: 100,
+                    }),
+                    mode: if dark {
+                        ThemeMode::Dark
+                    } else {
+                        ThemeMode::Light
+                    },
+                    intensity,
+                    ..Default::default()
                 };
-                for layer in [Color::TRANSPARENT, theme.address_field, theme.tab_active] {
-                    let bg = paint(theme.press, paint(layer, background));
-                    for (ink, minimum) in [
-                        (theme.text, 4.5),
-                        (theme.text_muted, 4.5),
-                        (theme.focus, 3.0),
-                    ] {
-                        assert!(
-                            contrast(ink, bg) >= minimum,
-                            "dark={dark}, srgb={srgb}, intensity={intensity}, hue={hue}, {ink:?} on {bg:?}"
-                        );
+                let theme = for_mix(&settings, mix, !dark);
+                for stop in theme.wash.unwrap().colors {
+                    let background = if dark && !srgb {
+                        paint(stop, Color::WHITE)
+                    } else {
+                        srgb_over(stop, if dark { Color::WHITE } else { Color::BLACK })
+                    };
+                    for layer in [Color::TRANSPARENT, theme.address_field, theme.tab_active] {
+                        let bg = paint(theme.press, paint(layer, background));
+                        for (ink, minimum) in [
+                            (theme.text, 4.5),
+                            (theme.text_muted, 4.5),
+                            (theme.accent, 3.0),
+                            (theme.focus, 3.0),
+                        ] {
+                            assert!(
+                                contrast(ink, bg) >= minimum,
+                                "increased={increased_contrast}, dark={dark}, srgb={srgb}, intensity={intensity}, hue={hue}, {ink:?} on {bg:?}"
+                            );
+                        }
                     }
                 }
             }
         }
     }
-    SRGB_DESKTOP.set(false);
-    follow_compositor_blur(false);
+}
+
+#[cfg(elaris_ui = "linux")]
+#[test]
+fn wayland_mix_stays_translucent_with_legible_stops() {
+    let settings = Settings::default();
+    let _guard = SystemPrefsGuard;
+    follow_compositor_blur(true);
+    follow_system_contrast(false);
+    for srgb in [false, true] {
+        SRGB_DESKTOP.set(srgb);
+        for dark in [false, true] {
+            for system_dark in [false, true] {
+                let mode = if dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                };
+                let default_mix = SpaceTheme {
+                    mode,
+                    ..Default::default()
+                };
+                let default_theme = for_mix(&settings, default_mix, system_dark);
+                let expected_default = 0.55 + 0.40 * (f32::from(default_mix.intensity) / 100.0);
+                assert!(
+                    (default_theme.window.a - expected_default).abs() < 1e-5,
+                    "srgb={srgb}, dark={dark}, system_dark={system_dark}, alpha={}",
+                    default_theme.window.a
+                );
+
+                let full_mix = SpaceTheme {
+                    colors: [0, 95, 200].map(|hue| ThemePoint {
+                        hue,
+                        saturation: 100,
+                    }),
+                    mode,
+                    intensity: 100,
+                    ..Default::default()
+                };
+                let full_theme = for_mix(&settings, full_mix, system_dark);
+                assert!(
+                    (full_theme.window.a - 0.95).abs() < 1e-5,
+                    "srgb={srgb}, dark={dark}, system_dark={system_dark}, alpha={}",
+                    full_theme.window.a
+                );
+                for stop in full_theme.wash.unwrap().colors {
+                    let background = stop.alpha(1.0);
+                    for layer in [
+                        Color::TRANSPARENT,
+                        full_theme.address_field,
+                        full_theme.tab_active,
+                    ] {
+                        let bg = paint(full_theme.press, paint(layer, background));
+                        for (ink, minimum) in [
+                            (full_theme.text, 4.5),
+                            (full_theme.text_muted, 4.5),
+                            (full_theme.accent, 3.0),
+                            (full_theme.focus, 3.0),
+                        ] {
+                            assert!(
+                                contrast(ink, bg) >= minimum,
+                                "srgb={srgb}, dark={dark}, system_dark={system_dark}, {ink:?} on {bg:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -459,9 +546,9 @@ fn themes_follow_the_systems_contrast_preference() {
     assert_ne!(normal.control_border, increased.control_border);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(elaris_ui = "linux")]
 #[test]
-fn wayland_tabs_stay_readable_even_when_the_compositor_skips_blur() {
+fn wayland_tabs_stay_readable_with_increased_contrast_without_blur() {
     fn check_rows(t: &Theme, window: Color, blend: fn(Color, Color) -> Color) {
         for state in [Color::TRANSPARENT, t.hover, t.press] {
             let inactive = blend(state, window);
@@ -482,7 +569,9 @@ fn wayland_tabs_stay_readable_even_when_the_compositor_skips_blur() {
         }
     }
 
+    let _guard = SystemPrefsGuard;
     follow_compositor_blur(true);
+    follow_system_contrast(true);
     for (dark, srgb) in [(true, true), (true, false), (false, true), (false, false)] {
         SRGB_DESKTOP.set(srgb);
         let mut last_alpha = 0.0;
@@ -504,8 +593,60 @@ fn wayland_tabs_stay_readable_even_when_the_compositor_skips_blur() {
             last_alpha = t.window.a;
         }
     }
-    SRGB_DESKTOP.set(false);
-    follow_compositor_blur(false);
+}
+
+#[cfg(elaris_ui = "linux")]
+#[test]
+fn wayland_tint_spans_clear_glass_to_frosted_without_inverting_ink() {
+    let _guard = SystemPrefsGuard;
+    follow_compositor_blur(true);
+    follow_system_contrast(false);
+    for srgb in [false, true] {
+        SRGB_DESKTOP.set(srgb);
+        for dark in [true, false] {
+            let solid = for_settings(
+                &Settings {
+                    glass_enabled: false,
+                    ..Settings::default()
+                },
+                dark,
+            );
+            let mut last_alpha: Option<f32> = None;
+            for tint_opacity in 0..=100 {
+                let settings = Settings {
+                    glass_enabled: true,
+                    tint_opacity,
+                    ..Settings::default()
+                };
+                let t = for_settings(&settings, dark);
+                if let Some(prev) = last_alpha {
+                    assert!(
+                        t.window.a > prev,
+                        "srgb={srgb}, dark={dark}, tint={tint_opacity}: {} <= {prev}",
+                        t.window.a
+                    );
+                }
+                last_alpha = Some(t.window.a);
+                assert_eq!(t.text_muted, solid.text_muted);
+                assert_eq!(t.focus, solid.focus);
+            }
+            let alpha_at = |tint_opacity| {
+                for_settings(
+                    &Settings {
+                        glass_enabled: true,
+                        tint_opacity,
+                        ..Settings::default()
+                    },
+                    dark,
+                )
+                .window
+                .a
+            };
+            assert_eq!(alpha_at(0), 0.0);
+            assert!((alpha_at(20) - 0.306).abs() < 1e-5);
+            assert!((alpha_at(100) - 0.85).abs() < 1e-5);
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -691,5 +832,136 @@ fn a_digest_tells_themes_apart_by_every_part() {
         let mut changed = theme.clone();
         change(&mut changed);
         assert_ne!(changed.digest(), theme.digest(), "change {index}");
+    }
+}
+
+fn space_theme(hue: u16, saturation: u8, intensity: u8, dark: bool) -> Theme {
+    let mix = SpaceTheme {
+        colors: [ThemePoint { hue, saturation }; 3],
+        count: 1,
+        intensity,
+        mode: if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        ..Default::default()
+    };
+    for_mix(&Settings::default(), mix, dark)
+}
+
+#[test]
+fn menus_and_panels_share_a_colour_tinted_as_strongly_as_the_space() {
+    let chroma = |color: Color| {
+        let [_, a, b, _] = color.to_oklab();
+        a.hypot(b)
+    };
+    for dark in [false, true] {
+        let plain = palette(dark, true, 100);
+        for theme in [&plain, &space_theme(216, 81, 80, dark)] {
+            for style in [theme.menu_style(false), theme.context_menu_style()] {
+                assert_eq!(style.panel, theme.overlay_panel);
+            }
+        }
+        for hue in (0..360).step_by(30) {
+            let [faint, medium, strong] =
+                [0, 50, 100].map(|strength| space_theme(hue, 100, strength, dark).overlay_panel);
+            let case = format!("hue {hue}, dark {dark}");
+            assert!(chroma(plain.overlay_panel) < chroma(medium), "{case}");
+            assert!(chroma(faint) < chroma(medium), "{case}");
+            assert!(chroma(medium) < chroma(strong), "{case}");
+            let shift = (faint.to_oklab()[0] - strong.to_oklab()[0]).abs();
+            assert!(shift < 0.06, "{case}: lightness moved {shift}");
+        }
+    }
+}
+
+#[test]
+fn panel_content_stays_readable_in_every_space_theme() {
+    let _guard = SystemPrefsGuard;
+    follow_compositor_blur(true);
+    let mut failures = Vec::new();
+    let mut check = |theme: Theme, case: String| {
+        let theme = theme.for_panel();
+        let backdrop = if theme.dark {
+            Color::WHITE
+        } else {
+            Color::BLACK
+        };
+        let mut require = |name: &str, ink, background, minimum| {
+            let ratio = contrast(ink, background);
+            if ratio < minimum {
+                failures.push(format!(
+                    "{case}: {name} on {} {ratio:.2} < {minimum}",
+                    background.hex()
+                ));
+            }
+        };
+        for over in [paint as fn(Color, Color) -> Color, srgb_over] {
+            let states = |base| {
+                let hovered = over(theme.hover, base);
+                [base, hovered, over(theme.press, hovered)]
+            };
+            let frosted = over(theme.menu_glass(theme.overlay_panel), backdrop);
+            for panel in [theme.overlay_panel, frosted] {
+                for row in states(panel) {
+                    require("row text", theme.text, row, 4.5);
+                    require("row value", theme.text_muted, row, 4.5);
+                    require("focus ring", theme.focus, row, 3.0);
+                    let well = over(theme.overlay_control, row);
+                    require("icon badge", theme.icon, well, 3.0);
+                    for (name, ink) in [("accent", theme.accent), ("danger", theme.danger)] {
+                        require(name, ink, over(ink.alpha(BADGE_TINT), row), 3.0);
+                    }
+                }
+                let card = over(theme.overlay_control, panel);
+                for button in states(card) {
+                    require("button text", theme.text, button, 4.5);
+                    require("button icon", theme.icon, button, 3.0);
+                }
+                require("card note", theme.text_muted, card, 4.5);
+                require("card warning", theme.danger, card, 3.0);
+                let well = over(theme.overlay_control, card);
+                require("inactive shields badge", theme.icon, well, 3.0);
+            }
+        }
+    };
+    for increased in [false, true] {
+        follow_system_contrast(increased);
+        for dark in [false, true] {
+            let case = format!("dark {dark}, increased contrast {increased}");
+            for accent in AccentColor::ALL {
+                let mut settings = Settings::default();
+                settings.set_accent_color(accent);
+                check(for_settings(&settings, dark), format!("{accent:?}, {case}"));
+            }
+            for hue in (0..360).step_by(15) {
+                for saturation in [0, 50, 100] {
+                    for strength in [0, 50, 100] {
+                        check(
+                            space_theme(hue, saturation, strength, dark),
+                            format!("hue {hue}, {saturation}% at {strength}%, {case}"),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn increased_contrast_keeps_menus_and_panels_solid() {
+    let _guard = SystemPrefsGuard;
+    let mut state = crate::app::AppState::new(None);
+    state.settings.glass_enabled = true;
+    for theme in [None, Some(SpaceTheme::default())] {
+        state.set_space_theme(theme);
+        for increased in [false, true] {
+            follow_compositor_blur(true);
+            follow_system_contrast(increased);
+            assert_eq!(menu_panel_glass(&state), !increased);
+            assert_eq!(window_panel_glass(&state), !increased);
+        }
     }
 }

@@ -41,10 +41,11 @@ pub(crate) struct SidebarState {
     /// Hidden, leaving the page the window's width.
     pub(crate) collapsed: bool,
     collapsing: bool,
+    toggling: bool,
     tab_navigation: elaris_ui_kit::RovingFocus,
     pub(crate) pending_background_rows: Vec<crate::tab::TabId>,
     scrub: Option<(crate::tab::TabId, f64)>,
-    expanded_players: std::collections::HashMap<crate::tab::TabId, usize>,
+    players: player::Stack,
     reveal: reveal::Reveal,
     pager: spaces::Pager,
     /// Collapsed, but floating over the page while the pointer is on it.
@@ -79,8 +80,7 @@ pub(crate) struct SidebarState {
     /// [`ToolbarArea`]: elaris_core::settings::ToolbarArea
     pub(in crate::ui) toolbar_reserved: [Option<f32>; 2],
     pub(in crate::ui) overflow_menu_open: bool,
-    pub(in crate::ui) preferred_tab_widths:
-        std::cell::RefCell<std::collections::HashMap<crate::tab::TabId, f32>>,
+    pub(in crate::ui) strip_widths: std::cell::RefCell<crate::ui::horizontal_tabs::StripWidths>,
     pub(in crate::ui) hover: hover::Hover,
     pub(crate) folder_panel: folder_panel::FolderPanel,
     /// The part of a split item under the pointer, by key: a badge grows.
@@ -104,10 +104,11 @@ impl Default for SidebarState {
             resize_motion: resize::ResizeMotion::default(),
             collapsed: false,
             collapsing: false,
+            toggling: false,
             tab_navigation: elaris_ui_kit::RovingFocus::both(),
             pending_background_rows: Vec::new(),
             scrub: None,
-            expanded_players: Default::default(),
+            players: Default::default(),
             reveal: reveal::Reveal::default(),
             pager: spaces::Pager::default(),
             peeking: false,
@@ -125,7 +126,7 @@ impl Default for SidebarState {
             horizontal_strip_width: None,
             toolbar_reserved: [None; 2],
             overflow_menu_open: false,
-            preferred_tab_widths: Default::default(),
+            strip_widths: Default::default(),
             hover: hover::Hover::default(),
             folder_panel: folder_panel::FolderPanel::default(),
             split_hover_part: None,
@@ -139,11 +140,16 @@ impl Default for SidebarState {
 }
 
 impl SidebarState {
+    #[cfg(test)]
+    pub(crate) fn players_open(&self) -> bool {
+        self.players.open
+    }
+
     pub(crate) fn reset_strip(&mut self) {
         self.horizontal_strip_width = None;
         self.overflow_menu_open = false;
         self.reveal.reset();
-        self.preferred_tab_widths.get_mut().clear();
+        self.strip_widths.take();
     }
 
     /// Forgets how the pointer left or may leave the window, which counts only for the side the
@@ -180,6 +186,13 @@ pub(crate) fn toggle(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
+/// Release the resize hold as the 250 ms sidebar spring nears rest, avoiding a late tail snap.
+const SIDEBAR_RESIZE_HOLD_TIMEOUT: f64 = 0.23;
+
+pub(crate) fn toggling(state: &AppState) -> bool {
+    state.sidebar.toggling
+}
+
 /// Shows or hides the sidebar for now, springing the page to its new width.
 pub(crate) fn flip(state: &mut AppState, tx: &mut Tx) {
     state.site_permissions_open = false;
@@ -191,14 +204,23 @@ pub(crate) fn flip(state: &mut AppState, tx: &mut Tx) {
     let inline = state.inline_omnibox();
     let was_collapsed = state.sidebar.collapsed;
     let promoting_peek = was_collapsed && state.sidebar.peeking;
+    let reduced = state.reduced_motion();
     state.sidebar.promoting_peek = promoting_peek;
     state.sidebar.collapsed = !was_collapsed;
     state.sidebar.collapsing = !was_collapsed;
+    state.sidebar.toggling = !reduced;
     state.sidebar.close_revision = state.sidebar.close_revision.wrapping_add(1);
     state.sidebar.peeking = false;
     state.sidebar.peek_closing = false;
     state.sidebar.forget_exit();
     state.sidebar.peek_hide_at = None;
+    if reduced {
+        state.browser.release_sidebar_resize();
+    } else {
+        state
+            .browser
+            .hold_sidebar_resize(tx.clock() + SIDEBAR_RESIZE_HOLD_TIMEOUT);
+    }
     // The address bar moves between the toolbar and the sidebar's overlay, so close it mid-edit.
     if state.inline_omnibox() != inline && state.omnibox.open {
         state.omnibox.close();
@@ -222,7 +244,7 @@ pub(crate) fn view(
     reduced_motion: bool,
 ) -> El {
     let collapsed = state.sidebar.collapsed;
-    let native_address_glass =
+    let native_controls_glass =
         !collapsed && cfg!(elaris_ui = "macos") && !cx.system_reduced_transparency();
     let docked = !collapsed || state.sidebar.collapsing;
     let surface = docked.then(|| {
@@ -237,7 +259,7 @@ pub(crate) fn view(
                 theme,
                 overlays,
                 reduced_motion,
-                native_address_glass,
+                native_controls_glass,
             ));
         if state.sidebar.promoting_peek {
             // A live fill skips interpolation from the translucent native glass tint.
@@ -274,18 +296,21 @@ pub(crate) fn view(
         })
         // While it peeks, the floating panel holds the body.
         .children(surface);
-    let sidebar = if state.sidebar.collapsing || state.sidebar.promoting_peek {
-        let revision = state.sidebar.close_revision;
-        sidebar.on_motion_settled_tx(revision, move |state: &mut AppState, _, tx| {
-            if state.sidebar.close_revision == revision {
-                state.sidebar.collapsing = false;
-                state.sidebar.promoting_peek = false;
-                tx.instant();
-            }
-        })
-    } else {
-        sidebar
-    };
+    let sidebar =
+        if state.sidebar.collapsing || state.sidebar.promoting_peek || state.sidebar.toggling {
+            let revision = state.sidebar.close_revision;
+            sidebar.on_motion_settled_tx(revision, move |state: &mut AppState, _, tx| {
+                if state.sidebar.close_revision == revision {
+                    state.sidebar.collapsing = false;
+                    state.sidebar.promoting_peek = false;
+                    state.sidebar.toggling = false;
+                    state.browser.release_sidebar_resize();
+                    tx.instant();
+                }
+            })
+        } else {
+            sidebar
+        };
     let sidebar = if collapsed {
         sidebar.a11y_hidden()
     } else {
@@ -309,6 +334,7 @@ pub(crate) fn peek(
     let native_peek_glass = (state.sidebar.peeking || closing)
         && !state.toolbar_address_bar()
         && cfg!(elaris_ui = "macos")
+        && !cx.system_increased_contrast()
         && !cx.system_reduced_transparency();
     // The peek panel is in front of its native material views, so let its backdrop show through.
     let peek_tint_alpha = if native_peek_glass {
@@ -769,7 +795,7 @@ fn body(
     theme: &Theme,
     overlays: &mut Vec<El>,
     reduced_motion: bool,
-    native_address_glass: bool,
+    native_controls_glass: bool,
 ) -> El {
     let mut body = col()
         .key("sidebar-body")
@@ -811,13 +837,20 @@ fn body(
     }
     body = body.children(spaces::edge(state, theme));
     if !state.toolbar_address_bar() {
-        body = body.child(search_launcher(
+        let increased_contrast = cx.system_increased_contrast();
+        let launcher = search_launcher(
             state,
             theme,
             reduced_motion,
-            native_address_glass.then_some(&mut *cx),
+            (native_controls_glass && !increased_contrast).then_some(&mut *cx),
             overlays,
-        ));
+        )
+        .corners(address_corners(state, cx));
+        body = body.child(if increased_contrast {
+            launcher.fill(theme.address_field.alpha(1.0))
+        } else {
+            launcher
+        });
     } else if state.sidebar.collapsing && state.settings.address_bar == AddressBarPosition::Sidebar
     {
         body = body.child(el().h(theme::FIELD_HEIGHT));
@@ -855,11 +888,31 @@ fn body(
                         ToolbarArea::End,
                         super::toolbar::Bar::Vertical,
                         overlays,
-                        native_address_glass.then_some(cx),
+                        native_controls_glass.then_some(cx),
                     )
                     .map(|row| super::toolbar::measure(row, ToolbarArea::End)),
                 ),
         )
+}
+
+/// The address bar's corners. In the window's own corner, atop the docked sidebar, that one follows
+/// the curve the desktop cuts there. Where the desktop doesn't tell its radius, all four stay alike.
+fn address_corners(state: &AppState, cx: &Cx<AppState>) -> [f32; 4] {
+    #[cfg(target_os = "linux")]
+    let window = state.compositor.corner_radius();
+    #[cfg(not(target_os = "linux"))]
+    let window = None::<f32>;
+    let mut corners = [theme::FIELD_RADIUS; 4];
+    if let Some(window) = window
+        && !state.sidebar.collapsed
+        && header::yields_to_sidebar(state)
+        && !cx.is_maximized()
+        && !cx.is_full_screen()
+    {
+        corners[usize::from(state.sidebar_on_right())] = (window - theme::SIDEBAR_PAGE_PADDING)
+            .clamp(theme::FIELD_RADIUS, theme::FIELD_HEIGHT / 2.0);
+    }
+    corners
 }
 
 fn search_launcher(

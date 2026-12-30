@@ -149,6 +149,7 @@ impl Browser {
         internal.set_folder(tab.folder());
         internal.set_pinned_page(tab.pinned_page().cloned());
         internal.set_custom_title(tab.custom_title());
+        internal.opener = tab.opener;
         internal.muted = tab.muted;
         internal.zoom_override = tab.zoom_override;
         *tab = internal;

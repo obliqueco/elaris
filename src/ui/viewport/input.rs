@@ -134,7 +134,7 @@ pub(in crate::ui) fn page_key(state: &mut AppState, key: &KeyEvent, tx: &mut Tx)
     {
         state.forget_filter_undo();
     }
-    if let Some(action) = crate::shortcuts::shortcut(key) {
+    if let Some(action) = crate::shortcuts::shortcut(key, tx) {
         if action == crate::shortcuts::Shortcut::PastePlainText {
             paste(id, true, tx);
             return true;

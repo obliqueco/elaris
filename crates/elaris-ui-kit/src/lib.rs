@@ -1,9 +1,8 @@
-//! elaris-ui-kit: generic, themable components for Rune.
+//! Generic, themable UI components for Elaris UI (`elaris-ui`).
 //!
-//! Components mirror `@opencode/ui`'s names, variants, sizes and states so screens port from
-//! the Solid app by name, but they read only semantic tokens from a [`Kit`]. The OpenCode
-//! look is one theme (`elaris-ui-theme-opencode`), supplied as data; [`Kit::neutral`] renders the
-//! same components on Rune's core neutral tokens.
+//! Components read semantic tokens from a [`Kit`]. [`Kit::neutral`] renders on `elaris-ui-core`'s
+//! neutral tokens; `elaris-ui-theme-opencode` supplies an alternate theme for kit tests and
+//! examples.
 //!
 //! Each component is a builder that ends in `.build(&kit) -> El`. Handlers attach through the
 //! builder (`.on_press(|s: &mut S| ..)`) so disabled components drop them. `.state(State::Hover)`
@@ -68,8 +67,6 @@ pub use containers::table::TableColumn;
 pub use containers::table::TableState;
 pub use containers::table::TableStyle;
 pub use controls::actions::Button;
-#[allow(deprecated)]
-pub use controls::actions::ButtonSize;
 pub use controls::actions::ButtonSkin;
 pub use controls::actions::ButtonVariant;
 pub use controls::actions::IconButton;

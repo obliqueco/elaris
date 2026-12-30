@@ -36,19 +36,20 @@ async function readReport(body) {
 }
 
 export function validate(value) {
-  const keys = ["kind", "title", "description", "version", "os", "public"];
-  if (!value || typeof value !== "object" || Array.isArray(value) ||
-      Object.keys(value).length !== keys.length || !keys.every(k => Object.hasOwn(value, k)) ||
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const setup = value.kind !== "suggestion" || Object.hasOwn(value, "version") || Object.hasOwn(value, "os");
+  const keys = ["kind", "title", "description", "public", ...(setup ? ["version", "os"] : [])];
+  if (Object.keys(value).length !== keys.length || !keys.every(k => Object.hasOwn(value, k)) ||
       value.public !== true || !["bug", "suggestion"].includes(value.kind) ||
-      !["macos", "linux", "windows"].includes(value.os) || typeof value.version !== "string" ||
-      !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(value.version) || value.version.length > 48 ||
       typeof value.title !== "string" || typeof value.description !== "string") return null;
+  if (setup && (!["macos", "linux", "windows"].includes(value.os) || typeof value.version !== "string" ||
+      !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(value.version) || value.version.length > 48)) return null;
   const title = value.title.trim();
   const description = value.description.trim().replace(/\r\n?/g, "\n");
   if (!title || title.length > 100 || /[\u0000-\u001f\u007f]/.test(title) ||
       description.length < 10 || description.length > 3000 ||
       /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(description)) return null;
-  return { kind: value.kind, title, description, version: value.version, os: value.os };
+  return { kind: value.kind, title, description, ...(setup && { version: value.version, os: value.os }) };
 }
 
 export class FeedbackLimiter {

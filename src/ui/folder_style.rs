@@ -108,12 +108,7 @@ pub(super) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme, overl
     };
     popover.build(state, theme, overlays);
     if let Some((header, panel)) = header.zip(cx.window_layout(MENU)) {
-        let fill = if theme::menu_panel_glass(state) {
-            theme.menu_glass(theme.overlay_panel)
-        } else {
-            theme.overlay_panel
-        };
-        overlays.extend(arrow(header, panel, fill, theme));
+        overlays.extend(arrow(header, panel, theme.panel_fill(state), theme));
     }
 }
 

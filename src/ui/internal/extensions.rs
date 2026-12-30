@@ -75,7 +75,7 @@ fn navigation(cx: &PageContext, discovering: bool) -> El {
     let target = cx.search_target(crate::ui::DISCOVER_SEARCH);
     let switch = SegmentedControl::new(&["Installed", "Discover"], Some(usize::from(discovering)))
         .label("Extensions view")
-        .width(Some(if cx.compact { 184.0 } else { 220.0 }))
+        .min_width(if cx.compact { 184.0 } else { 220.0 })
         .on_pick(move |state: &mut AppState, index, tx| {
             if index == 1 {
                 state.discover_extensions();

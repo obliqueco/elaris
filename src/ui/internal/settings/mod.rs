@@ -285,10 +285,14 @@ fn captioned_section(
 }
 
 fn section_content(title: &str, hint: &str, theme: &Theme, action: Option<El>, content: El) -> El {
-    let header = widgets::section_heading(style::section_icon(title), title, hint, theme);
+    let glyph = style::section_icon(title);
+    let header = match action {
+        Some(action) => widgets::section_heading_with(glyph, title, action, theme),
+        None => widgets::section_heading(glyph, title, hint, theme),
+    };
     widgets::section_frame(theme)
         .key(format!("{SECTION_PREFIX}{title}"))
-        .child(header.children(action))
+        .child(header)
         .child(content)
 }
 

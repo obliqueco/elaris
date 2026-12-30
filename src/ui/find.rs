@@ -80,8 +80,8 @@ pub(crate) fn view(state: &AppState, reduced_motion: bool, page_origin: [f32; 2]
                 .key("find-unavailable")
                 .font(type_::LABEL)
                 .color(theme::FIND_INK)
-                .single_line()
-                .truncate_fade()
+                .wrap()
+                .max_lines(2)
                 .grow(1.0)
                 .min_w(0.0),
         );
@@ -265,13 +265,13 @@ fn find_input_key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             true
         }
-        _ if crate::shortcuts::shortcut(event) == Some(crate::shortcuts::Shortcut::Find) => {
-            state.find_input.anchor = 0;
-            state.find_input.focus = state.find_input.text.len();
-            tx.focus(crate::ui::FIND_INPUT, false);
-            true
-        }
-        _ => match crate::shortcuts::shortcut(event) {
+        _ => match crate::shortcuts::shortcut(event, tx) {
+            Some(crate::shortcuts::Shortcut::Find) => {
+                state.find_input.anchor = 0;
+                state.find_input.focus = state.find_input.text.len();
+                tx.focus(crate::ui::FIND_INPUT, false);
+                true
+            }
             Some(
                 action @ (crate::shortcuts::Shortcut::FindNext
                 | crate::shortcuts::Shortcut::FindPrevious),

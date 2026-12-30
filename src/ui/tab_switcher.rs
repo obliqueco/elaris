@@ -54,7 +54,7 @@ impl Switcher {
 }
 
 pub(crate) fn cycle_key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
-    let backwards = match shortcuts::shortcut(event) {
+    let backwards = match shortcuts::shortcut(event, tx) {
         Some(Shortcut::CycleRecentTab) => false,
         Some(Shortcut::CycleRecentTabBack) => true,
         Some(action @ (Shortcut::PagePreviousTab | Shortcut::PageNextTab)) => {
@@ -435,7 +435,7 @@ mod tests {
             },
         };
         runtime.state.toggle_recording(Shortcut::CycleRecentTab);
-        assert!(runtime.state.record_key(&event));
+        assert!(runtime.state.record_key(&event, None));
         assert!(runtime.state.shortcut_recorder.recording.is_none());
         cycle(&mut runtime, false);
         assert!(runtime.state.tab_switcher.is_none());
@@ -454,6 +454,28 @@ mod tests {
         runtime.state.reset_shortcut(Shortcut::CycleRecentTab);
         cycle(&mut runtime, false);
         assert!(runtime.state.tab_switcher.is_some());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn shifted_alt_cycles_immediately_on_the_unshifted_layout_key() {
+        let (mut runtime, ids) = runtime();
+        let event = KeyEvent {
+            key: Key::Text("2".into()),
+            mods: Mods {
+                alt: true,
+                shift: true,
+                ..Mods::default()
+            },
+        };
+        runtime.state.settings.keybindings.insert(
+            "cycle_recent_tab".into(),
+            vec![elaris_core::keybindings::Chord::alt('é', true)],
+        );
+        runtime.key_with(event, elaris_ui::PhysicalKeyCode::Digit2, Some('é'));
+        runtime.frame(0.0);
+        assert!(runtime.state.tab_switcher.is_none());
+        assert_eq!(runtime.state.browser.active_tab().unwrap().id(), ids[1]);
     }
 
     #[test]

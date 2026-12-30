@@ -211,7 +211,7 @@ impl AppState {
             #[cfg(target_os = "linux")]
             requested_backdrop: None,
             #[cfg(target_os = "linux")]
-            blur: Default::default(),
+            compositor: Default::default(),
             clear_data: None,
             clear_data_failures: Default::default(),
             clear_data_answers: Vec::new(),
@@ -263,6 +263,7 @@ impl AppState {
             #[cfg(elaris_ui = "macos")]
             site_controls_anchor: None,
             customize: None,
+            space_grain: Default::default(),
             site_controls_page: crate::site_controls::SiteControlsPage::Main,
             site_action_done: None,
             permission_store,
@@ -290,6 +291,7 @@ impl AppState {
             pane_grip: None,
             pane_handle: Default::default(),
             swipe_motion: Default::default(),
+            space_swipe_motion: Default::default(),
             pane_menu: None,
             pane_drag: None,
             divider_drag_start: None,

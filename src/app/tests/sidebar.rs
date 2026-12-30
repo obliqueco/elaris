@@ -15,6 +15,7 @@ mod layout;
 mod panels;
 mod pinned_grid;
 mod pinned_rows;
+mod players;
 mod reveal;
 mod scroll_memory;
 mod split_drag;

@@ -24,19 +24,18 @@ use crate::profiles::{PermissionAnswer, ProfileServices, ProfileShared};
 use crate::storage::Storage;
 use crate::tab::{Tab, TabId, TabSection};
 
-/// What a menu that copies an address into another session was opened on.
 #[derive(Clone, Copy)]
 pub(crate) enum CopySource {
-    /// Nothing: its address is a New Tab.
     NewTab,
-    /// A tab, for the page it shows.
     Tab(TabId),
-    /// A link on the page of `tab`, in the page menu the engine answered `request` with.
-    Link { tab: TabId, request: u64 },
+    /// `request` matches the engine page-menu reply so stale menu callbacks are ignored.
+    Link {
+        tab: TabId,
+        request: u64,
+    },
 }
 
 impl CopySource {
-    /// The tab the address comes from.
     pub(crate) fn tab(self) -> Option<TabId> {
         match self {
             Self::NewTab => None,
@@ -68,31 +67,25 @@ impl AppState {
         }
     }
 
-    /// Opens the New Tab button's list of profiles where `point` was pressed.
     pub(crate) fn open_new_tab_menu(&mut self, point: elaris_ui::PointerPress) {
         self.open_context_menu(None, point);
         self.context_new_tab = true;
     }
 
-    /// Whether the open sidebar menu is the New Tab button's list of profiles.
     pub(crate) fn new_tab_menu_open(&self) -> bool {
         self.context_menu.is_some() && self.context_new_tab
     }
 
-    /// The profiles a tab can open in, the default first.
     pub(crate) fn openable_profiles(&self) -> impl Iterator<Item = &ProfileInfo> {
         self.profile_list()
             .iter()
             .filter(|profile| profile.state == ProfileState::Active)
     }
 
-    /// Whether a new tab offers a choice of profile: a window with spaces and more than one
-    /// profile that can open.
     pub(crate) fn offers_new_tab_profiles(&self) -> bool {
         self.has_spaces() && self.openable_profiles().count() > 1
     }
 
-    /// Opens a New Tab browsing with `profile`, in the space [`Self::show_space_for`] picks.
     pub(crate) fn new_tab_in_profile(&mut self, profile: ProfileId, tx: &mut elaris_ui::Tx) {
         let Some(profile) = self.represent_profile(profile.raw()) else {
             self.address_error = Some("This profile cannot be opened.".into());
@@ -102,8 +95,8 @@ impl AppState {
         super::lifecycle::new_tab_as(self, Some(profile), tx);
     }
 
-    /// Opens the web page `url`, picked from a menu of the tab `source`, in a new tab of
-    /// `profile`'s default container. Only the address goes along; `source` stays as it is.
+    /// Only the URL travels to the destination profile's default container. Matching
+    /// container IDs can refer to different sessions across profiles.
     pub(crate) fn open_in_profile(
         &mut self,
         source: TabId,
@@ -165,7 +158,6 @@ impl AppState {
             .ok()
     }
 
-    /// Where this window's session is saved.
     pub(super) fn session_storage(&self) -> Option<Arc<Storage>> {
         match self.home() {
             Some(home) => Some(Arc::clone(home.storage())),
@@ -173,7 +165,6 @@ impl AppState {
         }
     }
 
-    /// The map of open windows whose sessions share [`Self::session_storage`].
     pub(super) fn session_shared(&self) -> Arc<ProfileShared> {
         self.home().map_or_else(
             || Arc::clone(&self.shared),
@@ -181,7 +172,6 @@ impl AppState {
         )
     }
 
-    /// Lets this window's spaces use the window's own profile, before any page opens.
     pub(super) fn adopt_window_profile(&mut self) {
         let Some(services) = self._profile.clone() else {
             return;
@@ -397,14 +387,12 @@ impl AppState {
         });
     }
 
-    /// Has the storage of every profile this window browses with wake it once results are ready.
     pub(super) fn wake_on_storage_results(&self) {
         for (_, storage) in self.history_storages() {
             storage.set_notify(Arc::new(crate::engine::wake_all_windows));
         }
     }
 
-    /// The storage of `profile`, which holds the history of the pages that browse with it.
     pub(super) fn profile_storage(&self, profile: ProfileId) -> Option<&Arc<Storage>> {
         match self.represented.get(&profile) {
             Some(services) => Some(services.storage()),
@@ -413,8 +401,6 @@ impl AppState {
         }
     }
 
-    /// The settings of `profile`: the window's, another open profile's own, or the defaults when
-    /// that profile is not open here.
     pub(super) fn settings_of(&self, profile: ProfileId) -> Cow<'_, Settings> {
         match self.other_services(profile) {
             Ok(None) => Cow::Borrowed(&self.settings),
@@ -423,8 +409,6 @@ impl AppState {
         }
     }
 
-    /// After how many hours the idle tabs of `profile` are archived, by its own settings. 0 for
-    /// never, and for a profile that is not open here.
     pub(super) fn archive_hours_of(&self, profile: ProfileId) -> u16 {
         match self.other_services(profile) {
             Ok(None) => self.settings.archive_hours,
@@ -464,8 +448,6 @@ impl AppState {
             .restore_tab_into(url, "", false, TabSection::Regular, space, owner)
     }
 
-    /// The storage whose history a page of `profile` reads and changes in this window. None when
-    /// that profile is not open here.
     pub(super) fn history_storage(&self, profile: ProfileId) -> Option<&Arc<Storage>> {
         if self.browser.private || profile == self.window_profile() {
             self.storage.as_ref()
@@ -474,7 +456,6 @@ impl AppState {
         }
     }
 
-    /// The storage of every profile this window browses with, its own first.
     pub(super) fn history_storages(&self) -> impl Iterator<Item = (ProfileId, &Arc<Storage>)> {
         let window = self.window_profile();
         let others = self
@@ -488,7 +469,6 @@ impl AppState {
             .chain(others)
     }
 
-    /// Saves `profile`'s download history once its list changed.
     pub(super) fn persist_download_history(&self, profile: ProfileId) {
         let (Some(storage), shared) = (
             self.profile_storage(profile),
@@ -501,7 +481,6 @@ impl AppState {
         shared.persist_download_history(storage, || self.browser.ordinary_downloads_of(profile));
     }
 
-    /// The settings `profile` browses with, read without opening the profile for this window.
     pub(super) fn profile_settings(&self, profile: ProfileId) -> Settings {
         if profile == self.window_profile() {
             return self.settings.clone();
@@ -510,7 +489,6 @@ impl AppState {
             .map_or_else(Settings::default, |services| preferences(&services).0)
     }
 
-    /// The settings the spaces of `profile` search by, with every engine one of them can choose.
     pub(super) fn space_search_settings(&self, profile: ProfileId) -> Cow<'_, Settings> {
         if self.browser.private || profile == self.window_profile() {
             return self
@@ -549,7 +527,6 @@ impl AppState {
             .expect("the default profile's settings are loaded")
     }
 
-    /// Saves an app-wide setting to the default profile, whichever profile is on screen.
     pub(super) fn save_app_setting(
         &mut self,
         change: SettingsChange,
@@ -573,7 +550,6 @@ impl AppState {
         }
     }
 
-    /// Saves a site zoom changed on a page of `profile`, a profile not on screen.
     pub(super) fn save_profile_site_zoom(
         &mut self,
         profile: ProfileId,
@@ -589,8 +565,6 @@ impl AppState {
         });
     }
 
-    /// Changes and saves the settings of `profile`, a profile not on screen. `change` returns what
-    /// to save, or None to leave them alone. Does nothing for a profile that is not open here.
     pub(super) fn change_profile_settings(
         &mut self,
         profile: ProfileId,
@@ -659,7 +633,6 @@ impl AppState {
         self.represented.get(&profile).cloned().map(Some).ok_or(())
     }
 
-    /// [`Self::other_services`] of the active page's profile.
     pub(super) fn page_owner(&self) -> Result<Option<Arc<ProfileServices>>, ()> {
         match self.browser.active_tab().map(Tab::profile) {
             Some(owner) => self.other_services(owner),
@@ -675,7 +648,6 @@ impl AppState {
         })
     }
 
-    /// The settings and site choices of the active page's profile, which the site controls show.
     pub(crate) fn site_preferences(&self) -> (Cow<'_, Settings>, Cow<'_, PermissionStore>) {
         match self.page_owner() {
             Ok(None) => (
@@ -703,7 +675,6 @@ impl AppState {
         self.as_profile(owner, change)
     }
 
-    /// [`Self::as_page_owner`] for `profile`, whichever page is active.
     pub(super) fn as_profile<R>(
         &mut self,
         profile: ProfileId,
@@ -736,7 +707,6 @@ impl AppState {
         Some(result)
     }
 
-    /// Moves the window's profile-level state to the profile of the space on screen.
     pub(super) fn follow_space_profile(&mut self) {
         if self.browser.private {
             return;
@@ -887,8 +857,6 @@ impl AppState {
     }
 }
 
-/// A profile's settings and permissions as its windows see them, read from its configuration the
-/// first time anything asks.
 pub(super) fn preferences(services: &ProfileServices) -> (Settings, PermissionStore) {
     let ((settings, _), (permissions, _)) = revised_preferences(services);
     (settings, permissions)
@@ -917,8 +885,6 @@ pub(crate) struct ProfileUsers {
 }
 
 impl ProfileUsers {
-    /// What in `windows` uses `profile`: the names of the spaces that open new tabs in it, and
-    /// the titles of its tabs and of its favourites.
     fn of<'a>(windows: impl IntoIterator<Item = &'a Session>, profile: ProfileId) -> Self {
         let raw = profile.raw();
         let mut users = Self::default();
@@ -960,7 +926,6 @@ impl ProfileUsers {
         }
     }
 
-    /// Says what still uses the profile, or None when nothing does.
     pub(crate) fn message(&self) -> Option<String> {
         const SHOWN: usize = 3;
         let list = |label: &str, names: &[String]| {
@@ -989,8 +954,6 @@ impl ProfileUsers {
     }
 }
 
-/// Gives the engine session `engine` reaches the profile's download prompt, site permissions,
-/// autoplay, content blocking and forced dark mode.
 #[cfg(any(test, feature = "ladybird-bridge"))]
 pub(super) fn send_preferences(
     engine: &Engine,
@@ -1050,9 +1013,6 @@ fn keep_owned(windows: &mut Vec<Session>, profile: ProfileId) -> bool {
     windows.len() == saved
 }
 
-/// Takes the browsing of every profile whose history was cleared out of `windows` read from an
-/// older session file, keeping favourites and pinned tabs on their pinned pages. A window left
-/// with nothing to reopen goes.
 pub(super) fn drop_cleared_history(storage: &Storage, windows: &mut Vec<elaris_session::Session>) {
     windows.retain_mut(|window| {
         let mut cleared = window.profiles();
@@ -1130,8 +1090,6 @@ pub(super) fn fold_profile_sessions(
     complete
 }
 
-/// Adds `window` to the last of `sessions` as spaces of `profile`. One that does not fit opens
-/// as a window of its own, keeping its selection, active space and split.
 fn fold_window(
     sessions: &mut Vec<elaris_session::Session>,
     mut window: elaris_session::Session,
@@ -1151,8 +1109,6 @@ fn fold_window(
 mod tests {
     use super::*;
 
-    /// A legacy window that does not fit the first window's spaces opens as a window of its own,
-    /// with its selection and no extra space.
     #[test]
     fn folding_past_the_space_limit_opens_another_window() {
         use elaris_session::{Session, SessionIdentity, SessionTab};

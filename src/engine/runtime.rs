@@ -53,6 +53,8 @@ struct View {
     gate: FrameGate,
     visible: bool,
     showing_fallback: bool,
+    /// Stays true across preview invalidations until this view closes.
+    has_committed_document: bool,
     preview_revision: u64,
     preview_committed: bool,
     background_color: Option<[u8; 3]>,
@@ -88,6 +90,8 @@ pub(super) struct Runtime {
     /// What Ladybird's callback raised during the last wait, by view id, handled after it
     /// returns.
     events: Rc<RefCell<Vec<(u64, Event)>>>,
+    /// Install reminders and any callbacks that preceded them, in delivery order.
+    pending_updates: Vec<Update>,
     /// A cache clear that should reload its originating tab on completion.
     cache_reloads: HashMap<u64, TabId>,
     /// Clears a window asked for and waits on, by request, with the session each is in.
@@ -215,6 +219,7 @@ impl Backend for Runtime {
                 sessions: Default::default(),
                 retiring: Default::default(),
                 events,
+                pending_updates: Vec::new(),
                 cache_reloads: HashMap::new(),
                 data_clears: HashMap::new(),
                 next_clear_request: 1,
@@ -257,7 +262,7 @@ impl Backend for Runtime {
     /// only runs ready work then rather than blocking on unrelated activity.
     fn wait(&mut self) -> Result<(), String> {
         self.trim_hidden_frames();
-        let timeout = (!self.events.borrow().is_empty())
+        let timeout = (!self.events.borrow().is_empty() || !self.pending_updates.is_empty())
             .then_some(Duration::ZERO)
             .or(self.bitmap_spare.idle_timeout());
         let timeout = timeout
@@ -281,7 +286,10 @@ impl Backend for Runtime {
     }
 
     fn handle_events(&mut self) -> Vec<Update> {
-        let updates = self.collect_updates();
+        let mut updates = self.collect_updates();
+        if !self.pending_updates.is_empty() {
+            updates.splice(..0, self.pending_updates.drain(..));
+        }
         for key in self.restoring.drain(..) {
             self.interrupted.settle(key);
         }

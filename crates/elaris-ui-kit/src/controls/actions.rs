@@ -4,22 +4,6 @@ use elaris_ui::{Color, El, Icon, TextStyle, Tx, icon, row, text};
 
 use crate::{Acts, ControlSize, Kit, RollingText, State};
 
-/// The older button sizes. A `Button` is 24, 28 or 32 points tall and an `IconButton` 20, 24
-/// or 28. For a `Button`, `Small` is `ControlSize::Regular`, `Normal` is `ControlSize::Large`
-/// and `Large` sits between `Large` (28) and `ExtraLarge` (36). For an `IconButton` the names
-/// match: `Small`, `Regular` and `Large`.
-#[deprecated(
-    note = "use `control_size(ControlSize::..)`: for a Button, Small → Regular, Normal → Large, Large → Large or ExtraLarge; for an IconButton, Small → Small, Normal → Regular, Large → Large"
-)]
-#[allow(deprecated)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ButtonSize {
-    Small,
-    #[default]
-    Normal,
-    Large,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ButtonVariant {
     #[default]
@@ -154,14 +138,6 @@ fn paint(k: &Kit, e: El, s: ButtonSkin, state: State, interactive: bool) -> El {
     s.paint(k, e, state, interactive)
 }
 
-/// A size set with `control_size`, or with the deprecated `size`, which keeps its old metrics.
-#[derive(Clone, Copy)]
-#[allow(deprecated)]
-enum Size {
-    Control(ControlSize),
-    Legacy(ButtonSize),
-}
-
 /// What a [`Button`] draws for its label.
 enum Label {
     Text,
@@ -195,7 +171,7 @@ pub struct Button {
     label: String,
     look: Label,
     variant: ButtonVariant,
-    size: Size,
+    size: ControlSize,
     icon: Option<&'static Icon>,
     state: State,
     expanded: Option<bool>,
@@ -225,7 +201,7 @@ impl Button {
             label: label.into(),
             look: Label::Text,
             variant: ButtonVariant::Neutral,
-            size: Size::Control(ControlSize::Regular),
+            size: ControlSize::Regular,
             icon: None,
             state: State::Rest,
             expanded: None,
@@ -242,13 +218,7 @@ impl Button {
     }
     /// The button's size, as AppKit's: Regular (24 points tall) unless set.
     pub fn control_size(mut self, s: ControlSize) -> Self {
-        self.size = Size::Control(s);
-        self
-    }
-    #[deprecated(note = "use `control_size`: Small → Regular, Normal → Large, Large → Large or ExtraLarge")]
-    #[allow(deprecated)]
-    pub fn size(mut self, s: ButtonSize) -> Self {
-        self.size = Size::Legacy(s);
+        self.size = s;
         self
     }
     pub fn icon(mut self, i: &'static Icon) -> Self {
@@ -338,16 +308,8 @@ impl Button {
     }
 
     pub fn build(self, k: &Kit) -> El {
-        #[allow(deprecated)]
-        let (h, px, radius, icon_size, gap, control) = match self.size {
-            Size::Legacy(ButtonSize::Small) => (24.0, 9.0, k.radius.sm, 16.0, 6.0, None),
-            Size::Legacy(ButtonSize::Normal) => (28.0, 11.0, k.radius.md, 16.0, 6.0, None),
-            Size::Legacy(ButtonSize::Large) => (32.0, 15.0, k.radius.md, 16.0, 6.0, None),
-            Size::Control(c) => {
-                let m = k.button_metrics(c);
-                (m.height, m.padding_x, m.radius, m.icon, if c == ControlSize::Mini { 4.0 } else { 6.0 }, Some(c))
-            }
-        };
+        let m = k.button_metrics(self.size);
+        let gap = if self.size == ControlSize::Mini { 4.0 } else { 6.0 };
         let mut s = skin(k, self.variant);
         let ghostly =
             matches!(self.variant, ButtonVariant::Ghost | ButtonVariant::GhostMuted | ButtonVariant::GhostFaint);
@@ -363,9 +325,9 @@ impl Button {
         }
         // AppKit sets small buttons in 11 points and mini ones in 9.
         let small = if self.variant == ButtonVariant::GhostMuted { k.ty.small } else { k.ty.small_medium };
-        match control {
-            Some(ControlSize::Small) => font = small,
-            Some(ControlSize::Mini) => font = TextStyle { size: 9.0, ..small },
+        match self.size {
+            ControlSize::Small => font = small,
+            ControlSize::Mini => font = TextStyle { size: 9.0, ..small },
             _ => {}
         }
         let (ink, icon_c) = (s.ink, s.icon);
@@ -373,7 +335,14 @@ impl Button {
         let interactive = self.variant != ButtonVariant::Loading;
         let enabled = self.state != State::Disabled && interactive;
         let tip = compose_help(self.help.as_deref(), Some(&self.label), self.shortcut.as_deref());
-        let mut e = row().role("button").label(self.label.clone()).h(h).px(px).gap(gap).center().radius(radius);
+        let mut e = row()
+            .role("button")
+            .label(self.label.clone())
+            .h(m.height)
+            .px(m.padding_x)
+            .gap(gap)
+            .center()
+            .radius(m.radius);
         if let Some(t) = tip {
             e = e.help(t);
         }
@@ -384,7 +353,7 @@ impl Button {
         e = paint(k, e, s, self.state, interactive);
         // The label says what the icon and text inside show: they stay out of the tree.
         if let Some(i) = self.icon {
-            let mut ic = icon(i, icon_size).key("icon").color(icon_c).a11y_hidden();
+            let mut ic = icon(i, m.icon).key("icon").color(icon_c).a11y_hidden();
             if matches!(self.look, Label::Rolling(_)) {
                 ic = ic.width_leads();
             }
@@ -438,7 +407,7 @@ pub enum IconButtonVariant {
 pub struct IconButton {
     icon: &'static Icon,
     variant: IconButtonVariant,
-    size: Size,
+    size: ControlSize,
     state: State,
     expanded: Option<bool>,
     pressed: Option<bool>,
@@ -453,7 +422,7 @@ impl IconButton {
         IconButton {
             icon: i,
             variant: IconButtonVariant::Neutral,
-            size: Size::Control(ControlSize::Regular),
+            size: ControlSize::Regular,
             state: State::Rest,
             expanded: None,
             pressed: None,
@@ -469,13 +438,7 @@ impl IconButton {
     }
     /// A square as tall as a push button of this size: Regular (24 points) unless set.
     pub fn control_size(mut self, s: ControlSize) -> Self {
-        self.size = Size::Control(s);
-        self
-    }
-    #[deprecated(note = "use `control_size`: Small → Small, Normal → Regular, Large → Large")]
-    #[allow(deprecated)]
-    pub fn size(mut self, s: ButtonSize) -> Self {
-        self.size = Size::Legacy(s);
+        self.size = s;
         self
     }
     crate::controls::state_setters!();
@@ -519,14 +482,7 @@ impl IconButton {
     }
 
     pub fn build(self, k: &Kit) -> El {
-        #[allow(deprecated)]
-        let size = match self.size {
-            Size::Legacy(ButtonSize::Small) => ControlSize::Small,
-            Size::Legacy(ButtonSize::Normal) => ControlSize::Regular,
-            Size::Legacy(ButtonSize::Large) => ControlSize::Large,
-            Size::Control(c) => c,
-        };
-        let m = k.icon_button_metrics(size);
+        let m = k.icon_button_metrics(self.size);
         let (side, radius, glyph) = (m.size, m.radius, m.icon);
         let mut s = match self.variant {
             IconButtonVariant::Neutral => skin(k, ButtonVariant::Neutral),

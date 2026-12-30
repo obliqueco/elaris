@@ -203,7 +203,11 @@ impl super::AppState {
         self.omnibox.set_scope(scope);
         self.request_history_search();
         tx.scroll_to_instant(crate::ui::OMNIBOX_RESULTS, 0.0, 0.0);
-        tx.animated();
+        if self.inline_omnibox() || self.omnibox_list_shrinks() {
+            tx.animated();
+        } else {
+            tx.instant();
+        }
     }
 
     /// Goes back to searching everything.
@@ -388,6 +392,17 @@ impl super::AppState {
             ),
         };
         self.omnibox.complete(completion, pending);
+    }
+
+    /// Measure the previous scope and rows before `suggestions` refreshes the cache.
+    pub(super) fn omnibox_list_shrinks(&self) -> bool {
+        let shown = self
+            .suggestion_cache
+            .borrow()
+            .as_ref()
+            .map(|(key, rows)| (key.scope, rows.len()));
+        let next = self.omnibox_panel_height(self.omnibox.scope, self.suggestions().len());
+        shown.is_some_and(|(scope, count)| next < self.omnibox_panel_height(scope, count))
     }
 
     /// The suggestions for what the omnibox holds, computed once per change and reused across

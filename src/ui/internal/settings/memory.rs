@@ -126,6 +126,7 @@ fn caption(cx: &PageContext) -> El {
         caption = caption.child(
             row()
                 .key("memory-freed")
+                .w_full()
                 .gap(space::S1)
                 .center_y()
                 .child(
@@ -133,7 +134,14 @@ fn caption(cx: &PageContext) -> El {
                         .color(theme.icon)
                         .a11y_hidden(),
                 )
-                .child(text(freed).font(type_::BODY).color(theme.text).wrap()),
+                .child(
+                    text(freed)
+                        .font(type_::BODY)
+                        .color(theme.text)
+                        .wrap()
+                        .shrink()
+                        .min_w(0.0),
+                ),
         );
     }
     caption

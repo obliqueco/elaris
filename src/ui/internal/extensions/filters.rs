@@ -145,13 +145,15 @@ pub(super) fn search(cx: &mut PageContext) -> El {
         },
     );
     let open = cx.state.open_dropdown == Some(FILTER);
-    let button = Button::new(label(page.filter, cx.width < 416.0))
+    let narrow = cx.width < 416.0;
+    let button = Button::new(label(page.filter, narrow))
         .icon(&icons::CHEVRON_DOWN)
         .on_press(|state: &mut AppState| {
             state.open_keyed_dropdown(FILTER);
         })
         .build(&cx.kit)
-        .w(if cx.width < 416.0 { 96.0 } else { 148.0 })
+        .min_w(if narrow { 96.0 } else { 148.0 })
+        .px(if narrow { space::S2 } else { space::S3 })
         .label(format!("Filter extensions: {}", label(page.filter, false)))
         .key("extensions-filter-field");
     let mut menu = Menu::new(FILTER)

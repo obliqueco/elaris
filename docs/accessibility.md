@@ -86,7 +86,7 @@ accessibility tree is read back with `Runtime::accessibility_json`; it does not 
 | Return activates a focused control; Space already did | Set in `ui::view`; not separately tested |
 | Escape from the omnibox returns focus to the page | Headless |
 | Downloads announce progress politely in every layout. Instant downloads announce only completion and the saved filename. Completions wait for a visible window showing the profile and appear one at a time in each window. | Headless |
-| Text, muted text, icons and the focus ring meet WCAG AA against every chrome surface in light and dark for every accent | `ui::theme` tests |
+| Text, muted text, icons and the focus ring meet WCAG AA against every opaque or full-tint chrome surface in light and dark for every accent | `ui::theme` tests |
 | With the system's Increase Contrast / high contrast on, copy meets 7:1, the focus ring and control borders 4.5:1, hairlines 3:1 | `ui::theme` tests, and the view following the preference |
 | Reduced motion (system setting or the in-app one) turns off animation in the surfaces that have a test for it: the tab switcher, split tabs, tab preview, folder panel and update button | Existing per-surface tests. Other surfaces use the same helpers but are not individually tested. |
 | Kit components expose role, name, value, state and actions, with golden trees | `cargo test -p elaris-ui-kit --features markdown --test a11y` |

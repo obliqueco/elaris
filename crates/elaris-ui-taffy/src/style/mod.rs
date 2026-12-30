@@ -35,6 +35,8 @@ const MODE_GAP_W_PCT: u8 = 1 << 5;
 const MODE_GAP_H_PCT: u8 = 1 << 6;
 const MODE_BASIS_ZERO: u8 = 1 << 7;
 const JUSTIFY_WHOLE_ROWS: u8 = 1 << 7;
+const JUSTIFY_FITTED_COLUMNS: u8 = 1 << 6;
+const JUSTIFY_FLAGS: u8 = JUSTIFY_WHOLE_ROWS | JUSTIFY_FITTED_COLUMNS;
 
 const BASE_LEN_TAGS: u16 = 0b0000_1010_1010_1010;
 const ONE_BF16: u16 = 0x3F80;
@@ -451,16 +453,14 @@ impl CompactStyle {
     #[cold]
     #[inline(never)]
     pub fn modify_cold(&mut self, f: impl FnOnce(&mut Style)) {
-        let whole = self.whole_rows();
+        let flags = self.justify_content_u8 & JUSTIFY_FLAGS;
         let mut s = match self.extra.take() {
             Some(b) => *b,
             None => self.to_style(),
         };
         f(&mut s);
         *self = Self::from_style(s);
-        if whole {
-            self.justify_content_u8 |= JUSTIFY_WHOLE_ROWS;
-        }
+        self.justify_content_u8 |= flags;
     }
 
     #[inline(always)]
@@ -536,6 +536,11 @@ impl CompactStyle {
     #[inline(always)]
     pub fn align_self(&self) -> Option<AlignSelf> {
         unpack_align_self(self.align_self_u8)
+    }
+
+    #[inline(always)]
+    pub(crate) const fn fitted_columns(&self) -> bool {
+        self.justify_content_u8 & JUSTIFY_FITTED_COLUMNS != 0
     }
 
     #[inline(always)]

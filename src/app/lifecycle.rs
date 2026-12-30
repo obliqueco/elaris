@@ -185,7 +185,6 @@ pub(crate) fn submit_omnibox(state: &mut AppState, tx: &mut Tx) {
 /// The sidebar launcher edits the current address.
 pub(crate) fn open_from_launcher(state: &mut AppState, tx: &mut Tx) {
     state.open_omnibox(omnibox::Mode::Current);
-    state.omnibox.from_compact_launcher = state.compact_toolbar();
     tx.focus("omnibox-input", false);
 }
 
@@ -203,6 +202,7 @@ pub(crate) fn open_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
 }
 
 pub(crate) fn search_bookmarks(state: &mut AppState, tx: &mut Tx) {
+    tx.animated();
     state.open_bookmark_search();
     tx.focus("omnibox-input", false);
 }
@@ -351,6 +351,9 @@ pub(crate) fn omnibox_input_change(state: &mut AppState, tx: &mut Tx) {
     state.omnibox.selection_moved = false;
     tx.scroll_to_instant(crate::ui::OMNIBOX_RESULTS, 0.0, 0.0);
     state.omnibox_edited();
+    if !state.inline_omnibox() && state.omnibox_list_shrinks() {
+        tx.animated();
+    }
     state.request_history_search();
 }
 

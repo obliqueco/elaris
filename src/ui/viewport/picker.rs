@@ -43,7 +43,7 @@ pub(super) fn view(state: &AppState, theme: &Theme, side: usize) -> El {
         groups += 1;
         let (name, key) = match group[0].section() {
             TabSection::Favourite => ("Favourites", "split-favourites"),
-            TabSection::Pinned => ("Pinned Tabs", "split-pinned"),
+            TabSection::Pinned => ("Pinned tabs", "split-pinned"),
             TabSection::Regular => ("Tabs", "split-regular"),
         };
         let ids: Vec<_> = group.iter().map(|tab| tab.id()).collect();

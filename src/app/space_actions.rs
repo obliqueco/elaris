@@ -131,6 +131,15 @@ impl AppState {
             .is_some_and(|editor| editor.target.is_none())
     }
 
+    pub(crate) fn new_space_pull(&self) -> Option<f32> {
+        let spaces = self.browser.spaces();
+        let last = spaces.all().last()?;
+        let pulled = self
+            .spaces_ui
+            .pulled_past_last(last.id == self.browser.active_space(), self.sidebar.width);
+        (pulled > 0.0 && self.has_spaces()).then_some(pulled)
+    }
+
     /// Whether this window offers spaces: private windows keep none.
     pub(crate) fn has_spaces(&self) -> bool {
         !self.browser.private && !self.is_mini()

@@ -252,7 +252,8 @@ The `elaris_ladybird_engine_features` test checks that the bundled site compatib
 Elaris stages the pinned PDF.js distribution under `build/cpp-ladybird/elaris-pdfjs` before Ladybird
 collects its resources. [viewer.css](pdf/viewer.css) and [viewer.mjs](pdf/viewer.mjs) extend the
 upstream stylesheet and module in that build directory only. The viewer HTML, security policy,
-Ladybird transport, PDF worker and download path stay upstream. Run `./elaris build --ladybird`
+Ladybird transport, PDF worker and download path stay upstream. The transport drops the filename a
+site suggests in `Content-Disposition`, so `viewer.mjs` reads it from the same response. Run `./elaris build --ladybird`
 after editing the viewer and reopen the PDF in a new tab. On a PDF.js upgrade, check the toolbar
 IDs and editor events against the new distribution. Test page navigation, Fit to width, Find,
 Markup and Save with the sidebar both open and closed.

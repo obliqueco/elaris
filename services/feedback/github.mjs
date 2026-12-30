@@ -32,9 +32,10 @@ async function github(path, token, body) {
 
 export function issueContent(report) {
   const description = report.description.split(/\r?\n/).map(line => "    " + line).join("\n");
+  const setup = report.version && report.os ? `Elaris: ${report.version}\nOS: ${report.os}\n\n` : "";
   return {
     title: `[${report.kind === "bug" ? "Bug" : "Feedback"}] ${report.title.replaceAll("@", "＠")}`,
-    body: `Submitted from Elaris.\n\nElaris: ${report.version}\nOS: ${report.os}\n\n${description}`,
+    body: `Submitted from Elaris.\n\n${setup}${description}`,
   };
 }
 

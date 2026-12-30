@@ -1,19 +1,16 @@
 # elaris-ui-kit
 
-Generic, themable components for Rune matching the names, variants, sizes, and states of
-`@opencode/ui`. Components read only semantic tokens from a `Kit`; nothing in this crate is
-OpenCode-specific.
-
-Try every component live in your browser at [anoma.ly/rune/components/](https://anoma.ly/rune/components/) (compiled from `examples/kit-gallery` to WebAssembly), or browse locally with `cargo run -p kit-gallery -- --explorer`.
+Generic, themable UI components for Elaris UI (`elaris-ui`). Components read semantic tokens from a
+`Kit`; the browser supplies its own theme, while `elaris-ui-theme-opencode` provides an alternate
+theme for kit tests and examples.
 
 ## The split
 
-| Crate | Holds | Brand-specific? |
-|---|---|---|
-| `crates/elaris-ui` | Elements, layout, renderer, `Theme::from_json`, box shadows, gradients, `El::anchored` overlays. | No |
-| `crates/elaris-ui-kit` | `Kit` token schema (`Palette`, `Elevation`, `Type`, `Radius`, `Motion`, `Glyphs`, `Metrics`), components, and `Kit::neutral`. | No |
-| `crates/elaris-ui-theme-opencode` (`elaris-ui-theme-opencode`) | OpenCode's resolved light/dark theme tokens (`assets/theme.json`), fonts, icons, and `Kit` mapping. | Yes (only here) |
-| `examples/kit-gallery` | One scene per story ID (`--kit neutral` renders on `Kit::neutral`). | Uses the theme |
+| Crate | Holds |
+|---|---|
+| `crates/elaris-ui` | Elements, layout, renderer, `Theme::from_json`, box shadows, gradients, `El::anchored` overlays. |
+| `crates/elaris-ui-kit` | `Kit` token schema (`Palette`, `Elevation`, `Type`, `Radius`, `Motion`, `Glyphs`, `Metrics`), components, and `Kit::neutral`. |
+| `crates/elaris-ui-theme-opencode` | Light/dark theme tokens (`assets/theme.json`), fonts, icons, and `Kit` mapping used by kit tests and examples. |
 
 ## Quick start
 
@@ -44,7 +41,7 @@ elaris_ui_kit::root(body, layer)
 
 ## Components
 
-See rustdoc on each builder and `examples/kit-gallery` for every option and scene.
+See rustdoc on each builder and the examples under `crates/elaris-ui-kit/examples/` for options.
 
 - **Controls & indicators:** `Button` (10 variants × 5 `ControlSize`s, optional `.rolling(key)`
   and inline `.shortcut(..)`), `IconButton`, `Switch` (compact, standard, `.flat()`),
@@ -88,32 +85,9 @@ See rustdoc on each builder and `examples/kit-gallery` for every option and scen
 
 ### Accessibility
 
-Every component populates Rune's accessibility tree (see "Accessibility" in
+Every component populates Elaris UI's accessibility tree (see "Accessibility" in
 [`crates/elaris-ui/README.md`](../elaris-ui/README.md)): role, accessible name (visible label, inner text,
 or explicit `.label(..)` / `.help(..)` on icon buttons and editors), numeric/choice values,
 expanded/checked/selected/modal states, and live regions for errors, badges, and toasts.
 `tests/a11y` verifies component trees against goldens in `tests/a11y/golden/` (`RUNE_BLESS=1`
 updates them).
-
-## Checking against Storybook
-
-```sh
-OPENCODE=<path/to/opencode> scripts/kit-diff.py [--only button,switch] [--schemes light]
-```
-
-Renders matching `kit-gallery` scenes and Playwright Storybook stories at 2× into
-`perf/kit-diff/<story>/<scheme>/` (`web.png`, `rune.png`, `diff.png`, `side.png`, `report.md`).
-Regenerate `crates/elaris-ui-theme-opencode` from Storybook with:
-
-```sh
-OPENCODE=<path/to/opencode> node crates/elaris-ui-theme-opencode/tools/theme.mjs > crates/elaris-ui-theme-opencode/assets/theme.json
-python3 crates/elaris-ui-theme-opencode/tools/icons.py "$OPENCODE/packages/ui/src/icons" > crates/elaris-ui-theme-opencode/src/icons.rs
-```
-
-Intentional differences vs Linux headless Chromium:
-
-- **Glyph advances & hinting:** Parley retains fractional advances (Chromium on Linux rounds per
-  glyph), and `WindfoilChromium` uses quarter-pixel GPU outline box coverage rather than FreeType
-  whole-pixel `hintslight`.
-- **Motion & chrome:** transitions run on analytic springs (static poses under Reduce Motion);
-  textarea resize grips and hover-card trigger underlines are omitted.

@@ -521,17 +521,19 @@ impl PreviewCore {
         bar = crate::shadows(k, bar, &k.elevation.floating);
         let glyphs = self.icons.unwrap_or_else(|| default_icons(k));
         let tnum = k.ty.ui.features("'tnum' 1");
-        #[allow(deprecated)]
         let level = bind
             .fit(
                 Button::new(fit.clone())
                     .variant(crate::ButtonVariant::GhostMuted)
-                    .size(crate::ButtonSize::Small)
                     .help(fit)
                     .label_with(move |_, ink| text(level).font(tnum).color(ink)),
             )
             .build(k)
             .key("image-preview-zoom-level")
+            // Tighter than a push button, whatever size the theme gives those.
+            .h(24.0)
+            .px(9.0)
+            .radius(k.radius.sm)
             // Three tabular digits, so the bar holds still as the level passes 100%.
             .min_w(58.0);
         bar.child(

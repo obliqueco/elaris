@@ -30,17 +30,18 @@ pub(crate) fn view(
     let spring = theme::spatial_motion(reduced_motion, theme::TOAST_STACK);
     let max_width = (window_width - theme::TOAST_INSET * 2.0).max(0.0);
     // Match card sizes so older notices only peek out above the newest.
+    let wide = theme.widen(theme::TOAST_WIDE_WIDTH);
     let mut width = theme::TOAST_WIDTH;
     let mut height = theme::TOAST_HEIGHT;
     for shown in &toasts.shown {
         let toast = &shown.toast;
         if toast.detail.is_some() {
             height = theme::TOAST_DETAIL_HEIGHT;
-            width = theme::TOAST_WIDE_WIDTH;
+            width = wide;
             break;
         }
         if toast.action.is_some() {
-            width = theme::TOAST_WIDE_WIDTH;
+            width = wide;
         }
         let icon = if toast.icon.is_some() {
             theme::TOAST_ICON + theme::TOAST_GAP
@@ -48,9 +49,10 @@ pub(crate) fn view(
             0.0
         };
         let text = toast.message.chars().count() as f32 * type_::BODY.size * 0.56;
+        let text = theme.widen(text);
         width = width.max(text + icon + 2.0 * theme::TOAST_PAD_X);
     }
-    let width = width.min(theme::TOAST_WIDE_WIDTH).min(max_width);
+    let width = width.min(wide).min(max_width);
     let mut stack = el()
         .key("toasts")
         .w(width)

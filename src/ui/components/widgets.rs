@@ -120,6 +120,23 @@ pub(crate) fn section_frame(theme: &Theme) -> El {
         .pb(space::S1)
 }
 
+fn heading_row() -> El {
+    row()
+        .key("section-heading")
+        .w_full()
+        .min_h(theme::FIELD_HEIGHT + space::S1 / 2.0)
+        .px(theme::PAGE_GROUP_PADDING)
+        .py(space::S1)
+        .gap(space::S2)
+        .center_y()
+}
+
+fn heading_icon(glyph: &'static Icon, theme: &Theme) -> El {
+    icon(glyph, theme::ICON + space::S1 / 2.0)
+        .color(theme.icon)
+        .a11y_hidden()
+}
+
 pub(crate) fn section_heading(glyph: &'static Icon, title: &str, hint: &str, theme: &Theme) -> El {
     let heading = if hint.is_empty() {
         text(title)
@@ -141,20 +158,36 @@ pub(crate) fn section_heading(glyph: &'static Icon, title: &str, hint: &str, the
         .label(title)
         .description(hint)
     };
-    row()
-        .key("section-heading")
-        .w_full()
-        .min_h(theme::FIELD_HEIGHT + space::S1 / 2.0)
-        .px(theme::PAGE_GROUP_PADDING)
-        .py(space::S1)
-        .gap(space::S2)
-        .center_y()
-        .child(
-            icon(glyph, theme::ICON + space::S1 / 2.0)
-                .color(theme.icon)
-                .a11y_hidden(),
-        )
+    heading_row()
+        .child(heading_icon(glyph, theme))
         .child(heading.wrap_anywhere().role("heading").w(0.0).grow(1.0))
+}
+
+/// [`section_heading`] with `action` at its end, or below a title it has no room beside.
+pub(crate) fn section_heading_with(
+    glyph: &'static Icon,
+    title: &str,
+    action: El,
+    theme: &Theme,
+) -> El {
+    let title = text(title)
+        .font(theme::PAGE_SECTION_TITLE)
+        .color(theme.text)
+        .wrap_anywhere()
+        .role("heading")
+        .shrink();
+    heading_row()
+        .flex_wrap()
+        .justify_between()
+        .child(
+            row()
+                .shrink()
+                .gap(space::S2)
+                .center_y()
+                .child(heading_icon(glyph, theme))
+                .child(title),
+        )
+        .child(action)
 }
 
 /// The rounded surface that groups a native page's rows.
@@ -284,7 +317,8 @@ pub(crate) fn setting_with(cx: &PageContext, title: &str, detail: El, control: E
             .w_full()
             .gap(theme::PAGE_ROW_PADDING)
             .child(copy)
-            .child(row().w_full().child(control.shrink().min_w(0.0)))
+            // Shrinks no further than a control's own minimum, which fits its labels.
+            .child(row().w_full().child(control.shrink()))
     } else {
         inline_setting(cx, copy, control)
     }

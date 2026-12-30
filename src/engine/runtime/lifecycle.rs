@@ -30,6 +30,9 @@ impl Runtime {
                     Event::Download(_) | Event::BrowsingDataCleared { .. }
                 )
         });
+        self.pending_updates
+            .retain(|update| crate::engine::update_tab(update) != Some(tab));
+        self.cancel_install_reminders(tab);
         if let Some(order) = &mut self.hidden_order {
             order.retain(|id| *id != tab);
         }
@@ -250,6 +253,7 @@ impl Runtime {
                 surface,
                 visible: true,
                 showing_fallback: false,
+                has_committed_document: false,
                 preview_revision,
                 preview_committed: false,
                 background_color: None,

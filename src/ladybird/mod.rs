@@ -108,7 +108,7 @@ pub fn extension_chord(chord: elaris_core::keybindings::Chord) -> Option<String>
     if chord.option {
         key.push_str("Alt+");
     }
-    if chord.function_number().is_none() {
+    if chord.function_number().is_none() && !chord.alt_only {
         key.push_str(if chord.control { "MacCtrl+" } else { "Ctrl+" });
     }
     if chord.shift {

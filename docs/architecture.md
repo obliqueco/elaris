@@ -39,6 +39,7 @@ flowchart LR
 | Domain crates (`elaris-core`, `-session`, `-commands`, `-bookmark-import`, `-memory-saver`, `-migrator`, `-updater`) do not depend on Elaris UI or on windowing and graphics crates. | Browser behaviour builds and tests on any host without a window. |
 | Elaris UI crates (`elaris-ui*`) do not depend on a browser crate. | The framework knows nothing about tabs, history or permissions. |
 | Operating-system framework crates (`objc2*`, `wayland_*`, `x11rb`, ...) are used only under `src/platform/` and the engine's graphics code (`src/engine/gpu.rs`, `src/engine/wayland*`). | Shared browser logic reaches the OS through a facade in `src/platform/`. `cfg(target_os)` itself is not counted: a conditional that picks a facade is fine. The check has no application exceptions. |
+| No new `allow` or `expect` of `dead_code`, `deprecated`, `unused` or `warnings`. Only `dead_code` under a platform or feature `cfg_attr` predicate is exempt. Conditions on `test` or `debug_assertions` alone still count. | Unused code and old APIs get copied. After removing allowances, run `python3 tools/check_architecture.py --update`. It lowers the per-file counts in `tools/lint_allow_baseline.json` only when all checks pass. |
 
 The crate lists and the platform scopes are tables at the top of the script, so a new crate needs one line.
 

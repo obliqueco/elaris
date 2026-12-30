@@ -19,7 +19,7 @@ enum FieldStyle {
 pub(crate) struct Dropdown<T> {
     key: &'static str,
     label: String,
-    width: f32,
+    width: Option<f32>,
     style: FieldStyle,
     current: Option<T>,
     options: Vec<(T, String)>,
@@ -33,7 +33,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
         Self {
             key,
             label: label.into(),
-            width: theme::PAGE_CONTROL_WIDTH,
+            width: None,
             style: FieldStyle::Outlined,
             current: None,
             options: Vec::new(),
@@ -56,7 +56,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
 
     /// How wide the closed control is, where a page's usual width does not fit.
     pub(crate) fn width(mut self, width: f32) -> Self {
-        self.width = width;
+        self.width = Some(width);
         self
     }
 
@@ -97,6 +97,11 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
         self
     }
 
+    fn control_width(&self, theme: &Theme) -> f32 {
+        self.width
+            .unwrap_or_else(|| theme.widen(theme::PAGE_CONTROL_WIDTH))
+    }
+
     fn field(&self, state: &AppState, theme: &Theme) -> El {
         let open = state.open_dropdown == Some(self.key);
         let shown = self
@@ -132,7 +137,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
         };
         field
             .key(format!("{}-field", self.key))
-            .w(self.width)
+            .w(self.control_width(theme))
             .gap(if matches!(self.style, FieldStyle::Badge(_)) {
                 4.0
             } else {
@@ -223,6 +228,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
     pub(crate) fn build(self, state: &AppState, theme: &Theme, layer: &mut Vec<El>) -> El {
         let key = self.key;
         let open = state.open_dropdown == Some(key);
+        let width = self.control_width(theme);
         let field = self.field(state, theme);
         let field = field.on_press_tx(move |state: &mut AppState, tx| {
             if state.open_dropdown == Some(key) {
@@ -240,7 +246,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
             .on_close(move |state| {
                 state.open_dropdown.take_if(|current| *current == key);
             })
-            .min_width(self.width);
+            .min_width(width);
         if let Some(field) = self.search {
             menu = menu.search(field);
         }

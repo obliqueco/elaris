@@ -26,6 +26,9 @@ source-over on stable backgrounds and include the surfaces Elaris UI Kit derives
 - Use `controls::result_row` for a keyboard-selectable result and `theme::row_type` for its
   title. Command categories appear on the highlighted row and stay in every accessible name.
   The omnibox reveals the panel as one unit; filtering should not stagger the hit targets.
+- Fade a glass panel itself, never an element around it: a fade isolates what is inside it, and
+  the panel's blur then has no page to sample. The omnibox and its dim fade as siblings for this
+  reason.
 - `internal::layout::header` uses the same heading as Settings. Keep the page icon in the
   tab strip and use small, muted icons to identify sections.
 
@@ -375,6 +378,7 @@ To add a component, write a function in `src/ui/gallery.rs` that returns a `sect
 ./elaris shots --baseline target/shots/before  # capture again and compare
 ./elaris shots --only commands                # centred and inline command bars
 ./elaris shots --gallery --scale 1.25          # one surface, at a fractional scale
+./elaris shots --font "IBM Plex Mono"          # in a wide interface font, to find cut labels
 ```
 
 Each fixture gets a fresh test profile. A seeded library must not leak into

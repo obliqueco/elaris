@@ -55,6 +55,7 @@ pub(super) fn results(
     suggestions: &[Suggestion],
     theme: &Theme,
     results_limit: f32,
+    reduced_motion: bool,
 ) -> El {
     let height = if state.horizontal_bar() {
         theme::HORIZONTAL_FIELD_HEIGHT
@@ -68,11 +69,13 @@ pub(super) fn results(
     } else {
         bottom_radius(height)
     };
+    let limit = list_height(results_limit, height);
+    state.omnibox.results_limit.set(limit);
     let results = col()
         .key(crate::ui::OMNIBOX_RESULTS)
         .instant_entrances()
         .w_full()
-        .max_h(list_height(results_limit, height))
+        .max_h(limit)
         .continuous_corners()
         .clip_corners([0.0, 0.0, bottom, bottom])
         .scroll(ScrollSpec {
@@ -107,7 +110,38 @@ pub(super) fn results(
         })
         .w_full()
         .gap(theme::OMNIBOX_ROW_GAP);
-    results.child(content.children(rows))
+    let highlight = glides(state).then(|| {
+        let last = state.omnibox.selected + 1 == suggestions.len();
+        let top = row_radius(state);
+        let low = if last { bottom } else { top };
+        let y = state.omnibox.selected as f32 * (height + theme::OMNIBOX_ROW_GAP);
+        el().key("omnibox-highlight")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h(height)
+            .corners([top, top, low, low])
+            .continuous_corners()
+            .fill(selected_fill(theme))
+            .offset(0.0, y)
+            .offset_motion(theme::spatial_motion(
+                reduced_motion,
+                theme::OMNIBOX_GLIDE_MOTION,
+            ))
+            .animated_changes()
+            .transition(elaris_ui::Transition::none())
+            .a11y_hidden()
+    });
+    let highlight = highlight.filter(|_| state.omnibox.selected < suggestions.len());
+    results.child(content.children(highlight).children(rows))
+}
+
+/// In the centred panel one highlight moves between the rows. The toolbar's list fills them.
+fn glides(state: &AppState) -> bool {
+    !state.inline_omnibox() && state.omnibox.armed()
+}
+
+fn selected_fill(theme: &Theme) -> elaris_ui::Color {
+    theme.press.mix(theme.overlay_selected, 0.25)
 }
 
 fn result_row(
@@ -173,7 +207,7 @@ fn result_row(
             .border(0.0, elaris_ui::Color::TRANSPARENT);
     } else if panel && selected {
         result = result
-            .fill(theme.press.mix(theme.overlay_selected, 0.25))
+            .fill(elaris_ui::Color::TRANSPARENT)
             .border(0.0, elaris_ui::Color::TRANSPARENT);
     }
     let width = if panel {
@@ -235,7 +269,8 @@ fn result_row(
     if !stacked && !detail.is_empty() && (!command || selected) {
         let detail = secondary().grow(1.0).min_w(0.0);
         content = content.child(if command {
-            detail.align(elaris_ui::Align::End)
+            // The category yields its room before the command's own name is cut.
+            detail.w(0.0).align(elaris_ui::Align::End)
         } else {
             detail
         });

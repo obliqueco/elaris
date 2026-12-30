@@ -4,6 +4,7 @@
 //! a token of [`Theme`], named for what it is for, with a light and a dark value here; sizes
 //! build on Rune's spacing and radius scales.
 
+mod font;
 mod menu;
 pub(crate) use menu::MenuStyle;
 mod mix;
@@ -60,9 +61,9 @@ pub(super) fn follow_system(
     follow_system_contrast(cx.system_increased_contrast());
     let blur = cx.window_backdrop_supported(elaris_ui::WindowBackdrop::Blur);
     #[cfg(target_os = "linux")]
-    let blur = blur && !_state.blur.disabled();
+    let blur = blur && !_state.compositor.blur_disabled();
     #[cfg(target_os = "linux")]
-    SRGB_DESKTOP.set(_state.blur.srgb());
+    SRGB_DESKTOP.set(_state.compositor.srgb());
     follow_compositor_blur(blur);
     REDUCED_TRANSPARENCY.set(cx.system_reduced_transparency());
 }
@@ -82,6 +83,8 @@ pub(crate) fn follow_compositor_blur(supported: bool) {
 #[derive(Clone)]
 pub(crate) struct Theme {
     pub(crate) dark: bool,
+    /// See [`Theme::widen`].
+    font_stretch: f32,
     pub(crate) wash: Option<mix::Wash>,
     /// The window behind the sidebar and around the page.
     pub(crate) window: Color,
@@ -170,6 +173,7 @@ impl Theme {
     pub(crate) fn digest(&self) -> u64 {
         let Self {
             dark,
+            font_stretch,
             wash,
             window,
             page,
@@ -211,7 +215,7 @@ impl Theme {
             disabled_opacity,
         } = self;
         let mut hasher = DefaultHasher::new();
-        (dark, disabled_opacity.to_bits()).hash(&mut hasher);
+        (dark, font_stretch.to_bits(), disabled_opacity.to_bits()).hash(&mut hasher);
         wash.hash(&mut hasher);
         window_control.hash(&mut hasher);
         [
@@ -362,6 +366,15 @@ impl Theme {
         })
     }
 
+    /// What a menu or panel is filled with in `state`'s window, for an arrow that joins one.
+    pub(crate) fn panel_fill(&self, state: &crate::app::AppState) -> Color {
+        if menu_panel_glass(state) {
+            self.menu_glass(self.overlay_panel)
+        } else {
+            self.overlay_panel
+        }
+    }
+
     pub(crate) fn dialog_kit(&self) -> Kit {
         let mut kit = self.kit(self.overlay_panel);
         kit.metrics.dialog_header_gap = Some(elaris_ui::tok::space::S3);
@@ -412,22 +425,9 @@ fn with_accent(settings: &Settings, accent: Accent, system_dark: bool) -> Theme 
         panel_glass(settings),
         accent,
     );
+    theme.font_stretch = font::stretch(&settings.font);
     if !glass(settings) {
         theme.window = theme.window.alpha(1.0);
-    }
-    #[cfg(target_os = "linux")]
-    if theme.window.a < 1.0 {
-        let over = over_desktop(theme.window, system_dark);
-        // The app may blend its own press in either space, so take the one with less contrast.
-        let pressed = if system_dark {
-            paint(theme.press, over)
-        } else {
-            srgb_over(theme.press, over)
-        };
-        // Sleeping tabs fade to 90%. On a light surface that costs more contrast.
-        let minimum = if system_dark { 5.0 } else { 7.5 };
-        theme.text_muted = ink_on(theme.text_muted, &[pressed], minimum);
-        theme.focus = ink_on(theme.focus, &[pressed], 3.0);
     }
     if INCREASED_CONTRAST.get() {
         theme.with_increased_contrast()
@@ -463,7 +463,9 @@ pub(crate) fn window_glass_requested(state: &crate::app::AppState) -> bool {
 }
 
 pub(super) fn window_panel_glass(state: &crate::app::AppState) -> bool {
-    if state.color_mix().is_some() {
+    if INCREASED_CONTRAST.get() {
+        false
+    } else if state.color_mix().is_some() {
         window_glass(state) && state.browser.fullscreen_tab().is_none()
     } else {
         panel_glass(&state.settings)
@@ -471,9 +473,11 @@ pub(super) fn window_panel_glass(state: &crate::app::AppState) -> bool {
 }
 
 /// Whether in-window menus and popovers frost over the window, honoring the user's glass setting
-/// on macOS as well as Linux.
+/// on macOS as well as Linux. Increase Contrast keeps them solid.
 pub(crate) fn menu_panel_glass(state: &crate::app::AppState) -> bool {
-    window_glass(state) && (state.color_mix().is_none() || state.browser.fullscreen_tab().is_none())
+    !INCREASED_CONTRAST.get()
+        && window_glass(state)
+        && (state.color_mix().is_none() || state.browser.fullscreen_tab().is_none())
 }
 
 pub(crate) fn panel_glass(look: &Settings) -> bool {
@@ -481,6 +485,21 @@ pub(crate) fn panel_glass(look: &Settings) -> bool {
 }
 
 impl Theme {
+    /// The dim behind the omnibox, in the theme's own scrim colour.
+    pub(super) fn omnibox_scrim(&self) -> Color {
+        self.overlay_scrim.alpha(if self.dark {
+            OMNIBOX_SCRIM_DARK
+        } else {
+            OMNIBOX_SCRIM_LIGHT
+        })
+    }
+
+    /// Whether raised panels take a lit top edge. Light panels are brighter than any rim, and
+    /// Increase Contrast needs its full border.
+    pub(super) fn top_lit(&self) -> bool {
+        self.dark && !INCREASED_CONTRAST.get()
+    }
+
     #[cfg(target_os = "macos")]
     pub(super) fn glass_scheme(&self) -> elaris_ui::ColorScheme {
         if self.dark {
@@ -520,23 +539,26 @@ pub(super) fn panel_alpha(look: &Settings, dark: bool) -> f32 {
         return 1.0;
     }
     let tint = f32::from(look.tint_opacity.min(100)) / 100.0;
-    if cfg!(target_os = "linux") {
-        let minimum = min_glass_alpha(dark);
-        minimum + (1.0 - minimum) * tint
-    } else if cfg!(elaris_ui = "linux") {
-        0.85 * tint * (2.0 - tint)
+    if cfg!(elaris_ui = "linux") {
+        if INCREASED_CONTRAST.get() {
+            let minimum = min_glass_alpha(dark);
+            minimum + (1.0 - minimum) * tint
+        } else {
+            0.85 * tint * (2.0 - tint)
+        }
     } else {
         tint * GLASS_MAX_TINT
     }
 }
 
-/// The least opaque a window tint gets over compositor blur. Blur does not dim the wallpaper, so
-/// this keeps tab titles readable over a white desktop in dark mode and a black one in light mode.
+/// The least opaque a window tint gets when worst-case backdrop legibility is enforced (under
+/// Increase Contrast on Linux, and on macOS space mixes whose mode differs from the system's).
+/// Blur does not dim the wallpaper, so this keeps tab titles readable over a white desktop in dark
+/// mode and a black one in light mode.
 fn min_glass_alpha(dark: bool) -> f32 {
     match (dark, SRGB_DESKTOP.get()) {
         (true, true) => 0.70,
         (true, false) => 0.92,
-        (false, _) if cfg!(target_os = "linux") => 0.67,
         (false, _) => 0.82,
     }
 }
@@ -592,6 +614,7 @@ fn tinted(dark: bool, alpha: f32, glass: bool, choice: Accent) -> Theme {
     if dark {
         Theme {
             dark,
+            font_stretch: 1.0,
             wash: None,
             window: neutral(0.185, 0.004).alpha(alpha),
             page: page_color(dark),
@@ -636,6 +659,7 @@ fn tinted(dark: bool, alpha: f32, glass: bool, choice: Accent) -> Theme {
     } else {
         Theme {
             dark,
+            font_stretch: 1.0,
             wash: None,
             window: neutral(0.956, 0.007).alpha(alpha),
             page: page_color(dark),

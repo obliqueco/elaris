@@ -23,7 +23,51 @@ use elaris_core::settings::{
 };
 use elaris_core::shared_settings::SettingsGroup;
 use elaris_session::internal::{InternalPage, InternalRoute};
-use elaris_session::spaces::SpaceTheme;
+use elaris_session::spaces::{SpaceId, SpaceTheme};
+
+/// A slider can receive its cancelled release after the window has switched spaces.
+#[derive(Clone, Copy)]
+pub(crate) enum GrainOwner {
+    Space(SpaceId),
+    Profile(ProfileId),
+}
+
+impl GrainOwner {
+    pub(crate) fn get(self, state: &super::AppState) -> (bool, u8) {
+        match self {
+            Self::Space(id) => state
+                .browser
+                .spaces()
+                .get(id)
+                .and_then(|space| space.theme)
+                .map_or((false, 0), |mix| (mix.noise > 0, mix.noise)),
+            Self::Profile(id) => {
+                let settings = state.settings_of(id);
+                (settings.grain_enabled, settings.grain)
+            }
+        }
+    }
+
+    pub(crate) fn set(self, state: &mut super::AppState, grain: u8) {
+        match self {
+            Self::Profile(id) => {
+                let _ = state.as_profile(id, |state| state.set_grain(grain));
+            }
+            Self::Space(id) => {
+                let theme = state.browser.spaces().get(id).and_then(|space| space.theme);
+                let Some(mut mix) = theme else {
+                    return;
+                };
+                // Customize edits a copy of this theme, which would put the old grain back.
+                if state.customize.is_some_and(|open| open.space == id) {
+                    state.close_customize();
+                }
+                mix.noise = grain.min(100);
+                state.browser.set_space_theme(id, Some(mix));
+            }
+        }
+    }
+}
 
 impl super::AppState {
     pub(crate) fn global_privacy_control(&self) -> bool {
@@ -696,6 +740,47 @@ impl super::AppState {
     pub(crate) fn set_space_theme(&mut self, theme: Option<SpaceTheme>) {
         self.browser
             .set_space_theme(self.browser.active_space(), theme);
+    }
+
+    /// The theme saved on the active space, or `None` while webpages choose the theme.
+    pub(crate) fn own_space_theme(&self) -> Option<SpaceTheme> {
+        self.space_theme().filter(|_| !self.settings.webpage_themes)
+    }
+
+    pub(crate) fn grain_owner(&self) -> GrainOwner {
+        if self.own_space_theme().is_some() {
+            GrainOwner::Space(self.browser.active_space())
+        } else {
+            GrainOwner::Profile(self.window_profile())
+        }
+    }
+
+    /// Whether grain is on, and its strength, for the active space: its own, else the profile's.
+    pub(crate) fn space_grain(&self) -> (bool, u8) {
+        self.grain_owner().get(self)
+    }
+
+    /// Turns grain on or off where [`Self::space_grain`] reads it.
+    pub(crate) fn set_space_grain_enabled(&mut self, enabled: bool) {
+        let Some(mix) = self.own_space_theme() else {
+            self.set_grain_enabled(enabled);
+            return;
+        };
+        if enabled == (mix.noise > 0) {
+            return;
+        }
+        let space = self.browser.active_space();
+        let grain = if enabled {
+            self.space_grain
+                .get(&space)
+                .copied()
+                .or(Some(self.settings.grain).filter(|grain| *grain > 0))
+                .unwrap_or(SpaceTheme::default().noise)
+        } else {
+            self.space_grain.insert(space, mix.noise);
+            0
+        };
+        GrainOwner::Space(space).set(self, grain);
     }
 
     /// The accent the user gave the space on screen, if it is one Elaris knows.

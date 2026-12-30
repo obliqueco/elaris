@@ -658,8 +658,11 @@ impl super::AppState {
 
     /// Whether a close of the last window waits for the quit dialog, so "Ask before quitting"
     /// covers Elaris's own close button as well as the system's. Opens the dialog when it should.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", test))]
     pub(super) fn holds_close_for_quit_dialog(&mut self, open_windows: usize) -> bool {
+        if self.is_mini() {
+            return false;
+        }
         if open_windows == 1 && !self.browser.tabs().is_empty() && self.settings.confirm_quit {
             self.quit_confirmation = true;
         }
@@ -906,13 +909,18 @@ impl super::AppState {
         self.closed_overflow
             .borrow_mut()
             .save(&self.recently_closed, targets.len());
+        let several = targets.len() > 1;
         let mut remembered = Vec::with_capacity(targets.len());
         for tab in targets.into_iter().rev() {
             if let Some(tab_state) = self.browser.tab(tab) {
                 let entry = RecentlyClosedTab::from_tab(tab_state, &self.browser);
                 let entry = self.remember_closed(entry);
                 remembered.push(entry);
-                self.browser.close_tab(tab);
+                if several {
+                    self.browser.close_tab_of_several(tab);
+                } else {
+                    self.browser.close_tab(tab);
+                }
             }
         }
         // Closing a background tab, as archiving does, leaves the active page as it is. Find waits

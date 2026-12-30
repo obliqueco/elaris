@@ -163,7 +163,7 @@ fn a_private_transfer_stays_with_the_profile_that_ran_it() {
 
 #[test]
 #[ignore = "requires a built Ladybird bridge and helper processes"]
-fn resetting_a_view_cancels_only_its_cache_reloads() {
+fn resetting_a_view_discards_only_its_reloads_and_buffered_updates() {
     let profile = tempfile::tempdir().unwrap();
     let (mut runtime, _) = Runtime::start(profile.path().to_owned(), None).unwrap();
     let reset = TabId::from_raw(1);
@@ -184,12 +184,30 @@ fn resetting_a_view_cancels_only_its_cache_reloads() {
     runtime
         .cache_reloads
         .extend([(2, reset), (3, other), (4, reset)]);
+    runtime.handle_events();
+    let commit = || Event::NavigationCommitted("https://example.com/".into());
+    runtime.events.borrow_mut().extend([
+        (reset.raw(), commit()),
+        (reset.raw(), Event::Activate),
+        (0, Event::Extension(None)),
+        (other.raw(), commit()),
+    ]);
+    runtime.queue_extension_install(1, "Reader".into());
 
     assert!(matches!(
         runtime.apply(Command::CloseForReset(reset, 1)),
         Some(Update::ViewReset(id, 1)) if id == reset
     ));
     assert_eq!(runtime.cache_reloads, HashMap::from([(3, other)]));
+    let updates = runtime.handle_events();
+    assert!(matches!(
+        updates.as_slice(),
+        [
+            Update::ExtensionIcon(None),
+            Update::Tab(id, TabUpdate::NavigationCommitted(_)),
+            Update::ExtensionInstalled(_, _, tabs),
+        ] if *id == other && tabs.as_slice() == [other]
+    ));
     runtime.close();
 }
 
@@ -198,6 +216,81 @@ fn bitmap_surface() -> Surface {
         gpu: None,
         ..Surface::default()
     }
+}
+
+#[test]
+#[ignore = "requires a built Ladybird bridge and helper processes"]
+fn only_a_new_document_commit_supersedes_an_install_in_the_same_batch() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut runtime, _) = Runtime::start(profile.path().to_owned(), None).unwrap();
+    let tab = TabId::from_raw(1);
+    runtime
+        .open(tab, bitmap_surface(), ViewContext::DEFAULT, 60.0.into(), 0)
+        .unwrap();
+    runtime.handle_events();
+    let original = "https://example.com/";
+    let url = "https://example.com/#section";
+    runtime.events.borrow_mut().extend([
+        (tab.raw(), Event::NavigationCommitted(original.into())),
+        (tab.raw(), Event::DocumentUrl(url.into())),
+        (tab.raw(), Event::Navigation(url.into())),
+    ]);
+    runtime.queue_extension_install(1, "Reader".into());
+    runtime.events.borrow_mut().extend([
+        (tab.raw(), Event::DocumentUrl(original.into())),
+        (tab.raw(), Event::Navigation(original.into())),
+    ]);
+    let mut updates = runtime.handle_events().into_iter().filter(|update| {
+        matches!(
+            update,
+            Update::Tab(_, TabUpdate::NavigationCommitted(_)) | Update::ExtensionInstalled(..)
+        )
+    });
+    assert!(matches!(updates.next(), Some(Update::Tab(..))));
+    assert!(
+        matches!(updates.next(), Some(Update::ExtensionInstalled(_, _, tabs)) if tabs == [tab])
+    );
+
+    runtime.queue_extension_install(1, "Translate".into());
+    runtime
+        .events
+        .borrow_mut()
+        .push((tab.raw(), Event::NavigationCommitted(original.into())));
+    let updates = runtime.handle_events();
+    assert!(matches!(
+        updates.as_slice(),
+        [Update::Tab(_, TabUpdate::NavigationCommitted(_))]
+    ));
+    runtime.close();
+}
+
+#[test]
+#[ignore = "requires a built Ladybird bridge and helper processes"]
+fn a_woken_view_needs_its_own_commit_before_an_install_can_target_it() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut runtime, _) = Runtime::start(profile.path().to_owned(), None).unwrap();
+    let tab = TabId::from_raw(1);
+    let open = || Command::Open(tab, bitmap_surface(), ViewContext::DEFAULT, 60.0.into(), 0);
+    assert!(runtime.apply(open()).is_none());
+    let url = "https://example.com/";
+    runtime
+        .events
+        .borrow_mut()
+        .push((tab.raw(), Event::NavigationCommitted(url.into())));
+    runtime.handle_events();
+    assert!(matches!(
+        runtime.apply(Command::CloseForSleep(tab)),
+        Some(Update::SleepClosed(_, Some(_)))
+    ));
+    assert!(runtime.apply(open()).is_none());
+    runtime.queue_extension_install(1, "Reader".into());
+    assert!(
+        !runtime
+            .handle_events()
+            .iter()
+            .any(|update| matches!(update, Update::ExtensionInstalled(..)))
+    );
+    runtime.close();
 }
 
 #[test]

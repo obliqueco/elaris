@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::HashMap;
+use std::time::Duration;
+
 use elaris::engine_api::{Playback, PlaybackAction};
 use elaris_ui::tok::type_;
 use elaris_ui::{Cx, El, Key, Phase, ScrollSpec, Tx, col, el, row, text};
@@ -14,80 +17,108 @@ use crate::ui::theme::{self, Theme};
 const STACK: &str = "sidebar-player";
 const PREVIEW_LAYERS: usize = 2;
 
-pub(super) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme) -> Option<El> {
-    let mut players = state.browser.background_players();
-    let order = &state.sidebar.expanded_players;
-    let expanded = !order.is_empty();
-    if expanded {
-        players.sort_by_key(|(tab, _)| order.get(&tab.id()).copied().unwrap_or(usize::MAX));
-    } else {
-        players.truncate(PREVIEW_LAYERS + 1);
-    }
-    let (&(front, session), others) = players.split_first()?;
-    let mut stack = col().key(STACK).w_full();
-    if expanded || !others.is_empty() {
-        stack = stack
-            .on_hover_change(|state: &mut AppState, inside, tx| {
-                expand(
-                    state,
-                    inside || (tx.focus_visible() && tx.focus_within(STACK)),
-                    tx,
-                );
-            })
-            .on_focus_within_change(|state: &mut AppState, focused, tx| {
-                expand(
-                    state,
-                    (focused && tx.focus_visible()) || tx.is_hovered(STACK),
-                    tx,
-                );
-            });
-        if expanded && !others.is_empty() {
-            stack = stack
-                .max_h(cx.window_size().1 * 0.45)
-                .scroll(ScrollSpec { stick_bottom: true });
-        }
-        for (index, &(tab, playback)) in others.iter().enumerate().rev() {
-            let slot = col()
-                .key(format!("player-layer-{}", tab.id().raw()))
-                .w_full()
-                .clip_soft(0.0);
-            stack = stack.child(if expanded {
-                slot.pb(theme::SIDEBAR_GAP)
-                    .child(card(state, cx, theme, tab, playback, true))
-            } else {
-                let depth = (index + 1) as f32;
-                slot.h(theme::TOAST_PEEK)
-                    .px(depth * theme::SIDEBAR_GAP)
-                    .a11y_hidden()
-                    .child(
-                        el().w_full()
-                            .h(theme::ICON_BUTTON)
-                            .radius(state.chrome_radius())
-                            .continuous_corners()
-                            .fill(theme.overlay_border)
-                            .opacity(1.0 - depth * theme::TOAST_STACK_FADE),
-                    )
-            });
-        }
-    }
-    Some(stack.child(card(state, cx, theme, front, session, !others.is_empty())))
+/// Whether the background players are spread out, and the order that holds while the pointer or the
+/// keyboard is on them.
+#[derive(Default)]
+pub(super) struct Stack {
+    pub(super) open: bool,
+    order: HashMap<TabId, usize>,
 }
 
-fn expand(state: &mut AppState, open: bool, tx: &mut Tx) {
-    let order = &mut state.sidebar.expanded_players;
-    if open != order.is_empty() {
+pub(super) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme) -> Option<El> {
+    let mut players = state.browser.background_players();
+    if players.is_empty() {
+        return None;
+    }
+    let Stack { open, order } = &state.sidebar.players;
+    let held = !order.is_empty();
+    if held {
+        players.sort_by_key(|(tab, _)| order.get(&tab.id()).copied().unwrap_or(usize::MAX));
+    }
+    if !open {
+        players.truncate(PREVIEW_LAYERS + 1);
+    }
+    let several = players.len() > 1;
+    let mut stack = col().key("sidebar-players").w_full();
+    // The front player is last, and every one keeps its slot, so a new order moves them.
+    for (depth, &(tab, playback)) in players.iter().enumerate().rev() {
+        let slot = col()
+            .key(format!("player-layer-{}", tab.id().raw()))
+            .w_full();
+        let slot = if several { slot.clip_soft(0.0) } else { slot };
+        stack = stack.child(if depth == 0 {
+            slot.child(card(state, cx, theme, tab, playback, several))
+        } else if *open {
+            slot.pb(theme::SIDEBAR_GAP)
+                .child(card(state, cx, theme, tab, playback, true))
+        } else {
+            let depth = depth as f32;
+            slot.h(theme::TOAST_PEEK)
+                .px(depth * theme::SIDEBAR_GAP)
+                .a11y_hidden()
+                .child(
+                    el().w_full()
+                        .h(theme::ICON_BUTTON)
+                        .radius(state.chrome_radius())
+                        .continuous_corners()
+                        .fill(theme.overlay_border)
+                        .opacity(1.0 - depth * theme::TOAST_STACK_FADE),
+                )
+        });
+    }
+    let outer = col().key(STACK).w_full();
+    if !held && !several {
+        return Some(outer.child(stack));
+    }
+    if *open && several {
+        stack = stack
+            .max_h(cx.window_size().1 * 0.45)
+            .scroll(ScrollSpec { stick_bottom: true });
+    }
+    Some(
+        outer
+            .on_hover_change(|state: &mut AppState, inside, tx| {
+                let focused = tx.focus_visible() && tx.focus_within(STACK);
+                let open = focused || (inside && state.sidebar.players.open);
+                hold(state, inside || focused, open, tx);
+            })
+            .on_focus_within_change(|state: &mut AppState, focused, tx| {
+                let focused = focused && tx.focus_visible();
+                let hovered = tx.is_hovered(STACK);
+                let open = focused || (hovered && state.sidebar.players.open);
+                hold(state, hovered || focused, open, tx);
+            })
+            .child(
+                stack
+                    .on_hover_change(|state: &mut AppState, inside, tx| {
+                        if inside {
+                            hold(state, true, true, tx);
+                        }
+                    })
+                    .hover_delays(theme::PLAYER_STACK_OPEN_DELAY, Duration::ZERO),
+            ),
+    )
+}
+
+/// Holds the players' order while they are in use, so pausing one never moves another under the
+/// pointer, and spreads them out or stacks them.
+fn hold(state: &mut AppState, in_use: bool, open: bool, tx: &mut Tx) {
+    let stack = &mut state.sidebar.players;
+    if in_use == !stack.order.is_empty() && open == stack.open {
         return;
     }
-    if open {
-        for (rank, (tab, _)) in state.browser.background_players().into_iter().enumerate() {
-            order.insert(tab.id(), rank);
-        }
-    } else {
-        order.clear();
-        if tx.focus_within(STACK) {
-            tx.blur();
-        }
+    if !in_use {
+        stack.order.clear();
+    } else if stack.order.is_empty() {
+        let players = state.browser.background_players();
+        stack.order = (players.iter().enumerate())
+            .map(|(rank, (tab, _))| (tab.id(), rank))
+            .collect();
     }
+    if stack.open && !open && tx.focus_within(STACK) {
+        tx.blur();
+    }
+    stack.open = open;
     tx.animated();
     tx.motion(theme::TOAST_STACK);
 }

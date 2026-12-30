@@ -426,6 +426,19 @@ request.onsuccess = () => {
             return;
         }
 
+        if (path == "/inline-pdf") {
+            constexpr std::string_view body = "%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+                                              "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+                                              "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\n"
+                                              "trailer<</Root 1 0 R>>\n%%EOF\n";
+            auto response = "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nConnection: close\r\n"
+                            "Content-Disposition: inline; filename=\"Invoice March.pdf\"\r\nContent-Length: " +
+                            std::to_string(body.size()) + "\r\n\r\n" + std::string(body);
+            (void)send_all(socket, response.data(), response.size());
+            close(socket);
+            return;
+        }
+
         if (path == "/resumable") {
             serve_ranged(socket, request);
             return;

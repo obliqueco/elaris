@@ -586,7 +586,7 @@ fn sidebar(cx: &mut PageContext) -> El {
                 .iter()
                 .position(|style| *style == settings.compact_toolbar_style),
         )
-        .width(Some(theme::PAGE_CONTROL_WIDTH))
+        .min_width(super::shell::control_width(cx))
         .label(COMPACT_TOOLBAR_STYLE.title)
         .on_pick(|state: &mut AppState, index, tx| {
             state.set_compact_toolbar_style(CompactToolbarStyle::ALL[index]);
@@ -610,7 +610,7 @@ fn split_view(cx: &mut PageContext) -> El {
         .iter()
         .position(|limit| *limit == cx.state.settings.split_view_limit);
     let limit = SegmentedControl::new(&["2", "3", "4"], selected)
-        .width(Some(theme::PAGE_CONTROL_WIDTH))
+        .min_width(super::shell::control_width(cx))
         .label("Maximum split panes")
         .on_pick(|state: &mut AppState, index, _| state.set_split_view_limit(OPTIONS[index]))
         .build(&cx.kit);

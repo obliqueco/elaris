@@ -196,7 +196,7 @@ pub(crate) struct AppState {
     #[cfg(target_os = "linux")]
     pub(super) requested_backdrop: Option<elaris_ui::WindowBackdrop>,
     #[cfg(target_os = "linux")]
-    pub(crate) blur: crate::platform::linux::appearance::Blur,
+    pub(crate) compositor: crate::platform::linux::appearance::Compositor,
     /// Whether the floating Find in Page bar is mounted.
     pub(crate) find_open: bool,
     pub(crate) tab_switcher: Option<crate::ui::tab_switcher::Switcher>,
@@ -263,6 +263,9 @@ pub(crate) struct AppState {
     pub(crate) site_controls_anchor: Option<[f32; 4]>,
     /// The Customize popover, while open.
     pub(crate) customize: Option<crate::ui::customize::Customize>,
+    /// The strength each space's own grain had when Settings last turned it off, to turn it back on at.
+    /// A space theme saves only the strength, so this lasts as long as the window.
+    pub(super) space_grain: HashMap<elaris_session::spaces::SpaceId, u8>,
     /// Customize Toolbar, while the page area shows its workbench.
     pub(crate) toolbar_customize: Option<crate::ui::toolbar::Customizing>,
     /// The page currently shown inside the site controls popover.
@@ -305,6 +308,7 @@ pub(crate) struct AppState {
     /// Whether the focused pane's handle shows after focus moved to it.
     pub(crate) pane_handle: crate::ui::viewport::PaneHandle,
     pub(crate) swipe_motion: Box<crate::ui::viewport::SwipeMotion>,
+    pub(crate) space_swipe_motion: Box<crate::ui::viewport::SwipeMotion>,
     /// The tab whose split pane menu is open.
     pub(crate) pane_menu: Option<TabId>,
     pub(crate) pane_drag: Option<crate::ui::viewport::PaneDrag>,

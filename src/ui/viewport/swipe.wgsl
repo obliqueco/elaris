@@ -35,7 +35,7 @@ fn chevron(p: vec2f) -> f32 {
 fn fs_main(input: RuneShaderIn) -> @location(0) vec4f {
     let gesture = u_rune.params[0];
     let base = u_rune.params[1].rgb;
-    let chevron_color = u_rune.params[2].rgb;
+    let glyph_color = u_rune.params[2].rgb;
     let snap = max(0.0, u_rune.params[3].x);
     let release = u_rune.params[3].y;
     let scale = max(0.15, 1.0 - release * gesture.w);
@@ -57,7 +57,10 @@ fn fs_main(input: RuneShaderIn) -> @location(0) vec4f {
     let rim = 0.07 * exp(-abs(d) * 2.0);
     let glass = base + mix(0.11, sheen + rim, smoothstep(0.0, 25.0, edge));
     let ink = mix(0.75 * smoothstep(34.0, 62.0, reach), 1.0, saturate(snap));
-    let arrow = saturate(0.5 - chevron(center / max(0.01, scale)) * scale * u_rune.scale);
-    let color = mix(glass, chevron_color, arrow * ink * (1.0 - release * gesture.w));
+    let p = center / max(0.01, scale);
+    let plus = length(vec2f(max(max(abs(p.x), abs(p.y)) - 8.0, 0.0), min(abs(p.x), abs(p.y)))) - 1.75;
+    let glyph = select(chevron(p), plus, u_rune.params[3].z > 0.5);
+    let mask = saturate(0.5 - glyph * scale * u_rune.scale);
+    let color = mix(glass, glyph_color, mask * ink * (1.0 - release * gesture.w));
     return rune_from_srgb(vec4f(color, coverage));
 }

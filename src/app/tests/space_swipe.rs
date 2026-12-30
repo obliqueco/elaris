@@ -1550,3 +1550,90 @@ fn a_space_preview_opens_with_its_divider_when_it_shows_no_favourites() {
         );
     }
 }
+
+#[test]
+fn clicking_or_swiping_spaces_returns_to_a_favourite_and_falls_back_if_closed() {
+    use crate::tab::TabSection;
+
+    let settle = |window: &mut Runtime<AppState>| {
+        for _ in 0..60 {
+            window.frame(0.016);
+        }
+    };
+
+    for separate in [false, true] {
+        let mut window = window();
+        let mut ids = None;
+        window.update(|state, _| {
+            state.set_separate_favourites(separate);
+            let first = state.browser.active_space();
+            let second = state.neighbour_space(1).unwrap();
+            let first_tab = state
+                .browser
+                .section_tabs(TabSection::Regular)
+                .next()
+                .unwrap()
+                .id();
+            let fav = state.browser.open_tab("https://fav.example/").unwrap();
+            state
+                .browser
+                .move_tab_to(fav, TabSection::Favourite, 0)
+                .unwrap();
+            state.browser.focus_space(second);
+            let second_tab = state.browser.open_tab("https://second.example/").unwrap();
+            state.browser.focus_space(first);
+            state.browser.activate_tab(fav);
+            ids = Some((first, second, first_tab, second_tab, fav));
+        });
+        let (first, second, first_tab, second_tab, fav) = ids.unwrap();
+        settle(&mut window);
+
+        // Clicking to switch A -> B -> A returns to the favourite.
+        window.update(|state, tx| state.switch_space(second, tx));
+        settle(&mut window);
+        assert_eq!(window.state.browser.active_space(), second);
+        assert_eq!(
+            window.state.browser.active_tab().map(Tab::id),
+            Some(second_tab)
+        );
+        window.update(|state, tx| state.switch_space(first, tx));
+        settle(&mut window);
+        assert_eq!(window.state.browser.active_space(), first);
+        assert_eq!(window.state.browser.active_tab().map(Tab::id), Some(fav));
+
+        // Swiping A -> B -> A returns to the favourite too.
+        let travel = window.state.sidebar.width * 1.2;
+        drag(&mut window, &[(-travel, 0.0)]);
+        window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+        settle(&mut window);
+        assert_eq!(window.state.browser.active_space(), second);
+        assert_eq!(
+            window.state.browser.active_tab().map(Tab::id),
+            Some(second_tab)
+        );
+
+        drag(&mut window, &[(travel, 0.0)]);
+        window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+        settle(&mut window);
+        assert_eq!(window.state.browser.active_space(), first);
+        assert_eq!(window.state.browser.active_tab().map(Tab::id), Some(fav));
+
+        // Closing the favourite while in B makes swiping back to A fall back to A's tab.
+        drag(&mut window, &[(-travel, 0.0)]);
+        window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+        settle(&mut window);
+        assert_eq!(window.state.browser.active_space(), second);
+        window.update(|state, _| {
+            state.browser.close_tab(fav);
+        });
+        settle(&mut window);
+        drag(&mut window, &[(travel, 0.0)]);
+        window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+        settle(&mut window);
+        assert_eq!(window.state.browser.active_space(), first);
+        assert_eq!(
+            window.state.browser.active_tab().map(Tab::id),
+            Some(first_tab)
+        );
+    }
+}

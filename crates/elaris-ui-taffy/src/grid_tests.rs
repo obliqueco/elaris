@@ -121,3 +121,41 @@ fn auto_fit_and_auto_fill_columns_round_trip_and_match_baseline() {
         }
     }
 }
+
+#[test]
+fn fitted_grid_refits_after_leaf_measurement_and_style_changes() {
+    let mut store = LayoutStore::new();
+    store.begin_commit();
+    let mark = store.begin_children();
+    let leaf_style = CompactStyle::rune_base(FlexDirection::Row);
+    let (leaf, _) = store.sync_node(3, 2, leaf_style, Some(1), false, mark, false);
+    store.push_child(leaf);
+    let mut cell_style = CompactStyle::rune_base(FlexDirection::Row);
+    cell_style.set_padding_all(8.0);
+    let (cell, _) = store.sync_node(2, 1, cell_style, None, false, mark, true);
+    store.push_child(cell);
+    let mut grid_style = CompactStyle::rune_base(FlexDirection::Row);
+    grid_style.set_fitted_columns(1);
+    grid_style.set_width(length(88.0));
+    let (grid, _) = store.sync_node(1, 0, grid_style, None, false, mark, true);
+    store.finish_flatten();
+
+    let layout = |store: &mut LayoutStore, measured: f32| {
+        let room = Size { width: AvailableSpace::Definite(88.0), height: AvailableSpace::Definite(40.0) };
+        store.compute_layout(grid, room, |inputs, _, style| {
+            crate::compute_leaf_layout(inputs, style, |known, _| Size {
+                width: known.width.unwrap_or(measured),
+                height: known.height.unwrap_or(10.0),
+            })
+        });
+        (store.box_layout(leaf).w, store.box_layout(cell).inset[0])
+    };
+
+    assert_eq!(layout(&mut store, 80.0), (80.0, 4.0));
+    store.mark_dirty_and_ancestors(leaf, [cell, grid]);
+    assert_eq!(layout(&mut store, 76.0), (76.0, 6.0));
+    let mut style = store.style(leaf).clone();
+    style.set_width(length(78.0));
+    store.set_style_and_mark_ancestors(leaf, style, [cell, grid]);
+    assert_eq!(layout(&mut store, 76.0), (78.0, 5.0));
+}

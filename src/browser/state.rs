@@ -75,6 +75,7 @@ pub(crate) struct Polled {
     pub(crate) processes: Option<(TabId, Result<Vec<elaris_core::processes::Process>, String>)>,
     /// Why a process the Task Manager in this tab asked to end could not be ended.
     pub(crate) processes_error: Option<(TabId, String)>,
+    pub(crate) extension_installs: Vec<(String, Vec<TabId>)>,
     pub(crate) extensions: Vec<(
         TabId,
         crate::engine::ExtensionTarget,
@@ -199,6 +200,12 @@ pub(crate) struct Browser {
     pub(super) fetches: Vec<super::fetch::Fetch>,
 }
 
+/// Tabs that keep their applied viewport while the sidebar docks.
+pub(super) struct SidebarResizeHold {
+    pub(super) tabs: Vec<TabId>,
+    pub(super) deadline: f64,
+}
+
 /// Display state and the available area for all visible panes.
 pub(super) struct Window {
     pub(super) id: Option<u64>,
@@ -211,12 +218,13 @@ pub(super) struct Window {
     /// The page selection colours of the window's accent, light then dark, as the view last drew
     /// it. Each tab keeps what its own view was told.
     pub(super) selection_colors: Cell<Option<[u32; 2]>>,
-    /// The window's size in points (Linux).
+    /// The window's size in points.
     pub(super) size: [f32; 2],
     /// The viewport's size in points, from layout.
     pub(super) viewport: [f32; 2],
     /// Wait for the window bounds to change before resizing an already loaded page.
     pub(super) fullscreen_resize_deadline: Option<f64>,
+    pub(super) sidebar_resize_hold: Option<SidebarResizeHold>,
     /// Whether the window, and the viewport within it, have focus.
     pub(super) focused: bool,
     pub(super) viewport_focused: bool,
@@ -288,6 +296,7 @@ impl Default for Browser {
                 size: [0.0; 2],
                 viewport: [0.0; 2],
                 fullscreen_resize_deadline: None,
+                sidebar_resize_hold: None,
                 focused: true,
                 viewport_focused: false,
                 synced_input: None,

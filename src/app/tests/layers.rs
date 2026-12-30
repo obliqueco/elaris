@@ -36,7 +36,8 @@ const ACTIONS: &[(&str, usize)] = &[
     ("tabs-switch-60", 0),
     ("tabs-open-60", 0),
     ("tabs-folder", 0),
-    ("omnibox-open-60", 0),
+    // The panel fades as one picture. At rest it takes none.
+    ("omnibox-open-60", 1),
     ("pages-switch", 1),
 ];
 
@@ -94,7 +95,13 @@ fn opening_the_omnibox_shows_the_editor_and_results_on_the_first_frame() {
             crate::ui::OMNIBOX_RESULTS,
             "omnibox-result-0",
         ] {
-            assert_eq!(window.presented(key).unwrap().1, 1.0, "{position:?}: {key}");
+            let shown = window.presented(key).unwrap().1;
+            if position == AddressBarPosition::Toolbar {
+                assert_eq!(shown, 1.0, "{position:?}: {key}");
+            } else {
+                // The centred panel fades in from part visible, so it is legible at once.
+                assert!(shown >= 0.4, "{position:?}: {key} at {shown}");
+            }
         }
         if position == AddressBarPosition::Toolbar {
             assert!(window.presented("omnibox-launcher").is_none());

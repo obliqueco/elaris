@@ -422,3 +422,132 @@ fn by_default_segments_stay_equal_and_a_long_label_is_cut() {
     let widths: Vec<f32> = (0..3).map(|i| rect(&rt, &format!("segment{i}"))[2]).collect();
     assert!(widths.iter().all(|w| (w - widths[0]).abs() < 0.01), "equal segments: {widths:?}");
 }
+
+fn assert_fitted_bounds(elements: &[elaris_ui::ElementInfo], count: usize) {
+    let find =
+        |suffix: &str| elements.iter().find(|e| e.path.ends_with(suffix)).unwrap_or_else(|| panic!("no {suffix}"));
+    let inside = |child: &elaris_ui::ElementInfo| {
+        let parent = &elements[child.parent.unwrap()];
+        let [x, _, w, _] = child.rect;
+        let [left, _, width, _] = parent.rect;
+        assert!(
+            x >= left + parent.inset[0] - 0.01 && x + w <= left + width - parent.inset[2] + 0.01,
+            "{} {:?} outside {:?}",
+            child.path,
+            child.rect,
+            parent.rect
+        );
+    };
+    inside(find("switch"));
+    for i in 0..count {
+        inside(find(&format!("switch/segment{i}")));
+        let label = find(&format!("switch/segment{i}/label"));
+        inside(label);
+        assert!(label.text_size.unwrap()[0] <= label.rect[2] + 0.5, "{}", label.path);
+    }
+}
+
+#[test]
+fn a_minimum_width_grows_with_the_labels_and_keeps_them_whole_when_tight() {
+    const MIN: f32 = 210.0;
+    type Case = ([&'static str; 2], f32);
+    fn view((labels, room): &Case, _: &mut Cx<Case>) -> El {
+        let k = Kit::neutral(true);
+        let switch = SegmentedControl::new(labels, Some(1)).min_width(MIN).build(&k).shrink().key("switch");
+        // The outermost element always fills the window.
+        elaris_ui::row().child(elaris_ui::row().w(*room).child(switch))
+    }
+    let measure = |labels: [&'static str; 2], room: f32| {
+        let mut rt = Runtime::new((labels, room), view, (800.0, 100.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let elements = rt.elements();
+        assert_fitted_bounds(&elements, labels.len());
+        let cut = elements.iter().any(|e| e.text_cut);
+        let width = |key: &str| rt.presented(key).unwrap().0[2];
+        (width("switch"), width("switch/segment0"), width("switch/segment1"), cut)
+    };
+
+    let (whole, first, second, cut) = measure(["Visits", "Archive"], 600.0);
+    assert_eq!((whole, cut), (MIN, false), "labels that fit leave the control at its minimum");
+    assert!((first - second).abs() < 0.01);
+
+    let long = ["Visits", "An archive of every closed tab"];
+    let (whole, first, second, cut) = measure(long, 600.0);
+    assert!(whole > MIN && !cut, "{whole}");
+    assert!((first - second).abs() < 0.01, "equal while there is room");
+
+    let (_, first, second, cut) = measure(long, 260.0);
+    assert!(!cut && second > first, "the short label's cell gives way: {first} {second}");
+}
+
+const PLEX: &[u8] = include_bytes!("../../../elaris-ui/assets/IBMPlexMono-Regular.ttf");
+const FAMILY: &str = "IBM Plex Mono";
+
+#[test]
+fn fitted_segments_keep_their_intrinsic_widths_when_only_the_labels_fit() {
+    fn view(minimum: &bool, _: &mut Cx<bool>) -> El {
+        let control = SegmentedControl::new(&["Allow", "Block all audio"], Some(1));
+        let control = if *minimum { control.min_width(120.0) } else { control.fit() };
+        elaris_ui::row().child(control.build(&Kit::neutral(true)).key("switch"))
+    }
+
+    let _scope = elaris_ui::text::with_fonts(&[PLEX], (FAMILY, FAMILY));
+    for minimum in [false, true] {
+        let fonts = elaris_ui::text::TextSystem::new(&[PLEX], (FAMILY, FAMILY));
+        let mut rt = Runtime::with_text(minimum, view, (500.0, 100.0), Env::new(true, 1.0), fonts);
+        rt.frame(0.0);
+        let widths = [0, 1].map(|i| rt.presented(&format!("switch/segment{i}/label")).unwrap().0[2]);
+        assert!(widths[1] > widths[0]);
+        rt.set_viewport((widths[0] + widths[1], 100.0), 1.0);
+        rt.frame(0.0);
+        rt.settle_all();
+        rt.frame(0.0);
+        let elements = rt.elements();
+        assert_fitted_bounds(&elements, 2);
+        assert!(!elements.iter().any(|e| e.text_cut));
+        for (i, width) in widths.into_iter().enumerate() {
+            let segment = rt.presented(&format!("switch/segment{i}")).unwrap().0;
+            assert!((segment[2] - width).abs() < 0.01, "{segment:?} vs {width}, minimum={minimum}");
+        }
+    }
+}
+
+#[test]
+fn autoplay_gives_up_padding_before_cutting_labels_in_a_narrow_pane() {
+    fn view(minimum: &bool, _: &mut Cx<bool>) -> El {
+        let mut k = Kit::neutral(true);
+        k.metrics.segmented =
+            Some(elaris_ui_kit::SegmentedMetrics { height: 32.0, padding_x: 9.0, radius: 10.0, inset: 3.0, gap: 2.0 });
+        let control = SegmentedControl::new(&["Allow", "Block audio", "Block all"], Some(1));
+        let control = if *minimum { control.min_width(160.0) } else { control.fit() };
+        elaris_ui::row().child(control.build(&k).shrink().key("switch"))
+    }
+    let _scope = elaris_ui::text::with_fonts(&[PLEX], (FAMILY, FAMILY));
+    for minimum in [false, true] {
+        let fonts = elaris_ui::text::TextSystem::new(&[PLEX], (FAMILY, FAMILY));
+        let mut rt = Runtime::with_text(minimum, view, (244.0, 100.0), Env::new(true, 1.0), fonts);
+        for width in [244.0, 160.0, 500.0] {
+            rt.set_viewport((width, 100.0), 1.0);
+            rt.frame(0.0);
+            rt.settle_all();
+            rt.frame(0.0);
+            let elements = rt.elements();
+            assert_fitted_bounds(&elements, 3);
+            let find = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+            let middle = find("segment1");
+            let pill = find("indicator").rect;
+            assert!((0..4).all(|i| (pill[i] - middle.rect[i]).abs() < 0.01), "{pill:?} vs {:?}", middle.rect);
+            assert_eq!(elements.iter().any(|e| e.text_cut), width == 160.0, "at {width}");
+            if width == 244.0 {
+                let label = elements.iter().find(|e| e.text.as_deref() == Some("Block audio")).unwrap();
+                let style = label.text_style.as_ref().unwrap();
+                assert_eq!((style.family.as_deref(), style.size), (Some(FAMILY), 13.0));
+                assert!(label.rect[2] > (width - 10.0) / 3.0);
+                assert!(middle.inset[0] > 0.0 && middle.inset[0] < 9.0);
+            } else if width == 500.0 {
+                assert_eq!(middle.inset[0], 9.0);
+                assert!((middle.rect[2] - find("segment0").rect[2]).abs() < 0.01);
+            }
+        }
+    }
+}

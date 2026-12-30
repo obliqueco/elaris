@@ -1,3 +1,26 @@
+// PDF.js reads a suggested filename only from requests it makes itself, and Ladybird hands it the response instead.
+function suggestedFilename(header) {
+  const params = {};
+  for (const [, name, quoted, token] of `;${header ?? ""}`.matchAll(/;\s*([\w*-]+)\s*=\s*(?:"((?:\\.|[^"\\])*)"?|([^;]*))/g)) {
+    params[name.toLowerCase()] ??= quoted?.replace(/\\(.)/g, "$1") ?? token.trim();
+  }
+  const decode = (bytes, charset) => {
+    try {
+      return new TextDecoder(charset, { fatal: true }).decode(Uint8Array.from(bytes, char => char.charCodeAt(0)));
+    } catch {
+      return null;
+    }
+  };
+  const [, charset, encoded] = /^([^']*)'[^']*'(.*)$/.exec(params["filename*"]) ?? [];
+  const bytes = encoded?.replace(/%([\da-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  const plain = params.filename;
+  const name = (bytes && decode(bytes, charset)) || (plain && (decode(plain, "utf-8") ?? plain));
+  return isPdfFile(name) ? name : null;
+}
+document.addEventListener("ladybirdpdf", ({ detail: response }) => {
+  PDFViewerApplication._contentDispositionFilename = suggestedFilename(response.headers.get("Content-Disposition"));
+}, { once: true });
+
 PDFViewerApplication.initializedPromise.then(() => {
   const { eventBus, pdfViewer } = PDFViewerApplication;
   const byId = id => document.getElementById(id);

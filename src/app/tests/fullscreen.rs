@@ -6,7 +6,7 @@ use elaris_ui::{Key, KeyEvent, Mods};
 #[cfg(target_os = "linux")]
 #[test]
 fn unfocused_windows_follow_desktop_blur_and_colour_changes_without_changing_glass() {
-    use crate::platform::linux::appearance::{Backdrop, Blur};
+    use crate::platform::linux::appearance::{Backdrop, Compositor, WindowLook};
     use elaris_session::spaces::SpaceTheme;
     use elaris_ui::WindowBackdrop;
 
@@ -14,11 +14,15 @@ fn unfocused_windows_follow_desktop_blur_and_colour_changes_without_changing_gla
         let (mut runtime, _fake) = super::page_undo::window();
         runtime.set_window_backdrop_supported(WindowBackdrop::Blur, true);
         runtime.poll = Some(crate::app::poll);
-        let (desktop, changes) = tokio::sync::watch::channel(Backdrop::Unknown);
+        let look = |backdrop| WindowLook {
+            backdrop,
+            corner_radius: None,
+        };
+        let (desktop, changes) = tokio::sync::watch::channel(look(Backdrop::Unknown));
         runtime.update(|state, tx| {
             state.set_glass_enabled(true);
             state.set_space_theme(mix);
-            state.blur = Blur::subscribe(changes);
+            state.compositor = Compositor::subscribe(changes);
             crate::app::on_window_focus(state, false, tx);
         });
         runtime.frame(0.016);
@@ -31,12 +35,12 @@ fn unfocused_windows_follow_desktop_blur_and_colour_changes_without_changing_gla
             Backdrop::Unknown,
             on,
         ] {
-            desktop.send(next).unwrap();
+            desktop.send(look(next)).unwrap();
             runtime.frame(0.016);
             let state = &runtime.state;
             assert!(!state.browser.window_focused());
             assert!(state.settings.glass_enabled);
-            assert_eq!(state.blur.srgb(), next == on);
+            assert_eq!(state.compositor.srgb(), next == on);
             let blur = matches!(next, Backdrop::On { .. });
             assert_eq!(
                 state.requested_backdrop == Some(WindowBackdrop::Blur),

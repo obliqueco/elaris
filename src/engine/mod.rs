@@ -49,6 +49,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
+#[cfg(any(test, feature = "ladybird-bridge"))]
+use elaris::ladybird::{ExtensionList, ExtensionManagement};
 use elaris_core::context::{ContextKey, ProfileId};
 use elaris_ui::Pixels;
 
@@ -995,6 +997,23 @@ impl Engine {
                     continue;
                 }
             }
+            // Deliver once per window with a view that was open at install time.
+            if let Update::ExtensionInstalled(generation, name, tabs) = update {
+                let (here, elsewhere): (Vec<_>, Vec<_>) = tabs
+                    .into_iter()
+                    .filter(|id| id.is_live())
+                    .partition(|&id| window == ContextKey::DEFAULT && owns(id));
+                if !elsewhere.is_empty() {
+                    hold(
+                        &mut retained,
+                        Update::ExtensionInstalled(generation, name.clone(), elsewhere),
+                    );
+                }
+                if !here.is_empty() {
+                    owned.push(Update::ExtensionInstalled(generation, name, here));
+                }
+                continue;
+            }
             match update_tab(&update) {
                 Some(id) if last_owned == Some(id) || owns(id) => {
                     last_owned = Some(id);
@@ -1129,6 +1148,45 @@ impl Engine {
     pub(crate) fn shut_down(&self) {
         self.application().send(Command::Shutdown);
     }
+}
+
+/// Read the registry on the engine thread immediately before accepting. Lists cached by a
+/// window can predate installs in other windows. A failed read must not block the answer.
+#[cfg(any(test, feature = "ladybird-bridge"))]
+pub(crate) fn manage_extensions(
+    action: ExtensionManagement,
+    mut manage: impl FnMut(ExtensionManagement) -> Result<ExtensionList, String>,
+) -> (Result<ExtensionList, String>, Option<String>) {
+    use ExtensionManagement::{Answer, List};
+    let before = if matches!(action, Answer(_, true)) {
+        manage(List).ok()
+    } else {
+        None
+    };
+    let result = manage(action);
+    let installed = before.and_then(|before| {
+        let after = result.as_ref().ok()?;
+        if after.prompt.is_some() {
+            return None;
+        }
+        let mut added = after.extensions.iter().filter(|new| {
+            !new.removal_pending
+                && !before
+                    .extensions
+                    .iter()
+                    .any(|old| old.id == new.id && !old.removal_pending)
+        });
+        let new = added.next()?;
+        if added.next().is_some() || !new.loaded || new.load_error.is_some() {
+            return None;
+        }
+        new.permissions
+            .as_ref()?
+            .iter()
+            .any(|group| group.heading == "Websites")
+            .then(|| new.name.clone())
+    });
+    (result, installed)
 }
 
 /// Install request numbers start over in each registry. A window can still send

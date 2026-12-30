@@ -46,9 +46,14 @@ fn resolve(overrides: &KeyBindings) -> (Vec<Binding>, Vec<Conflict>) {
             });
             continue;
         };
-        overridden.push(shortcut);
+        let supported = |chord: &Chord| !cfg!(target_os = "macos") || !chord.alt_only;
+        if chords.is_empty() || chords.iter().any(supported) {
+            overridden.push(shortcut);
+        }
         for &chord in chords {
-            let problem = if let Some(owner) = reserved_by(chord) {
+            let problem = if !supported(&chord) {
+                "is unavailable on macOS because Option types characters".to_owned()
+            } else if let Some(owner) = reserved_by(chord) {
                 format!("is reserved for {owner}")
             } else if let Some(taken) = shortcut_in(&keymap, chord) {
                 let other = title(taken).to_lowercase();
@@ -87,6 +92,14 @@ impl Shortcut {
                 .find(|binding| binding.shortcut == self)
         })
     }
+
+    /// The chords this shortcut has without `[keybindings]`, the one menus show first.
+    pub fn default_chords(self) -> impl Iterator<Item = Chord> {
+        DEFAULTS
+            .iter()
+            .filter(move |binding| binding.shortcut == self)
+            .map(|binding| binding.chord)
+    }
 }
 
 /// The overrides in `[keybindings]` the keymap could not use.
@@ -122,6 +135,11 @@ pub fn shortcut(pressed: Chord) -> Option<Shortcut> {
     owner(pressed)
 }
 
+/// Resolve a chord without replacing the process-wide keymap.
+pub fn shortcut_with_overrides(overrides: &KeyBindings, chord: Chord) -> Option<Shortcut> {
+    shortcut_in(&resolve(overrides).0, chord)
+}
+
 fn shortcut_in(keymap: &[Binding], chord: Chord) -> Option<Shortcut> {
     keymap
         .iter()
@@ -137,6 +155,7 @@ mod tests {
     #[test]
     fn keycaps_list_modifiers_first_then_the_key() {
         let chord = Chord {
+            alt_only: false,
             control: false,
             key: 't',
             shift: true,
@@ -149,6 +168,7 @@ mod tests {
         };
         assert_eq!(chord_keycaps(chord), expected);
         let plain = Chord {
+            alt_only: false,
             control: false,
             key: 'w',
             shift: false,
@@ -290,6 +310,54 @@ mod tests {
             .iter()
             .find(|b| b.shortcut == Shortcut::ToggleSidebar);
         assert_eq!(sidebar.unwrap().chord, Chord::parse("mod+shift+t").unwrap());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn alt_alone_is_its_own_chord_and_leaves_control_alt_alone() {
+        let alt_1 = Chord::alt('1', false);
+        assert_eq!(chord_label(alt_1), "Alt+1");
+        assert_eq!(chord_label(Chord::alt('b', true)), "Alt+Shift+B");
+        // Nothing uses Alt alone until the user says so.
+        assert!(DEFAULTS.iter().all(|binding| !binding.chord.alt_only));
+
+        let (keymap, issues) = resolve(&overrides(&[
+            ("select_tab_1", &["alt+1"]),
+            ("find", &["alt+tab"]),
+        ]));
+        assert_eq!(shortcut_in(&keymap, alt_1), Some(Shortcut::SelectTab(0)));
+        assert_eq!(
+            shortcut_in(&keymap, Chord::new('1', false, true)),
+            Some(Shortcut::SelectSpace(0))
+        );
+        assert_eq!(issues.len(), 1);
+        assert_eq!(
+            issues[0].message,
+            "[keybindings].find: Alt+Tab is reserved for switching windows"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn option_typing_skips_only_alt_chords_and_preserves_explicit_clears() {
+        let (keymap, issues) = resolve(&overrides(&[
+            ("find", &["alt+1", "mod+g"]),
+            ("reload", &["alt+shift+2"]),
+            ("new_tab", &[]),
+        ]));
+        let run = |text| shortcut_in(&keymap, Chord::parse(text).unwrap());
+        assert_eq!(run("alt+1"), None);
+        assert_eq!(run("alt+shift+2"), None);
+        assert_eq!(run("mod+g"), Some(Shortcut::Find));
+        assert_eq!(run("mod+f"), None);
+        assert_eq!(run("mod+r"), Some(Shortcut::Reload));
+        assert_eq!(run("mod+t"), None);
+        assert_eq!(issues.len(), 2);
+        assert_eq!(
+            issues[0].message,
+            "[keybindings].find: ⌥1 is unavailable on macOS because Option types characters"
+        );
+        assert_eq!(issues[1].shortcut, Some(Shortcut::Reload));
     }
 
     #[test]

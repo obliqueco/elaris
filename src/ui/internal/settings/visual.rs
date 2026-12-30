@@ -554,6 +554,14 @@ pub(super) fn hidden_sidebar_sketch(state: &AppState, theme: &Theme, keep_toolba
 }
 
 pub(super) fn split_titles_sketch(state: &AppState, theme: &Theme, all: bool) -> El {
+    let title = |name: &'static str| {
+        text(name)
+            .font(type_::LABEL)
+            .color(theme.text)
+            .single_line()
+            .truncate()
+            .shrink()
+    };
     let heading = row()
         .center()
         .gap(space::S1)
@@ -561,12 +569,11 @@ pub(super) fn split_titles_sketch(state: &AppState, theme: &Theme, all: bool) ->
         .radius(radius::SM)
         .fill(theme.tab_active.alpha(1.0))
         .child(icon(&icons::HISTORY, space::S3).color(theme.icon))
-        .child(text("History").font(type_::LABEL).color(theme.text))
+        .child(title("History").key("sketch-title-first"))
         .child(el().w(1.0).h(theme::ICON).fill(theme.separator))
         .child(icon(&icons::STAR, space::S3).color(theme.icon))
         .children(
-            (all && !state.compact_tabs())
-                .then(|| text("Saved").font(type_::LABEL).color(theme.text)),
+            (all && !state.compact_tabs()).then(|| title("Saved").key("sketch-title-second")),
         );
     mini_window(
         theme,

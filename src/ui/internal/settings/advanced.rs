@@ -233,7 +233,7 @@ fn reset_dialog(cx: &mut PageContext) {
         .child(dialog_message(
             cx.theme,
             format!(
-                "This restores default settings and keyboard shortcuts for this profile.{shared} Site permissions, custom search engines and custom filters are kept."
+                "This restores default settings and keyboard shortcuts for this profile. It also removes link rules, Shields exceptions, sites kept awake, and zoom and dark mode choices for individual sites.{shared} Site permissions, custom search engines and custom filters are kept."
             ),
         ))
         .child(dialog_actions(&kit, [keep, confirm]))

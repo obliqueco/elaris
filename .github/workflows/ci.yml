@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/*']
   pull_request:
   workflow_dispatch:
 
@@ -10,7 +10,7 @@ on:
 # older one. Only runs on main save the Cargo cache pull requests restore, and only when they finish, so it can lag
 # while merges land close together.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
-      source-only: ${{ steps.changes.outputs.source-only }}
+      skip-browser: ${{ steps.changes.outputs.skip-browser }}
       skip-bridge: ${{ steps.changes.outputs.skip-bridge }}
       skip-framework: ${{ steps.changes.outputs.skip-framework }}
       skip-updater: ${{ steps.changes.outputs.skip-updater }}
@@ -34,10 +34,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      # A push can supersede an unfinished run for earlier code changes. Always check
+      # the full branch tip; only PRs can safely skip unrelated jobs against their base.
       - id: changes
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ ! "$BASE" =~ ^[0-9a-f]{40}$ || "$BASE" =~ ^0+$ ]]; then
             exit 0
@@ -55,13 +57,16 @@ jobs:
               echo "$output=true" >> "$GITHUB_OUTPUT"
             fi
           }
-          unchanged source-only . ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' \
-            ':(exclude,glob)bridge/**/*.md' ':(exclude)services/feedback' ':(exclude)services/aris' ':(exclude)tools/tests'
-          unchanged skip-bridge bridge vendor/ladybird .gitmodules .clang-format elaris tools .github
+          unchanged skip-browser . ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' \
+            ':(exclude)services' ':(exclude)tools/tests' ':(exclude).github/ISSUE_TEMPLATE' ':(exclude).github/PULL_REQUEST_TEMPLATE.md'
+          unchanged skip-bridge bridge vendor/ladybird .gitmodules .clang-format elaris tools/elaris_cli \
+            tools/cli.py .github/fetch-engine.sh .github/workflows/ci.yml
           unchanged skip-framework crates vendor .cargo Cargo.toml Cargo.lock rust-toolchain.toml \
-            src/platform/macos/Gallery.swift src/platform/macos/DevTools.swift clippy.toml .clippy.toml elaris tools .github
+            src/platform/macos/Gallery.swift src/platform/macos/DevTools.swift clippy.toml .clippy.toml elaris \
+            tools ':(exclude)tools/tests' .github/actions .github/workflows/ci.yml
           unchanged skip-updater crates/elaris-updater ':(glob)crates/*/Cargo.toml' packaging \
-            vendor .cargo Cargo.toml Cargo.lock rust-toolchain.toml build.rs clippy.toml .clippy.toml tools .github
+            vendor .cargo Cargo.toml Cargo.lock rust-toolchain.toml build.rs clippy.toml .clippy.toml \
+            tools ':(exclude)tools/tests' .github/actions .github/workflows/ci.yml
       # Only change detection gates the platform jobs.
 
   ui-source:
@@ -78,14 +83,11 @@ jobs:
         run: python3 -m unittest discover -b -s tools/tests -t tools
       - name: Test feedback relay
         run: node --test services/feedback/worker.test.mjs
-      - name: Test Aris Discord bot
-        working-directory: services/aris
-        run: npm ci --ignore-scripts && npm test
 
   check:
     name: Check (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.source-only != 'true'
+    if: needs.changes.outputs.skip-browser != 'true'
     env:
       # Tests inherit dev. Keep backtrace locations without generating full debug information.
       CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
@@ -93,7 +95,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-26.04, ubuntu-26.04-arm]
+        os: [macos-26, ubuntu-26.04, ubuntu-26.04-arm]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -133,13 +135,15 @@ jobs:
         run: ./elaris patches check
       # Clippy below compiles everything `cargo check` would, so the x86-64 Linux job skips it.
       - name: Check package
-        if: ${{ !(runner.os == 'Linux' && runner.arch == 'X64') }}
+        if: matrix.os == 'ubuntu-26.04-arm'
         run: cargo check --locked
+      - name: Build and smoke-test macOS UI package
+        if: runner.os == 'macOS'
+        timeout-minutes: 20
+        uses: ./.github/actions/ui-package
       - name: Verify contributor UI setup
         if: github.event_name != 'workflow_dispatch' && matrix.os == 'ubuntu-26.04'
         run: ./elaris setup --ui --skip-system-deps
-      # Ordinary CI already links and runs the browser test binary. Keep a standalone
-      # application link available on demand for packaging or setup troubleshooting.
       - name: Set up and link the standalone UI-only application
         if: github.event_name == 'workflow_dispatch' && matrix.os == 'ubuntu-26.04'
         run: ./elaris setup --ui --skip-system-deps --build
@@ -156,7 +160,7 @@ jobs:
   browser-tests:
     name: Browser tests
     needs: changes
-    if: needs.changes.outputs.source-only != 'true'
+    if: needs.changes.outputs.skip-browser != 'true'
     runs-on: ubuntu-26.04
     env:
       CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
@@ -167,7 +171,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Linux system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev pkg-config xvfb xauth mesa-vulkan-drivers libvulkan1
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.98.0
@@ -177,11 +181,14 @@ jobs:
       - run: python3 -c 'from tools.elaris_cli.version import sync_workspace_lockfile; sync_workspace_lockfile()'
       - uses: ./.github/actions/rust-path-cache
       - run: cargo test --locked
+      - name: Build and smoke-test Linux UI package
+        timeout-minutes: 20
+        uses: ./.github/actions/ui-package
 
   linux-updater:
     name: Linux updater security tests (${{ matrix.arch }})
     needs: changes
-    if: needs.changes.outputs.source-only != 'true' && needs.changes.outputs.skip-updater != 'true'
+    if: needs.changes.outputs.skip-updater != 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -226,3 +233,26 @@ jobs:
           "$RUNNER_TEMP/elaris-tuf/bin/python" packaging/linux/tuf-fixture.py "$work/repository" "$artifact"
           cargo clippy --locked -p elaris-updater --features linux-updates --all-targets -- -D warnings
           ELARIS_TUF_TEST_REPOSITORY="$work/repository" cargo test --locked -p elaris-updater --features linux-updates -- --include-ignored
+
+  gate:
+    name: PR gate
+    if: always()
+    needs: [changes, ui-source, check, browser-tests, linux-updater]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all applicable checks
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          SOURCE: ${{ needs.ui-source.result }}
+          PLATFORMS: ${{ needs.check.result }}
+          TESTS: ${{ needs.browser-tests.result }}
+          SKIP_BROWSER: ${{ needs.changes.outputs.skip-browser }}
+          UPDATER: ${{ needs.linux-updater.result }}
+          SKIP_UPDATER: ${{ needs.changes.outputs.skip-updater }}
+        run: |
+          test "$CHANGES" = success
+          test "$SOURCE" = success
+          [[ "$PLATFORMS" == success || ( "$SKIP_BROWSER" == true && "$PLATFORMS" == skipped ) ]]
+          [[ "$TESTS" == success || ( "$SKIP_BROWSER" == true && "$TESTS" == skipped ) ]]
+          [[ "$UPDATER" == success || ( "$SKIP_UPDATER" == true && "$UPDATER" == skipped ) ]]

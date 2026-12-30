@@ -391,22 +391,6 @@ impl ProfileRegistry {
         self.save(document)
     }
 
-    /// Changes the display name only.
-    pub fn rename(&self, id: ProfileId, name: &str) -> io::Result<()> {
-        valid_name(name)?;
-        let _guard = self.lock()?;
-        let mut document = self.load()?;
-        self.record(&document, id)?;
-        if let Some(record) = document
-            .profiles
-            .iter_mut()
-            .find(|record| record.id == id.raw())
-        {
-            record.name = name.trim().to_owned();
-        }
-        self.save(&document)
-    }
-
     /// Sets how the interface shows the profile. Neither changes its identity or where it stores
     /// anything. `None` returns that part to the interface's default.
     pub fn set_appearance(

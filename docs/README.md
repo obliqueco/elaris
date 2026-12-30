@@ -32,14 +32,12 @@ A future command-line interface could let external tools, including AI agents, c
 - [Passkeys](passkeys.md): what works today, Apple's entitlement requirement, and open work.
 - [Multiple windows](multi-window.md) and [live tab transfers](live-tab-transfer.md): ownership, restoration, and platform limits.
 - [Elaris UI](ElarisUI.md): the in-repo UI framework, its Rune provenance and upstream patch adoption.
-- [Simpler Elaris UI API plan](elaris-ui-api-plan.md): a component-first application API with automatic theming and semantics.
-- [WebExtensions](adr/0003-webextensions-on-ladybird.md) and [archived compatibility research](archive/webextensions/README.md).
+- [WebExtensions](adr/0003-webextensions-on-ladybird.md): adopting Ladybird's native WebExtensions implementation.
 - [Architecture decisions](adr/): why major structural choices were made.
 - [Benchmarks](../benchmarks/README.md), [webview performance](performance/webview.md), and [memory audit](performance/memory-audit.md): methods, results, and limits.
 
 ## Historical notes
 
-- [Completed animation plans](archive/animation/README.md).
 - [Ladybird embedding research](ladybird-embedding.md): initial design and investigation, not the current build guide.
 - [Quality audit](quality-audit.md): earlier findings and verification results.
 - [0.2.0](release-notes/0.2.0.md), [0.1.1](release-notes/0.1.1.md), [0.1.0-alpha.7](release-notes/0.1.0-alpha.7.md), [0.1.0-alpha.2](release-notes/0.1.0-alpha.2.md), [0.1.0-alpha.1](release-notes/0.1.0-alpha.1.md): release-specific notes. See [Install Elaris](install.md) for current package instructions.

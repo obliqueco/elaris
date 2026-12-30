@@ -12,6 +12,7 @@ mod engine;
 mod extension_sidebar;
 mod fetch;
 mod find;
+mod link_close;
 mod navigation;
 mod reader;
 mod sleep;

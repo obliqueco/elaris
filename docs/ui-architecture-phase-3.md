@@ -29,7 +29,7 @@ tab activation still take typed state through `on_press_tx`.
 
 ## Separate follow-ups
 
-- **Dependency features.** Keep the two apparent unused dependencies from the migration review.
+- **Dependency features.** Keep `windows-core` in `elaris-ui-text` and `objc2-io-surface` in `elaris-ui-media`.
   DirectWrite's `#[implement]` expands to `::windows_core`, and CoreVideo's IOSurface integration
   requires the direct dependency's feature selection. Audit feature isolation with target builds
   before attempting consolidation.

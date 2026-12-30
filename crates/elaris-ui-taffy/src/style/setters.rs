@@ -224,7 +224,7 @@ impl CompactStyle {
 
     #[inline(always)]
     pub fn set_justify_content(&mut self, j: JustifyContent) {
-        self.justify_content_u8 = (self.justify_content_u8 & JUSTIFY_WHOLE_ROWS) | pack_align_content(j);
+        self.justify_content_u8 = (self.justify_content_u8 & JUSTIFY_FLAGS) | pack_align_content(j);
         if let Some(s) = &mut self.extra {
             s.justify_content = j;
         }
@@ -245,16 +245,23 @@ impl CompactStyle {
 
     #[inline(always)]
     pub fn set_equal_columns(&mut self, n: usize) {
+        self.justify_content_u8 &= !JUSTIFY_FITTED_COLUMNS;
         self.modify_cold(|s| {
             s.display = Display::Grid;
             s.grid_template_columns = vec![fr(1.0); n.max(1)];
         });
     }
 
+    pub fn set_fitted_columns(&mut self, n: usize) {
+        self.set_equal_columns(n);
+        self.justify_content_u8 |= JUSTIFY_FITTED_COLUMNS;
+    }
+
     /// A grid of these columns, each `(min, share)`: `minmax(min, share fr)`, or exactly `min`
     /// with no share. Rows are automatic.
     #[inline(always)]
     pub fn set_grid_columns(&mut self, tracks: &[(f32, f32)]) {
+        self.justify_content_u8 &= !JUSTIFY_FITTED_COLUMNS;
         self.modify_cold(|s| {
             s.display = Display::Grid;
             s.grid_template_columns = tracks
@@ -280,6 +287,7 @@ impl CompactStyle {
 
     #[inline(always)]
     fn set_auto_columns(&mut self, count: RepetitionCount, min_width: f32) {
+        self.justify_content_u8 &= !JUSTIFY_FITTED_COLUMNS;
         self.modify_cold(|s| {
             s.display = Display::Grid;
             s.grid_template_columns = if min_width.is_finite() && min_width > 0.0 {
@@ -423,7 +431,7 @@ impl CompactStyle {
             self.align_self_u8 = ALIGN_SELF_NONE;
             return outer;
         }
-        let whole = self.whole_rows();
+        let flags = self.justify_content_u8 & JUSTIFY_FLAGS;
         let mut s = match self.extra.take() {
             Some(b) => *b,
             None => self.to_style(),
@@ -476,9 +484,7 @@ impl CompactStyle {
         s.grid_row = Line { start: GridPlacement::Auto, end: GridPlacement::Auto };
         s.grid_column = Line { start: GridPlacement::Auto, end: GridPlacement::Auto };
         *self = Self::from_style(s);
-        if whole {
-            self.justify_content_u8 |= JUSTIFY_WHOLE_ROWS;
-        }
+        self.justify_content_u8 |= flags;
         Self::from_style(outer)
     }
 }

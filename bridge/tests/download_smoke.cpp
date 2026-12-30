@@ -573,6 +573,26 @@ int main(int argc, char** argv) {
                  prompted_link(bridge, link_view, events, pdf, "viewer.pdf", "%PDF-1.7\nfixture", pdf);
         elaris_ladybird_set_download_prompt(link_view, 0);
     }
+    if (passed) {
+        // The PDF viewer names a saved file after the response's suggested filename, not its address.
+        constexpr auto name = "Invoice March.pdf";
+        ElarisLadybirdKeyEvent save{ELARIS_LADYBIRD_KEY_PRESS, ELARIS_LADYBIRD_KEY_CHARACTER, ELARIS_LADYBIRD_MOD_CTRL,
+                                    's', 0};
+        passed = check(elaris_ladybird_set_focus(link_view, 1), "focus PDF viewer") &&
+                 check(elaris_ladybird_load(link_view, fixture.url("/inline-pdf").c_str()), "load inline PDF") &&
+                 pump_until(bridge, [&] { return events.titles[98] == name; }) &&
+                 check(elaris_ladybird_key_event(link_view, &save), "press Save shortcut");
+        save.type = ELARIS_LADYBIRD_KEY_RELEASE;
+        passed =
+            passed && check(elaris_ladybird_key_event(link_view, &save), "release Save shortcut") &&
+            pump_until(bridge, [&] {
+                return std::any_of(events.downloads.begin(), events.downloads.end(), [&](auto const& entry) {
+                    return entry.second.filename == name && entry.second.status == ELARIS_LADYBIRD_DOWNLOAD_COMPLETED;
+                });
+            });
+        if (!passed)
+            std::cerr << "the PDF viewer ignored the suggested filename; title '" << events.titles[98] << "'\n";
+    }
     if (link_view)
         elaris_ladybird_destroy_view(link_view);
 

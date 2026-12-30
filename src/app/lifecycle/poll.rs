@@ -52,9 +52,16 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let tab_count = state.browser.tabs().len();
     let previous_fullscreen = state.browser.fullscreen_tab().is_some();
     state.browser.expire_fullscreen_resize(clock);
+    state.browser.expire_sidebar_resize(clock);
     let mut polled = poll_browser(state, tx);
     if !state.reduced_motion() {
-        state.swipe_motion.tick(state.browser.swipe(), clock, tx);
+        state
+            .swipe_motion
+            .tick(state.browser.swipe().map(|s| s.armed), clock, tx);
+        let space = state
+            .new_space_pull()
+            .map(|pull| pull >= crate::app::space_swipe::NEW_FILL);
+        state.space_swipe_motion.tick(space, clock, tx);
     }
     changed |= state.poll_content_blocker_results(&polled, tx);
     changed |= super::super::mini::poll(state, tx);
@@ -320,7 +327,7 @@ fn poll_services(state: &mut AppState, clock: f64, tx: &mut Tx, polled: &mut Pol
     changed |= state.poll_omnibox_history();
     super::super::memory_saver::note_tab_memory(polled);
     changed |= state.poll_task_manager(polled, tx);
-    changed |= state.poll_extensions(polled);
+    changed |= state.poll_extensions(polled, tx);
     state.poll_memory_saver(tx);
     changed |= state.poll_bookmarks();
     changed |= state.poll_bookmark_edit(tx);

@@ -10,7 +10,7 @@ use elaris_core::appearance::{Accent, AccentColor};
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{Drag, El, Key, Phase, col, el, row, text, text_input};
 
-use crate::app::AppState;
+use crate::app::{AppState, GrainOwner};
 use crate::platform::haptics::{self, Haptic};
 use crate::ui::components::menu::Dropdown;
 use crate::ui::internal::PageContext;
@@ -51,7 +51,7 @@ const SPACE_THEME: Entry = Entry::new(
     "Use the profile’s window effects in this space.",
 )
 .keywords(&["reset", "customize", "tint", "blur", "grain"])
-.when(|state| state.space_theme().is_some());
+.when(|state| state.own_space_theme().is_some());
 const GLASS: Entry = Entry::new(
     "glass",
     "Glass",
@@ -86,7 +86,7 @@ const GRAIN_INTENSITY: Entry = Entry::new(
     "Higher values make the texture more visible.",
 )
 .keywords(&["noise", "strength"])
-.when(grain_on);
+.when(grain_intensity_shown);
 const FONT: Entry = Entry::new(
     "font",
     "Interface font",
@@ -154,7 +154,12 @@ fn glass_on(state: &AppState) -> bool {
 }
 
 fn grain_on(state: &AppState) -> bool {
-    state.settings.grain_enabled
+    state.space_grain().0
+}
+
+/// A space theme's grain is off at 0%, so its slider stays: hiding it would end a drag to 0%.
+fn grain_intensity_shown(state: &AppState) -> bool {
+    grain_on(state) || state.own_space_theme().is_some()
 }
 
 pub(super) const ENTRIES: &[&Entry] = &[
@@ -234,13 +239,14 @@ fn glass_rows(cx: &mut PageContext) -> Vec<El> {
         // Compositor blur has one look, so the style choice is the Mac's alone.
         #[cfg(not(elaris_ui = "linux"))]
         rows.push(setting(cx, &GLASS_STYLE, glass_style(cx)));
-        rows.push(material_slider(
+        let control = material_slider(
             cx,
             &TRANSPARENCY,
             "transparency-slider",
             |state| 100u8.saturating_sub(state.settings.tint_opacity),
             |state, value| state.set_tint_opacity(100u8.saturating_sub(value)),
-        ));
+        );
+        rows.push(setting(cx, &TRANSPARENCY, control));
     }
     rows
 }
@@ -256,7 +262,7 @@ fn glass_style(cx: &PageContext) -> El {
             .iter()
             .position(|style| *style == cx.state.settings.glass_style),
     )
-    .width(Some(theme::PAGE_CONTROL_WIDTH))
+    .min_width(super::shell::control_width(cx))
     .label(GLASS_STYLE.title)
     .on_pick(|state: &mut AppState, index, _| state.set_glass_style(GlassStyle::ALL[index]))
     .build(&cx.kit)
@@ -267,20 +273,27 @@ fn material(cx: &mut PageContext) -> El {
     let state = cx.state;
     let mut rows = glass_rows(cx);
     let grain = cx.switch(GRAIN.id, GRAIN.title, grain_on, |state, next, tx| {
-        state.set_grain_enabled(next);
+        state.set_space_grain_enabled(next);
         tx.animated();
     });
     rows.push(toggle(cx, &GRAIN, grain));
-    if grain_on(state) {
-        rows.push(material_slider(
+    if grain_intensity_shown(state) {
+        let owner = state.grain_owner();
+        // A held drag follows a rebuilt control at the same path. A new owner ends it.
+        let key = match owner {
+            GrainOwner::Space(id) => format!("grain-space-{}", id.raw()),
+            GrainOwner::Profile(id) => format!("grain-profile-{}", id.raw()),
+        };
+        let control = material_slider(
             cx,
             &GRAIN_INTENSITY,
             "grain-slider",
-            |state| state.settings.grain,
-            AppState::set_grain,
-        ));
+            move |state| owner.get(state).1,
+            move |state, value| owner.set(state, value),
+        );
+        rows.push(setting(cx, &GRAIN_INTENSITY, control.key(key)));
     }
-    if let Some(mix) = state.space_theme() {
+    if let Some(mix) = state.own_space_theme() {
         let reset = crate::ui::components::controls::settings_button("Remove Space Theme")
             .on_press(|s: &mut AppState| s.set_space_theme(None))
             .build(&cx.kit);
@@ -289,9 +302,9 @@ fn material(cx: &mut PageContext) -> El {
             "Window effects",
             &SPACE_THEME,
             Some(if mix.noise_only {
-                "This space uses its own grain intensity instead of the profile default."
+                "This space uses its own grain instead of the profile default. Grain changes below apply only here."
             } else {
-                "This space uses its own tint, blur and grain instead of the profile defaults below."
+                "This space uses its own tint and blur instead of the profile defaults. Grain changes below apply only here."
             }),
             Some(reset),
             rows,
@@ -378,8 +391,8 @@ fn interface(cx: &mut PageContext) -> El {
 fn set_with_haptic(
     state: &mut AppState,
     value: u8,
-    get: fn(&AppState) -> u8,
-    set: fn(&mut AppState, u8),
+    get: impl Fn(&AppState) -> u8,
+    set: impl Fn(&mut AppState, u8),
 ) {
     let before = get(state);
     set(state, value);
@@ -393,8 +406,8 @@ fn material_slider(
     cx: &mut PageContext,
     entry: &Entry,
     key: &'static str,
-    get: fn(&AppState) -> u8,
-    set: fn(&mut AppState, u8),
+    get: impl Fn(&AppState) -> u8 + Copy + 'static,
+    set: impl Fn(&mut AppState, u8) + Copy + 'static,
 ) -> El {
     let theme = cx.theme;
     let value = get(cx.state).min(100);
@@ -462,7 +475,7 @@ fn material_slider(
         .font(type_::LABEL)
         .color(theme.text_muted)
         .a11y_hidden();
-    let control = if cx.compact {
+    if cx.compact {
         col()
             .gap(theme::PAGE_ROW_COPY_GAP)
             .child(slider)
@@ -473,8 +486,7 @@ fn material_slider(
             .center_y()
             .child(slider)
             .child(row().w(theme::FIELD_HEIGHT).justify_end().child(percent))
-    };
-    setting(cx, entry, control)
+    }
 }
 
 /// The 0 through 100 value under a pointer `x` points from the slider's left edge.

@@ -28,7 +28,7 @@ pub(crate) fn capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bo
         return false;
     }
     state.claim_keybindings();
-    match shortcuts::shortcut(event) {
+    match shortcuts::shortcut(event, tx) {
         Some(Shortcut::FocusNextRegion) => cycle(state, false, tx),
         Some(Shortcut::FocusPreviousRegion) => cycle(state, true, tx),
         _ => false,

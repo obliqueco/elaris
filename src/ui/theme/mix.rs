@@ -60,9 +60,14 @@ pub(crate) fn for_mix(settings: &Settings, mix: SpaceTheme, system_dark: bool) -
     let dark = mix.dark(system_dark);
     let strength = f32::from(mix.intensity) / 100.0;
     let glass = super::glass_supported() && glass_requested(mix);
+    let translucent = if cfg!(elaris_ui = "macos") {
+        dark == system_dark
+    } else {
+        !INCREASED_CONTRAST.get()
+    };
     let alpha = if !glass {
         1.0
-    } else if cfg!(elaris_ui = "macos") && dark == system_dark {
+    } else if translucent {
         0.55 + 0.40 * strength
     } else {
         let minimum = super::min_glass_alpha(dark);
@@ -81,6 +86,7 @@ pub(crate) fn for_mix(settings: &Settings, mix: SpaceTheme, system_dark: bool) -
     };
     let colors = [start, middle, end];
     let mut theme = tinted(dark, alpha, glass, settings.accent());
+    theme.font_stretch = super::font::stretch(&settings.font);
     theme.window = start;
     theme.wash = Some(Wash {
         colors,
@@ -96,7 +102,8 @@ pub(crate) fn for_mix(settings: &Settings, mix: SpaceTheme, system_dark: bool) -
     theme.internal_page = surface(tint * 34.0, 11.0, 98.0);
     theme.settings_surface = surface(6.0 + tint * 42.0, 15.0, 95.0);
     theme.settings_panel = surface(10.0 + tint * 52.0, 14.0, 93.0);
-    theme.overlay_panel = surface(14.0, 15.0, 98.0);
+    // Every menu, panel and dialog sits on this colour, tinted as strongly as the space is.
+    theme.overlay_panel = surface(10.0 + tint * 30.0, 17.0, 97.0);
     theme.overlay_glass = theme.overlay_panel.alpha(super::OVERLAY_GLASS_ALPHA);
     theme.overlay_header = theme.settings_panel;
     theme.text = color::hex(if dark { "#fbf9ff" } else { "#201e30" }).unwrap();
@@ -115,7 +122,7 @@ pub(crate) fn for_mix(settings: &Settings, mix: SpaceTheme, system_dark: bool) -
     };
     theme.tab_drag = theme.tab_active.alpha(0.94);
     let pressed = colors.map(|stop| {
-        let background = if cfg!(elaris_ui = "macos") && dark == system_dark {
+        let background = if translucent {
             stop.alpha(1.0)
         } else {
             super::over_desktop(stop, dark)

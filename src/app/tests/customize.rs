@@ -31,7 +31,7 @@ fn a_recorded_chord_replaces_the_actions_keys() {
     let mut state = AppState::new(None);
     state.toggle_recording(Shortcut::Find);
     // Close tab has Command-W: the first press shows the conflict and changes nothing.
-    assert!(state.record_key(&chord('w', false)));
+    assert!(state.record_key(&chord('w', false), None));
     let recorder = &state.shortcut_recorder;
     assert_eq!(recorder.recording, Some(Shortcut::Find));
     assert_eq!(
@@ -42,7 +42,7 @@ fn a_recorded_chord_replaces_the_actions_keys() {
     assert!(state.settings.keybindings.is_empty());
 
     // Pressing it again moves it.
-    assert!(state.record_key(&chord('w', false)));
+    assert!(state.record_key(&chord('w', false), None));
     assert_eq!(state.shortcut_recorder.recording, None);
     assert_eq!(state.shortcut_recorder.pending, None);
     assert_eq!(
@@ -78,7 +78,7 @@ fn chords_recorded_with_non_english_keys_survive_a_restart() {
     let mut state = launch();
     for (action, press) in &presses {
         state.toggle_recording(*action);
-        assert!(state.record_key(press));
+        assert!(state.record_key(press, None));
     }
     shut_down(&mut state, &mut Tx::default());
     drop(state);
@@ -88,7 +88,7 @@ fn chords_recorded_with_non_english_keys_survive_a_restart() {
     for (action, press) in &presses {
         assert_eq!(
             restarted.settings.keybindings[action.name().unwrap()],
-            [crate::shortcuts::chord_of(press).unwrap()]
+            [crate::shortcuts::chord_of(press, None).unwrap()]
         );
     }
 }
@@ -97,10 +97,10 @@ fn chords_recorded_with_non_english_keys_survive_a_restart() {
 fn reserved_and_unmodified_keys_keep_listening() {
     let mut state = AppState::new(None);
     state.toggle_recording(Shortcut::NewTab);
-    assert!(state.record_key(&chord('c', false)));
+    assert!(state.record_key(&chord('c', false), None));
     let notice = state.shortcut_recorder.notice.clone().unwrap();
     assert!(notice.ends_with("is reserved for Copy."), "{notice}");
-    assert!(state.record_key(&plain(Key::Text("k".into()))));
+    assert!(state.record_key(&plain(Key::Text("k".into())), None));
     assert!(
         state
             .shortcut_recorder
@@ -113,7 +113,7 @@ fn reserved_and_unmodified_keys_keep_listening() {
     assert!(state.settings.keybindings.is_empty());
 
     // Nothing reaches other handlers while listening, not even Tab or Control-Tab.
-    assert!(state.record_key(&plain(Key::Tab)));
+    assert!(state.record_key(&plain(Key::Tab), None));
     let control_tab = KeyEvent {
         key: Key::Tab,
         mods: Mods {
@@ -121,19 +121,222 @@ fn reserved_and_unmodified_keys_keep_listening() {
             ..Mods::default()
         },
     };
-    assert!(state.record_key(&control_tab));
+    assert!(state.record_key(&control_tab, None));
     assert_eq!(state.shortcut_recorder.recording, Some(Shortcut::NewTab));
-    assert!(state.record_key(&plain(Key::Escape)));
+    assert!(state.record_key(&plain(Key::Escape), None));
     assert_eq!(state.shortcut_recorder.notice, None);
     assert_eq!(state.shortcut_recorder.recording, None);
     assert!(state.settings.keybindings.is_empty());
+}
+
+fn alt(key: Key) -> KeyEvent {
+    KeyEvent {
+        key,
+        mods: Mods {
+            alt: true,
+            ..Mods::default()
+        },
+    }
+}
+
+#[test]
+fn recording_the_default_keys_removes_the_override() {
+    let mut state = AppState::new(None);
+    let first_tab = Shortcut::SelectTab(0);
+    state.toggle_recording(first_tab);
+    assert!(state.record_key(&chord('1', false), None));
+    assert_eq!(state.shortcut_recorder.recording, None);
+    assert!(state.settings.keybindings.is_empty());
+
+    state.toggle_recording(first_tab);
+    assert!(state.record_key(&chord('y', true), None));
+    assert!(state.shortcut_customized(first_tab));
+    state.toggle_recording(first_tab);
+    assert!(state.record_key(&chord('1', false), None));
+    assert!(state.settings.keybindings.is_empty());
+
+    // Clearing an action that has no keys by default changes nothing either.
+    state.clear_shortcut(Shortcut::OpenTaskManager);
+    assert!(state.settings.keybindings.is_empty());
+
+    // Zoom in shows its first default and keeps both.
+    state.toggle_recording(Shortcut::ZoomIn);
+    assert!(state.record_key(&chord('=', false), None));
+    assert!(state.settings.keybindings.is_empty());
+    state.toggle_recording(Shortcut::ZoomIn);
+    assert!(state.record_key(&chord('=', true), None));
+    assert!(state.shortcut_customized(Shortcut::ZoomIn));
+}
+
+#[test]
+fn saved_defaults_do_not_count_as_customized() {
+    let mut state = AppState::new(Some("elaris://settings"));
+    state.show_settings_category("settings-keyboard");
+    state.shortcut_filter.text = "select tab".into();
+    let one = Chord::new('1', false, false);
+    let mut bindings = elaris_core::keybindings::KeyBindings::new();
+    bindings.insert("select_tab_1".into(), vec![one]);
+    state.settings.keybindings = bindings;
+    let mut ui = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1280.0, 800.0),
+        elaris_ui::Env::new(false, 1.0),
+    );
+    ui.frame(0.0);
+    assert!(find(&ui, "shortcut-keys-select_tab_1").is_some());
+    assert!(find(&ui, "shortcut-reset-select_tab_1").is_none());
+
+    // Another action holding the same keys is a conflict, which Reset still clears.
+    ui.update(|state, tx| {
+        tx.instant();
+        let bindings = &mut state.settings.keybindings;
+        bindings.insert("new_tab".into(), vec![one]);
+    });
+    ui.frame(1.0 / 120.0);
+    assert!(find(&ui, "shortcut-reset-select_tab_1").is_some());
+}
+
+#[test]
+fn a_refused_key_is_explained_in_the_row_that_is_listening() {
+    let mut state = AppState::new(Some("elaris://settings"));
+    state.show_settings_category("settings-keyboard");
+    state.shortcut_filter.text = "tab positions".into();
+    state.toggle_recording(Shortcut::SelectTab(0));
+    let mut ui = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1280.0, 800.0),
+        elaris_ui::Env::new(false, 1.0),
+    );
+    ui.frame(0.0);
+    for (press, expected) in [
+        (plain(Key::Text("1".into())), "Hold "),
+        (chord('c', false), "reserved for Copy"),
+        (chord('w', false), "already used by close tab"),
+    ] {
+        ui.key(press);
+        ui.frame(0.0);
+        let [_, y, _, h] = find(&ui, "shortcut-select_tab_1").unwrap();
+        let alerts: Vec<_> = ui
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains(expected)))
+            .map(|e| e.rect)
+            .collect();
+        // Said once, inside the row.
+        let [[_, top, _, height]] = alerts[..] else {
+            panic!("{expected}: {alerts:?}");
+        };
+        assert!(top >= y && top + height <= y + h, "{expected}");
+    }
+    ui.key(plain(Key::Escape));
+    ui.frame(0.0);
+    assert_eq!(ui.state.shortcut_recorder.notice, None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn option_still_types_and_an_alt_only_override_can_be_cleared_or_reset() {
+    let mut state = AppState::new(None);
+    state
+        .settings
+        .keybindings
+        .insert("find".into(), vec![Chord::alt('1', false)]);
+    state.claim_keybindings();
+    let find = chord('f', false);
+    let tx = Tx::default();
+    assert_eq!(crate::shortcuts::shortcut(&find, &tx), Some(Shortcut::Find));
+    let option = alt(Key::Text("¡".into()));
+    assert_eq!(crate::shortcuts::chord_of(&option, Some('1')), None);
+    state.clear_shortcut(Shortcut::Find);
+    assert!(state.settings.keybindings["find"].is_empty());
+    assert_eq!(crate::shortcuts::shortcut(&find, &tx), None);
+    state.reset_shortcut(Shortcut::Find);
+    assert!(!state.settings.keybindings.contains_key("find"));
+    assert_eq!(crate::shortcuts::shortcut(&find, &tx), Some(Shortcut::Find));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn recording_shifted_alt_uses_the_layout_key() {
+    let mut state = AppState::new(Some("elaris://settings/keyboard"));
+    state.toggle_recording(Shortcut::NewTab);
+    let mut ui = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1280.0, 800.0),
+        elaris_ui::Env::default(),
+    );
+    ui.frame(0.0);
+    let mut press = alt(Key::Text("!".into()));
+    press.mods.shift = true;
+    ui.key_with(press, elaris_ui::PhysicalKeyCode::Digit1, Some('1'));
+    ui.frame(0.0);
+    assert_eq!(
+        ui.state.settings.keybindings["new_tab"],
+        [Chord::alt('1', true)]
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn alt_chords_record_run_and_leave_typing_alone() {
+    let mut state = AppState::new(None);
+    let press = alt(Key::Text("1".into()));
+    assert_eq!(crate::shortcuts::shortcut(&press, &Tx::default()), None);
+    state.toggle_recording(Shortcut::SelectTab(0));
+    assert!(state.record_key(&press, None));
+    assert_eq!(
+        state.settings.keybindings["select_tab_1"],
+        [Chord::alt('1', false)]
+    );
+    assert_eq!(
+        crate::shortcuts::shortcut(&press, &Tx::default()),
+        Some(Shortcut::SelectTab(0))
+    );
+    // AltGr reports the character it types and no Alt.
+    for typed in ["1", "@", "€", "ł"] {
+        let typed = plain(Key::Text(typed.into()));
+        assert_eq!(crate::shortcuts::chord_of(&typed, Some('1')), None);
+    }
+
+    // A letter from another layout is kept as typed.
+    for (typed, key) in [("ü", 'ü'), ("ı", 'ı'), ("и", 'и')] {
+        state.toggle_recording(Shortcut::Find);
+        assert!(state.record_key(&alt(Key::Text(typed.into())), None));
+        assert_eq!(state.settings.keybindings["find"], [Chord::alt(key, false)]);
+    }
+
+    let mut shifted = alt(Key::Text("2".into()));
+    shifted.mods.shift = true;
+    assert_eq!(
+        crate::shortcuts::chord_of(&shifted, Some('é')),
+        Some(Chord::alt('é', true))
+    );
+    assert_eq!(crate::shortcuts::chord_of(&shifted, Some(' ')), None);
+
+    // Back and forward in a page, the window menu and the window switcher stay as they are.
+    state.toggle_recording(Shortcut::NewTab);
+    for (key, reason) in [
+        (Key::Left, "That key can’t be used."),
+        (Key::Right, "That key can’t be used."),
+        (Key::Function(4), "That key can’t be used."),
+        (Key::Text(" ".into()), "That key can’t be used."),
+        (Key::Tab, "Alt+Tab is reserved"),
+    ] {
+        assert!(state.record_key(&alt(key), None));
+        let notice = state.shortcut_recorder.notice.clone().unwrap();
+        assert!(notice.starts_with(reason), "{notice}");
+    }
+    assert!(!state.settings.keybindings.contains_key("new_tab"));
 }
 
 #[test]
 fn backspace_removes_the_keys_and_reset_all_restores_them() {
     let mut state = AppState::new(None);
     state.toggle_recording(Shortcut::CopyAddress);
-    assert!(state.record_key(&plain(Key::Backspace)));
+    assert!(state.record_key(&plain(Key::Backspace), None));
     assert!(state.settings.keybindings["copy_address"].is_empty());
     state.toggle_recording(Shortcut::NewTab);
     state.toggle_recording(Shortcut::NewTab);
@@ -268,13 +471,13 @@ fn keyboard_settings_can_transfer_control_tab_and_restore_the_switcher() {
     runtime.key(tab());
     runtime.frame(0.0);
     assert_eq!(
-        crate::shortcuts::shortcut(&tab()),
+        crate::shortcuts::shortcut(&tab(), &Tx::default()),
         Some(Shortcut::CycleRecentTabBack)
     );
     assert!(runtime.state.tab_switcher.is_none());
     runtime.state.reset_shortcut(Shortcut::CycleRecentTabBack);
     assert_eq!(
-        crate::shortcuts::shortcut(&tab()),
+        crate::shortcuts::shortcut(&tab(), &Tx::default()),
         Some(Shortcut::CycleRecentTab)
     );
 }
@@ -309,7 +512,7 @@ fn shortcut_rows_update_both_ends_of_a_pending_reassignment() {
     assert_eq!(field(&ui, close), original.1);
     ui.update(|state, tx| {
         tx.instant();
-        assert!(state.record_key(&chord('w', false)));
+        assert!(state.record_key(&chord('w', false), None));
     });
     ui.frame(1.0 / 120.0);
     let pending = field(&ui, new);

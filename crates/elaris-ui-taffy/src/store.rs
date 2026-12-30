@@ -17,7 +17,7 @@ use taffy::DetailedGridInfo;
 use taffy::compute::compute_root_layout;
 use taffy::geometry::Size;
 use taffy::style::AvailableSpace;
-use taffy::tree::{ClearState, DetailedLayoutInfo, Layout, LayoutInput, LayoutOutput, NodeId};
+use taffy::tree::{DetailedLayoutInfo, Layout, LayoutInput, LayoutOutput, NodeId};
 
 use crate::cache::CompactCache;
 use crate::style::CompactStyle;
@@ -519,22 +519,16 @@ impl LayoutStore {
             self.mutated_slots.push(id.0);
         }
         slot.style = style;
-        slot.cache.clear();
-        for anc in ancestors {
-            if matches!(self.slots[anc.0 as usize].cache.clear(), ClearState::AlreadyEmpty) {
-                break;
-            }
-        }
+        self.mark_dirty_and_ancestors(id, ancestors);
     }
 
     /// Clears `id`'s and its ancestors' layout caches without modifying style.
     #[inline]
     pub fn mark_dirty_and_ancestors(&mut self, id: SlotId, ancestors: impl IntoIterator<Item = SlotId>) {
         self.slots[id.0 as usize].cache.clear();
+        // A fitted grid can cache its layout while its cells have empty caches after style restoration.
         for anc in ancestors {
-            if matches!(self.slots[anc.0 as usize].cache.clear(), ClearState::AlreadyEmpty) {
-                break;
-            }
+            self.slots[anc.0 as usize].cache.clear();
         }
     }
 

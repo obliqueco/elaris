@@ -12,23 +12,29 @@ Most interface work needs no engine. `./elaris run --ui` launches the browser wi
 | --- | --- |
 | While editing | `./elaris check --fast` (formatting, type checking, architecture boundaries, source rules, CLI tests) |
 | Before pushing | `./elaris check` (adds Clippy, browser tests and Elaris UI tests) |
-| To match CI exactly | `./elaris check --ci` (adds the C++ formatting and Ladybird patch checks) |
+| Native checks on this host | `./elaris check --ci` (adds C++ formatting and Ladybird patch checks when their tools are available) |
 | One step | `./elaris check --only clippy` (`--list` shows the names) |
 | Visible UI change | `./elaris shots --baseline <earlier captures>`; see [Screenshots and comparisons](docs/ui-design.md#screenshots-and-comparisons) |
 
 These run on the Rust version `rust-toolchain.toml` pins, the one CI installs, so a local pass on a host matches CI on that host. Linux-only code is only compiled on Linux. For C++ bridge changes, run `./elaris cpp-format` and `./elaris cpp-tidy` after configuring the bridge, then follow the [bridge test guide](bridge/README.md).
 
-Routine CI links and runs the browser test binary. Changes limited to Markdown documentation, the feedback service, [Aris](services/aris/README.md) or CLI tests run only **Verify UI source**, which includes the CLI, feedback and Aris tests. CI skips the C++ and patch checks, UI lint ratchet and Linux updater tests when their inputs are unchanged. Manually running **CI** runs all checks and links the standalone UI-only application. To check that application build locally, run `./elaris setup --ui --build`.
+Every PR runs **Detect changes**, **Verify UI source** (including CLI and feedback relay tests) and **PR gate**. Changes confined to root Markdown, Markdown under `docs/`, `services/`, `tools/tests/`, `.github/ISSUE_TEMPLATE/` or `.github/PULL_REQUEST_TEMPLATE.md` skip the three platform jobs and browser tests. Add a Rust file to the same PR and those jobs run. The C++ and patch checks, UI lint ratchet and Linux updater tests have separate input filters. If CI cannot determine the base, it runs the full set. To request that set yourself, run **CI** manually.
+
+When the package jobs run, download `Elaris-UI-macOS-ARM64.tar.gz` or `Elaris-UI-Linux-X64.tar.gz` from **CI → Artifacts** for seven days. Extract with `tar -xzf <archive>` and run `ElarisDev.app/Contents/MacOS/elaris` or `./elaris` on the matching OS. These are UI-only development builds, not signed releases. Only run trusted code; use a disposable test account. For web content or bridge changes, test with Ladybird separately.
 
 On fresh runners, a checkout makes even unchanged Rust path dependencies look newer than their compiled libraries. After the registry cache restores, CI restores the UI framework, vendored Rust libraries and the crates that depend on those patches together. It restores original input timestamps only when the file names, modes, contents, compiler and job configuration match. Cargo still checks freshness and builds the browser and test binaries. Only successful pushes to main save this cache; manual runs and retries bypass it.
 
-Explain what changed and how you checked it in your pull request. Mention which platforms you ran on and any limitations. Include screenshots for visible UI changes if useful.
-
 ## Keep pull requests easy to merge
 
+- Use a short-lived `fix/…`, `feat/…` or `perf/…` branch. Our default is a PR, green CI (including **PR gate**) and a squash merge. This is team policy: GitHub allows direct pushes to `main` and `release/0.5.0` without a review or passing checks. CI still runs on pushes, and force pushes and branch deletion are blocked.
+- Target `main` for 0.5.0 work. Merging a PR does not release it. The release owner [pushes the `v0.5.0` tag](docs/release.md#cut-a-release) when ready, and GitHub Actions creates `release/0.5.0`. Later changes to `main` do not automatically enter that branch.
 - Keep each pull request focused. Put an Elaris UI framework change in its own commit so framework failures are separate from browser changes. The framework lives in `crates/` and builds with the browser; there is no separate checkout or pin. See [docs/ElarisUI.md](docs/ElarisUI.md).
-- Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(scope): ...`, `fix: ...`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`.
-- Before merging, bring the PR up to date with `main` if it has moved and wait for **Verify UI source** and **Check** on macOS and both Linux architectures. For a visible UI change, also try the changed interaction in the app.
+- Group changes by purpose, not by file or editing session. Make one [Conventional Commit](https://www.conventionalcommits.org/) per logical change. For example, `fix(tabs): restore focus after closing a tab` includes the fix and its regression test. Use `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build` or `ci` as appropriate.
+- After verification, review the full diff against the base branch, push the task branch and open one pull request for the related commits. If the task already has an open PR, update it instead. This is the default for agents unless the user requests local-only work. Opening a PR does not authorize merging it.
+- Link issues with `Refs #123` in the PR and squash message. Avoid closing keywords and GitHub's **Development** links. Close issues only after confirming the fix shipped.
+- Test on each affected OS, include the build and results, and attach screenshots for visible changes. Verify the interaction in the app, check for regressions and update docs and release notes as needed.
+
+For triage, use `bug` or `feature`. Reserve `release-blocker` for work that must ship in the next release. Use `needs-testing` while verification is missing; replace it with `ready-to-merge` once checks, testing and any required review are complete.
 
 ## Pull request volume and AI-assisted work
 

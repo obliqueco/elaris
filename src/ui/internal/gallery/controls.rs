@@ -104,7 +104,7 @@ fn choice(
     pick: fn(&mut Gallery, usize),
 ) -> El {
     SegmentedControl::new(items, Some(index))
-        .width(Some(WIDTH))
+        .min_width(WIDTH)
         .label(label)
         .on_pick(move |s: &mut AppState, index, _| pick(&mut s.gallery, index))
         .build(&cx.kit)

@@ -109,7 +109,7 @@ pub(in crate::ui) fn switcher(
         management_menu(
             state,
             theme,
-            menu.fixed_width(width.max(theme::MENU_MIN_WIDTH)),
+            menu.fixed_width(width.max(theme.widen(theme::MENU_MIN_WIDTH))),
         )
     } else {
         menu

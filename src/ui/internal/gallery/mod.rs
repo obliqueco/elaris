@@ -102,7 +102,7 @@ fn toolbar(cx: &mut PageContext) -> El {
             &["SwiftUI", "Rune"],
             Some(usize::from(!cx.state.gallery.native)),
         )
-        .width(Some(158.0))
+        .min_width(158.0)
         .label("Control renderer")
         .on_pick(|s: &mut AppState, index, _| s.gallery.native = index == 0)
         .build(&cx.kit)
@@ -110,7 +110,7 @@ fn toolbar(cx: &mut PageContext) -> El {
     });
     let width = cx.width.min(theme::PAGE_CONTENT_WIDTH) - 2.0 * super::layout::inset(cx);
     let controls = if width < 364.0 {
-        col().gap(space::S2)
+        col().items_start().gap(space::S2)
     } else {
         row().justify_between().center_y()
     };
