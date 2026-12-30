@@ -810,3 +810,55 @@ fn linux_trackpad_clamps_horizontal_pulls_without_disabling_touch_rebound() {
     settle(&mut rt, 180);
     assert_eq!(scroll_offset(&rt, "strip").1, 0.0);
 }
+
+#[test]
+fn touch_outside_the_list_keeps_the_trackpad_coast_clamped() {
+    let mut rt = Runtime::new((), list_view, (500.0, 500.0), Env::default());
+    rt.set_trackpad_momentum(true);
+    rt.core_mut().scroll.trackpad_elastic = false;
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.scroll_to_instant("list", 0.0, 2500.0));
+    rt.frame(DT);
+    for phase in [GesturePhase::Began, GesturePhase::Moved] {
+        rt.wheel_event(WheelEvent::new(0.0, -50.0).at(150.0, 150.0).phase(phase).precise(true));
+        rt.frame(DT);
+    }
+    rt.wheel_event(WheelEvent::new(0.0, 0.0).at(150.0, 150.0).phase(GesturePhase::Ended).precise(true));
+    assert!(rt.frame(DT));
+    rt.touch(9, crate::TouchPhase::Started, 420.0, 420.0, 0.1);
+    rt.touch(9, crate::TouchPhase::Moved, 420.0, 350.0, 0.12);
+    let bottom = scroll_max(&rt, "list").0;
+    for _ in 0..60 {
+        let moving = rt.frame(DT);
+        assert!(scroll_offset(&rt, "list").0 <= bottom);
+        if !moving { break; }
+    }
+    assert_eq!(scroll_offset(&rt, "list").0, bottom);
+    rt.touch(9, crate::TouchPhase::Ended, 420.0, 350.0, 0.4);
+}
+
+#[test]
+fn trackpad_catches_touch_rebound_without_snapping_unless_motion_is_reduced() {
+    for reduced in [false, true] {
+        let mut rt = trackpad_rt();
+        rt.core_mut().scroll.trackpad_elastic = false;
+        let vertical = rt.touch_scroll_start(150.0, 150.0);
+        let (id, _) = rt.touch_scroll_pan(150.0, 150.0, false, vertical);
+        rt.touch_scroll_move(id.unwrap(), 100.0);
+        rt.touch_scroll_end(id, 0.0);
+        assert!(rt.frame(DT));
+        let before = scroll_offset(&rt, "list").0;
+        assert!(before < -20.0);
+        let event = |phase| WheelEvent::new(0.0, 0.0).at(150.0, 150.0).phase(phase).precise(true);
+        rt.wheel_event(event(GesturePhase::Began));
+        rt.frame(DT);
+        assert_eq!(scroll_offset(&rt, "list").0, before);
+        if reduced { rt.set_system_reduced_motion(true); }
+        rt.frame(DT);
+        assert_eq!(scroll_offset(&rt, "list").0, if reduced { 0.0 } else { before });
+        rt.wheel_event(event(GesturePhase::Ended));
+        assert_eq!(rt.frame(DT), !reduced);
+        settle(&mut rt, 180);
+        assert_eq!(scroll_offset(&rt, "list").0, 0.0);
+    }
+}

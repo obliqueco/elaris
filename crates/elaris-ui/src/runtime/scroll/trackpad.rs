@@ -561,7 +561,7 @@ impl RuntimeCore {
                     st.halt();
                     inv_rubber_band(st.offset, st.max)
                 };
-                self.scroll.from_trackpad = true;
+                // A zero-delta catch holds the original rebound until StartPan takes over.
                 *self.pointer.touch_scroll_mut() = Some(scroll_touch::TouchScroll::Held { id, origin, horizontal });
             } else {
                 *self.pointer.touch_scroll_mut() = None;

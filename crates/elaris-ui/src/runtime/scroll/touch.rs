@@ -277,8 +277,10 @@ impl RuntimeCore {
             .flatten()
             .and_then(|id| self.scroll.scrolls.get(&id).map(|st| (id, st.x.offset)));
         let held = vertical.and_then(|id| self.scroll.scrolls.get(&id).map(|st| (id, st.offset)));
-        self.scroll.from_trackpad = false;
         self.step_touch(TouchEvent::Pan { horizontal, across, vertical: held });
+        if matches!(self.pointer.touch_scroll(), Some(TouchScroll::Dragging { .. })) && (across.is_some() || held.is_some()) {
+            self.scroll.from_trackpad = false;
+        }
         match across {
             Some((id, _)) => (Some(id), true),
             None => (vertical, false),
@@ -351,6 +353,8 @@ impl RuntimeCore {
                 }
                 TouchEffect::Hold { id, horizontal, overflow } => {
                     let elastic = self.touch_scroll_elastic(id, horizontal);
+                    let caught = matches!(self.scroll.trackpad_state(), scroll_trackpad::State::Armed { .. })
+                        && matches!(self.pointer.touch_scroll(), Some(TouchScroll::Held { .. }));
                     let correction = {
                         let Some(st) = self.scroll.scrolls.get_mut(&id) else { continue };
                         let (offset, old_max) = st.axis(horizontal);
@@ -360,7 +364,7 @@ impl RuntimeCore {
                         // pull-to-refresh still sees overscroll; synthesized trackpad holds
                         // and deliberate settle cuts still clamp while held (`Coast` skips
                         // the spring return on release).
-                        if !elastic || self.settled || (self.reduced_motion && self.scroll.from_trackpad) {
+                        if !elastic || self.settled || (self.reduced_motion && (self.scroll.from_trackpad || caught)) {
                             *offset = offset.clamp(0.0, max);
                         }
                         // Bounds can expand or shrink past the elastic edge mid-drag (for
