@@ -1,6 +1,6 @@
 --- a/Libraries/LibWebView/ViewImplementation.cpp
 +++ b/Libraries/LibWebView/ViewImplementation.cpp
-@@ -1188,6 +1188,12 @@ void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation
+@@ -1446,6 +1446,12 @@
 
  Optional<ViewImplementation&> ViewImplementation::open_blank_new_tab_for_extension(Web::HTML::ActivateTab activate_tab, IsPrivate is_private)
  {
@@ -13,9 +13,9 @@
      // NB: A background page is in no window, so the tabs it opens go to the active one, unless that is private. A tab
      //     opens next to this view only if it is as private, and a private tab opens only next to a private view.
      auto const* related_view = is_extension_background_page() || is_private != m_is_private ? nullptr : this;
-@@ -4952,13 +4958,13 @@ void ViewImplementation::prepare_page_for_tab(WebContentPage& page)
-     if (m_is_extension_background_page)
-         page.async_set_top_level_traversable_is_closable_by_script(false);
+@@ -5469,13 +5475,13 @@
+     else if (traversable().is_created_by_web_content())
+         page.async_set_top_level_traversable_is_closable_by_script(true);
      if (m_is_extension_background_page)
 -        page.async_set_extension_view(Web::WebExtensions::ExtensionViewType::BackgroundPage, {}, ExtensionTabs::window_id_of(*this));
 +        page.async_set_extension_view(Web::WebExtensions::ExtensionViewType::BackgroundPage, {}, ExtensionTabs::script_window_id(ExtensionTabs::window_id_of(*this)));

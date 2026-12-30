@@ -1,6 +1,6 @@
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -1060,9 +1060,9 @@
+@@ -1059,9 +1061,9 @@
 
  [[package]]
  name = "ecdsa"
@@ -13,7 +13,7 @@
  dependencies = [
   "der",
   "digest 0.11.3",
-@@ -1239,9 +1239,9 @@
+@@ -1238,9 +1238,9 @@
 
  [[package]]
  name = "form_urlencoded"
@@ -26,7 +26,7 @@
  dependencies = [
   "percent-encoding",
  ]
-@@ -2953,9 +2953,9 @@
+@@ -3118,9 +3118,9 @@
 
  [[package]]
  name = "pin-project-lite"
@@ -39,7 +39,7 @@
 
  [[package]]
  name = "pkcs8"
-@@ -3873,7 +3873,7 @@
+@@ -4049,7 +4049,7 @@
  checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
  dependencies = [
   "fastrand",
@@ -48,7 +48,7 @@
   "once_cell",
   "rustix",
   "windows-sys 0.61.2",
-@@ -4193,9 +4193,9 @@
+@@ -4369,9 +4369,9 @@
 
  [[package]]
  name = "url"
@@ -63,7 +63,7 @@
   "idna",
 --- a/Meta/CMake/rust_crate.cmake
 +++ b/Meta/CMake/rust_crate.cmake
-@@ -175,7 +175,7 @@
+@@ -247,7 +247,7 @@
                  ${cargo_feature_flags}
                  ${cargo_common_flags}
          DEPENDS "${manifest_path}"
@@ -72,16 +72,31 @@
              "${RUST_RUSTC}" "${CMAKE_SOURCE_DIR}/rust-toolchain.toml"
              ${RUST_COMPILER_CACHE_SERVER}
              "${LADYBIRD_STATIC_FLY_STRINGS}"
-@@ -336,7 +336,7 @@
-                 ${cargo_common_flags}
-                 ${import_library_flags}
-         DEPENDS "${manifest_path}"
--            "${workspace_dir}/Cargo.lock" "${workspace_dir}/Cargo.toml"
-+            "${workspace_lockfile}" "${workspace_dir}/Cargo.toml"
-             "${RUST_RUSTC}" "${CMAKE_SOURCE_DIR}/rust-toolchain.toml"
-             ${RUST_COMPILER_CACHE_SERVER}
-             "${LADYBIRD_STATIC_FLY_STRINGS}"
-@@ -446,6 +446,15 @@
+@@ -524,7 +524,7 @@
+                     ${cargo_common_flags}
+                     ${import_library_flags}
+             DEPENDS "${manifest_path}"
+-                "${workspace_dir}/Cargo.lock" "${workspace_dir}/Cargo.toml"
++                "${workspace_lockfile}" "${workspace_dir}/Cargo.toml"
+                 "${RUST_RUSTC}" "${CMAKE_SOURCE_DIR}/rust-toolchain.toml"
+                 ${RUST_COMPILER_CACHE_SERVER}
+                 "${LADYBIRD_STATIC_FLY_STRINGS}"
+@@ -968,6 +968,14 @@
+
+     set(manifest_path "${CMAKE_CURRENT_SOURCE_DIR}/${ARG_MANIFEST_PATH}")
+
++    if(ARG_CRATE_NAME STREQUAL "compositor_core")
++        set(manifest_path "${ELARIS_RUST_DIR}/compiled/Services/Compositor/Rust/Cargo.toml")
++    elseif(ARG_CRATE_NAME STREQUAL "libweb_bindings_rust")
++        set(manifest_path "${ELARIS_RUST_DIR}/compiled/Libraries/LibWeb/Bindings/Rust/Cargo.toml")
++    elseif(ARG_CRATE_NAME STREQUAL "libwebview_rust")
++        set(manifest_path "${ELARIS_RUST_DIR}/compiled/Libraries/LibWebView/Rust/Cargo.toml")
++    endif()
++
+     # Find the workspace Cargo.lock to track as a dependency.
+     get_filename_component(workspace_dir "${manifest_path}" DIRECTORY)
+     while(NOT EXISTS "${workspace_dir}/Cargo.lock")
+@@ -1005,6 +1013,15 @@
          "CXX_${target_underscore}=${CMAKE_CXX_COMPILER}"
          "CARGO_BUILD_RUSTC=${RUST_RUSTC}"
      )
@@ -97,7 +112,7 @@
 
      if (ARG_BINARY)
          set(rustc_target_flags "${RUSTC_BINARY_TARGET_FLAGS}")
-@@ -511,6 +520,7 @@
+@@ -1074,6 +1091,7 @@
      endif()
 
      set(cargo_common_flags

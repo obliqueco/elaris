@@ -17,7 +17,7 @@ tabs faster** in the default profile, or in any profile while profiles share Per
 private window. `ELARIS_PREWARM_WEB_CONTENT=1` forces it on in development. Whoever turns it on, only
 ordinary tabs in the default profile's own session use the spare process.
 
-## Ladybird 2026.52.1
+## Ladybird 2026.53.0
 
 The default profile owns Ladybird's installed extensions. Ordinary Default tabs share the
 engine's default session and registry, regardless of their Space. Only the default profile's
@@ -401,7 +401,7 @@ depend on context that an earlier patch in the sequence changed.
 
 The weekly `Ladybird patches` workflow runs the `--upstream` check so drift shows up before a bump.
 
-The [Rust dependencies patch](patches/rust-dependencies.patch) updates the `2026.52.1` engine's
+The [Rust dependencies patch](patches/rust-dependencies.patch) updates the `2026.53.0` engine's
 Rust dependencies without writing to the Ladybird checkout. CMake stages `Cargo.lock` and the
 build and license modules together. The pinned Cargo uses `CARGO_RESOLVER_LOCKFILE_PATH` for
 the engine workspace, including the content blocker. Builds use `--locked`.
@@ -413,17 +413,10 @@ cargo audit -f build/cpp-ladybird/elaris-rust-dependencies/compiled/Cargo.lock
 
 Recheck when updating Ladybird. Revisit the patch and its staging block once upstream includes `url` 2.5.9.
 
-The [compact tile surfaces patch](patches/compact-tile-surfaces.patch) builds `compositor_core`
-from a staged Rust workspace, linking unchanged crates back to the pin. Partial tiles use the
-smallest power-of-two surface that fits the painted area, its offset within the cell and the
-sampling border. This keeps tiles ready for scrolling without allocating a full surface for
-each narrow edge. Remove the patch and compositor staging when Ladybird sizes partial tiles
-to their contents and accounts for their actual size in the spare pool.
-
-The [live content frame size patch](patches/live-content-frame-size.patch) is staged with it. A new
-video frame replaced a waiting frame of the page with one at the size presented last, so a page that
-had just been resized could stay at its old size while the video played. The new frame now keeps the
-size of the waiting one. Remove the patch when Ladybird does the same.
+The staged Rust workspace includes the compositor, WebView and Web bindings. The Rust patches carry
+Peek and wheel input, private permission blocks, passkey dismissal and active download paths across
+the corresponding C++ interfaces.
+Ladybird now packs small tiles into shared surfaces and preserves the newest pending frame size during a resize.
 
 `./elaris engine build` applies the [native dependencies patch](patches/native-dependencies.patch)
 to temporary copies of Ladybird's build scripts, manifests and ports. It updates FreeType,
@@ -442,9 +435,9 @@ Verify resolved sources in each installed port's `share/<port>/vcpkg.spdx.json`.
 override when the pin includes its fixes, checking font rendering and the Qt build before
 adopting new font library versions.
 
-Elaris also applies [disable-reporting.patch](patches/disable-reporting.patch) to LibWebView. It keeps Ladybird's crash capture running but never keeps or submits crash reports, and it makes web-compatibility report submissions fail before any network request. The two switches are `reporting_enabled` in `ReportSubmission.cpp` and the `crash_report_sending()` getter in `Settings.h`.
+Elaris also applies [disable-reporting.patch](patches/disable-reporting.patch) to LibWebView. It keeps Ladybird's crash capture running but never keeps or submits crash reports, and it makes web-compatibility report submissions fail before any network request.
 
-If reporting is enabled later, only engine crashes can be reported. `ElarisApplication` overrides `captures_browser_crashes()` to `false`, so the Elaris host process never installs Ladybird's browser crash handler. Engine processes (WebContent, RequestServer, ImageDecoder, Compositor, and the other helpers) still capture crashes. Hub, which is part of the engine, still captures its own. Every report names `application` (`elaris`), `application_version` (from `Cargo.toml`) and `engine` (`ladybird`), next to the Ladybird build information. A future reporting backend can change the two switches and set `ReportSubmission::set_post_function` to its own transport.
+If reporting is enabled later, only engine crashes can be reported. `ElarisApplication` overrides `captures_browser_crashes()` to `false`, so the Elaris host process never installs Ladybird's browser crash handler. Engine processes (WebContent, RequestServer, ImageDecoder, Compositor, and the other helpers) still capture crashes. Hub, which is part of the engine, still captures its own.
 
 The [Peek patch](patches/peek.patch) uses Ladybird's verified navigation for Peek, full windows and mini windows
 (Cmd+Option-click on macOS or Ctrl+Alt-click on Linux). A new window adopts the prepared request in the source
@@ -571,7 +564,7 @@ With the Rust boundary environment above, run `cargo test --locked --features la
 
 - The `session-policies` patch uses Ladybird's `ContentBlocker::compile_rules`, read-only file helper and `set_content_blockers` IPC for each session. An empty snapshot clears the rules without creating a file.
 - The [shields-repaint patch](patches/shields-repaint.patch) requests a frame for each page when the renderer invalidates its user styles. Without it, an idle page can keep showing the old filters until the next input. Remove the patch when Ladybird schedules that frame itself.
-- A page process must not be able to change the file, since every other page reads it. On macOS it is an unlinked file whose only shared descriptor was opened for reading. On Linux it is a memory file sealed against writes and resizing.
+- A page process must not be able to change the file, since every other page reads it. On macOS it is an unlinked file whose only shared descriptor was opened for reading. On Linux it is a memory file sealed against writes and resizing. On Windows the bridge compiles the source rules into immutable shared memory and skips the Unix descriptor cache.
 
 The `elaris_ladybird_engine_features` test compares an engine opened from a file with one compiled from the same rules, tries to write to the file and checks that a page gets, changes and loses its hiding rules. [Tab cost](../benchmarks/tab-cost.md) measures the effect.
 

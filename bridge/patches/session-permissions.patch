@@ -1,6 +1,6 @@
 --- a/Libraries/LibWebView/Application.h
 +++ b/Libraries/LibWebView/Application.h
-@@ -346,6 +346,7 @@
+@@ -369,6 +369,7 @@
      void remove_content_blocker_list(Badge<SettingsUI>, StringView identifier);
      Optional<UnixDateTime> content_blocker_list_last_updated_at(StringView identifier) const;
 
@@ -8,7 +8,7 @@
      static BrowsingSession& default_session() { return *the().m_default_session; }
      // The private session, while a view or a process keeps it.
      static RefPtr<BrowsingSession> private_session_if_open() { return the().m_private_session.strong_ref(); }
-@@ -1044,6 +1045,7 @@
+@@ -1124,6 +1125,7 @@
      OwnPtr<DevTools::FirefoxClient> m_devtools_client;
 
      mutable HashMap<u64, u64> m_navigation_listener_ids;
@@ -18,7 +18,7 @@
  }
 --- a/Libraries/LibWebView/Application.cpp
 +++ b/Libraries/LibWebView/Application.cpp
-@@ -4567,6 +4567,16 @@
+@@ -4737,6 +4737,16 @@
      schedule_permission_expiry();
  }
 
@@ -35,7 +35,7 @@
  void Application::schedule_permission_expiry()
  {
      Optional<UnixDateTime> deadline;
-@@ -4575,6 +4585,10 @@
+@@ -4745,6 +4755,10 @@
              deadline = next;
      };
      consider(*m_default_session->permission_manager);
@@ -46,7 +46,7 @@
      if (auto private_session = m_private_session.strong_ref())
          consider(*private_session->permission_manager);
 
-@@ -4588,6 +4602,10 @@
+@@ -4758,6 +4772,10 @@
      if (!m_permission_expiry_timer) {
          m_permission_expiry_timer = Core::Timer::create_single_shot(AK::Duration::zero(), [this] {
              m_default_session->permission_manager->run_expiry();
@@ -57,7 +57,7 @@
              if (auto private_session = m_private_session.strong_ref())
                  private_session->permission_manager->run_expiry();
              schedule_permission_expiry();
-@@ -4606,6 +4624,10 @@
+@@ -4776,6 +4794,10 @@
  {
      auto denied = m_geolocation_provider && m_geolocation_provider->authorization() == Core::GeolocationAuthorization::Denied;
      m_default_session->permission_manager->set_os_denies_geolocation(denied);

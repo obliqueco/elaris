@@ -1,0 +1,82 @@
+--- a/Libraries/LibWebView/Rust/src/passkeys/host.rs
++++ b/Libraries/LibWebView/Rust/src/passkeys/host.rs
+@@ -271,7 +271,7 @@
+     pub request_pin: unsafe extern "C" fn(request: RequestId, wait: WaitId, reason: PinPromptReason, rp_id: FfiBytes),
+     pub show_message: unsafe extern "C" fn(request: RequestId, message: PasskeyMessage, rp_id: FfiBytes),
+     /// Takes away what the user is being shown or asked. A message stays.
+-    pub dismiss_prompt: unsafe extern "C" fn(request: RequestId),
++    pub dismiss_prompt: unsafe extern "C" fn(request: RequestId, succeeded: bool),
+
+     // The platform, see PlatformAuthenticatorBackend.
+     pub verify_user: unsafe extern "C" fn(
+@@ -452,9 +452,9 @@
+         unsafe { (self.show_message)(request, message, ffi_string(rp_id)) };
+     }
+
+-    pub fn dismiss_prompt(&self, request: RequestId) {
+-        // SAFETY: See above.
+-        unsafe { (self.dismiss_prompt)(request) };
++    pub fn dismiss_prompt(&self, request: RequestId, succeeded: bool) {
++        // SAFETY: See above.
++        unsafe { (self.dismiss_prompt)(request, succeeded) };
+     }
+
+     pub fn verify_user(
+--- a/Libraries/LibWebView/Rust/src/passkeys/mod.rs
++++ b/Libraries/LibWebView/Rust/src/passkeys/mod.rs
+@@ -502,7 +502,7 @@
+         };
+         // NB: Only a request that the user is asked for has something to take away from them.
+         if request.ceremony.is_some() {
+-            self.host.dismiss_prompt(id);
++            self.host.dismiss_prompt(id, false);
+         }
+         // If lifetimeTimer expires, for each authenticator in issuedRequests invoke the authenticatorCancel operation
+         // on authenticator and remove authenticator from issuedRequests.
+@@ -537,7 +537,7 @@
+             }
+         };
+         if ceremony.is_some() {
+-            self.host.dismiss_prompt(id);
++            self.host.dismiss_prompt(id, !matches!(answer, Answer::Refused(_)));
+         }
+         if is_over {
+             self.host.end_request(id, Some(answer));
+@@ -732,7 +732,7 @@
+                 // NB: The platform asks for the user verification with a prompt of its own. A PIN is asked for in the
+                 //     prompt of the ceremony.
+                 if !self.host.has(Means::PlatformVerifiesUserWithPin) {
+-                    self.host.dismiss_prompt(id);
++                    self.host.dismiss_prompt(id, false);
+                 }
+                 self.open_storage(id, StorageOpener::User, Next::VerifyUser);
+             }
+@@ -1078,7 +1078,7 @@
+     ) {
+         // NB: One authenticator answered. The others no longer wait for the user.
+         drop(self.stop_waiting(id));
+-        self.host.dismiss_prompt(id);
++        self.host.dismiss_prompt(id, false);
+
+         let client_data_json = {
+             let mut state = self.state();
+@@ -1225,7 +1225,7 @@
+             (Wait::ForUserVerification(_), Event::VerifiedUser(is_verified)) => {
+                 // NB: The prompt for the PIN waits for what came of the PIN.
+                 if self.host.has(Means::PlatformVerifiesUserWithPin) {
+-                    self.host.dismiss_prompt(id);
++                    self.host.dismiss_prompt(id, false);
+                 }
+                 self.handle_in_flow(id, FlowEvent::Verified(is_verified), IsAfterAnswer::No);
+             }
+--- a/Libraries/LibWebView/Rust/src/passkeys/tests.rs
++++ b/Libraries/LibWebView/Rust/src/passkeys/tests.rs
+@@ -190,7 +190,7 @@
+     log(format!("message {message:?}"));
+ }
+
+-unsafe extern "C" fn dismiss_prompt(_: RequestId) {
++unsafe extern "C" fn dismiss_prompt(_: RequestId, _: bool) {
+     log("dismiss");
+     let (passkeys, wait) = browser(|browser| (browser.told_on_dismissal, browser.wait));
+     if let (Some(passkeys), Some(wait)) = (passkeys, wait) {

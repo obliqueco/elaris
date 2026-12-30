@@ -9,17 +9,21 @@
 #include <filesystem>
 #include <limits>
 #include <optional>
+#if defined(AK_OS_WINDOWS)
+#include "ladybird_sessions.h"
+#else
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "private_downloads.h"
 #include "session_directory.h"
+#endif
 
 #ifdef ELARIS_BUILD_SMOKE_TESTS
 #include <LibHTTP/Cookie/ParsedCookie.h>
 #include <LibWebView/HSTSStore.h>
 
-#include <signal.h>
 #include <sqlite3.h>
 
 #include "../tests/private_session.h"
@@ -28,7 +32,6 @@
 
 #include "file_drag.h"
 #include "network_preview.h"
-#include "private_downloads.h"
 #if defined(AK_OS_MACOS)
 #include "resize_macos.h"
 #endif
@@ -135,7 +138,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -154,6 +156,10 @@
 #endif
 #include <LibCompositing/PictureInPictureControls.h>
 #include <LibWebView/PictureInPictureManager.h>
+
+#if defined(AK_OS_WINDOWS)
+#include <AK/Windows.h>
+#endif
 
 // Ladybird's Vector has a zero-length inline buffer when it has no inline capacity. GCC's -Wpedantic rejects that
 // inside a struct or a lambda capture. Clang accepts it and keeps the warning on.

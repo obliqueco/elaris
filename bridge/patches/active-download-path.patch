@@ -1,0 +1,30 @@
+--- a/Libraries/LibWebView/Rust/src/downloads/ffi.rs
++++ b/Libraries/LibWebView/Rust/src/downloads/ffi.rs
+@@ -554,6 +554,27 @@
+     downloads.handle(|downloads| downloads.remove_inactive_created_since(since, only_private.copied()));
+ }
+
++/// # Safety
++/// The callback must read the borrowed paths synchronously without reentering the downloader.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn webview_downloads_uses_path(
++    downloads: &FfiDownloads,
++    path: FfiBytes,
++    matches: unsafe extern "C" fn(FfiBytes, FfiBytes) -> bool,
++) -> bool {
++    abort_on_panic(|| {
++        let in_use = |candidate: &Path| {
++            // SAFETY: Both paths are live for the synchronous comparison.
++            unsafe { matches(path, path_bytes(candidate)) }
++        };
++        downloads.downloads.borrow().entries.iter().any(|entry| {
++            entry.download.status.is_active()
++                && (in_use(&entry.download.destination)
++                    || entry.transfer.as_ref().is_some_and(|transfer| in_use(&transfer.temporary_path)))
++        })
++    })
++}
++
+ /// Whether a download goes on without the windows of its session.
+ #[unsafe(no_mangle)]
+ pub extern "C" fn webview_downloads_has_detached(downloads: &FfiDownloads) -> bool {

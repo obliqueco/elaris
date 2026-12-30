@@ -1,16 +1,16 @@
 --- a/Services/WebContent/PageClient.h
 +++ b/Services/WebContent/PageClient.h
-@@ -467,6 +467,7 @@
-     u64 m_next_delete_all_cookies_request_id { 1 };
+@@ -473,6 +473,7 @@
+     bool m_has_pending_input_method_state_update { false };
      u64 m_next_text_fragment_generation_id { 1 };
      HashMap<u64, GC::Ref<Web::DOM::Range>> m_pending_text_fragment_generation_ranges;
 +    RefPtr<Web::HTML::SessionHistoryEntry> m_pending_text_fragment_entry;
-     HashMap<u64, GC::Ref<Web::WebIDL::Promise>> m_pending_delete_all_cookies_promises;
      bool m_has_focus { true };
      bool m_is_closed { false };
+     bool m_did_start_using_gamepads { false };
 --- a/Services/WebContent/PageClient.cpp
 +++ b/Services/WebContent/PageClient.cpp
-@@ -1441,6 +1441,7 @@
+@@ -1469,6 +1469,7 @@
  {
      // Only the latest context menu can request a URL; release ranges from earlier requests.
      m_pending_text_fragment_generation_ranges.clear();
@@ -18,7 +18,7 @@
      if (!range)
          return {};
 
-@@ -1455,6 +1456,7 @@
+@@ -1483,6 +1484,7 @@
      if (!range.has_value())
          return {};
 
@@ -26,7 +26,7 @@
      auto navigable = page().hosted_focused_navigable();
      GC::Ptr<Web::DOM::Document> document;
      if (navigable)
-@@ -1462,7 +1464,17 @@
+@@ -1490,7 +1492,17 @@
      if (!document || &(*range)->start_container()->document() != document.ptr() || &(*range)->end_container()->document() != document.ptr())
          return {};
 
@@ -44,4 +44,4 @@
 +    return document->generate_text_fragment_url(**range, url);
  }
 
- void PageClient::page_did_request_context_menu(Web::HTML::CrossProcessId local_root_id, Web::HTML::CrossProcessId navigable_id, Web::CSSPixelPoint content_position, Web::ContextMenuForInputEventsTarget for_input_events_target, Optional<Utf16String> misspelled_word, GC::Ptr<Web::DOM::Range> selected_text_range)
+ void PageClient::page_did_request_context_menu(Web::HTML::CrossProcessId local_root_id, Web::HTML::CrossProcessId navigable_id, Web::CSSPixelPoint content_position, Web::ContextMenuForInputEventsTarget for_input_events_target, Optional<Utf16String> misspelled_word, GC::Ptr<Web::DOM::Range> selected_text_range, String extension_options)

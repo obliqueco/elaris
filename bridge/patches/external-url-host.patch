@@ -1,6 +1,6 @@
 --- a/Libraries/LibWebView/ViewImplementation.cpp
 +++ b/Libraries/LibWebView/ViewImplementation.cpp
-@@ -1961,7 +1961,8 @@
+@@ -2314,7 +2314,8 @@
      if (action == ExternalURLAction::Block)
          return;
 

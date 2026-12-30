@@ -20,7 +20,7 @@
  #include <LibWebView/AuthenticationStore.h>
  #include <LibWebView/Export.h>
  #include <LibWebView/Forward.h>
-@@ -82,6 +88,30 @@
+@@ -87,6 +93,30 @@
      };
      HashMap<ByteString, Vector<RejectedCertificate>> rejected_certificates;
 
@@ -53,7 +53,7 @@
      NonnullOwnPtr<ServiceWorkerRegistry> service_worker_registry;
 --- a/Libraries/LibWebView/Application.h
 +++ b/Libraries/LibWebView/Application.h
-@@ -333,6 +333,12 @@
+@@ -356,6 +356,12 @@
      void permissions_changed(Badge<ApplicationPermissionManagerObserver>, PermissionManager const&);
 
      bool content_blocking_enabled() const;
@@ -68,7 +68,7 @@
      bool has_content_blocking_rules() const;
 --- a/Libraries/LibWebView/Application.cpp
 +++ b/Libraries/LibWebView/Application.cpp
-@@ -903,7 +903,7 @@
+@@ -922,7 +922,7 @@
          m_stats_log->start_sampling();
      TRY(launch_services());
 
@@ -77,7 +77,7 @@
          m_content_blocker_list_update_timer = Core::Timer::create_repeating(AK::Duration::from_seconds(24 * 60 * 60), [this] {
              start_content_blocker_list_update(ContentBlockerListUpdateTrigger::Automatic);
          });
-@@ -1716,6 +1716,8 @@
+@@ -1835,6 +1835,8 @@
 
  ErrorOr<bool> Application::load_content_blocker_lists()
  {
@@ -86,7 +86,7 @@
      auto custom_filters = m_settings->custom_content_blocker_filters();
      if (m_browser_options.content_blocker_list_paths.is_empty() && custom_filters.is_empty()) {
          if (m_content_blocker_list_buffer.has_value() && m_content_blocker_list_buffer->size() == 0)
-@@ -1807,6 +1809,8 @@
+@@ -1921,6 +1923,8 @@
 
  void Application::start_content_blocker_list_update(ContentBlockerListUpdateTrigger trigger, Optional<StringView> requested_identifier)
  {
@@ -95,7 +95,7 @@
      if (trigger == ContentBlockerListUpdateTrigger::Automatic && !m_settings->automatic_filter_list_updates_allowed())
          return;
      if (content_blocker_list_update_in_progress() && !requested_identifier.has_value())
-@@ -2070,7 +2074,9 @@
+@@ -2186,7 +2190,9 @@
      if (auto* webdriver_bidi = WebDriverBiDi::the(); webdriver_bidi && webdriver_bidi->session_state().is_active)
          webdriver_bidi->push_session_state_for_client(*client);
 
@@ -106,7 +106,7 @@
          send_content_blockers(*client);
      if (auto observed_urls = ExtensionWebRequests::urls_that_extensions_observe(client->is_private()); !observed_urls.is_empty())
          client->async_set_urls_that_extensions_observe(Vector<String> { observed_urls });
-@@ -4788,10 +4794,90 @@
+@@ -4956,10 +4962,90 @@
      return m_content_blocker_list_buffer.has_value() && m_content_blocker_list_buffer->size() > 0;
  }
 
@@ -166,7 +166,7 @@
 +{
 +    auto result = [&] -> ErrorOr<void> {
 +        auto const& engine = client.session().filter_snapshot->shared_engine;
-+        if (engine.fd() < 0)
++        if (client.session().filter_snapshot->size == 0)
 +            client.async_set_content_blockers({}, 0);
 +        else
 +            client.async_set_content_blockers(TRY(engine.clone()), client.session().filter_snapshot->size);
@@ -199,7 +199,7 @@
  }
 
  void Application::content_blocker_settings_changed(Badge<ApplicationSettingsObserver>)
-@@ -4801,6 +4887,8 @@
+@@ -4969,6 +5055,8 @@
 
  void Application::apply_content_blocker_settings()
  {
@@ -208,7 +208,7 @@
      rebuild_content_blocker_list_paths();
      bool rules_changed = false;
 
-@@ -4813,11 +4901,13 @@
+@@ -4981,11 +5069,13 @@
      auto disabled_sites = m_settings->content_blocker_disabled_sites().values();
 
      WebContentClient::for_each_client([&](WebContentClient& client) {

@@ -6,9 +6,10 @@
 +#include <AK/LexicalPath.h>
  #include <AK/RefCounted.h>
  #include <AK/RefPtr.h>
-@@ -87,4 +88,11 @@
+@@ -91,6 +92,13 @@
+     Vector<CertificateException> trusted_certificates;
      NonnullOwnPtr<ServiceWorkerRegistry> service_worker_registry;
- 
+
 +    // Where the host saves what this session downloads without asking. The application's directory when unset.
 +    Function<ErrorOr<LexicalPath>(ByteString const&)> choose_download_path;
 +    ErrorOr<LexicalPath> default_path_for_downloaded_file(ByteString const& file) const;
@@ -18,11 +19,13 @@
 +
  private:
      explicit BrowsingSession(IsPrivate);
+
 --- a/Libraries/LibWebView/BrowsingSession.cpp
 +++ b/Libraries/LibWebView/BrowsingSession.cpp
-@@ -64,3 +64,10 @@
+@@ -85,4 +85,11 @@
+     return session;
  }
- 
+
 +ErrorOr<LexicalPath> BrowsingSession::default_path_for_downloaded_file(ByteString const& file) const
 +{
 +    if (choose_download_path)

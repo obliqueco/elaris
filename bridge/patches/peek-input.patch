@@ -1,0 +1,47 @@
+--- a/Libraries/LibWeb/Bindings/Rust/src/page/pointers/mouse_input.rs
++++ b/Libraries/LibWeb/Bindings/Rust/src/page/pointers/mouse_input.rs
+@@ -33,6 +33,10 @@
+ use crate::ui_events::platform_event::{
+     KEY_MODIFIER_ALT, KEY_MODIFIER_CTRL, KEY_MODIFIER_SHIFT, create_platform_pointer_event, fire_click_events,
+ };
++
++unsafe extern "C" {
++    fn elaris_click_crosses_svg_anchor(target: *const c_void, link: *const c_void) -> bool;
++}
+
+ /// Laid out as MouseInput::Type in Page/Pointers.h.
+ #[repr(u8)]
+@@ -1025,6 +1029,11 @@
+         // NB: The link a click can activate is decided before its listeners run, as the click's path is.
+         // SAFETY: The link is an ancestor of the live target.
+         let link = pointer_input::link_reached_by_click(cx, click_target.cell()).map(|link| unsafe { dom_node(link) });
++        let link = link.filter(|link| {
++            // SAFETY: The click target and its ancestor are live until dispatch.
++            input.modifiers & crate::ui_events::platform_event::HOST_OPENS_LINK == 0
++                || !unsafe { elaris_click_crosses_svg_anchor(click_target.as_ptr(), link.as_ptr()) }
++        });
+
+         // https://www.w3.org/TR/pointerevents3/#event-dispatch
+         // Dispatch event to target following the [UIEVENTS] spec.
+--- a/Libraries/LibWeb/Bindings/Rust/src/ui_events/platform_event.rs
++++ b/Libraries/LibWeb/Bindings/Rust/src/ui_events/platform_event.rs
+@@ -87,7 +87,8 @@
+             layer_y: self.layer.y.floor().to_int(),
+             button,
+             buttons: self.buttons as u16,
+-            modifiers: mouse_event_modifiers(self.modifiers),
++            modifiers: mouse_event_modifiers(self.modifiers)
++                | if self.modifiers & HOST_OPENS_LINK != 0 { 1 << 14 } else { 0 },
+             created_in_isolated_world: false,
+             has_position: true,
+         }
+@@ -141,6 +142,9 @@
+ }
+
+ /// The modifiers of a mouse event that the UIEvents::KeyModifier flags stand for.
++// Private modifier bits shared with link_click.h, invisible to script.
++pub(crate) const HOST_OPENS_LINK: u32 = (1 << 5) | (1 << 6);
++
+ fn mouse_event_modifiers(key_modifiers: u32) -> u16 {
+     [
+         (KEY_MODIFIER_CTRL, MODIFIER_CTRL),

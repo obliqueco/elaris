@@ -1,11 +1,9 @@
 --- a/Services/WebContent/ConnectionFromClient.cpp
 +++ b/Services/WebContent/ConnectionFromClient.cpp
-@@ -2391,7 +2391,33 @@
-     if (auto page = this->page(page_id); page.has_value()) {
-         auto* node = Web::DOM::Node::from_unique_id(Web::UniqueNodeID(node_id));
+@@ -2352,6 +2352,32 @@
          if (!node)
-+            return;
-+
+             return;
+
 +        if (action == "set_document_selection"sv) {
 +            auto* range = value.get_pointer<WebView::AccessibilityTextRange>();
 +            if (!range || &node->document().page() != &page->page() || !node->document().is_fully_active())
@@ -29,8 +27,9 @@
 +            };
 +            (void)selection->set_base_and_extent(*node, code_units(range->start), *node, code_units(range->end));
 +            page->schedule_accessibility_tree_update(PageClient::AccessibilityUpdateDelay::Minimum);
-             return;
++            return;
 +        }
-
++
          // We need an (ancestor) element — not a text node or any other kind of non-element node.
          bool walked_up_from_text = false;
+         if (!node->is_element()) {

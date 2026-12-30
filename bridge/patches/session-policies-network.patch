@@ -1,24 +1,22 @@
---- a/Libraries/LibWebView/WebContentPage.cpp
-+++ b/Libraries/LibWebView/WebContentPage.cpp
-@@ -4427,7 +4427,7 @@
-
- static NonnullRefPtr<NetworkLoader> create_network_loader_for(WebContentPage& page, MayReadLocalFile may_read_local_file, Optional<NavigationFrame> frame, RefPtr<PartitionedRequestServerClient> previous_client = {})
+--- a/Libraries/LibWebView/FetchController.cpp
++++ b/Libraries/LibWebView/FetchController.cpp
+@@ -138,12 +138,18 @@
+ NonnullRefPtr<NetworkLoader> NetworkLoader::create(BrowsingSession& session, ViewImplementation const* view, MayReadLocalFile may_read_local_file, Optional<NavigationFrame> frame, RefPtr<PartitionedRequestServerClient> previous_client)
  {
--    auto content_blocking = Application::the().content_blocking_enabled() ? NetworkLoader::ContentBlocking::Enabled : NetworkLoader::ContentBlocking::Disabled;
-+    auto content_blocking = Application::the().content_blocking_enabled_for(page.client().session()) ? NetworkLoader::ContentBlocking::Enabled : NetworkLoader::ContentBlocking::Disabled;
-     auto* performance_view = page.view_if_exists();
-     auto performance_owner = performance_view ? performance_view->owner_view_id().value_or(performance_view->view_id()) : Optional<u64> {};
-     auto client_provider = NetworkLoader::client_provider_for(page.client().session(), performance_owner, frame, move(previous_client));
-@@ -4438,7 +4438,13 @@
+-    auto content_blocking = Application::the().content_blocking_enabled() ? ContentBlocking::Enabled : ContentBlocking::Disabled;
++    auto content_blocking = Application::the().content_blocking_enabled_for(session) ? ContentBlocking::Enabled : ContentBlocking::Disabled;
+     auto performance_owner = view ? view->owner_view_id().value_or(view->view_id()) : Optional<u64> {};
+     auto network_loader = create(client_provider_for(session, performance_owner, move(frame), move(previous_client)), content_blocking, may_read_local_file);
+     if (Application::web_content_options().proxy_autoconfig_url.has_value())
+         network_loader->set_uses_proxy_autoconfig();
+     if (view && view->disk_cache_enabled_for_navigations_for_testing())
          network_loader->set_disk_cache_enabled_for_testing();
-     if (auto const& data = page.client().site_compatibility_data_for_testing())
-         network_loader->set_site_compatibility_data_for_testing(*data);
 -    network_loader->set_sites_without_content_blocking(Application::the().sites_without_content_blocking());
-+    network_loader->set_content_blocking_session(page.client().session());
-+    if (performance_view) {
-+        network_loader->on_blocked_navigation = [view = performance_view->make_weak_ptr()](URL::URL const& url, bool document) {
-+            if (view)
-+                view->record_blocked_request(url, document ? "Document"sv : "Navigation"sv);
++    network_loader->set_content_blocking_session(session);
++    if (view) {
++        network_loader->on_blocked_navigation = [id = view->view_id()](URL::URL const& url, bool document) {
++            if (auto owner = ViewImplementation::find_view_by_id(id); owner.has_value())
++                owner->record_blocked_request(url, document ? "Document"sv : "Navigation"sv);
 +        };
 +    }
      return network_loader;

@@ -7,7 +7,11 @@ static Optional<AK::ByteString> helper_directory() {
         return Optional<AK::ByteString>{ELARIS_LADYBIRD_HELPER_DIR};
     auto directory = AK::LexicalPath::dirname(executable.value());
     auto packaged = [](AK::ByteString const& candidate) {
+#if defined(AK_OS_WINDOWS)
+        return FileSystem::exists(AK::LexicalPath::join(candidate, "ladybird-render.exe"sv).string());
+#else
         return FileSystem::exists(AK::LexicalPath::join(candidate, "ladybird-render"sv).string());
+#endif
     };
     if (packaged(directory))
         return Optional<AK::ByteString>{directory};
@@ -74,6 +78,18 @@ extern "C" int32_t elaris_ladybird_create_with_options(char const* resource_dir,
         return fail("profile_dir and out_bridge are required");
     if (s_application)
         return fail("Ladybird is already initialized in this process");
+#if defined(AK_OS_WINDOWS)
+    // The Rust host replaces LibMain. Keep Winsock initialized across engine restarts.
+    struct WindowsRuntime {
+        WindowsRuntime() {
+            windows_init();
+        }
+        ~WindowsRuntime() {
+            windows_shutdown();
+        }
+    };
+    static WindowsRuntime runtime;
+#endif
     if (s_event_loop_thread != std::thread::id{} && s_event_loop_thread != std::this_thread::get_id())
         return fail("Ladybird must be initialized on the event loop's original thread");
     if (!s_event_loop && Core::EventLoop::is_running()) {

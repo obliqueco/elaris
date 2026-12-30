@@ -1,6 +1,6 @@
 --- a/Libraries/LibWebView/WorkerAgentManager.h
 +++ b/Libraries/LibWebView/WorkerAgentManager.h
-@@ -88,7 +88,7 @@
+@@ -93,7 +93,7 @@
 
      // The agent behind the source connection has delivered the message to its own channels. Every other agent gets it
      // over its own connection, wherever it runs.
@@ -11,7 +11,7 @@
      ErrorOr<void> simulate_request_server_connection_loss_for_testing(WebContentClient&, Web::PageId page_id);
 --- a/Libraries/LibWebView/WorkerAgentManager.cpp
 +++ b/Libraries/LibWebView/WorkerAgentManager.cpp
-@@ -596,8 +596,11 @@
+@@ -843,8 +843,11 @@
  // https://html.spec.whatwg.org/multipage/web-messaging.html#dom-broadcastchannel-postmessage
  // NB: The processes holding the destinations of step 6 are those hosting an environment whose storage key is
  //     sourceStorageKey. Each finds the destinations among its own BroadcastChannel objects.
@@ -24,7 +24,7 @@
      // 4. Let sourceOrigin be this's relevant settings object's origin.
      // 5. Let sourceStorageKey be the result of running obtain a storage key for non-storage purposes with this's relevant
      //    settings object.
-@@ -612,7 +615,7 @@
+@@ -859,7 +862,7 @@
      };
 
      WebContentClient::for_each_client([&](auto& client) {
@@ -33,7 +33,7 @@
              return IterationDecision::Continue;
          if (client.hosts_an_environment_with_storage_key(source_storage_key))
              client.async_broadcast_channel_message(message);
-@@ -620,7 +623,7 @@
+@@ -867,7 +870,7 @@
      });
 
      for_each_client_with_inside_settings([&](WebWorkerClient& client, CanonicalWorkerEnvironmentSettingsObject const& inside_settings) {
@@ -44,7 +44,7 @@
      });
 --- a/Libraries/LibWebView/WebContentPage.cpp
 +++ b/Libraries/LibWebView/WebContentPage.cpp
-@@ -5678,7 +5678,7 @@
+@@ -5147,7 +5147,7 @@
  void WebContentPage::did_post_broadcast_channel_message(Web::HTML::PostedBroadcastChannelMessage message)
  {
      if (auto settings = hosted_environment(message.environment_id); settings.has_value())
@@ -52,10 +52,10 @@
 +        WorkerAgentManager::the().post_broadcast_channel_message(move(message), *settings, client(), client().session());
  }
 
- void WebContentPage::did_schedule_service_worker_job(Web::ServiceWorker::ServiceWorkerJobRequest request)
+ void WebContentPage::did_schedule_service_worker_job(Web::ServiceWorker::ServiceWorkerJobRequest request, IPC::Reply<Web::ServiceWorker::ServiceWorkerJobResult> reply)
 --- a/Libraries/LibWebView/WebWorkerClient.cpp
 +++ b/Libraries/LibWebView/WebWorkerClient.cpp
-@@ -394,8 +394,11 @@
+@@ -379,8 +379,11 @@
 
  void WebWorkerClient::did_post_broadcast_channel_message(Web::HTML::PostedBroadcastChannelMessage message)
  {
@@ -67,4 +67,4 @@
 +        WorkerAgentManager::the().post_broadcast_channel_message(move(message), *settings, *this, *owner);
  }
 
- void WebWorkerClient::did_schedule_service_worker_job(Web::ServiceWorker::ServiceWorkerJobRequest request)
+ void WebWorkerClient::did_schedule_service_worker_job(Web::ServiceWorker::ServiceWorkerJobRequest request, IPC::Reply<Web::ServiceWorker::ServiceWorkerJobResult> reply)

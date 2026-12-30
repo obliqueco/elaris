@@ -33,7 +33,7 @@
      virtual void did_block_resource(URL::URL const&, Optional<Infrastructure::Request::Destination> const&) { }
 --- a/Libraries/LibFetch/Fetch/Fetching/Fetching.cpp
 +++ b/Libraries/LibFetch/Fetch/Fetching/Fetching.cpp
-@@ -1374,7 +1374,7 @@
+@@ -1380,7 +1380,7 @@
  static void apply_content_blocker_policies(Infrastructure::FetchParams const& fetch_params, Infrastructure::Response& response)
  {
      auto& request = *fetch_params.request();
@@ -42,7 +42,7 @@
      if (!request.is_navigation_request() || !fetch_params.caller_processes_manual_redirects() || response.is_network_error() || !blocker.has_rules())
          return;
      if (!fetch_params.engine_record()->network_loader().content_blocking_enabled_for_url(top_level_creation_url_for_request(request)))
-@@ -1396,7 +1396,7 @@
+@@ -1402,7 +1402,7 @@
  static ContentBlocker::Result check_content_blocker(Infrastructure::FetchParams const& fetch_params)
  {
      auto& request = *fetch_params.request();
@@ -53,7 +53,7 @@
      if (!fetch_params.engine_record()->network_loader().content_blocking_enabled_for_url(top_level_creation_url_for_request(request)))
 --- a/Libraries/LibWebView/FetchController.h
 +++ b/Libraries/LibWebView/FetchController.h
-@@ -101,6 +101,13 @@
+@@ -103,6 +103,13 @@
 
      // The content blocker does not filter a request whose top-level creation URL's site is one of these hosts.
      void set_sites_without_content_blocking(HashTable<String> sites) { m_sites_without_content_blocking = move(sites); }
@@ -67,7 +67,7 @@
 
      // The settings its fetches read: the UI process's, with the site compatibility data a test gave, if any.
      NonnullRefPtr<Web::LoaderConfigSnapshot const> loader_config() const;
-@@ -118,6 +125,7 @@
+@@ -120,6 +127,7 @@
  private:
      NetworkLoader(ClientProvider, ContentBlocking, MayReadLocalFile);
 
@@ -75,7 +75,7 @@
      virtual bool content_blocking_enabled_for_url(Optional<URL::URL> const&) const override;
      virtual bool allows_content_blocker_redirects() const override { return m_content_blocking == ContentBlocking::Enabled; }
      RefPtr<Web::Fetch::Engine::NetworkTransportHandle> load_over_the_network(Web::Fetch::Engine::NetworkLoadRequest&, OnHeadersReceived, OnDataReceived, OnCachedBodyAvailable, OnComplete, Requests::RequestClient::TransferLease);
-@@ -137,6 +145,7 @@
+@@ -139,6 +147,7 @@
      Optional<HTTP::Cookie::SameSiteStatus> m_silent_auth_cookie_status;
      bool m_uses_proxy_autoconfig { false };
      RefPtr<Web::SharedSiteCompatibilityData const> m_site_compatibility_data_for_testing;
@@ -85,7 +85,7 @@
 
 --- a/Libraries/LibWebView/FetchController.cpp
 +++ b/Libraries/LibWebView/FetchController.cpp
-@@ -177,6 +177,17 @@
+@@ -187,6 +187,17 @@
      ExtensionWebRequests::requester_did_close(m_resource_requester_id);
  }
 
@@ -103,7 +103,7 @@
  bool NetworkLoader::content_blocking_enabled_for_url(Optional<URL::URL> const& top_level_creation_url) const
  {
      if (m_content_blocking == ContentBlocking::Disabled)
-@@ -194,7 +205,7 @@
+@@ -204,7 +215,7 @@
 
      if (!url.scheme().is_one_of("http"sv, "https"sv) && content_blocking_enabled_for_url(request.top_level_creation_url())) {
          auto source_url = request.source_url().value_or(url);
@@ -114,7 +114,8 @@
          }
 --- a/Libraries/LibWebView/ExtensionIdentity.cpp
 +++ b/Libraries/LibWebView/ExtensionIdentity.cpp
-@@ -142,8 +142,8 @@
+@@ -142,9 +142,9 @@
+     request->set_policy_container(Web::HTML::PolicyContainer::create());
      request->set_traversable_for_user_prompts(Request::TraversableForUserPrompts::NoTraversable);
 
 -    auto& session = Application::default_session();
@@ -140,7 +141,7 @@
      auto weak_preload = preload->make_weak_ptr();
 --- a/Libraries/LibWebView/ServiceWorkerScriptFetch.cpp
 +++ b/Libraries/LibWebView/ServiceWorkerScriptFetch.cpp
-@@ -151,8 +151,9 @@
+@@ -126,8 +126,9 @@
      client_context.top_level_traversable_id = m_client.top_level_traversable_id;
      request->set_client_snapshot(make_ref_counted<Web::Fetch::Infrastructure::ClientContextSnapshot>(move(client_context)));
 

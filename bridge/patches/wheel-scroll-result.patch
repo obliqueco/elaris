@@ -1,9 +1,11 @@
 --- a/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
 +++ b/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
-@@ -526,12 +526,20 @@
+@@ -530,12 +530,22 @@
      m_last_render_opportunity_time = max(m_last_render_opportunity_time, min(frame_time, now));
  }
 
++extern "C" bool elaris_take_horizontal_scroll();
++
 +// EventHandler converts between the two by value.
 +static_assert(to_underlying(EventResult::Accepted) == to_underlying(DOM::RustFFI::EventResult::Accepted));
 +static_assert(to_underlying(EventResult::Handled) == to_underlying(DOM::RustFFI::EventResult::Handled));
@@ -21,7 +23,7 @@
          return InputRoutingDecision::FinishedHandled;
      case EventResult::Dropped:
          return InputRoutingDecision::FinishedDropped;
-@@ -666,6 +674,16 @@
+@@ -666,6 +676,13 @@
                  [&](Web::PinchEvent& pinch_event) {
                      return page.handle_pinch_event(*root, pinch_event, &remote_target);
                  });
@@ -29,56 +31,12 @@
 +            // The compositor scrolls ahead of the page, so a wheel event that found sideways scrolling already done
 +            // is told from one that did not by what the compositor's scrolling has moved since the last wheel event.
 +            if (auto const* mouse_event = event.event.get_pointer<Web::MouseEvent>(); mouse_event && mouse_event->type == Web::MouseEvent::Type::MouseWheel) {
-+                static u64 horizontal_scrolls_seen = 0;
-+                auto horizontal_scrolls = LocalNavigable::horizontal_async_scroll_count();
-+                if (result == EventResult::Handled && horizontal_scrolls != horizontal_scrolls_seen)
++                if (elaris_take_horizontal_scroll() && result == EventResult::Handled)
 +                    result = EventResult::HandledScrolledHorizontally;
-+                horizontal_scrolls_seen = horizontal_scrolls;
 +            }
 
              finish_handling_coalesced_input_events(event);
 
---- a/Libraries/LibWeb/HTML/LocalNavigable.cpp
-+++ b/Libraries/LibWeb/HTML/LocalNavigable.cpp
-@@ -3323,6 +3323,13 @@
-     };
- }
-
-+static u64 s_horizontal_async_scroll_count = 0;
-+
-+u64 LocalNavigable::horizontal_async_scroll_count()
-+{
-+    return s_horizontal_async_scroll_count;
-+}
-+
- // Takes the scroll updates of the compositor, and hands `adopt` those that change something the scrolls of the
- // navigable know of, or none.
- template<typename Callback>
-@@ -3350,6 +3357,14 @@
-         IPC::Encoder encoder { *started_user_scrolls };
-         MUST(encoder.encode(updates.started_user_scrolls));
-     }
-+    if (updates.context_user_input_scroll_count > navigable.compositor_user_input_scroll_count()) {
-+        for (auto const& offset : updates.scroll_offsets) {
-+            if (offset.last_relative_scroll_delta.x() != 0) {
-+                ++s_horizontal_async_scroll_count;
-+                break;
-+            }
-+        }
-+    }
-     FfiAsyncScrollUpdates ffi_updates {
-         .has_document_id = updates.document_id.has_value(),
-         .document_id = updates.document_id.value_or({}).value(),
---- a/Libraries/LibWeb/HTML/LocalNavigable.h
-+++ b/Libraries/LibWeb/HTML/LocalNavigable.h
-@@ -298,6 +298,7 @@
-             return {};
-         return m_scrolling_work->wheel_latched_scroller;
-     }
-+    static u64 horizontal_async_scroll_count();
-     void adopt_pending_async_scroll_offsets(Compositing::AsyncScrollUpdateFreshness = Compositing::AsyncScrollUpdateFreshness::Pushed);
-     void run_scrolls_for_rendering_update();
-     void note_wheel_event(bool notes_phase, Web::ScrollGesturePhase, Compositing::SnapSelectionStrategy::Type intent);
 --- a/Libraries/LibWebCommon/Page/EventResult.h
 +++ b/Libraries/LibWebCommon/Page/EventResult.h
 @@ -27,6 +27,11 @@

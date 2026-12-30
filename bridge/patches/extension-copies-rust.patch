@@ -1,14 +1,6 @@
---- a/Meta/CMake/rust_crate.cmake
-+++ b/Meta/CMake/rust_crate.cmake
-@@ -411,2 +411,5 @@
-
-+    if(ARG_CRATE_NAME STREQUAL "libwebview_rust")
-+        set(manifest_path "${ELARIS_RUST_DIR}/compiled/Libraries/LibWebView/Rust/Cargo.toml")
-+    endif()
-     # Find the workspace Cargo.lock to track as a dependency.
 --- a/Libraries/LibWebView/Rust/src/web_extensions/registry.rs
 +++ b/Libraries/LibWebView/Rust/src/web_extensions/registry.rs
-@@ -949,9 +949,19 @@
+@@ -1063,9 +1063,19 @@
      signed: bool,
  }
 
@@ -28,7 +20,7 @@
      pub commands: super::commands::Commands,
      allow_unsigned: bool,
      // NB: If the file of UUIDs cannot be read, no extension loads, so that nothing is written over what it holds.
-@@ -1170,6 +1180,7 @@
+@@ -1289,6 +1299,7 @@
          let extensions_directory = uuids_path.and_then(Path::parent);
          let (installed, installed_warnings) = InstalledExtensions::open(extensions_directory);
          Self {
@@ -36,7 +28,7 @@
              uuids: ExtensionUuids::load(uuids_path),
              commands: super::commands::Commands::default(),
              loaded_versions: HashMap::new(),
-@@ -1275,7 +1286,9 @@
+@@ -1394,7 +1405,9 @@
                  self.new_tab_pages.push((extension.id.clone(), page));
              }
          }
@@ -47,7 +39,7 @@
          let path = self
              .storage_directory(&extension.uuid)
              .map(|directory| directory.join("commands.json"));
-@@ -1465,7 +1478,9 @@
+@@ -1599,7 +1612,9 @@
          if let Some((_, url)) = self.new_tab_pages.iter_mut().find(|(key, _)| key == id) {
              *url = None;
          }
@@ -58,7 +50,7 @@
          self.commands.unload(id);
          self.private_browsing_refused.remove(id);
          self.loaded_versions.remove(id);
-@@ -1776,6 +1791,9 @@
+@@ -1911,6 +1926,9 @@
              },
          )?;
          loaded.manifest.keep_approved_hosts(approved_hosts.as_deref());
@@ -67,8 +59,8 @@
 +        }
          // NB: A new version keeps only the grants that it still names as optional, and the list forgets the others, so
          //     that a later version that names them again does not get them back unasked.
-         if grant_stored_permissions(&mut loaded, &granted_permissions) {
-@@ -1989,7 +2007,9 @@
+         if grant_stored_permissions(&mut loaded, &granted_permissions, user_scripts_approved) {
+@@ -2129,7 +2147,9 @@
          let ExtensionFiles::Archive(archive) = &input.files else {
              return Err(InstallError::NotAFile);
          };
@@ -79,7 +71,7 @@
              return Err(LoadError::InvalidSignature.into());
          }
          if input.signer.is_none() && !self.allow_unsigned {
-@@ -1998,7 +2018,7 @@
+@@ -2138,7 +2158,7 @@
          let mut verified_id = input.signer.clone();
          if let Some(entry) = retry {
              verified_id = entry.verified_id.clone();
@@ -88,7 +80,7 @@
              if id.ends_with(manifest::UNDECLARED_ID_SUFFIX) && matches!(manifest::declared_id(&input.object), Ok(None))
              {
                  input.id = id.to_owned();
-@@ -2065,6 +2085,9 @@
+@@ -2205,6 +2225,9 @@
          prompt.verified_id = verified_id;
          prompt.signed = extension.signed;
          prompt.package_digest = digest;
@@ -100,12 +92,10 @@
      }
 --- a/Libraries/LibWebView/Rust/src/web_extensions/installed.rs
 +++ b/Libraries/LibWebView/Rust/src/web_extensions/installed.rs
-@@ -456,6 +456,16 @@
-         let entries = Self::read(directory, warnings, &mut Vec::new())?;
-         self.entries = Ok(entries);
+@@ -463,6 +463,16 @@
          Ok(())
-+    }
-+
+     }
+
 +    // The caller deletes data for any unlisted package, so require the whole list to be present and valid.
 +    pub(super) fn packages_for_copy(directory: &Path) -> Option<Vec<InstalledExtension>> {
 +        if !Self::list_path(directory).is_file() {
@@ -114,12 +104,14 @@
 +        let mut warnings = Vec::new();
 +        let entries = Self::read(directory, &mut warnings, &mut Vec::new()).ok()?;
 +        warnings.is_empty().then_some(entries)
-     }
-
++    }
++
      fn list_path(directory: &Path) -> PathBuf {
+         directory.join(LIST_FILE_NAME)
+     }
 --- a/Libraries/LibWebView/Rust/src/web_extensions/ffi.rs
 +++ b/Libraries/LibWebView/Rust/src/web_extensions/ffi.rs
-@@ -95,6 +95,67 @@
+@@ -98,6 +98,67 @@
      report_bytes(ctx, on_string, string.as_bytes());
  }
 
@@ -187,7 +179,7 @@
  /// An empty `uuids_path` keeps the UUIDs in memory.
  ///
  /// # Safety
-@@ -351,7 +412,9 @@
+@@ -375,7 +436,9 @@
              .get_or_insert_with(|| super::sidebar::Sidebar::new(extension));
      }
      ffi_extension.tabs.permissions_did_change(&extension.manifest);
@@ -198,7 +190,7 @@
      // NB: The scripting API keeps the content scripts that persist across sessions. Those of contentScripts, of
      //     Manifest V2, go away with their pages.
      let has_scripting_permission = permissions.has("scripting");
-@@ -3399,6 +3462,16 @@
+@@ -3765,6 +3828,16 @@
      abort_on_panic(|| Box::into_raw(Box::new(WindowModel::new())))
  }
 

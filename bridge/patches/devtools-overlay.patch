@@ -1,14 +1,14 @@
 --- a/Services/WebContent/ConnectionFromClient.cpp
 +++ b/Services/WebContent/ConnectionFromClient.cpp
 @@ -101,6 +101,7 @@
- #include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
  #include <LibWeb/UIEvents/InputTypes.h>
+ #include <LibWeb/UIEvents/MouseEvent.h>
  #include <LibWeb/WebDriver/BiDi/Network.h>
 +#include <LibWeb/WebDriver/ElementReference.h>
  #include <LibWeb/WebExtensions/ContentScripts.h>
  #include <LibWeb/WebExtensions/ExtensionAPI.h>
  #include <LibWebCommon/HTML/SelectedFile.h>
-@@ -1856,6 +1857,28 @@
+@@ -1799,6 +1800,28 @@
      if (!page.has_value())
          return;
 
