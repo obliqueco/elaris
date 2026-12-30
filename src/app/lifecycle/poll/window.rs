@@ -150,14 +150,38 @@ pub(super) fn sync_fullscreen(
     wants_fullscreen
 }
 
-#[cfg(target_os = "linux")]
-pub(super) fn poll_backdrop(state: &mut AppState, tx: &mut Tx, page_fullscreen: bool) -> bool {
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(super) fn poll_backdrop(
+    state: &mut AppState,
+    clock: f64,
+    tx: &mut Tx,
+    page_fullscreen: bool,
+) -> bool {
     use elaris_ui::WindowBackdrop;
+    #[cfg(target_os = "linux")]
+    let (changed, supported, material) = (
+        state.compositor.poll(),
+        !state.compositor.blur_disabled(),
+        WindowBackdrop::Blur,
+    );
+    #[cfg(target_os = "windows")]
+    let (changed, supported, material) = (false, true, WindowBackdrop::Acrylic);
 
-    let changed = state.compositor.poll();
-    let enabled = crate::ui::theme::window_glass_requested(state);
-    let backdrop = if enabled && !state.compositor.blur_disabled() && !page_fullscreen {
-        WindowBackdrop::Blur
+    let enabled = supported && !page_fullscreen && crate::ui::theme::window_glass_requested(state);
+    let focused = state.browser.window_focused();
+    // Keep the material behind the fading fill until the window is fully opaque.
+    if enabled && !focused && !state.reduced_motion() && state.requested_backdrop == Some(material)
+    {
+        let delay = f64::from(crate::ui::theme::WINDOW_FOCUS_FADE);
+        let release = *state.backdrop_release_at.get_or_insert(clock + delay);
+        if clock < release {
+            tx.wake_after(std::time::Duration::from_secs_f64(release - clock));
+            return changed;
+        }
+    }
+    state.backdrop_release_at = None;
+    let backdrop = if enabled && focused {
+        material
     } else {
         WindowBackdrop::None
     };

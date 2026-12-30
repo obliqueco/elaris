@@ -98,9 +98,9 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     state.follow_keybindings();
     let gpc = showing_privacy_settings.then(|| state.gpc_switch_value());
     let gpc_changed = std::mem::replace(&mut state.displayed_gpc, gpc) != gpc && gpc.is_some();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
-        polled.changed |= window::poll_backdrop(state, tx, page_fullscreen);
+        polled.changed |= window::poll_backdrop(state, clock, tx, page_fullscreen);
     }
     window::sync_hosted_pages(state, page_fullscreen, wants_fullscreen);
     #[cfg(target_os = "linux")]

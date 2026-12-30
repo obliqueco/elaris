@@ -406,6 +406,13 @@ pub(crate) fn on_window_focus(state: &mut AppState, focused: bool, tx: &mut Tx) 
     }
     #[cfg(target_os = "macos")]
     crate::platform::macos::menu::set_active_window(state.window_id, focused);
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    if state.browser.window_focused() != focused
+        && !state.reduced_motion()
+        && crate::ui::theme::window_glass_requested(state)
+    {
+        tx.animated();
+    }
     state.browser.set_window_focus(focused);
     state.follow_keybindings();
     state.poll_idle(tx);

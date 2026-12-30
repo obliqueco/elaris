@@ -165,6 +165,7 @@ pub(crate) const SIDEBAR_PEEK_KEEP: f64 = 0.15;
 pub(crate) const SIDEBAR_PEEK_EXIT: f32 = 10.0;
 /// Excludes the top and bottom window corners from edge-exit sidebar peeking.
 pub(crate) const SIDEBAR_PEEK_CORNER: f32 = 16.0;
+pub(crate) const WINDOW_FOCUS_FADE: f32 = 0.2;
 #[cfg(elaris_ui = "linux")]
 pub(crate) const TITLEBAR_HOT_ZONE: f32 = 10.0;
 #[cfg(elaris_ui = "linux")]

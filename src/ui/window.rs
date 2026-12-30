@@ -377,14 +377,24 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
     // between translucent and opaque colours while the material is added or removed at once,
     // which would leave the desktop showing through for the length of the ease. The floor snaps
     // opaque the moment the material goes, and fades away behind the glass as it arrives.
-    let floor = state
-        .webpage_tint
-        .base(tint_layer("window-solid", base, !glass_enabled));
-    window = window.child(floor.opacity_motion(if glass_enabled {
+    let unfocused =
+        cfg!(any(target_os = "windows", target_os = "linux")) && !state.browser.window_focused();
+    let floor = state.webpage_tint.base(tint_layer(
+        "window-solid",
+        base,
+        !glass_enabled || unfocused,
+    ));
+    let fade = if !glass_enabled || state.reduced_motion() {
+        elaris_ui::Anim::INSTANT
+    } else if cfg!(elaris_ui = "macos") {
         theme::SPACE_SETTLE.into()
     } else {
-        elaris_ui::Anim::INSTANT
-    }));
+        elaris_ui::Anim::new(elaris_ui::Curve::tween(
+            theme::WINDOW_FOCUS_FADE,
+            elaris_ui::Easing::EASE_OUT,
+        ))
+    };
+    window = window.child(floor.opacity_motion(fade));
     if cfg!(elaris_ui = "macos") {
         let frost = elaris_ui::el()
             .key("window-frost")

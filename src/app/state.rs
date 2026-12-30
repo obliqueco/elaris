@@ -186,8 +186,10 @@ pub(crate) struct AppState {
     pub(super) fullscreen: super::fullscreen::PageFullscreen,
     #[cfg(target_os = "linux")]
     pub(crate) window_size: Option<crate::platform::window_size::WindowSize>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(super) requested_backdrop: Option<elaris_ui::WindowBackdrop>,
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    pub(super) backdrop_release_at: Option<f64>,
     #[cfg(target_os = "linux")]
     pub(crate) compositor: crate::platform::linux::appearance::Compositor,
     /// Whether the floating Find in Page bar is mounted.
