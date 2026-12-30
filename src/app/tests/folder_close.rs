@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::browser::folders::Node;
-use crate::engine::{Engine, FakeEngine, Update};
+use crate::engine::{Command, Engine, FakeEngine, TabUpdate, Update, ViewCommand};
 use crate::tab::{FolderId, TabSection};
 use crate::toast::Toasts;
 use elaris_ui::{Env, PointerPress, Runtime};
@@ -269,6 +269,69 @@ fn folder_undo_does_not_steal_focus_after_navigating_the_surviving_tab() {
     undo(&mut state);
     assert!(folder_named(&state, "Work").is_some());
     assert_eq!(active(&state), Some(tabs[1]));
+}
+
+fn show_deferred_neighbour(landing: &str, navigate: bool) -> (AppState, FakeEngine, TabId) {
+    let (mut state, tabs) = window(&[]);
+    let folder = state.browser.create_folder(&tabs, "Work").unwrap();
+    let saved = "https://saved.example/";
+    let next = state.browser.restore_tab(saved, "Saved", true).unwrap();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.browser.set_viewport([800.0, 600.0]);
+    state.browser.note_dark(false);
+    state.browser.poll();
+    assert!(!state.browser.tab(next).unwrap().engine.opened);
+    confirm_close(&mut state, folder);
+    decide(&mut state, &fake, tabs[0], true);
+    assert_eq!(active(&state), Some(next));
+    assert!(fake.commands.try_iter().any(|cmd| {
+        matches!(cmd, Command::View(id, ViewCommand::Load(url)) if id == next && url == saved)
+    }));
+    if navigate {
+        state.browser.navigate(next, landing).unwrap();
+    }
+    for update in [
+        TabUpdate::Loading(true),
+        TabUpdate::Navigation(landing.into()),
+        TabUpdate::NavigationCommitted(landing.into()),
+        TabUpdate::Loading(false),
+    ] {
+        fake.updates.send(Update::Tab(next, update)).unwrap();
+    }
+    state.browser.poll();
+    assert_eq!(active_url(&state), landing);
+    (state, fake, next)
+}
+
+#[test]
+fn folder_undo_returns_after_a_deferred_neighbour_loads_unless_the_user_navigated() {
+    for (landing, navigate) in [
+        ("https://saved.example/", false),
+        ("https://redirected.example/", false),
+        ("https://chosen.example/", true),
+    ] {
+        let (mut state, _fake, next) = show_deferred_neighbour(landing, navigate);
+        undo(&mut state);
+        let folder = folder_named(&state, "Work").unwrap();
+        let restored = state.browser.folder_tabs(folder).next().unwrap().id();
+        assert_eq!(active(&state), Some(if navigate { next } else { restored }));
+    }
+}
+
+#[test]
+fn folder_undo_stays_on_a_link_followed_from_the_deferred_neighbour() {
+    let (mut state, fake, next) = show_deferred_neighbour("https://redirected.example/", false);
+    let link = "https://later.example/";
+    fake.updates
+        .send(Update::Tab(
+            next,
+            TabUpdate::NavigationCommitted(link.into()),
+        ))
+        .unwrap();
+    state.browser.poll();
+    undo(&mut state);
+    assert_eq!(active_url(&state), link);
 }
 
 #[test]

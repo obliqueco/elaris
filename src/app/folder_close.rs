@@ -25,8 +25,14 @@ use crate::ui::icons;
 pub(super) struct ClosedFolder {
     snapshot: FolderSnapshot,
     pub(super) remembered: Vec<RecentlyClosedTab>,
-    shown: Option<(TabId, Instant)>,
+    shown: Option<ShownPage>,
     restored: std::cell::Cell<bool>,
+}
+
+#[derive(PartialEq)]
+enum ShownPage {
+    Landing(TabId, u64),
+    Navigated(TabId, Instant),
 }
 
 impl AppState {
@@ -159,10 +165,13 @@ impl AppState {
         self.closed_toasts.push(toast);
     }
 
-    fn page_for_folder_undo(&self) -> Option<(TabId, Instant)> {
-        self.browser
-            .active_tab()
-            .map(|tab| (tab.id(), tab.navigated_at))
+    fn page_for_folder_undo(&self) -> Option<ShownPage> {
+        let tab = self.browser.active_tab()?;
+        Some(if tab.is_internal() || tab.left_landing_page {
+            ShownPage::Navigated(tab.id(), tab.navigated_at)
+        } else {
+            ShownPage::Landing(tab.id(), self.browser.navigations)
+        })
     }
 
     /// Builds a closed folder again as new tabs that load once shown, and marks their reopen
