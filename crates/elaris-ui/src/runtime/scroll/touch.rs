@@ -262,6 +262,9 @@ impl RuntimeCore {
         }
         let held = vertical.and_then(|id| self.scroll.scrolls.get(&id).map(|st| (id, st.offset)));
         self.step_touch(TouchEvent::Down { across, vertical: held });
+        if matches!(self.pointer.touch_scroll(), Some(TouchScroll::Held { .. })) {
+            self.scroll.from_trackpad = false;
+        }
         vertical
     }
 
@@ -274,6 +277,7 @@ impl RuntimeCore {
             .flatten()
             .and_then(|id| self.scroll.scrolls.get(&id).map(|st| (id, st.x.offset)));
         let held = vertical.and_then(|id| self.scroll.scrolls.get(&id).map(|st| (id, st.offset)));
+        self.scroll.from_trackpad = false;
         self.step_touch(TouchEvent::Pan { horizontal, across, vertical: held });
         match across {
             Some((id, _)) => (Some(id), true),
@@ -306,6 +310,10 @@ impl RuntimeCore {
         let _ = self.apply_touch(effects);
     }
 
+    fn touch_scroll_elastic(&self, id: NodeId, horizontal: bool) -> bool {
+        (!self.scroll.from_trackpad || self.scroll.trackpad_elastic) && self.allows_rubber_band(id, horizontal)
+    }
+
     /// Carry out what a touch transition asked for on the scroll viewports: the drag's and the
     /// coast's math lives here, and a coast reports whether its viewport is still moving.
     fn apply_touch(&mut self, effects: Effects<TouchEffect>) -> Option<bool> {
@@ -324,7 +332,7 @@ impl RuntimeCore {
                     if horizontal { st.x.set_coast(st.x.toward(v) as f32) } else { st.mode = st.mode.to_momentum(-v as f32) }
                 }
                 TouchEffect::Pan { id, origin, horizontal, d } => {
-                    let elastic = self.allows_rubber_band(id, horizontal);
+                    let elastic = self.touch_scroll_elastic(id, horizontal);
                     let Some(st) = self.scroll.scrolls.get_mut(&id) else { continue };
                     let toward = if horizontal { st.x.toward(f64::from(d)) } else { -f64::from(d) };
                     let (offset, max) = st.axis(horizontal);
@@ -342,20 +350,7 @@ impl RuntimeCore {
                     self.pointer.scroll_cancels_press(&self.tree, id);
                 }
                 TouchEffect::Hold { id, horizontal, overflow } => {
-                    let elastic = self.allows_rubber_band(id, horizontal);
-                    let trackpad_hold = match self.scroll.trackpad_state() {
-                        scroll_trackpad::State::Panning { id: tp_id, horizontal: tp_h, .. } => {
-                            tp_id == id && tp_h == horizontal
-                        }
-                        scroll_trackpad::State::Armed { .. } => {
-                            matches!(
-                                self.pointer.touch_scroll(),
-                                Some(TouchScroll::Held { id: tid, horizontal: th, .. })
-                                    if tid == id && th == horizontal
-                            )
-                        }
-                        scroll_trackpad::State::Idle => false,
-                    };
+                    let elastic = self.touch_scroll_elastic(id, horizontal);
                     let correction = {
                         let Some(st) = self.scroll.scrolls.get_mut(&id) else { continue };
                         let (offset, old_max) = st.axis(horizontal);
@@ -365,7 +360,7 @@ impl RuntimeCore {
                         // pull-to-refresh still sees overscroll; synthesized trackpad holds
                         // and deliberate settle cuts still clamp while held (`Coast` skips
                         // the spring return on release).
-                        if !elastic || self.settled || (self.reduced_motion && trackpad_hold) {
+                        if !elastic || self.settled || (self.reduced_motion && self.scroll.from_trackpad) {
                             *offset = offset.clamp(0.0, max);
                         }
                         // Bounds can expand or shrink past the elastic edge mid-drag (for
@@ -382,7 +377,7 @@ impl RuntimeCore {
                     active = Some(false);
                 }
                 TouchEffect::Coast { id, horizontal, overflow, dt } => {
-                    let elastic = self.allows_rubber_band(id, horizontal);
+                    let elastic = self.touch_scroll_elastic(id, horizontal);
                     let moving = {
                         let Some(st) = self.scroll.scrolls.get_mut(&id) else { continue };
                         if horizontal { st.x.max = overflow.max(0.0); } else { st.max = overflow.max(0.0); }
