@@ -3,10 +3,12 @@
 //! The active space's theme mixer. Both the native popover and the in-window version draw [`panel`].
 
 mod controls;
+mod entry;
 #[cfg(test)]
 mod interactions;
 mod mixer;
 
+pub(crate) use entry::ColorInput;
 pub(crate) use mixer::{Change, Mixer};
 
 use crate::app::AppState;
@@ -144,6 +146,8 @@ pub(crate) fn view(
     let (scrim, _) = dismissal("customize", close);
     let content = panel(
         open.mixer,
+        &state.customize_color_input,
+        |state: &mut AppState| &mut state.customize_color_input,
         profile_grain(&state.settings),
         theme,
         theme::CUSTOMIZE_PADDING - theme::MENU_INSET,
@@ -187,6 +191,8 @@ pub(crate) fn view(
 
 pub(crate) fn panel<S: 'static>(
     mixer: Mixer,
+    input: &ColorInput,
+    edit: fn(&mut S) -> &mut ColorInput,
     profile_grain: u8,
     theme: &Theme,
     padding: f32,
@@ -212,6 +218,7 @@ pub(crate) fn panel<S: 'static>(
                     controls::field(mixer, theme, apply)
                         .absolute(theme::CUSTOMIZE_PADDING, theme::CUSTOMIZE_PADDING),
                 )
+                .child(entry::view(mixer, input, edit, theme, apply))
                 .child(controls::presets(mixer, theme, apply))
                 .child(controls::wave(mix, theme, apply))
                 .child(controls::noise(noise, theme, apply)),

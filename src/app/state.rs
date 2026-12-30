@@ -256,6 +256,8 @@ pub(crate) struct AppState {
     pub(crate) site_controls_anchor: Option<[f32; 4]>,
     /// The Customize popover, while open.
     pub(crate) customize: Option<crate::ui::customize::Customize>,
+    #[cfg(any(test, not(elaris_ui = "macos")))]
+    pub(crate) customize_color_input: crate::ui::customize::ColorInput,
     /// The strength each space's own grain had when Settings last turned it off, to turn it back on at.
     /// A space theme saves only the strength, so this lasts as long as the window.
     pub(super) space_grain: HashMap<elaris_session::spaces::SpaceId, u8>,

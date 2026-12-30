@@ -471,7 +471,8 @@ pub(crate) fn overlay_row_transition(reduced: bool, side: Side) -> Transition {
 pub(crate) const OMNIBOX_SCOPE_SCALE: f32 = 0.92;
 
 pub(crate) const CUSTOMIZE_WIDTH: f32 = 292.0;
-pub(crate) const CUSTOMIZE_HEIGHT: f32 = 381.0;
+pub(crate) const CUSTOMIZE_ENTRY_HEIGHT: f32 = ACTION_HEIGHT + space::S2;
+pub(crate) const CUSTOMIZE_HEIGHT: f32 = 381.0 + CUSTOMIZE_ENTRY_HEIGHT;
 pub(crate) const CUSTOMIZE_PADDING: f32 = 8.0;
 pub(crate) const CUSTOMIZE_SPRING: Spring = Spring::new(0.34, 0.32);
 pub(crate) const CUSTOMIZE_FIELD: [f32; 2] = [276.0, 262.0];

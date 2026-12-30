@@ -41,7 +41,10 @@ fn swatch(mix: SpaceTheme, size: f32, theme: &Theme) -> El {
 
 pub(super) fn presets<S: 'static>(mixer: Mixer, theme: &Theme, apply: Apply<S>) -> El {
     let current = mixer.theme.unwrap_or_default();
-    let mut strip = row().absolute(12.0, 284.0).gap(3.0).center_y();
+    let mut strip = row()
+        .absolute(12.0, 284.0 + theme::CUSTOMIZE_ENTRY_HEIGHT)
+        .gap(3.0)
+        .center_y();
     for (index, name) in mixer::PRESETS.into_iter().enumerate() {
         let preset = mixer::preset(index, current.mode);
         let count = usize::from(current.count);
@@ -89,6 +92,7 @@ fn spectrum(theme: &Theme, dragging: bool) -> El {
         let point = ThemePoint {
             hue: (i as u16 * 30) % 360,
             saturation: 100,
+            rgb: None,
         };
         (i as f32 / 12.0, theme::mix_color(point))
     });
@@ -125,21 +129,26 @@ fn dots(theme: &Theme) -> El {
         .pixels_tint(theme.text.alpha(0.16))
 }
 
+fn handle_size(index: usize, count: u8) -> f32 {
+    match (index, count) {
+        (0, _) => 39.0,
+        (1, 3) => 24.0,
+        _ => 31.0,
+    }
+}
+
 fn handle<S: 'static>(index: usize, mixer: Mixer, theme: &Theme, apply: Apply<S>) -> El {
     let mix = mixer.theme.unwrap_or_default();
     let point = mix.colors[index];
     let [x, y] = mixer::position(point);
-    let size = match (index, mix.count) {
-        (0, _) => 39.0,
-        (1, 3) => 24.0,
-        _ => 31.0,
-    };
+    let size = handle_size(index, mix.count);
     let motion = if mixer.dragging.is_some() {
         Anim::INSTANT
     } else {
         SPRING.into()
     };
-    el().key(format!("customize-color-{index}"))
+    let handle = el()
+        .key(format!("customize-color-{index}"))
         .absolute(0.0, 0.0)
         .offset(x - size / 2.0, y - size / 2.0)
         .offset_motion(motion)
@@ -159,11 +168,18 @@ fn handle<S: 'static>(index: usize, mixer: Mixer, theme: &Theme, apply: Apply<S>
         .label(format!("Colour {}", index + 1))
         .range_value(f64::from(point.hue), 0.0, 359.0)
         .a11y_value(format!(
-            "{} degrees, {}% saturation",
-            point.hue, point.saturation
+            "{}, {} degrees, {}% saturation",
+            super::entry::code(point),
+            point.hue,
+            point.saturation
         ))
         .focusable(true)
-        .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
+        .focus_ring(theme::FOCUS_WIDTH, 3.0, theme.focus)
+        .on_focus_change(move |s, focused, tx| {
+            if focused {
+                apply(s, Change::Select(index), tx);
+            }
+        })
         .on_key(move |s, event, tx| {
             let mut next = point;
             let step = if event.mods.shift { 10 } else { 1 };
@@ -176,7 +192,12 @@ fn handle<S: 'static>(index: usize, mixer: Mixer, theme: &Theme, apply: Apply<S>
             }
             apply(s, Change::Point(index, next, false), tx);
             true
-        })
+        });
+    if index == mixer.selected {
+        handle.outline(1.5, 1.5, theme.text).paint_order(1)
+    } else {
+        handle
+    }
 }
 
 pub(super) fn field<S: 'static>(mixer: Mixer, theme: &Theme, apply: Apply<S>) -> El {
@@ -209,16 +230,21 @@ pub(super) fn field<S: 'static>(mixer: Mixer, theme: &Theme, apply: Apply<S>) ->
                 apply(state, Change::Cancel, tx);
                 return;
             }
+            let distance = |i| {
+                let [x, y] = mixer::position(mix.colors[i]);
+                (x - drag.x).hypot(y - drag.y)
+            };
+            let hit = |i| distance(i) <= handle_size(i, mix.count) / 2.0;
             if drag.phase == Phase::Down {
                 drag.data = (0..count)
-                    .min_by_key(|i| {
-                        let [x, y] = mixer::position(mix.colors[*i]);
-                        ((x - drag.x).hypot(y - drag.y) * 100.0) as u32
-                    })
+                    .filter(|&i| hit(i))
+                    .max_by_key(|&i| i == mixer.selected)
+                    .or_else(|| (0..count).min_by_key(|&i| (distance(i) * 100.0) as u32))
                     .unwrap_or_default() as f32;
             }
             let index = drag.data as usize;
-            let next = if drag.cancelled() {
+            let selecting = drag.dx == 0.0 && drag.dy == 0.0 && hit(index);
+            let next = if drag.cancelled() || selecting {
                 mix.colors[index]
             } else {
                 mixer::point(drag.x, drag.y)
@@ -243,10 +269,11 @@ pub(super) fn field<S: 'static>(mixer: Mixer, theme: &Theme, apply: Apply<S>) ->
                 ),
         );
     }
-    field = field.child(dots(theme));
-    for i in 0..count {
-        field = field.child(handle(i, mixer, theme, apply));
-    }
+    field = field.child(dots(theme)).child(
+        el().absolute(0.0, 0.0)
+            .size(width, height)
+            .children((0..count).map(|i| handle(i, mixer, theme, apply))),
+    );
     let mut modes = row().absolute(88.0, 7.0).gap(5.0);
     for (mode, label, glyph) in [
         (ThemeMode::Light, "Light", Some(&icons::SUN)),
@@ -365,7 +392,7 @@ pub(super) fn wave<S: 'static>(mix: SpaceTheme, theme: &Theme, apply: Apply<S>) 
         .cursor(elaris_ui::Cursor::ResizeEw)
         .label(label)
         .help(label)
-        .absolute(17.0, 326.0)
+        .absolute(17.0, 326.0 + theme::CUSTOMIZE_ENTRY_HEIGHT)
         .size(WAVE, 40.0)
         .child(
             el().key("customize-intensity-thumb")
@@ -411,7 +438,7 @@ pub(super) fn noise<S: 'static>(value: u8, theme: &Theme, apply: Apply<S>) -> El
         .cursor(elaris_ui::Cursor::Grab)
         .label("Noise")
         .help("Noise")
-        .absolute(231.0, 324.0)
+        .absolute(231.0, 324.0 + theme::CUSTOMIZE_ENTRY_HEIGHT)
         .size(DIAL, DIAL)
         .radius(DIAL / 2.0)
         .child(

@@ -26,7 +26,11 @@ pub(super) fn preset(index: usize, mode: ThemeMode) -> SpaceTheme {
         }
     };
     SpaceTheme {
-        colors: [start, end, end].map(|(hue, saturation)| ThemePoint { hue, saturation }),
+        colors: [start, end, end].map(|(hue, saturation)| ThemePoint {
+            hue,
+            saturation,
+            rgb: None,
+        }),
         count: if index == 0 { 1 } else { 2 },
         intensity,
         mode,
@@ -53,6 +57,7 @@ fn between(first: ThemePoint, last: ThemePoint) -> ThemePoint {
         } else {
             32
         },
+        rgb: None,
     }
 }
 
@@ -79,10 +84,12 @@ fn shuffled_colors(previous: u16, seed: u64) -> [ThemePoint; 3] {
     let first = ThemePoint {
         hue: rotate(from, shift),
         saturation: 67 + ((seed >> 16) % 11) as u8,
+        rgb: None,
     };
     let last = ThemePoint {
         hue: rotate(to, shift),
         saturation: 65 + ((seed >> 24) % 13) as u8,
+        rgb: None,
     };
     [first, between(first, last), last]
 }
@@ -106,6 +113,7 @@ pub(super) fn point(x: f32, y: f32) -> ThemePoint {
             .round()
             .rem_euclid(360.0) as u16,
         saturation: (dx.hypot(dy).min(1.0) * 100.0).round() as u8,
+        rgb: None,
     }
 }
 
@@ -116,6 +124,9 @@ pub(crate) enum Change {
     Add,
     Remove,
     Shuffle,
+    Select(usize),
+    Exact([u8; 3]),
+    RestoreEntry(Option<SpaceTheme>),
     Point(usize, ThemePoint, bool),
     Intensity(u8),
     Noise(u8),
@@ -130,6 +141,7 @@ pub(crate) enum Change {
 pub(crate) struct Mixer {
     pub(crate) theme: Option<SpaceTheme>,
     pub(crate) grain_preview: Option<(bool, u8)>,
+    pub(super) selected: usize,
     pub(super) dragging: Option<usize>,
     pub(super) rolls: u32,
 }
@@ -169,15 +181,37 @@ impl Mixer {
         self.dragging = None;
         match change {
             Change::Preset(i) => {
+                self.selected = 0;
                 mix = SpaceTheme {
                     noise: mix.noise,
                     ..preset(i, mix.mode)
                 }
             }
             Change::Mode(mode) => mix.mode = mode,
+            Change::Select(index) => {
+                self.selected = index;
+                return preview;
+            }
+            Change::Exact(rgb) => {
+                let hsv = elaris_ui_kit::Hsv::from_srgb8(rgb);
+                mix.colors[self.selected] = ThemePoint {
+                    hue: hsv.h.round() as u16 % 360,
+                    saturation: (hsv.s * 100.0).round() as u8,
+                    rgb: Some(rgb),
+                };
+            }
+            Change::RestoreEntry(original) => {
+                self.theme = original;
+                return preview;
+            }
             Change::Point(index, point, down) => {
-                mix.colors[index] = point;
+                self.selected = index;
                 self.dragging = down.then_some(index);
+                let previous = mix.colors[index];
+                if point.hue == previous.hue && point.saturation == previous.saturation {
+                    return preview;
+                }
+                mix.colors[index] = ThemePoint { rgb: None, ..point };
             }
             Change::Intensity(value) => mix.intensity = value.min(100),
             Change::Noise(value) | Change::PreviewNoise(value) => mix.noise = value.min(100),
@@ -188,11 +222,15 @@ impl Mixer {
                         mix.colors[1] = ThemePoint {
                             hue: rotate(first.hue, if first.hue < 90 { -64 } else { 64 }),
                             saturation: 68,
+                            rgb: None,
                         }
                     }
                     2 => {
                         mix.colors[2] = mix.colors[1];
                         mix.colors[1] = between(first, mix.colors[2]);
+                        if self.selected == 1 {
+                            self.selected = 2;
+                        }
                     }
                     _ => return preview,
                 }
@@ -203,8 +241,10 @@ impl Mixer {
                     mix.colors[1] = mix.colors[2];
                 }
                 mix.count = mix.count.saturating_sub(1).max(1);
+                self.selected = self.selected.min(usize::from(mix.count) - 1);
             }
             Change::Shuffle => {
+                self.selected = 0;
                 let seed = RandomState::new().hash_one(self.rolls);
                 mix.colors = shuffled_colors(mix.colors[0].hue, seed);
                 mix.count = 3;
@@ -212,6 +252,7 @@ impl Mixer {
                 self.rolls = self.rolls.wrapping_add(1);
             }
             Change::Reset => {
+                self.selected = 0;
                 self.theme = None;
                 return preview;
             }
@@ -226,6 +267,40 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_colours_keep_their_value_when_the_wheel_position_is_ambiguous() {
+        let settings = Settings::default();
+        let mut mixer = Mixer::new(Some(preset(2, ThemeMode::Auto)));
+        mixer.apply(Change::Select(1), &settings);
+        for grey in [0, 1, 128, 255] {
+            mixer.apply(Change::Exact([grey; 3]), &settings);
+            let point = mixer.theme.unwrap().colors[1];
+            assert_eq!(point.rgb, Some([grey; 3]));
+            assert_eq!(position(point), CUSTOMIZE_FIELD.map(|d| d / 2.0));
+        }
+        mixer.apply(Change::Exact([255, 0, 1]), &settings);
+        let red = mixer.theme.unwrap().colors[1];
+        assert_eq!((red.hue, red.saturation), (0, 100));
+        for (change, index) in [(Change::Add, 2), (Change::Remove, 1)] {
+            mixer.apply(change, &settings);
+            assert_eq!(mixer.selected, index);
+            assert_eq!(mixer.theme.unwrap().colors[index], red);
+        }
+        for change in [Change::Shuffle, Change::Preset(0), Change::Reset] {
+            mixer.apply(Change::Exact([1, 2, 3]), &settings);
+            mixer.apply(change, &settings);
+            assert_eq!(mixer.selected, 0);
+            assert!(
+                mixer
+                    .theme
+                    .unwrap_or_default()
+                    .colors
+                    .iter()
+                    .all(|p| p.rgb.is_none())
+            );
+        }
+    }
 
     #[test]
     fn shuffle_varies_the_palette_but_keeps_each_roll_on_a_short_arc() {

@@ -1976,6 +1976,36 @@ mod tests {
     }
 
     #[test]
+    fn exact_colour_metadata_is_optional_and_bad_channels_keep_the_wheel_point() {
+        use serde_json::json;
+
+        let mut spaces = Spaces::default();
+        let mut mix = SpaceTheme::default();
+        mix.colors[1] = crate::spaces::ThemePoint {
+            hue: 0,
+            saturation: 100,
+            rgb: Some([128, 0, 0]),
+        };
+        spaces.set_theme(spaces.first(), Some(mix));
+        let bytes = encode(&[v7(1, &spaces)], true).unwrap();
+        assert_eq!(decode(&bytes).unwrap().unwrap()[0].saved_spaces(), spaces);
+
+        let mut saved = serde_json::to_value(v7(1, &spaces)).unwrap();
+        let points = &saved["spaces"][0]["theme"]["colors"];
+        assert_eq!(points[1]["rgb"], json!([128, 0, 0]));
+        assert!(points[0].get("rgb").is_none());
+        mix.colors[1].rgb = None;
+        spaces.set_theme(spaces.first(), Some(mix));
+        for rgb in [json!([1, 2]), json!([0, 0, 256]), json!("red"), json!(null)] {
+            saved["spaces"][0]["theme"]["colors"][1]["rgb"] = rgb;
+            let bytes = serde_json::to_vec(&saved).unwrap();
+            assert_eq!(decode(&bytes).unwrap().unwrap()[0].saved_spaces(), spaces);
+        }
+        let legacy = encode(&[v7(1, &spaces)], true).unwrap();
+        assert_eq!(decode(&legacy).unwrap().unwrap()[0].saved_spaces(), spaces);
+    }
+
+    #[test]
     fn a_malformed_mix_does_not_cost_the_space_its_tabs_or_accent() {
         use serde_json::json;
         let mut spaces = Spaces::default();

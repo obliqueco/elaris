@@ -137,6 +137,7 @@ fn webpage_theme(rgb: [u8; 3]) -> SpaceTheme {
     let point = ThemePoint {
         hue: color.h.round() as u16 % 360,
         saturation: (color.s * 100.0).round() as u8,
+        rgb: None,
     };
     let luminance = color.to_color().luminance();
     SpaceTheme {

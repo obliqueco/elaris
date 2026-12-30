@@ -24,6 +24,10 @@ fn hsl(hue: u16, saturation: f32, lightness: f32) -> Color {
 }
 
 pub(crate) fn mix_color(point: ThemePoint) -> Color {
+    if let Some(rgb) = point.rgb {
+        let [r, g, b] = rgb.map(|channel| color::srgb_decode(f32::from(channel) / 255.0));
+        return Color { r, g, b, a: 1.0 };
+    }
     let radius = f32::from(point.saturation) / 100.0;
     hsl(
         point.hue,

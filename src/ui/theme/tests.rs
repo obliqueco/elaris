@@ -66,6 +66,7 @@ fn equal_strength_washes_keep_even_lightness_around_the_wheel() {
                 colors: [ThemePoint {
                     hue,
                     saturation: 80,
+                    rgb: None,
                 }; 3],
                 intensity: 70,
                 ..Default::default()
@@ -89,6 +90,65 @@ impl Drop for SystemPrefsGuard {
         SRGB_DESKTOP.set(false);
         follow_compositor_blur(false);
         follow_system_contrast(false);
+    }
+}
+
+#[test]
+fn exact_swatches_keep_srgb_while_the_chrome_and_colour_entry_keep_contrast() {
+    let _guard = SystemPrefsGuard;
+    let settings = Settings::default();
+    for (rgb, hue, saturation, expected) in [
+        ([0, 0, 0], 0, 0, "#000000ff"),
+        ([255, 255, 255], 0, 0, "#ffffffff"),
+        ([127, 128, 127], 120, 1, "#7f807fff"),
+        ([128, 0, 0], 0, 100, "#800000ff"),
+        ([255, 0, 0], 0, 100, "#ff0000ff"),
+        ([255, 128, 0], 30, 100, "#ff8000ff"),
+        ([0, 255, 255], 180, 100, "#00ffffff"),
+        ([0, 0, 255], 240, 100, "#0000ffff"),
+    ] {
+        let point = ThemePoint {
+            hue,
+            saturation,
+            rgb: Some(rgb),
+        };
+        assert_eq!(mix_color(point).hex(), expected);
+        let mix = SpaceTheme {
+            colors: [point; 3],
+            intensity: 100,
+            ..Default::default()
+        };
+        for increased in [false, true] {
+            follow_system_contrast(increased);
+            for dark in [false, true] {
+                let theme = for_mix(&settings, mix, dark);
+                for stop in theme.wash.unwrap().colors {
+                    assert!(contrast(theme.text, stop) >= 4.5);
+                    assert!(contrast(theme.focus, stop) >= 3.0);
+                }
+                let theme = theme.for_panel();
+                let panel = if increased {
+                    theme.overlay_panel
+                } else if dark {
+                    paint(theme.menu_glass(theme.overlay_panel), Color::WHITE)
+                } else {
+                    srgb_over(theme.menu_glass(theme.overlay_panel), Color::BLACK)
+                };
+                let field = paint(theme.overlay_control, panel);
+                let case = format!("{expected}, dark={dark}, increased={increased}");
+                for ink in [theme.text, theme.text_muted] {
+                    assert!(
+                        contrast(ink, field) >= if increased { 7.0 } else { 4.5 },
+                        "{case}"
+                    );
+                }
+                assert!(
+                    contrast(theme.focus, panel) >= if increased { 4.5 } else { 3.0 },
+                    "{case}"
+                );
+                assert!(contrast(theme.danger, field) >= 3.0, "{case}");
+            }
+        }
     }
 }
 
@@ -117,6 +177,7 @@ fn mixed_chrome_stays_legible_at_the_edges_of_the_wheel() {
                     colors: [0, 95, 200].map(|offset| ThemePoint {
                         hue: (hue + offset) % 360,
                         saturation: 100,
+                        rgb: None,
                     }),
                     mode: if dark {
                         ThemeMode::Dark
@@ -185,6 +246,7 @@ fn wayland_mix_stays_translucent_with_legible_stops() {
                     colors: [0, 95, 200].map(|hue| ThemePoint {
                         hue,
                         saturation: 100,
+                        rgb: None,
                     }),
                     mode,
                     intensity: 100,
@@ -802,7 +864,11 @@ fn menu_surface_and_row_states_follow_theme_with_readable_contrast() {
         }
         for (hue, saturation, intensity) in [(220, 80, 80), (60, 100, 0), (207, 100, 100)] {
             let mix = SpaceTheme {
-                colors: [ThemePoint { hue, saturation }; 3],
+                colors: [ThemePoint {
+                    hue,
+                    saturation,
+                    rgb: None,
+                }; 3],
                 count: 1,
                 intensity,
                 mode: if dark {
@@ -837,7 +903,11 @@ fn a_digest_tells_themes_apart_by_every_part() {
 
 fn space_theme(hue: u16, saturation: u8, intensity: u8, dark: bool) -> Theme {
     let mix = SpaceTheme {
-        colors: [ThemePoint { hue, saturation }; 3],
+        colors: [ThemePoint {
+            hue,
+            saturation,
+            rgb: None,
+        }; 3],
         count: 1,
         intensity,
         mode: if dark {

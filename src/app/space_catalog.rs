@@ -41,7 +41,7 @@ pub(super) fn index_saved_spaces<'a>(
 }
 
 impl AppState {
-    pub(super) fn sync_space_catalog(&mut self) -> bool {
+    pub(crate) fn sync_space_catalog(&mut self) -> bool {
         if self.session_persistence_blocked() || self.spaces_ui.editor.is_some() {
             return false;
         }
@@ -56,6 +56,11 @@ impl AppState {
         self.browser.catalog = catalog;
         if changed {
             self.load_catalog_spaces(self.browser.active_profile(), false);
+            if self.customize.is_some_and(|open| {
+                open.space != self.browser.active_space() || open.mixer.theme != self.space_theme()
+            }) {
+                self.close_customize();
+            }
         }
         true
     }

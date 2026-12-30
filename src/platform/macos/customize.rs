@@ -16,7 +16,7 @@ use elaris_ui::{
 };
 
 use crate::app::AppState;
-use crate::ui::customize::{self, Change, Mixer};
+use crate::ui::customize::{self, Change, ColorInput, Mixer};
 use crate::ui::theme;
 use elaris_core::settings::Settings;
 use elaris_session::spaces::SpaceId;
@@ -24,6 +24,7 @@ use elaris_session::spaces::SpaceId;
 struct Popover {
     settings: Settings,
     mixer: Mixer,
+    color_input: ColorInput,
     showing: u64,
 }
 
@@ -77,18 +78,13 @@ pub(crate) fn install(app: &mut App<AppState>) {
         popover: Some(NativePopover::new([0.0; 4])),
         ..OverlayOptions::default()
     })
-    .on_key(|popover, event, tx| {
-        if event.key != elaris_ui::Key::Enter {
-            return false;
-        }
-        edit(popover, Change::Close, tx);
-        true
-    });
+    .on_key(key);
     let handle = app.overlay(
         spec,
         Popover {
             settings,
             mixer: Mixer::default(),
+            color_input: ColorInput::default(),
             showing: 0,
         },
     );
@@ -100,8 +96,35 @@ pub(crate) fn install(app: &mut App<AppState>) {
     }));
 }
 
+fn key(popover: &mut Popover, event: &elaris_ui::KeyEvent, tx: &mut Tx) -> bool {
+    if event.key != elaris_ui::Key::Enter || popover.color_input.draft.focused {
+        return false;
+    }
+    edit(popover, Change::Close, tx);
+    true
+}
+
+pub(super) fn menu_key(event: elaris_ui::KeyEvent) -> bool {
+    HOST.with_borrow(|host| {
+        let Some(host) = host.as_ref().filter(|host| host.shown.is_some()) else {
+            return false;
+        };
+        host.handle.update(deliver_key(host.showing, event));
+        true
+    })
+}
+
+fn deliver_key(showing: u64, event: elaris_ui::KeyEvent) -> impl FnOnce(&mut Popover, &mut Tx) {
+    move |popover, tx| {
+        if popover.showing == showing && popover.color_input.draft.focused {
+            tx.send_key(event);
+        }
+    }
+}
+
 fn view(popover: &Popover, cx: &mut Cx<Popover>) -> El {
     let settings = &popover.settings;
+    theme::follow_system_contrast(cx.system_increased_contrast());
     cx.press_on_return();
     if settings.reduce_motion {
         cx.reduced_motion(true);
@@ -113,13 +136,17 @@ fn view(popover: &Popover, cx: &mut Cx<Popover>) -> El {
     elaris_ui::el()
         .w_full()
         .h_full()
-        .fill(if cx.system_reduced_transparency() {
-            theme.overlay_panel
-        } else {
-            theme.overlay_panel.alpha(0.92)
-        })
+        .fill(
+            if cx.system_reduced_transparency() || cx.system_increased_contrast() {
+                theme.overlay_panel
+            } else {
+                theme.menu_glass(theme.overlay_panel)
+            },
+        )
         .child(customize::panel(
             popover.mixer,
+            &popover.color_input,
+            |popover: &mut Popover| &mut popover.color_input,
             customize::profile_grain(settings),
             &theme,
             theme::CUSTOMIZE_PADDING,
@@ -134,6 +161,7 @@ fn native_mixer_sends_the_visible_roll_and_escape_to_its_owner() {
     let popover = Popover {
         settings: Settings::default(),
         mixer: Mixer::default(),
+        color_input: ColorInput::default(),
         showing: 12,
     };
     let mut ui = Runtime::new(popover, view, customize::size(), Env::default());
@@ -163,6 +191,138 @@ fn native_mixer_sends_the_visible_roll_and_escape_to_its_owner() {
     });
     ui.frame(0.016);
     assert_eq!(EDIT.take().unwrap().close, Some(Change::Cancel));
+}
+
+#[cfg(test)]
+#[test]
+fn native_colour_entry_applies_to_the_owner_and_escape_restores_the_opening_mix() {
+    use elaris_ui::{Env, Key, KeyEvent, Runtime};
+
+    let mut app = App::new(crate::app_spec(AppState::new_window, false));
+    install(&mut app);
+    let mut owner = AppState::new(None);
+    for (input, cancel) in [("#800000", false), ("rgb(255,0,0)", true)] {
+        owner.open_customize();
+        owner.customize.as_mut().unwrap().screen_anchor = Some([0., 0., 1., 1.]);
+        poll(&mut owner);
+        let showing = HOST.with_borrow(|host| host.as_ref().unwrap().showing);
+        let popover = Popover {
+            settings: owner.drawn_settings(),
+            mixer: owner.customize.unwrap().mixer,
+            color_input: ColorInput::default(),
+            showing,
+        };
+        let mut ui = Runtime::new(popover, view, customize::size(), Env::default());
+        ui.on_key = Some(key);
+        let clipboard = elaris_ui::clipboard::memory();
+        clipboard.set_text(input);
+        ui.use_clipboard(&clipboard);
+        ui.frame(0.016);
+        ui.update(|_, tx| tx.focus("customize-color-input", true));
+        ui.frame(0.016);
+        let original = owner.space_theme();
+        let command = |ui: &mut Runtime<Popover>, key, shift| {
+            let event = KeyEvent {
+                key: Key::Command(key),
+                mods: elaris_ui::Mods {
+                    cmd: true,
+                    logo: true,
+                    shift,
+                    ..Default::default()
+                },
+            };
+            ui.update(deliver_key(showing, event));
+            for _ in 0..3 {
+                ui.frame(0.016);
+            }
+        };
+        command(&mut ui, 'v', false);
+        assert!(poll(&mut owner));
+        assert_ne!(owner.space_theme(), original);
+        command(&mut ui, 'z', false);
+        assert!(poll(&mut owner));
+        assert_eq!(owner.space_theme(), original);
+        command(&mut ui, 'z', true);
+        assert_eq!(ui.state.color_input.draft.text, input);
+        ui.key(KeyEvent {
+            key: Key::Enter,
+            mods: Default::default(),
+        });
+        ui.frame(0.016);
+        assert!(!ui.state.color_input.draft.focused);
+        assert!(poll(&mut owner));
+        assert!(owner.customize.is_some());
+        assert_eq!(owner.space_theme(), ui.state.mixer.theme);
+        if cancel {
+            assert_eq!(
+                owner.space_theme().unwrap().colors[0].rgb,
+                Some([255, 0, 0])
+            );
+            ui.update(|_, tx| tx.focus("customize-color-input", true));
+            ui.frame(0.016);
+            ui.key(KeyEvent {
+                key: Key::Escape,
+                mods: Default::default(),
+            });
+            ui.frame(0.016);
+        } else {
+            DISMISSED.set(Some(showing));
+        }
+        assert!(poll(&mut owner));
+        assert!(owner.customize.is_none());
+        assert_eq!(
+            owner.space_theme().unwrap().colors[0].rgb,
+            Some([128, 0, 0])
+        );
+    }
+    HOST.replace(None);
+}
+
+#[cfg(test)]
+#[test]
+fn a_pending_popover_edit_cannot_overwrite_a_new_catalog_colour() {
+    let root = tempfile::tempdir().unwrap();
+    let _profiles =
+        crate::profiles::host(crate::storage::Paths::for_profile_root(root.path())).unwrap();
+    let mut app = App::new(crate::app_spec(AppState::new_window, false));
+    install(&mut app);
+    let mut owner = AppState::new(None);
+    let space = owner.browser.active_space();
+    owner.browser.rename_space(space, "Home");
+    owner.persist_session_if_changed();
+    let mut other = AppState::new_window();
+    for (change, rgb) in [
+        (Change::Select(1), [128, 0, 0]),
+        (Change::Exact([1, 2, 3]), [255, 0, 0]),
+    ] {
+        owner.open_customize();
+        owner.customize.as_mut().unwrap().screen_anchor = Some([0., 0., 1., 1.]);
+        poll(&mut owner);
+        let mut popover = Popover {
+            settings: owner.drawn_settings(),
+            mixer: owner.customize.unwrap().mixer,
+            color_input: ColorInput::default(),
+            showing: HOST.with_borrow(|host| host.as_ref().unwrap().showing),
+        };
+        let mut updated = Mixer::new(other.space_theme());
+        updated.apply(Change::Exact(rgb), &other.settings);
+        let mix = updated.theme.unwrap();
+        other.set_space_theme(Some(mix));
+        other.persist_session_if_changed();
+        if matches!(change, Change::Select(_)) {
+            assert!(owner.sync_shared_settings());
+        }
+        edit(&mut popover, change, &mut Tx::default());
+        poll(&mut owner);
+        assert_eq!(owner.space_theme(), Some(mix));
+        assert!(owner.customize.is_none());
+        assert!(HOST.with_borrow(|host| host.as_ref().unwrap().shown.is_none()));
+        assert!(EDIT.get().is_none());
+    }
+    HOST.replace(None);
+    for window in [owner, other] {
+        crate::app::unregister_window(window.window_id);
+    }
 }
 
 fn edit(popover: &mut Popover, change: Change, tx: &mut Tx) {
@@ -217,13 +377,17 @@ pub(crate) fn poll(state: &mut AppState) -> bool {
             host.hide();
             return true;
         }
-        let mut edited = false;
-        if let Some(edit) = EDIT.take().filter(|e| e.showing == host.showing)
+        let edit = EDIT.take().filter(|e| e.showing == host.showing);
+        let mut edited = edit.is_some() && state.sync_space_catalog();
+        if let Some(edit) = edit
             && let Some(open) = &mut state.customize
         {
+            let previous = open.mixer.theme;
             open.mixer = edit.mixer;
             if edit.close != Some(Change::Cancel) {
-                state.set_space_theme(edit.mixer.theme);
+                if edit.mixer.theme != previous {
+                    state.set_space_theme(edit.mixer.theme);
+                }
                 if let Some((enabled, grain)) = edit.grain {
                     state.sync_shared_settings();
                     state.set_grain_from_dial(enabled, grain);
@@ -290,7 +454,9 @@ impl Host {
                 popover.settings = settings;
                 if reset {
                     popover.mixer = mixer;
+                    popover.color_input = ColorInput::default();
                     popover.showing = showing;
+                    tx.blur();
                     tx.instant();
                 } else {
                     tx.animated();

@@ -952,6 +952,10 @@ impl super::AppState {
             return;
         }
         self.close_customize();
+        #[cfg(any(test, not(elaris_ui = "macos")))]
+        {
+            self.customize_color_input = Default::default();
+        }
         self.customize = Some(Customize::new(self));
         #[cfg(elaris_ui = "macos")]
         crate::platform::macos::customize::claim(self.window_id);
@@ -964,6 +968,8 @@ impl super::AppState {
             Change::Cancel | Change::Noise(_) | Change::FinishNoise
         ) {
             self.sync_shared_settings();
+        } else {
+            self.sync_space_catalog();
         }
         let Some(open) = &mut self.customize else {
             return;
@@ -985,9 +991,12 @@ impl super::AppState {
                 }
             }
             _ => {
+                let previous = open.mixer.theme;
                 let grain = open.mixer.apply(change, &self.settings);
                 let next = open.mixer.theme;
-                self.set_space_theme(next);
+                if next != previous {
+                    self.set_space_theme(next);
+                }
                 if let Some((enabled, grain)) = grain {
                     self.set_grain_from_dial(enabled, grain);
                 }

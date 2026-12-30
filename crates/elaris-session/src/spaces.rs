@@ -43,6 +43,12 @@ pub enum ThemeMode {
 pub struct ThemePoint {
     pub hue: u16,
     pub saturation: u8,
+    #[serde(
+        default,
+        deserialize_with = "crate::session::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rgb: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -59,8 +65,11 @@ pub struct SpaceTheme {
 impl Default for SpaceTheme {
     fn default() -> Self {
         Self {
-            colors: [(216, 81), (272, 48), (12, 80)]
-                .map(|(hue, saturation)| ThemePoint { hue, saturation }),
+            colors: [(216, 81), (272, 48), (12, 80)].map(|(hue, saturation)| ThemePoint {
+                hue,
+                saturation,
+                rgb: None,
+            }),
             count: 3,
             mode: ThemeMode::Auto,
             intensity: 68,

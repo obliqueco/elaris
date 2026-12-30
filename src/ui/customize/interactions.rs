@@ -15,6 +15,8 @@ fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .fill(theme.overlay_panel)
         .child(panel(
             open.mixer,
+            &state.customize_color_input,
+            |state: &mut AppState| &mut state.customize_color_input,
             profile_grain(&state.settings),
             &theme,
             theme::CUSTOMIZE_PADDING,
@@ -65,6 +67,281 @@ fn open_mixer(ui: &mut Runtime<AppState>) {
     ui.frame(0.016);
     ui.frame(0.016);
     assert!(ui.state.customize.is_some());
+}
+
+fn press(ui: &mut Runtime<AppState>, key: elaris_ui::Key) {
+    ui.key(elaris_ui::KeyEvent {
+        key,
+        mods: Default::default(),
+    });
+    ui.frame(0.016);
+}
+
+#[test]
+fn typed_and_pasted_colours_move_only_the_selected_point() {
+    use elaris_ui::Key;
+
+    for input in ["#FF8000", "ff8000", "255, 128, 0", " rgb(255,128,0) "] {
+        let mut ui = runtime(true);
+        let before = SpaceTheme::default();
+        click(&mut ui, "customize-color-1");
+        assert_eq!(ui.state.space_theme(), None);
+        click(&mut ui, "customize-color-input");
+        assert_eq!(ui.state.customize_color_input.draft.selected(), "#C291ED");
+        if input.starts_with('#') {
+            for ch in input.chars() {
+                press(&mut ui, Key::Text(ch.to_string()));
+            }
+        } else {
+            ui.paste(input);
+            ui.frame(0.016);
+        }
+        let mix = ui.state.space_theme().unwrap();
+        let point = mix.colors[1];
+        assert_eq!((point.hue, point.saturation), (30, 100));
+        assert_eq!(point.rgb, Some([255, 128, 0]));
+        assert_eq!(entry::code(point), "#FF8000");
+        let mut expected = before;
+        expected.colors[1] = point;
+        assert_eq!(mix, expected);
+        press(&mut ui, Key::Enter);
+        let [x, y] = mixer::position(point);
+        let (cx, cy) = ui.find("customize-color-1").unwrap();
+        assert!((cx - x - theme::CUSTOMIZE_PADDING).abs() <= 0.5);
+        assert!((cy - y - theme::CUSTOMIZE_PADDING).abs() <= 0.5);
+        click(&mut ui, "customize-color-input");
+        assert_eq!(ui.state.customize_color_input.draft.selected(), "#FF8000");
+        escape(&mut ui);
+        assert_eq!(ui.state.space_theme(), None);
+    }
+}
+
+#[test]
+fn invalid_colour_drafts_do_not_replace_the_last_valid_mix() {
+    use elaris_ui::{Key, accesskit::Invalid};
+
+    let mut ui = runtime(true);
+    click(&mut ui, "customize-color-input");
+    ui.paste("#800000");
+    ui.frame(0.016);
+    let valid = ui.state.space_theme().unwrap();
+    assert_eq!(valid.colors[0].rgb, Some([128, 0, 0]));
+    press(&mut ui, Key::Enter);
+    click(&mut ui, "customize-color-input");
+    for input in [
+        "#",
+        "#abc",
+        "12345",
+        "#1234zz",
+        "#12345678",
+        "éabcd",
+        "1,2",
+        "1,2,",
+        "1,2,3,4",
+        "rgb(1,2,3",
+        "rgba(1,2,3)",
+        "256, 0, 0",
+        "1,-2,3",
+        "0,0,+3",
+        "1.5,2,3",
+    ] {
+        ui.paste(input);
+        ui.frame(0.016);
+        press(&mut ui, Key::Enter);
+        assert_eq!(ui.state.space_theme(), Some(valid), "{input}");
+        assert_eq!(ui.state.customize_color_input.draft.selected(), input);
+        assert!(ui.accessibility_tree().nodes.iter().any(|(_, n)| {
+            n.author_id() == Some("customize-color-input") && n.invalid() == Some(Invalid::True)
+        }));
+    }
+    click(&mut ui, "customize-select-1");
+    assert_eq!(ui.state.space_theme(), Some(valid));
+    ui.update(|state, _| {
+        state.close_customize();
+        state.open_customize();
+    });
+    ui.frame(0.016);
+    click(&mut ui, "customize-color-input");
+    assert_eq!(ui.state.customize_color_input.draft.selected(), "#800000");
+    ui.paste("#FF0000");
+    ui.frame(0.016);
+    assert_eq!(
+        entry::code(ui.state.space_theme().unwrap().colors[0]),
+        "#FF0000"
+    );
+    escape(&mut ui);
+    assert_eq!(ui.state.space_theme(), Some(valid));
+}
+
+#[test]
+fn undo_restores_the_original_wheel_point_even_when_no_theme_was_set() {
+    use elaris_ui::{Key, KeyEvent, Mods};
+
+    for change in [
+        None,
+        Some(Change::Preset(2)),
+        Some(Change::Exact([128, 0, 0])),
+    ] {
+        let mut ui = runtime(true);
+        if let Some(change) = change {
+            ui.update(|s, _| s.apply_customize(change));
+            ui.frame(0.016);
+        }
+        let original = ui.state.space_theme();
+        let code = entry::code(original.unwrap_or_default().colors[0]);
+        click(&mut ui, "customize-color-input");
+        let undo = |ui: &mut Runtime<AppState>, redo| {
+            ui.key(KeyEvent {
+                key: Key::Command('z'),
+                mods: Mods {
+                    cmd: true,
+                    shift: redo,
+                    ..Default::default()
+                },
+            });
+            ui.frame(0.016);
+        };
+        press(&mut ui, Key::Text("x".into()));
+        undo(&mut ui, false);
+        assert_eq!(ui.state.customize_color_input.draft.text, code);
+        assert_eq!(ui.state.space_theme(), original);
+        ui.update(|s, _| s.apply_customize(Change::Close));
+        ui.frame(0.016);
+        assert!(ui.state.customize.is_none());
+        assert_eq!(ui.state.space_theme(), original);
+        ui.update(|s, _| s.open_customize());
+        ui.frame(0.016);
+        click(&mut ui, "customize-color-input");
+        ui.paste("#FF8000");
+        ui.frame(0.016);
+        let exact = ui.state.space_theme().unwrap();
+        assert_eq!(exact.colors[0].rgb, Some([255, 128, 0]));
+        undo(&mut ui, false);
+        assert_eq!(ui.state.space_theme(), original);
+        undo(&mut ui, true);
+        assert_eq!(ui.state.space_theme(), Some(exact));
+        undo(&mut ui, false);
+        ui.update(|s, _| s.apply_customize(Change::Close));
+        assert!(ui.state.customize.is_none());
+        assert_eq!(ui.state.space_theme(), original);
+    }
+}
+
+#[test]
+fn overlapping_colours_are_selectable_and_wheel_edits_only_clear_the_moved_point() {
+    use elaris_ui::{
+        Key,
+        accesskit::{Role, Toggled},
+    };
+
+    let mut ui = runtime(true);
+    ui.set_full_keyboard_access(true);
+    ui.update(|state, tx| {
+        state.apply_customize(Change::Exact([128, 0, 0]));
+        tx.focus("customize-select-0", true);
+    });
+    ui.frame(0.016);
+    press(&mut ui, Key::Right);
+    press(&mut ui, Key::Tab);
+    assert!(ui.state.customize_color_input.draft.focused);
+    ui.paste("#FF0000");
+    ui.frame(0.016);
+    let mix = ui.state.space_theme().unwrap();
+    assert_eq!(mix.colors[1].rgb, Some([255, 0, 0]));
+    assert_eq!(
+        mixer::position(mix.colors[0]),
+        mixer::position(mix.colors[1])
+    );
+    let tree = ui.accessibility_tree();
+    let node = |key: &str| {
+        &tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some(key))
+            .unwrap()
+            .1
+    };
+    assert_eq!(node("customize-select-0").toggled(), Some(Toggled::False));
+    let radio = node("customize-select-1");
+    assert_eq!(radio.role(), Role::RadioButton);
+    assert_eq!(radio.toggled(), Some(Toggled::True));
+    assert_eq!(radio.label(), Some("Edit colour 2: #FF0000"));
+    let field = node("customize-color-input");
+    assert_eq!(field.role(), Role::TextInput);
+    assert_eq!(field.label(), Some("Colour 2, hex or RGB"));
+    assert_eq!(field.value(), Some("#FF0000"));
+    let (x, y) = ui.find("customize-color-1").unwrap();
+    for (offset, expected) in [(4., 1), (17., 0)] {
+        ui.pointer_move(x + offset, y);
+        ui.pointer_down(x + offset, y);
+        ui.pointer_up(x + offset, y);
+        ui.frame(0.016);
+        assert_eq!(ui.state.space_theme(), Some(mix));
+        assert_eq!(ui.state.customize.unwrap().mixer.selected, expected);
+    }
+    ui.update(|_, tx| tx.focus("customize-color-1", true));
+    ui.frame(0.016);
+    press(&mut ui, Key::Up);
+    assert_eq!(ui.state.space_theme(), Some(mix));
+    press(&mut ui, Key::Left);
+    let moved = ui.state.space_theme().unwrap();
+    assert_eq!(moved.colors[1].hue, 359);
+    assert_eq!(moved.colors[1].rgb, None);
+    assert_eq!(moved.colors[0], mix.colors[0]);
+    click(&mut ui, "customize-select-0");
+    ui.pointer_move(x, y);
+    ui.pointer_down(x, y);
+    ui.pointer_move(x - 90., y + 30.);
+    ui.pointer_up(x - 90., y + 30.);
+    ui.frame(0.016);
+    let dragged = ui.state.space_theme().unwrap();
+    assert_eq!(dragged.colors[0].rgb, None);
+    assert_eq!(dragged.colors[1..], moved.colors[1..]);
+}
+
+#[cfg(not(elaris_ui = "macos"))]
+#[test]
+fn in_window_colour_entry_is_reachable_and_keeps_the_mix_on_dismissal() {
+    use elaris_ui::Key;
+
+    for layout in [TabLayout::Vertical, TabLayout::Horizontal] {
+        let mut state = AppState::new(Some("elaris://newtab"));
+        state.set_tab_layout(layout);
+        if layout == TabLayout::Vertical {
+            state.set_sidebar_side(elaris_core::settings::SidebarSide::Right);
+        } else {
+            state.set_compact_tabs(true);
+        }
+        let mut ui = Runtime::new(
+            state,
+            crate::ui::view,
+            theme::WINDOW_MIN_SIZE,
+            Env::default(),
+        );
+        ui.set_system_reduced_motion(true);
+        ui.set_full_keyboard_access(true);
+        ui.frame(0.016);
+        open_mixer(&mut ui);
+        let [x, y, w, h] = ui.presented("customize-menu").unwrap().0;
+        ui.wheel(x + w / 2., y + h / 2., -1000.);
+        ui.frame(0.016);
+        ui.frame(1.0);
+        ui.update(|_, tx| tx.focus("customize-select-0", true));
+        ui.frame(0.016);
+        press(&mut ui, Key::Right);
+        press(&mut ui, Key::Tab);
+        assert!(ui.state.customize_color_input.draft.focused);
+        ui.paste("255, 128, 0");
+        ui.frame(0.016);
+        let mix = ui.state.space_theme().unwrap();
+        assert_eq!(mix.colors[1].rgb, Some([255, 128, 0]));
+        ui.pointer_move(100., 240.);
+        ui.pointer_down(100., 240.);
+        ui.pointer_up(100., 240.);
+        ui.frame(0.016);
+        assert!(ui.state.customize.is_none());
+        assert_eq!(ui.state.space_theme(), Some(mix));
+    }
 }
 
 #[test]

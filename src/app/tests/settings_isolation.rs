@@ -763,6 +763,98 @@ fn switching_and_restoring_spaces_of_one_profile_keeps_distinct_mixes() {
 }
 
 #[test]
+fn a_new_space_colour_from_another_window_supersedes_stale_mixer_edits() {
+    use crate::ui::customize::Change;
+
+    let mut desk = Desk::new();
+    let first = &mut desk.state;
+    first.publish_spaces();
+    let mut other = AppState::new_window();
+    assert_eq!(other.browser.active_space(), desk.personal);
+    first.open_customize();
+    other.browser.rename_space(desk.personal, "Home");
+    other.persist_session();
+    assert!(first.sync_space_catalog());
+    assert!(first.customize.is_some());
+    for (change, sync, rgb) in [
+        (Change::Select(1), true, [128, 0, 0]),
+        (Change::Exact([1, 2, 3]), false, [255, 0, 0]),
+    ] {
+        first.open_customize();
+        other.open_customize();
+        other.apply_customize(Change::Exact(rgb));
+        other.close_customize();
+        other.persist_session();
+        if sync {
+            assert!(first.sync_space_catalog());
+        }
+        first.apply_customize(change);
+        assert_eq!(first.space_theme(), other.space_theme());
+        assert!(first.customize.is_none());
+        first.persist_session();
+        other.sync_space_catalog();
+        assert_eq!(other.space_theme().unwrap().colors[0].rgb, Some(rgb));
+    }
+    crate::app::unregister_window(other.window_id);
+}
+
+#[test]
+fn restoring_spaces_preserves_exact_colours_at_the_same_wheel_position() {
+    use crate::ui::customize::Change;
+
+    let mut desk = Desk::new();
+    let config = desk.config(ProfileId::DEFAULT);
+    let reading = desk
+        .state
+        .browser
+        .create_space("Reading", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    let spaces = [(desk.personal, [128, 0, 0]), (reading, [255, 0, 0])];
+    desk.state.publish_spaces();
+    for (space, rgb) in spaces {
+        desk.show(space);
+        desk.state.open_customize();
+        desk.state.apply_customize(Change::Select(1));
+        assert_eq!(desk.state.space_theme(), None);
+        desk.state.apply_customize(Change::Exact(rgb));
+    }
+    desk.show(desk.personal);
+    assert_eq!(
+        desk.state.space_theme().unwrap().colors[1].rgb,
+        Some([128, 0, 0])
+    );
+    assert_eq!(desk.config(ProfileId::DEFAULT), config);
+
+    desk.state.persist_session();
+    let bytes = desk.state.session_shared().sessions().encode().unwrap();
+    let saved = elaris_session::read(&bytes).unwrap();
+    let mut restored = AppState::new(None);
+    restored.restore_session(&saved.windows[0]);
+    for (space, rgb) in spaces {
+        restored.switch_space(space, &mut Tx::default());
+        restored.open_customize();
+        let mix = restored.customize.unwrap().mixer.theme.unwrap();
+        let key = restored
+            .browser
+            .spaces()
+            .get(space)
+            .unwrap()
+            .catalog_id
+            .unwrap();
+        let entry = saved
+            .catalog
+            .entries()
+            .iter()
+            .find(|e| e.catalog_id == Some(key))
+            .unwrap();
+        assert_eq!(entry.theme, Some(mix));
+        let point = mix.colors[1];
+        assert_eq!((point.hue, point.saturation), (0, 100));
+        assert_eq!(point.rgb, Some(rgb));
+    }
+}
+
+#[test]
 fn space_themes_are_session_changes_not_shared_profile_settings() {
     let mut desk = Desk::sharing_by_default();
     let config = desk.config(ProfileId::DEFAULT);

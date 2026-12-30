@@ -270,6 +270,8 @@ impl AppState {
             #[cfg(elaris_ui = "macos")]
             site_controls_anchor: None,
             customize: None,
+            #[cfg(any(test, not(elaris_ui = "macos")))]
+            customize_color_input: Default::default(),
             space_grain: Default::default(),
             site_controls_page: crate::site_controls::SiteControlsPage::Main,
             site_action_done: None,

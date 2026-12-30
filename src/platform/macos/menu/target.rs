@@ -45,9 +45,35 @@ unsafe extern "C" fn quit_elaris(_: &AnyObject, _: Sel, sender: &AnyObject) {
     unsafe { app.terminate(Some(sender)) };
 }
 
+fn window_action(tag: isize) -> Option<Action> {
+    let action = action_from_id(tag)?;
+    #[cfg(elaris_ui = "macos")]
+    if let Action::Edit(edit) = action {
+        let key = match edit {
+            EditAction::Undo | EditAction::Redo => 'z',
+            EditAction::Cut => 'x',
+            EditAction::Copy => 'c',
+            EditAction::Paste => 'v',
+            EditAction::SelectAll => 'a',
+        };
+        if crate::platform::macos::customize::menu_key(elaris_ui::KeyEvent {
+            key: elaris_ui::Key::Command(key),
+            mods: elaris_ui::Mods {
+                cmd: true,
+                logo: true,
+                shift: edit == EditAction::Redo,
+                ..Default::default()
+            },
+        }) {
+            return None;
+        }
+    }
+    Some(action)
+}
+
 unsafe extern "C" fn menu_action(_: &AnyObject, _: Sel, sender: &AnyObject) {
     let tag: isize = unsafe { msg_send![sender, tag] };
-    let Some(action) = action_from_id(tag) else {
+    let Some(action) = window_action(tag) else {
         return;
     };
     let handle = menu_window();
@@ -69,6 +95,50 @@ unsafe extern "C" fn menu_action(_: &AnyObject, _: Sel, sender: &AnyObject) {
     } else if action == Action::Shortcut(Shortcut::NewPrivateWindow) {
         crate::open_private_browser_window();
     }
+}
+
+#[cfg(all(test, elaris_ui = "macos"))]
+#[test]
+fn edit_menu_bypasses_the_page_while_customize_is_showing() {
+    use super::items::action_id;
+    use crate::platform::macos::customize;
+    use elaris_ui::{App, Env, Runtime};
+
+    let mut app = App::new(crate::app_spec(AppState::new_window, false));
+    customize::install(&mut app);
+    let mut page = Runtime::new(
+        AppState::new(Some("https://example.com")),
+        crate::ui::view,
+        (1280., 800.),
+        Env::default(),
+    );
+    page.frame(0.016);
+    page.update(|state, tx| tx.focus(crate::ui::viewport::focus_key(&state.browser), false));
+    page.frame(0.016);
+    let paste = Action::Edit(EditAction::Paste);
+    assert_eq!(window_action(action_id(paste)), Some(paste));
+    page.update(|state, tx| {
+        crate::shortcuts::dispatch(state, Shortcut::CustomizeAppearance, tx);
+        state.customize.as_mut().unwrap().screen_anchor = Some([0., 0., 1., 1.]);
+        customize::poll(state);
+        assert_eq!(
+            tx.focused(),
+            Some(crate::ui::viewport::focus_key(&state.browser))
+        );
+        for edit in [
+            EditAction::Paste,
+            EditAction::Cut,
+            EditAction::Copy,
+            EditAction::SelectAll,
+            EditAction::Undo,
+            EditAction::Redo,
+        ] {
+            assert_eq!(window_action(action_id(Action::Edit(edit))), None);
+        }
+        state.close_customize();
+        customize::poll(state);
+    });
+    assert_eq!(window_action(action_id(paste)), Some(paste));
 }
 
 unsafe extern "C" fn refresh_from_menu(_: &AnyObject, _: Sel, _: &AnyObject) {
