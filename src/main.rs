@@ -218,7 +218,7 @@ fn configure_app(app: App<app::AppState>, onboarding: bool) -> App<app::AppState
     let app = app.titlebar(ui::theme::native_titlebar(ui::theme::HEADER_HEIGHT, 0.0));
     #[cfg(target_os = "macos")]
     let app = app.macos_window(elaris_ui::MacWindowOptions::default().prefer_display_rate(true));
-    // The Win32 custom frame retains resizing and Snap. Elaris draws the buttons itself.
+    // Keep the custom frame for resizing and Snap. The view reveals its caption on hover.
     #[cfg(target_os = "windows")]
     let app = if app::LinuxDecorations::current() == app::LinuxDecorations::Elaris {
         app.titlebar(elaris_ui::Titlebar::new(ui::theme::HEADER_HEIGHT).controls(false))

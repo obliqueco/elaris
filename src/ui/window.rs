@@ -41,6 +41,24 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     if state.settings.reduce_motion {
         cx.reduced_motion(true);
     }
+    #[cfg(target_os = "windows")]
+    if crate::app::LinuxDecorations::current() == crate::app::LinuxDecorations::Elaris {
+        state.titlebar.caption_active.set(cx.caption_active());
+        let horizontal = state.horizontal_tabs() || state.collapsed_bar();
+        let visible = state.browser.fullscreen_tab().is_none()
+            && (state.setup.is_some()
+                || state.is_mini()
+                || horizontal
+                || (sidebar::header::header_revealed(state)
+                    && (!state.compact_toolbar() || state.titlebar.is_visible())));
+        let height = if horizontal {
+            theme::HORIZONTAL_STRIP_HEIGHT
+        } else {
+            theme::HEADER_HEIGHT
+        };
+        cx.set_titlebar(elaris_ui::Titlebar::new(height).controls(visible));
+        cx.caption_color(theme.icon);
+    }
     // Return activates a focused button, as it does in every other browser's chrome.
     cx.press_on_return();
     let reduced_motion = cx.is_reduced_motion();

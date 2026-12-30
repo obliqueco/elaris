@@ -302,6 +302,10 @@ fn crowded_window(mut state: AppState) -> Runtime<AppState> {
         .filter(|key| window.presented(key).is_none())
         .count();
     let mut space = (missing + 1) as f32 * (theme::ICON_BUTTON + theme::NAV_GAP);
+    #[cfg(target_os = "windows")]
+    {
+        space -= theme::CAPTION_WIDTH;
+    }
     #[cfg(elaris_ui = "macos")]
     {
         let inset = theme::traffic_lights_origin().0 + theme::TrafficLights::current().width();
@@ -2034,7 +2038,11 @@ fn many_tabs_and_extensions_leave_room_for_the_page_and_search() {
                     "compact={compact} {width} {key}: {x}+{w}"
                 );
             }
-            assert!(rect(&window, "toolbar-address-bar")[2] >= theme::TOOLBAR_ADDRESS_MIN);
+            let field_width = rect(&window, "toolbar-address-bar")[2];
+            assert!(
+                field_width >= theme::TOOLBAR_ADDRESS_MIN,
+                "compact={compact} {width} field={field_width}"
+            );
         }
         let [x, y] = center(rect(&window, "horizontal-extension-pins"));
         window.wheel_xy(x, y, -10_000.0, 0.0);

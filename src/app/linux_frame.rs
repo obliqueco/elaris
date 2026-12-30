@@ -135,6 +135,8 @@ pub(crate) struct LinuxTitlebar {
     mode: LinuxTitlebarMode,
     top_hovered: bool,
     toolbar_hovered: bool,
+    #[cfg(target_os = "windows")]
+    pub(crate) caption_active: std::cell::Cell<bool>,
 }
 
 #[cfg(elaris_ui = "linux")]
@@ -144,6 +146,8 @@ impl Default for LinuxTitlebar {
             mode: LinuxTitlebarMode::from_environment(),
             top_hovered: false,
             toolbar_hovered: false,
+            #[cfg(target_os = "windows")]
+            caption_active: Default::default(),
         }
     }
 }
@@ -156,11 +160,17 @@ impl LinuxTitlebar {
             mode: LinuxTitlebarMode::Hover,
             top_hovered: false,
             toolbar_hovered: false,
+            #[cfg(target_os = "windows")]
+            caption_active: Default::default(),
         }
     }
 
     /// Whether the toolbar should be drawn now.
     pub(crate) fn is_visible(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        if self.caption_active.get() {
+            return true;
+        }
         self.mode == LinuxTitlebarMode::Always || self.top_hovered || self.toolbar_hovered
     }
 

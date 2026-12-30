@@ -162,6 +162,7 @@ pub(in crate::ui) fn start_in_sidebar(state: &AppState) -> bool {
 /// holds while the sidebar slides shut, so its content keeps its place.
 pub(super) fn yields_to_sidebar(state: &AppState) -> bool {
     cfg!(elaris_ui = "linux")
+        && !(cfg!(target_os = "windows") && !state.sidebar.collapsed && state.sidebar_on_right())
         && state.toolbar_customize.is_none()
         && !state.browser.private
         && state.settings.address_bar != AddressBarPosition::Toolbar
@@ -258,6 +259,11 @@ fn compact_height(state: &AppState) -> f32 {
 pub(super) fn reveal_height(state: &AppState) -> f32 {
     if crate::ui::viewport::floating_toolbar(state) {
         compact_height(state)
+    } else if state.titlebar.is_visible() {
+        height(state)
+    } else if state.browser.displayed_split().is_some() {
+        // Leave the centre of the pane drag handles reachable just below the top edge.
+        theme::SPLIT_TITLEBAR_HOT_ZONE
     } else {
         theme::TITLEBAR_HOT_ZONE
     }
@@ -400,7 +406,7 @@ fn header_content(
             let controls = fading_window_controls(state, theme, cx);
             if !controls.is_empty() {
                 // Keep the field still when the titlebar reveals its window controls.
-                let width = controls.len() as f32 * theme::ICON_BUTTON;
+                let width = compact_controls_width(state);
                 let slot = row()
                     .key("compact-window-controls")
                     .w(width)
@@ -446,6 +452,13 @@ fn header_content(
         if revealed {
             #[cfg(elaris_ui = "linux")]
             {
+                if cfg!(target_os = "windows") {
+                    return header
+                        .w_full()
+                        .child(spacer())
+                        .child(lead)
+                        .children(fading_window_controls(state, theme, cx));
+                }
                 header = header
                     .w_full()
                     .children(fading_window_controls(state, theme, cx));
@@ -588,17 +601,23 @@ pub(in crate::ui) fn reload_menu(state: &AppState, theme: &Theme, layer: &mut Ve
 }
 
 pub(super) fn compact_controls_width(state: &AppState) -> f32 {
+    controls_width(state, 0.0)
+}
+
+pub(in crate::ui) fn controls_width(state: &AppState, gap: f32) -> f32 {
     #[cfg(elaris_ui = "linux")]
     {
         if crate::app::LinuxDecorations::current() == crate::app::LinuxDecorations::System {
             0.0
+        } else if cfg!(target_os = "windows") {
+            theme::CAPTION_WIDTH
         } else {
-            (2 + usize::from(state.titlebar.can_minimize())) as f32 * theme::ICON_BUTTON
+            (2 + usize::from(state.titlebar.can_minimize())) as f32 * (theme::ICON_BUTTON + gap)
         }
     }
     #[cfg(not(elaris_ui = "linux"))]
     {
-        let _ = state;
+        let _ = (state, gap);
         0.0
     }
 }
@@ -613,10 +632,17 @@ pub(in crate::ui) fn linux_window_controls(
         return Vec::new();
     }
 
+    // Win32 owns the caption buttons and their non-client hit tests. Only reserve their space here.
+    if cfg!(target_os = "windows") {
+        return vec![
+            el().key("windows-caption-space")
+                .w(theme::CAPTION_WIDTH)
+                .min_w(theme::CAPTION_WIDTH)
+                .h_full()
+                .inert(),
+        ];
+    }
     let button = |key, label, glyph| {
-        if cfg!(target_os = "windows") {
-            return icon_button(key, label, glyph, theme::ICON_BUTTON, theme);
-        }
         let close = key == "close-window";
         let (rest, hover) = theme.window_button_colors(close);
         let size = theme::CLOSE_BUTTON;
@@ -653,9 +679,7 @@ pub(in crate::ui) fn linux_window_controls(
                 .on_press_tx_any(elaris_ui::Tx::minimize),
         );
     }
-    let (label, glyph) = if cfg!(target_os = "windows") {
-        ("Maximize or restore window", &icons::MAXIMIZE)
-    } else if cx.is_maximized() {
+    let (label, glyph) = if cx.is_maximized() {
         ("Restore window", &icons::RESTORE)
     } else {
         ("Maximize window", &icons::WINDOW_MAXIMIZE)

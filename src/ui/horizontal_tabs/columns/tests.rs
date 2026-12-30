@@ -156,7 +156,12 @@ fn resizing_does_not_undo_a_manual_scroll_away_from_the_selection() {
 fn four_digit_overflow_counts_fit_as_the_strip_scrolls() {
     let mut window = strip();
     window.set_system_reduced_motion(true);
-    window.set_viewport((theme::WINDOW_MIN_SIZE.0, 395.0), 2.0);
+    // Keep the same tab capacity on Windows, where the native caption occupies a wider strip.
+    let mut width = theme::WINDOW_MIN_SIZE.0;
+    if cfg!(target_os = "windows") {
+        width += elaris_ui::Titlebar::CAPTION_BUTTON_WIDTH;
+    }
+    window.set_viewport((width, 395.0), 2.0);
     window.update(|state, _| {
         for _ in state.browser.tabs().len()..1018 {
             state.browser.open_tab("tab.example").unwrap();

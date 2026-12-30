@@ -47,6 +47,9 @@ impl<S> Cx<S> {
     /// [`Runtime::set_chrome_insets`](crate::Runtime::set_chrome_insets)).
     #[inline(always)]
     pub fn chrome_insets(&self) -> crate::ChromeInsets { self.core.chrome_insets() }
+    /// Whether a Windows caption button is hovered or pressed. These buttons receive
+    /// non-client input, so the view underneath loses hover while they are in use.
+    pub fn caption_active(&self) -> bool { self.core.caption_active }
     /// Height in view points (divided by [`Self::zoom`]) that the revealed macOS full-screen
     /// menu bar and titlebar currently cover at the top of the window's content.
     ///

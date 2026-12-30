@@ -63,6 +63,12 @@ pub(crate) const HORIZONTAL_TAB_ROOMY: f32 = 320.0;
 pub(crate) const HORIZONTAL_DRAG_ROOM: f32 = 80.0;
 pub(crate) const HORIZONTAL_EMPTY_SECTION: f32 = space::S2;
 pub(crate) const HORIZONTAL_VIEWPORT_INSET: f32 = 4.0;
+/// Win32 reserves the full caption band flush with the window edge.
+pub(crate) const HORIZONTAL_STRIP_INSET: f32 = if cfg!(target_os = "windows") {
+    0.0
+} else {
+    HORIZONTAL_VIEWPORT_INSET
+};
 pub(crate) const HORIZONTAL_VIEWPORT_RADIUS: f32 = ICON_BUTTON_RADIUS;
 pub(crate) const COMPACT_TOOLBAR_WIDTH: f32 = 480.0;
 pub(crate) const COMPACT_FIELD_HEIGHT: f32 = 34.0;
@@ -165,9 +171,13 @@ pub(crate) const SIDEBAR_PEEK_KEEP: f64 = 0.15;
 pub(crate) const SIDEBAR_PEEK_EXIT: f32 = 10.0;
 /// Excludes the top and bottom window corners from edge-exit sidebar peeking.
 pub(crate) const SIDEBAR_PEEK_CORNER: f32 = 16.0;
+#[cfg(elaris_ui = "linux")]
+pub(crate) const TITLEBAR_HOT_ZONE: f32 = 24.0;
+#[cfg(elaris_ui = "linux")]
+pub(crate) const SPLIT_TITLEBAR_HOT_ZONE: f32 = 14.0;
 pub(crate) const WINDOW_FOCUS_FADE: f32 = 0.2;
 #[cfg(elaris_ui = "linux")]
-pub(crate) const TITLEBAR_HOT_ZONE: f32 = 10.0;
+pub(crate) const CAPTION_WIDTH: f32 = 3.0 * elaris_ui::Titlebar::CAPTION_BUTTON_WIDTH;
 #[cfg(elaris_ui = "linux")]
 pub(crate) const TITLEBAR_REVEAL: Spring = Spring::new(0.28, 0.0);
 /// The native window controls' diameter and the distance between their leading edges. macOS 26

@@ -1184,8 +1184,8 @@ fn linux_toolbar_keeps_the_full_top_edge_hover_range() {
         runtime.frame(0.0);
         assert!(!runtime.state.titlebar.is_visible());
 
-        // This was outside the older six-point reveal strip.
-        runtime.pointer_move(800.0, 8.0);
+        // Below the old ten-point strip and clear of the resize edge.
+        runtime.pointer_move(800.0, 22.0);
         runtime.frame(0.0);
         assert!(runtime.state.titlebar.is_visible());
 
