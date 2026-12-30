@@ -25,7 +25,7 @@ use crate::ui::icons;
 pub(super) struct ClosedFolder {
     snapshot: FolderSnapshot,
     pub(super) remembered: Vec<RecentlyClosedTab>,
-    shown: Option<TabId>,
+    shown: Option<(TabId, Instant)>,
     restored: std::cell::Cell<bool>,
 }
 
@@ -110,12 +110,14 @@ impl AppState {
                     .find(|tab| !targets.contains(tab))
             });
             let next = pane.or_else(|| {
-                self.browser
-                    .neighbour_outside_split(active, |tab| !targets.contains(&tab.id()))
-            });
-            if pane.is_none() {
                 self.browser.park_split();
-            }
+                for &target in &targets {
+                    self.browser.remove_from_split(target);
+                }
+                self.browser.neighbour_outside_split(active, |tab| {
+                    !targets.contains(&tab.id()) && self.browser.can_follow_close(tab)
+                })
+            });
             match next {
                 Some(next) => self.activate(next),
                 None => {
@@ -124,7 +126,6 @@ impl AppState {
                 }
             }
         }
-        let shown = self.browser.active_tab().map(Tab::id);
         let reservation = self.reserve_closed_history(targets.len());
         let remembered = self.close_approved(targets, started);
         self.delete_empty_folder(folder);
@@ -144,7 +145,7 @@ impl AppState {
         let closed = Rc::new(ClosedFolder {
             snapshot,
             remembered,
-            shown,
+            shown: self.page_for_folder_undo(),
             restored: Default::default(),
         });
         self.remember_layout(super::tab_rescue::ClosedLayout::Folder(Rc::clone(&closed)));
@@ -156,6 +157,12 @@ impl AppState {
             },
         );
         self.closed_toasts.push(toast);
+    }
+
+    fn page_for_folder_undo(&self) -> Option<(TabId, Instant)> {
+        self.browser
+            .active_tab()
+            .map(|tab| (tab.id(), tab.navigated_at))
     }
 
     /// Builds a closed folder again as new tabs that load once shown, and marks their reopen
@@ -225,7 +232,7 @@ impl AppState {
         self.give_back_closed(remembered);
         // Activating would drop the copy into an open split picker.
         if let Some(active) = snapshot.active().and_then(|active| copies.get(&active))
-            && (via_shortcut || self.browser.active_tab().map(Tab::id) == *shown)
+            && (via_shortcut || self.page_for_folder_undo() == *shown)
             && !self.has_split_picker()
         {
             self.omnibox.close();

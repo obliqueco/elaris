@@ -558,7 +558,7 @@ impl Browser {
             return;
         };
         self.decline_pending_install(&self.tabs[index]);
-        let tab = self.remove_tab_at(index, next);
+        let tab = self.remove_tab_at(index, next, Self::can_follow_close);
         id.release();
         self.release_view(&tab);
     }
@@ -658,7 +658,7 @@ impl Browser {
         // past the folder holding the tab before it.
         let insertion = section.range(destination.shown_tabs(), Tab::section).start + index;
 
-        let mut tab = self.remove_tab_at(source_index, None);
+        let mut tab = self.remove_tab_at(source_index, None, Self::shows);
         tab.link_source = None;
         tab.opener = None;
         let previous_zoom = self.page_zoom(&tab);
@@ -763,12 +763,17 @@ impl Browser {
         }
         let opener = self.tab(self.tab(id)?.opener?)?;
         let used_last = self.selection.recent_index(opener.id()) == Some(1);
-        (used_last && self.shows(opener)).then_some(opener.id())
+        (used_last && self.can_follow_close(opener)).then_some(opener.id())
     }
 
     /// Takes the tab out of the list. If it was active, shows the rest of its split, focused on
     /// `next` when that is a pane, else `next` alone, else its neighbour.
-    fn remove_tab_at(&mut self, index: usize, next: Option<TabId>) -> Tab {
+    fn remove_tab_at(
+        &mut self,
+        index: usize,
+        next: Option<TabId>,
+        wanted: impl Fn(&Self, &Tab) -> bool,
+    ) -> Tab {
         let id = self.tabs[index].id();
         if self.selection.active() == Some(id) {
             self.reset_input();
@@ -778,26 +783,24 @@ impl Browser {
         self.mark_session_changed();
         self.remove_from_split_showing(id, next);
         if self.selection.remove(id)
-            && let Some(next) = next.or_else(|| self.neighbour_in_space(index))
+            && let Some(next) = next.or_else(|| self.neighbour_in_space(index, wanted))
         {
             self.activate_tab(next);
         }
         tab
     }
 
-    /// The tab to show after the one at `index` left the list: the next one the active space
-    /// shows, else the one before. None when the space has no other tab.
-    fn neighbour_in_space(&self, index: usize) -> Option<TabId> {
-        let after = self.tabs.get(index..).unwrap_or_default();
+    /// The next eligible tab in the active space after the tab at `index` left, else the previous.
+    fn neighbour_in_space(
+        &self,
+        index: usize,
+        wanted: impl Fn(&Self, &Tab) -> bool,
+    ) -> Option<TabId> {
+        let (before, after) = self.tabs.split_at(index);
         after
             .iter()
-            .find(|tab| self.shows(tab))
-            .or_else(|| {
-                self.tabs[..index.min(self.tabs.len())]
-                    .iter()
-                    .rev()
-                    .find(|tab| self.shows(tab))
-            })
+            .chain(before.iter().rev())
+            .find(|tab| wanted(self, tab))
             .map(Tab::id)
     }
 

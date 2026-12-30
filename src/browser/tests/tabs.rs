@@ -330,6 +330,16 @@ fn closing_the_active_tab_activates_its_neighbour() {
 }
 
 #[test]
+fn closing_a_tab_still_opens_a_deferred_regular_neighbour() {
+    let (mut browser, _fake) = ready();
+    let current = browser.open_tab("current.example").unwrap();
+    let regular = browser.restore_tab("saved.example", "Saved", true).unwrap();
+    browser.close_tab(current);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(regular));
+    assert!(browser.tab(regular).unwrap().engine.opened);
+}
+
+#[test]
 fn finds_the_tab_beside_another_wrapping_around() {
     let (mut browser, _fake) = ready();
     let [a, b, c] = ["a.com", "b.com", "c.com"].map(|a| browser.open_tab(a).unwrap());

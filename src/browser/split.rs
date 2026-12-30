@@ -638,7 +638,7 @@ impl Browser {
     }
 
     /// Whether every tab of `split` shows in the active space.
-    fn shows_all(&self, split: &Split) -> bool {
+    pub(super) fn shows_all(&self, split: &Split) -> bool {
         split
             .tabs()
             .all(|id| self.tab(id).is_some_and(|tab| self.shows(tab)))

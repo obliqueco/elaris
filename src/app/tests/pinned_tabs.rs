@@ -5,7 +5,7 @@ use crate::engine::{Command, Engine, FakeEngine, TabUpdate, Update, ViewCommand}
 use crate::omnibox;
 use crate::shortcuts::{Shortcut, dispatch};
 use crate::tab::{TabId, TabSection};
-use elaris_core::settings::PinnedClose;
+use elaris_core::settings::{PinnedClose, TabLayout};
 use elaris_session::SessionTab;
 
 const HOME: &str = "https://home.example/";
@@ -67,6 +67,225 @@ fn answer_sleep(state: &mut AppState, fake: &FakeEngine, tab: TabId, kept: bool)
             .send(Update::SleepClosed(tab, Some(0)))
             .unwrap();
         state.browser.poll();
+    }
+}
+
+fn lone_pin(section: TabSection) -> (AppState, TabId) {
+    let mut state = AppState::new(Some(HOME));
+    let pin = state.browser.active_tab().unwrap().id();
+    state.browser.move_tab_to(pin, section, 0).unwrap();
+    (state, pin)
+}
+
+#[test]
+fn closing_a_new_tab_leaves_restored_pins_and_favourites_unopened() {
+    for section in [TabSection::Pinned, TabSection::Favourite] {
+        let (previous, _) = lone_pin(section);
+        let mut state = AppState::new(None);
+        state.restore_persistent_tabs(&previous.session_snapshot());
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        let pin = state.browser.tabs()[0].id();
+        assert!(state.browser.tab(pin).unwrap().engine.deferred_load);
+
+        let new = state.open_tab_in_front("elaris://newtab").unwrap();
+        state.close(new);
+        assert_eq!(state.browser.active_tab().map(Tab::id), None, "{section:?}");
+        assert!(!state.browser.tab(pin).unwrap().engine.opened);
+        assert!(
+            !fake
+                .commands
+                .try_iter()
+                .any(|cmd| matches!(cmd, Command::Open(..)))
+        );
+
+        state.activate(pin);
+        assert!(state.browser.tab(pin).unwrap().engine.opened);
+        let new = state.open_tab_in_front("elaris://newtab").unwrap();
+        state.close(new);
+        assert_eq!(state.browser.active_tab().map(Tab::id), Some(pin));
+    }
+}
+
+#[test]
+fn closing_a_new_tab_leaves_hibernated_pins_and_favourites_asleep() {
+    for section in [TabSection::Pinned, TabSection::Favourite] {
+        let (mut state, pin) = lone_pin(section);
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        state.browser.set_viewport([800.0, 600.0]);
+        state.browser.note_dark(false);
+        state.browser.poll();
+        state.sleep_now(pin);
+        approve_close(&mut state, &fake, pin);
+        answer_sleep(&mut state, &fake, pin, true);
+        assert!(state.browser.tab(pin).unwrap().asleep);
+
+        let new = state.open_tab_in_front("elaris://newtab").unwrap();
+        state.close(new);
+        assert_eq!(state.browser.active_tab().map(Tab::id), None, "{section:?}");
+        assert!(state.browser.tab(pin).unwrap().asleep);
+    }
+}
+
+#[test]
+fn closing_a_pin_switches_past_unopened_pins_to_a_live_favourite() {
+    let (mut state, favourite) = lone_pin(TabSection::Favourite);
+    let (engine, _fake) = Engine::fake();
+    state.browser.connect(engine);
+    let saved = state
+        .browser
+        .restore_tab_in_section("saved.example", "Saved", true, TabSection::Pinned)
+        .unwrap();
+    let new = state.open_tab_in_front("other.example").unwrap();
+    state
+        .browser
+        .move_tab_to(new, TabSection::Pinned, 1)
+        .unwrap();
+    state.close(new);
+    assert_eq!(state.browser.active_tab().map(Tab::id), Some(favourite));
+
+    let regular = state.open_tab_in_front("elaris://newtab").unwrap();
+    state.close(regular);
+    assert_eq!(state.browser.active_tab().map(Tab::id), Some(favourite));
+    assert!(state.browser.tab(saved).unwrap().engine.deferred_load);
+}
+
+fn close_folder_beside_unopened_pin(layout: TabLayout) -> (AppState, TabId) {
+    let mut state = AppState::new(Some("https://example.org/"));
+    state.settings.tab_layout = layout;
+    let active = state.browser.active_tab().unwrap().id();
+    let folder = state.browser.create_folder(&[active], "Work").unwrap();
+    let saved = state
+        .browser
+        .restore_tab_in_section(HOME, "Saved", true, TabSection::Pinned)
+        .unwrap();
+    state.close_folder(folder, &mut Tx::default());
+    assert!(state.browser.tab(active).is_none());
+    (state, saved)
+}
+
+#[test]
+fn closing_a_folder_leaves_unopened_pins_alone() {
+    let (state, saved) = close_folder_beside_unopened_pin(TabLayout::Vertical);
+    assert!(state.browser.active_tab().is_none());
+    assert!(state.browser.tab(saved).unwrap().engine.deferred_load);
+}
+
+#[test]
+fn horizontal_folder_undo_returns_from_an_untouched_start_tab_only() {
+    for navigate in [false, true] {
+        let (mut state, saved) = close_folder_beside_unopened_pin(TabLayout::Horizontal);
+        assert_eq!(active_url(&state), "elaris://newtab");
+        let start = state.browser.active_tab().unwrap().id();
+        if navigate {
+            state
+                .browser
+                .navigate(start, "https://later.example/")
+                .unwrap();
+        }
+        let undo = state.toasts.shown.last().unwrap().id;
+        crate::toast::Toasts::run_action(&mut state, undo, &mut Tx::default());
+        if navigate {
+            assert_eq!(active_url(&state), "https://later.example/");
+        } else {
+            assert_eq!(active_url(&state), "https://example.org/");
+        }
+        assert!(state.browser.tab(saved).unwrap().engine.deferred_load);
+    }
+}
+
+fn parked_split_with_sleeping_pin() -> (AppState, FakeEngine, TabId, TabId, TabId) {
+    let (mut state, fake, pin, peer) = window(true);
+    let fake = fake.unwrap();
+    state.browser.begin_split(pin, 0);
+    state.browser.place_split(peer, 1);
+    let new = state.browser.open_tab("elaris://newtab").unwrap();
+    state.sleep_now(pin);
+    answer_sleep(&mut state, &fake, pin, true);
+    assert_eq!(state.browser.active_tab().map(Tab::id), Some(new));
+    assert!(state.browser.tab(pin).unwrap().asleep);
+    assert_eq!(state.browser.split_members(peer), [pin, peer]);
+    assert!(state.browser.split.is_none());
+    fake.commands.try_iter().count();
+    (state, fake, pin, peer, new)
+}
+
+#[test]
+fn clearing_regular_tabs_does_not_wake_a_pin_through_its_split_peer() {
+    let (mut state, fake, pin, _, _) = parked_split_with_sleeping_pin();
+    state.clear_regular_tabs();
+    assert_eq!(state.browser.tabs().len(), 1);
+    assert!(state.browser.tab(pin).unwrap().asleep);
+    assert!(state.browser.active_tab().is_none());
+    assert!(
+        !fake
+            .commands
+            .try_iter()
+            .any(|cmd| matches!(cmd, Command::Open(id, ..) if id == pin))
+    );
+}
+
+#[test]
+fn only_explicitly_choosing_a_parked_split_wakes_its_sleeping_pin() {
+    for folder in [false, true] {
+        let (mut state, _fake, pin, peer, new) = parked_split_with_sleeping_pin();
+        if folder {
+            let work = state.browser.create_folder(&[new], "Work").unwrap();
+            state.close_folder(work, &mut Tx::default());
+        } else {
+            state.close(new);
+        }
+        assert!(state.browser.tab(new).is_none());
+        assert!(state.browser.tab(pin).unwrap().asleep, "folder: {folder}");
+        assert!(state.browser.active_tab().is_none());
+        state.activate(peer);
+        assert_eq!(state.browser.visible_tabs(), [Some(pin), Some(peer)]);
+        assert!(!state.browser.tab(pin).unwrap().asleep);
+    }
+}
+
+#[test]
+fn closing_can_show_a_shared_favourite_when_its_sleeping_split_peer_is_in_another_space() {
+    let (mut state, _fake, pin, peer, _) = parked_split_with_sleeping_pin();
+    let browser = &mut state.browser;
+    browser.move_tab_to(peer, TabSection::Favourite, 0).unwrap();
+    let work = browser
+        .create_space("Work", None, None, browser.active_profile())
+        .unwrap();
+    browser.focus_space(work);
+    let new = state.open_tab_in_front("elaris://newtab").unwrap();
+    state.close(new);
+    assert_eq!(state.browser.active_space(), work);
+    assert_eq!(state.browser.visible_tabs(), [Some(peer), None]);
+    assert_eq!(state.browser.split_members(peer), [pin, peer]);
+    assert!(state.browser.tab(pin).unwrap().asleep);
+}
+
+#[test]
+fn closing_a_folder_shows_the_split_peer_of_a_removed_sleeping_pin() {
+    for layout in [TabLayout::Vertical, TabLayout::Horizontal] {
+        let (mut state, fake, pin, peer, new) = parked_split_with_sleeping_pin();
+        state.settings.tab_layout = layout;
+        let work = state.browser.create_folder(&[pin, new], "Work").unwrap();
+        state.close_folder(work, &mut Tx::default());
+        assert_eq!(
+            state.browser.active_tab().map(Tab::id),
+            Some(peer),
+            "{layout:?}"
+        );
+        assert_eq!(state.browser.tabs().len(), 1);
+        assert!(
+            !fake
+                .commands
+                .try_iter()
+                .any(|cmd| matches!(cmd, Command::Open(id, ..) if id == pin))
+        );
+
+        let undo = state.toasts.shown.last().unwrap().id;
+        crate::toast::Toasts::run_action(&mut state, undo, &mut Tx::default());
+        assert_eq!(state.browser.tabs().len(), 3);
+        assert_eq!(active_url(&state), "elaris://newtab");
     }
 }
 

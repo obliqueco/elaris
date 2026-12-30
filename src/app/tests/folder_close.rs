@@ -260,6 +260,18 @@ fn a_mixed_split_is_not_brought_back_and_undo_leaves_the_tab_on_screen_alone() {
 }
 
 #[test]
+fn folder_undo_does_not_steal_focus_after_navigating_the_surviving_tab() {
+    let (mut state, tabs) = window(&["https://other.example/"]);
+    let folder = state.browser.create_folder(&tabs[..1], "Work").unwrap();
+    confirm_close(&mut state, folder);
+    assert_eq!(active(&state), Some(tabs[1]));
+    state.browser.navigate(tabs[1], "later.example").unwrap();
+    undo(&mut state);
+    assert!(folder_named(&state, "Work").is_some());
+    assert_eq!(active(&state), Some(tabs[1]));
+}
+
+#[test]
 fn deleting_the_active_folder_does_not_focus_an_unrelated_background_split() {
     let (mut state, tabs) = window(&["left.test", "right.test", "inside.test", "next.test"]);
     let folder = state.browser.create_folder(&[tabs[3]], "Work").unwrap();

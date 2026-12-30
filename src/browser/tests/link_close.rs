@@ -63,6 +63,20 @@ fn closing_a_link_tab_returns_to_a_regular_or_favourite_source() {
 }
 
 #[test]
+fn closing_a_link_tab_skips_a_hibernated_source() {
+    let (mut browser, fake, source, other) = source_and_other();
+    browser
+        .move_tab_to(source, TabSection::Favourite, 0)
+        .unwrap();
+    let link = open_link(&mut browser, &fake, source, true);
+    browser.reset_to_pinned_page(source, true).unwrap();
+
+    browser.close_tab(link);
+    assert_eq!(active(&browser), Some(other));
+    assert!(browser.tab(source).unwrap().asleep);
+}
+
+#[test]
 fn closing_a_popup_returns_to_its_opener_however_it_closes() {
     for by_page in [false, true] {
         let (mut browser, fake, source, _) = source_and_other();

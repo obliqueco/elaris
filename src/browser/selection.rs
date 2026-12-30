@@ -4,7 +4,18 @@
 
 use super::Browser;
 use crate::engine::ViewCommand;
-use crate::tab::{Tab, TabId};
+use crate::tab::{Tab, TabId, TabSection};
+
+impl Tab {
+    fn awake(&self) -> bool {
+        !self.asleep && !self.engine.sleep_requested
+    }
+
+    fn dormant_pin(&self) -> bool {
+        self.section() != TabSection::Regular
+            && (!self.awake() || self.engine.deferred_load && !self.engine.opened)
+    }
+}
 
 impl Browser {
     pub(crate) fn active_tab(&self) -> Option<&Tab> {
@@ -25,11 +36,23 @@ impl Browser {
         self.split = None;
     }
 
+    pub(crate) fn can_follow_close(&self, tab: &Tab) -> bool {
+        self.shows(tab)
+            && !tab.dormant_pin()
+            && !self.splits().any(|split| {
+                split.contains(tab.id())
+                    && self.shows_all(split)
+                    && split
+                        .tabs()
+                        .any(|id| self.tab(id).is_some_and(Tab::dormant_pin))
+            })
+    }
+
     /// The tab to show after `id` sleeps: the first awake tab after it, else the nearest one
     /// before it, as when closing a tab, skipping the tabs split with it. Internal pages count as
     /// awake: they never sleep.
     pub(crate) fn awake_neighbour(&self, id: TabId) -> Option<TabId> {
-        self.neighbour_outside_split(id, |tab| !tab.asleep && !tab.engine.sleep_requested)
+        self.neighbour_outside_split(id, |tab| tab.awake() && self.can_follow_close(tab))
     }
 
     /// The first tab after `id` that `wanted` accepts, else the nearest one before it, skipping
