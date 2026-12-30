@@ -135,7 +135,7 @@ fn read_tag(mut rest: &str) -> (Tag<'_>, &str) {
             comment.split_once("-->").map_or("", |(_, after)| after),
         );
     }
-    let boundary = |c: char| c.is_whitespace() || matches!(c, '<' | '>');
+    let boundary = |c: char| c.is_ascii_whitespace() || matches!(c, '<' | '>');
     let (name, after) = rest.split_at(rest.find(boundary).unwrap_or(rest.len()));
     let mut tag = Tag {
         name: name.trim_end_matches('/').to_ascii_lowercase(),
@@ -143,7 +143,7 @@ fn read_tag(mut rest: &str) -> (Tag<'_>, &str) {
     };
     rest = after;
     loop {
-        rest = rest.trim_start();
+        rest = rest.trim_ascii_start();
         if let Some(after) = rest.strip_prefix('>') {
             return (tag, after);
         }
@@ -152,11 +152,11 @@ fn read_tag(mut rest: &str) -> (Tag<'_>, &str) {
         }
         let end = rest.find(|c| boundary(c) || c == '=').unwrap_or(rest.len());
         let key = &rest[..end];
-        rest = rest[end..].trim_start();
+        rest = rest[end..].trim_ascii_start();
         let Some(value) = rest.strip_prefix('=') else {
             continue;
         };
-        let value = value.trim_start();
+        let value = value.trim_ascii_start();
         let (value, after) = match value.chars().next() {
             Some(quote @ ('"' | '\'')) => {
                 let Some(pair) = value[1..].split_once(quote) else {

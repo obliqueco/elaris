@@ -92,6 +92,15 @@ fn netscape_reads_whole_attributes_and_unquoted_urls() {
 }
 
 #[test]
+fn netscape_only_splits_attributes_on_ascii_whitespace() {
+    let html = "<A DATA-X\u{a0}HREF='wrong'\tHREF='https://a.test/'>Real</A>";
+    assert_eq!(
+        netscape::parse(html).other,
+        vec![Node::link("Real", "https://a.test/", 0)]
+    );
+}
+
+#[test]
 fn netscape_ignores_markup_in_title_comments_and_inline_attributes() {
     let html =
         r#"<A HREF="https://a.test">A<!-- </A><A href="wrong"> --> &amp; <b title=">">B</b></A>"#;
