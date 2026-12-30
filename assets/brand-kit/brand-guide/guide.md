@@ -1,6 +1,6 @@
-# Photon Browser — logo guide
+# Elaris — logo guide
 
-Use the SVG master whenever possible. Keep the original proportions and leave clear space of at least 10% of the logo height. Use the color logo on light surfaces, and the white version on dark surfaces. Monochrome versions intentionally merge color divisions.
+Use the SVG master whenever possible. Keep the original proportions and leave clear space of at least 10% of the logo height. Use the color logo on light surfaces, and the white version on dark surfaces. For banners and other large placements on dark backgrounds, use the [white orbit logo](../logo/logo-white-orbit.svg). Transparent gaps separate the ring from the planet. The solid white and black versions retain the silhouette.
 
 Palette: #76b4fb, #bbd9fc, #5e5dfb. Colors are estimated from the uploaded raster, not independently verified brand specifications.
 

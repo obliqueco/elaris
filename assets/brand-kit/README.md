@@ -14,4 +14,4 @@ Copy web/ contents into your site's /brand/ public directory, and social/ to /br
 Import AppIcon.appiconset into Xcode Assets.xcassets; select it as the app icon. The default source is opaque and square. Merge Android res/ into your app resources and the icon attribute into your existing manifest, resolving naming conflicts. Adaptive artwork fits inside the 66dp safe circle. Native resources have not been compiled in Xcode/Android Studio: preview them on device before release.
 
 ## Source
-All technical files use the same stored vector revision. Kit logo exports remain transparent even if you preview the SVG on white. Mockups are illustrative; no physical merchandise is included. This local edition has no payment or order processing.
+The [white orbit logo](logo/logo-white-orbit.svg) has its own SVG master and transparent PNGs at 512, 1024 and 2048 pixels. Kit logo exports remain transparent even if you preview the SVG on white. Mockups are illustrative; no physical merchandise is included. This local edition has no payment or order processing.
