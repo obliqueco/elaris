@@ -1093,6 +1093,183 @@ fn jumping_to_tall_spaces_reveals_the_new_space_button() {
 }
 
 #[test]
+fn switching_tabs_preserves_the_settings_scroll_position() {
+    let mut state = settings_state(KEYBOARD_CATEGORY);
+    let settings = state.browser.active_tab().unwrap().id();
+    let other = state.browser.open_tab("elaris://history").unwrap();
+    let mut ui = runtime(state);
+    let [x, y, w, h] = rect(&ui, SCROLL).unwrap();
+    ui.wheel(x + w / 2.0, y + h / 2.0, -640.0);
+    for _ in 0..40 {
+        ui.frame(0.016);
+    }
+    let scrolled = rect(&ui, KEYBOARD_CATEGORY).unwrap()[1];
+    assert!(scrolled < y);
+    click(&mut ui, &format!("tab-{}", other.raw()));
+    assert!(rect(&ui, SCROLL).is_none());
+    click(&mut ui, &format!("tab-{}", settings.raw()));
+    assert_eq!(rect(&ui, KEYBOARD_CATEGORY).unwrap()[1], scrolled);
+
+    click(&mut ui, "settings-general-nav");
+    assert!(rect(&ui, "settings-general").unwrap()[1] >= y);
+}
+
+fn show_tab(ui: &mut Runtime<AppState>, tab: crate::tab::TabId) {
+    ui.update(|state, _| state.activate(tab));
+    ui.frame(0.016);
+}
+
+fn scroll_settings(ui: &mut Runtime<AppState>, key: &str) {
+    ui.update(|_, tx| tx.scroll_to_instant(SCROLL, 0.0, 280.0));
+    ui.frame(0.016);
+    assert!(rect(ui, key).unwrap()[1] < rect(ui, SCROLL).unwrap()[1]);
+}
+
+#[test]
+fn layout_scroll_survives_tab_switches_with_a_pinned_or_inline_preview() {
+    let pixel_positions = |ui: &Runtime<AppState>| {
+        ["settings-layout", "layout-preview"].map(|key| rect(ui, key).unwrap()[1].round())
+    };
+    for size in [(1500.0, 1000.0), (720.0, 360.0)] {
+        let mut state = settings_state("settings-layout");
+        let settings = state.browser.active_tab().unwrap().id();
+        let other = state.browser.open_tab("elaris://history").unwrap();
+        let mut ui = runtime_sized(state, size);
+        scroll_settings(&mut ui, "settings-layout");
+        let scrolled = pixel_positions(&ui);
+        show_tab(&mut ui, other);
+        show_tab(&mut ui, settings);
+        assert_eq!(pixel_positions(&ui), scrolled);
+    }
+}
+
+#[test]
+fn switching_tabs_keeps_the_same_search_but_does_not_undo_clearing_it() {
+    let mut state = settings_state(KEYBOARD_CATEGORY);
+    let settings = state.browser.active_tab().unwrap().id();
+    let other = state.browser.open_tab("elaris://history").unwrap();
+    state.settings_search.replace_text("tab");
+    let mut ui = runtime_sized(state, (700.0, 640.0));
+    let top = rect(&ui, SCROLL).unwrap()[1];
+    let results = "settings-search-results";
+    scroll_settings(&mut ui, results);
+    let scrolled = rect(&ui, results).unwrap()[1];
+    show_tab(&mut ui, other);
+    show_tab(&mut ui, settings);
+    assert!((rect(&ui, results).unwrap()[1] - scrolled).abs() < 0.5);
+    click(&mut ui, "settings-clear-search");
+    show_tab(&mut ui, other);
+    show_tab(&mut ui, settings);
+    assert!(rect(&ui, KEYBOARD_CATEGORY).unwrap()[1] >= top);
+}
+
+#[test]
+fn an_enter_tap_in_one_frame_reveals_the_selected_setting() {
+    let mut ui = runtime_sized(settings_state(KEYBOARD_CATEGORY), (1280.0, 480.0));
+    ui.update(|_, tx| tx.focus(super::shell::SEARCH_FIELD, false));
+    ui.frame(0.016);
+    ui.ime(elaris_ui::Ime::Commit(
+        "show the send feedback button".into(),
+    ));
+    ui.frame(0.016);
+    assert!(rect(&ui, "result-setting-feedback-button").is_some());
+    let enter = elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Enter,
+        mods: Default::default(),
+    };
+    ui.key(enter.clone());
+    ui.key_up(enter);
+    ui.frame(0.016);
+    assert_eq!(
+        ui.state.settings_highlight.as_ref().unwrap().0,
+        "setting-feedback-button"
+    );
+    let [_, top, _, height] = rect(&ui, SCROLL).unwrap();
+    let [_, y, _, h] = rect(&ui, "setting-highlight").unwrap();
+    assert!(
+        y >= top && y + h <= top + height,
+        "highlight {y}+{h} in {top}+{height}"
+    );
+}
+
+#[test]
+fn settings_history_does_not_carry_the_previous_category_scroll() {
+    let mut state = settings_state("settings-layout");
+    state.show_settings_category(KEYBOARD_CATEGORY);
+    let settings = state.browser.active_tab().unwrap().id();
+    let other = state.browser.open_tab("elaris://history").unwrap();
+    let mut ui = runtime_sized(state, (1280.0, 480.0));
+    for (from, to) in [
+        (KEYBOARD_CATEGORY, "settings-layout"),
+        ("settings-layout", KEYBOARD_CATEGORY),
+    ] {
+        scroll_settings(&mut ui, from);
+        ui.update(|state, _| {
+            if from == KEYBOARD_CATEGORY {
+                state.browser.go_back(settings);
+            } else {
+                state.browser.go_forward(settings);
+            }
+        });
+        ui.frame(0.016);
+        let y = rect(&ui, to).unwrap()[1];
+        let top = rect(&ui, SCROLL).unwrap()[1];
+        assert!(y >= top, "{from} -> {to}: {y} < {top}");
+        show_tab(&mut ui, other);
+        show_tab(&mut ui, settings);
+        assert!(rect(&ui, to).unwrap()[1] >= top);
+    }
+}
+
+#[test]
+fn settings_scroll_does_not_cross_searches_in_other_spaces_or_windows() {
+    let mut state = settings_state(KEYBOARD_CATEGORY);
+    let home = state.browser.active_space();
+    let settings = state.browser.active_tab().unwrap().id();
+    let work = state
+        .browser
+        .create_space("Work", None, None, state.browser.active_profile())
+        .unwrap();
+    assert!(state.browser.focus_space(work));
+    let other = state
+        .browser
+        .open_tab("elaris://settings/keyboard")
+        .unwrap();
+    assert_ne!(settings, other);
+    state.activate(settings);
+    let mut ui = runtime(state);
+    let top = rect(&ui, SCROLL).unwrap()[1];
+    scroll_settings(&mut ui, KEYBOARD_CATEGORY);
+    show_tab(&mut ui, other);
+    assert_eq!(ui.state.browser.active_space(), work);
+    assert!(rect(&ui, KEYBOARD_CATEGORY).unwrap()[1] >= top);
+    ui.update(|_, tx| tx.focus(super::shell::SEARCH_FIELD, false));
+    ui.frame(0.016);
+    ui.ime(elaris_ui::Ime::Commit("tab".into()));
+    ui.frame(0.016);
+    show_tab(&mut ui, settings);
+    assert_eq!(ui.state.browser.active_space(), home);
+    assert!(rect(&ui, "settings-search-results").unwrap()[1] >= top);
+
+    scroll_settings(&mut ui, "settings-search-results");
+    let mut destination = AppState::new(None);
+    destination.settings_search.replace_text("ta");
+    ui.state
+        .browser
+        .transfer_tab(
+            &mut destination.browser,
+            settings,
+            crate::tab::TabSection::Regular,
+            0,
+        )
+        .unwrap();
+    let moved = runtime(destination);
+    assert!(
+        rect(&moved, "settings-search-results").unwrap()[1] >= rect(&moved, SCROLL).unwrap()[1]
+    );
+}
+
+#[test]
 fn bookmark_import_returns_an_adjacent_settings_pane_to_the_top() {
     let mut state = settings_state("settings-bookmarks");
     let settings = state.browser.active_tab().unwrap().id();
