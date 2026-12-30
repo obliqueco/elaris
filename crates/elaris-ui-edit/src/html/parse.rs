@@ -227,6 +227,26 @@ pub(crate) fn parse_html(html: &str) -> TextEdit {
             }
 
             if !is_closing {
+                if self_closing {
+                    if tag == "hr" && in_pre == 0 {
+                        deferred_br = None;
+                        start_new_paragraph(
+                            &mut text,
+                            &mut blocks,
+                            &mut active_marks,
+                            &mut marks,
+                            &mut line_has_block,
+                            &mut line_open,
+                            &mut line_has_content,
+                            Block::Rule,
+                            in_pre,
+                        );
+                        line_has_block = true;
+                        line_open = false;
+                        line_has_content = true;
+                    }
+                    continue;
+                }
                 match tag.as_str() {
                     "ul" => {
                         list_stack.push(ListKind::Bullet);
@@ -317,23 +337,6 @@ pub(crate) fn parse_html(html: &str) -> TextEdit {
                             in_pre,
                         );
                     }
-                    "hr" if in_pre == 0 => {
-                        deferred_br = None;
-                        start_new_paragraph(
-                            &mut text,
-                            &mut blocks,
-                            &mut active_marks,
-                            &mut marks,
-                            &mut line_has_block,
-                            &mut line_open,
-                            &mut line_has_content,
-                            Block::Rule,
-                            in_pre,
-                        );
-                        line_has_block = true;
-                        line_open = false;
-                        line_has_content = true;
-                    }
                     _ => {}
                 }
 
@@ -411,10 +414,8 @@ pub(crate) fn parse_html(html: &str) -> TextEdit {
                     }
                 }
 
-                if !self_closing {
-                    *open_tags.entry(tag.clone()).or_default() += 1;
-                    stack.push(frame);
-                }
+                *open_tags.entry(tag.clone()).or_default() += 1;
+                stack.push(frame);
             } else {
                 // Closing tag
                 let pos = text.len();

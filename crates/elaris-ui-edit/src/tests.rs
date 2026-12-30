@@ -1031,3 +1031,37 @@ fn ime_preedit_cursor_uses_ordered_utf8_boundaries() {
         }));
     }
 }
+
+#[test]
+fn plain_edit_clears_pristine_and_max_len_caps_newline_and_multi_caret() {
+    let mut plain = TextEdit::new("hello");
+    assert!(plain.is_pristine());
+    plain.set_caret(5);
+    plain.key(&k(Key::Text("!".into())), None);
+    assert_eq!(plain.text, "hello!");
+    assert!(!plain.is_pristine());
+
+    let mut capped = TextEdit::new("abcd");
+    capped.set_max_len(Some(4));
+    capped.set_caret(4);
+    capped.key(&k(Key::Enter), None);
+    assert_eq!(capped.text, "abcd");
+
+    let mut multi = TextEdit::new("ab");
+    multi.set_max_len(Some(4));
+    multi.set_caret(0);
+    multi.add_caret(2);
+    multi.key(&k(Key::Text("xy".into())), None);
+    assert_eq!(multi.text, "xyab");
+    assert_eq!(multi.text.chars().count(), 4);
+    multi.key(&k(Key::Text("z".into())), None);
+    assert_eq!(multi.text, "xyab");
+}
+
+#[test]
+fn self_closing_html_tags_do_not_leak_marks_or_blocks() {
+    let parsed = TextEdit::from_html("<b/><pre/><ul/><span style=\"font-weight:bold\"/>plain<hr/>after");
+    assert_eq!(parsed.text, "plain\n\nafter");
+    assert!(parsed.marks().is_empty());
+    assert_eq!(parsed.blocks(), &[Block::Paragraph, Block::Rule, Block::Paragraph]);
+}

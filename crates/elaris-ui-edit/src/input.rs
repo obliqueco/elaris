@@ -11,8 +11,11 @@ impl TextEdit {
             return;
         }
         self.sync_invariants();
-        let before = self.snapshot();
         let (a, b) = self.range();
+        if self.fit(a, b, "\n").is_empty() {
+            return;
+        }
+        let before = self.snapshot();
         let inserted_marks =
             self.typing.take_at((self.anchor, self.focus)).unwrap_or_else(|| self.inherited_marks_at(a));
         self.apply_text_and_attr_replace((a, b), "\n", &inserted_marks, Some(block_for_new_line), soft);
@@ -415,7 +418,13 @@ impl TextEdit {
                             let j = self.model_index_nearest(j);
                             if j == self.focus { if down { n } else { 0 } } else { j }
                         }
-                        None => n,
+                        None => {
+                            if down {
+                                n
+                            } else {
+                                0
+                            }
+                        }
                     }
                 } else if down {
                     n

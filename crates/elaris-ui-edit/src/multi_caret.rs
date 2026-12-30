@@ -499,6 +499,25 @@ impl TextEdit {
             merged.push((p, (a, b), s));
         }
 
+        if let Some(max) = self.max_len {
+            let deleted: usize = merged.iter().map(|&(_, (a, b), _)| self.text[a..b].chars().count()).sum();
+            let kept = self.text.chars().count().saturating_sub(deleted);
+            let mut room = max.saturating_sub(kept);
+            let mut had_insert = false;
+            for &mut (_, _, ref mut s) in &mut merged {
+                if !s.is_empty() {
+                    had_insert = true;
+                    let fitted = Self::fit_to_budget(s, room);
+                    room = room.saturating_sub(fitted.chars().count());
+                    let new_len = fitted.len();
+                    s.truncate(new_len);
+                }
+            }
+            if had_insert && merged.iter().all(|(_, _, s)| s.is_empty()) {
+                return;
+            }
+        }
+
         let before = self.snapshot();
         self.typing = Typing::Inherited;
 

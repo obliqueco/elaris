@@ -110,6 +110,7 @@ impl TextEdit {
             self.anchor = a + ins_len;
             self.focus = self.anchor;
             self.cancel_composition();
+            self.mark_edited();
             return;
         }
         let line_a = self.line_of_byte(a);
@@ -253,16 +254,10 @@ impl TextEdit {
     /// app's `insert`), so the field itself keeps the limit; a composition still shows in full
     /// while it's composed, as a browser's `maxlength` field lets it, and only what's committed
     /// is cut. Text already longer (set by the app) isn't cut, only kept from growing.
-    fn fit<'s>(&self, a: usize, b: usize, s: &'s str) -> std::borrow::Cow<'s, str> {
+    pub(super) fn fit_to_budget(s: &str, room: usize) -> &str {
         use unicode_segmentation::UnicodeSegmentation;
-        let Some(max) = self.max_len else { return s.into() };
-        if s.is_empty() || a.saturating_add(self.text.len() - b).saturating_add(s.len()) <= max {
-            return s.into();
-        }
-        let kept = self.text[..a].chars().count() + self.text[b..].chars().count();
-        let room = max.saturating_sub(kept);
         if s.chars().count() <= room {
-            return s.into();
+            return s;
         }
         let mut used = 0;
         let end = s
@@ -273,7 +268,16 @@ impl TextEdit {
             })
             .last()
             .map_or(0, |(i, g)| i + g.len());
-        s[..end].to_string().into()
+        &s[..end]
+    }
+
+    pub(super) fn fit<'s>(&self, a: usize, b: usize, s: &'s str) -> &'s str {
+        let Some(max) = self.max_len else { return s };
+        if s.is_empty() || a.saturating_add(self.text.len() - b).saturating_add(s.len()) <= max {
+            return s;
+        }
+        let kept = self.text[..a].chars().count() + self.text[b..].chars().count();
+        Self::fit_to_budget(s, max.saturating_sub(kept))
     }
 
     pub(crate) fn replace(&mut self, (mut a, mut b): (usize, usize), s: &str, kind: EditKind) {
@@ -281,8 +285,7 @@ impl TextEdit {
             (a, b) = (0, self.text.len());
         }
         let inserting = !s.is_empty();
-        let fitted = self.fit(a, b, s);
-        let s: &str = &fitted;
+        let s = self.fit(a, b, s);
         // Full: a key or paste cut to nothing changes nothing (a selection stays), and one that
         // adds nothing over no selection is no edit.
         if s.is_empty() && (inserting || a == b) && self.max_len.is_some() {
