@@ -180,6 +180,29 @@ fn the_new_tab_panel_does_not_cut_off_its_own_shadow() {
 }
 
 #[test]
+fn the_dim_covers_the_window_during_fade_and_resize() {
+    let mut window = window(false);
+    toggle(&mut window);
+    for size in [(1000.0, 700.0), (800.0, 600.0)] {
+        window.set_viewport(size, 1.0);
+        window.frame(FRAME);
+        let elements = window.elements();
+        let find = |key| {
+            elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        let dim = find(DIM);
+        assert_eq!(dim.radius, 0.0);
+        assert_eq!(dim.rect, find("window").rect);
+        let place = find("omnibox-place");
+        assert!(place.clips);
+        assert_eq!(place.rect, dim.rect);
+    }
+}
+
+#[test]
 fn only_new_tab_mode_uses_the_stronger_dim() {
     use crate::ui::theme;
 

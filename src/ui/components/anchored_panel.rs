@@ -147,21 +147,9 @@ impl AnchoredPanel {
             1.0
         };
         let panel = self.host(cx, theme, panel);
-        col()
-            .key(scrim)
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .radius(theme::WINDOW_RADIUS)
-            .continuous_corners()
-            .clip_rounded(theme::WINDOW_RADIUS)
-            .px(theme::FIELD_PADDING + 4.0)
-            .items_center()
+        place(scrim)
             .fill(scrim_color(theme, dim))
             .pt(self.top)
-            .pb(theme::FIELD_PADDING)
-            .justify_start()
-            .transition(Transition::none())
             .child(panel)
     }
 
@@ -190,8 +178,6 @@ impl AnchoredPanel {
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
-            .radius(theme::WINDOW_RADIUS)
-            .continuous_corners()
             .fill(scrim.alpha(scrim.a * share))
             .transition(theme::omnibox_dim_reveal(self.reduced))
             .a11y_hidden();
@@ -218,15 +204,15 @@ impl AnchoredPanel {
     }
 }
 
-/// Where a [`AnchoredPanel::float`]ing panel stands. It stays mounted, empty, while the panel is
-/// closed: only what is inside a mounted parent can play its exit, and fading the parent itself
-/// would isolate the glass from the page.
+/// The window owns the corner shape. Keep the omnibox host mounted through dismissal
+/// so the dim can fade independently without isolating the glass from the page.
 pub(in crate::ui) fn place(key: &'static str) -> El {
     col()
         .key(key)
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
+        .clip_soft(0.0)
         .px(theme::FIELD_PADDING + 4.0)
         .pb(theme::FIELD_PADDING)
         .items_center()
