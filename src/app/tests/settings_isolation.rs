@@ -404,6 +404,222 @@ fn profiles_share_the_browsers_controls_but_not_their_search_or_data_by_default(
     assert_eq!(theirs.page_zoom, defaults.page_zoom);
 }
 
+fn edit_tab_settings_before_the_other_window_polls(mut desk: Desk) {
+    let mut other = AppState::new_window();
+    assert_eq!(other.window_profile(), ProfileId::DEFAULT);
+    desk.state.set_switch_to_link_tabs(true);
+    other.set_split_all_titles(false);
+    for window in [&mut desk.state, &mut other] {
+        window.sync_shared_settings();
+        assert!(window.settings.switch_to_link_tabs);
+        assert!(!window.settings.split_all_titles);
+    }
+    crate::app::unregister_window(other.window_id);
+    drop(other);
+    desk.config(ProfileId::DEFAULT);
+    let root = std::mem::replace(&mut desk.root, tempfile::tempdir().unwrap());
+    drop(desk);
+    let _host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let reopened = AppState::new_window();
+    assert!(reopened.settings.switch_to_link_tabs);
+    assert!(!reopened.settings.split_all_titles);
+    crate::app::unregister_window(reopened.window_id);
+}
+
+#[test]
+fn unpolled_windows_keep_both_edits_to_their_own_tab_settings() {
+    edit_tab_settings_before_the_other_window_polls(Desk::new());
+}
+
+#[test]
+fn unpolled_windows_keep_both_edits_to_shared_tab_settings() {
+    edit_tab_settings_before_the_other_window_polls(Desk::sharing_by_default());
+}
+
+#[test]
+fn unpolled_windows_preserve_independent_shortcut_edits() {
+    use crate::shortcuts::Shortcut::{DuplicateTab, Find, NewTab};
+
+    for shared in [false, true] {
+        let mut desk = if shared {
+            Desk::sharing_by_default()
+        } else {
+            Desk::new()
+        };
+        desk.state.clear_shortcut(NewTab);
+        let mut other = AppState::new_window();
+        desk.state.clear_shortcut(Find);
+        other.clear_shortcut(DuplicateTab);
+        desk.state.reset_shortcut(NewTab);
+        for window in [&mut desk.state, &mut other] {
+            window.sync_shared_settings();
+            assert!(!window.shortcut_customized(NewTab));
+            assert!(window.shortcut_customized(Find));
+            assert!(window.shortcut_customized(DuplicateTab));
+        }
+        crate::app::unregister_window(other.window_id);
+    }
+}
+
+#[test]
+fn unpolled_windows_never_restore_a_removed_shields_exception() {
+    for toggle_site in [false, true] {
+        let mut desk = Desk::new();
+        desk.change_settings(ProfileId::DEFAULT, |settings| {
+            let sites = &mut settings.content_blocking.disabled_sites;
+            sites.insert("a.example".into());
+            if !toggle_site {
+                sites.insert("b.example".into());
+            }
+        });
+        desk.state.sync_shared_settings();
+        let mut other = AppState::new_window();
+        let url = "https://b.example/";
+        let tab = other.browser.open_tab(url).unwrap();
+        other.browser.activate_tab(tab);
+        other
+            .browser
+            .tab_mut(tab)
+            .unwrap()
+            .update(crate::engine::TabUpdate::NavigationCommitted(url.into()));
+        desk.state.remove_shields_exception("a.example");
+        if toggle_site {
+            other.apply_shields(crate::shields::Action::ToggleSite, &mut Tx::default());
+        } else {
+            other.remove_shields_exception("b.example");
+        }
+        for window in [&mut desk.state, &mut other] {
+            window.sync_shared_settings();
+            let sites = &window.settings.content_blocking.disabled_sites;
+            assert!(!sites.contains("a.example"));
+            assert_eq!(sites.contains("b.example"), toggle_site);
+        }
+        assert!(!desk.config(ProfileId::DEFAULT).contains("a.example"));
+        crate::app::unregister_window(other.window_id);
+    }
+}
+
+#[test]
+fn unpolled_windows_keep_tab_and_profile_edits_when_hiding_feedback() {
+    let mut desk = Desk::new();
+    let mut other = AppState::new_window();
+    desk.state.set_switch_to_link_tabs(true);
+    desk.state.set_confirm_quit(false);
+    other.set_show_feedback_bar(false);
+    for window in [&mut desk.state, &mut other] {
+        window.sync_shared_settings();
+        assert!(window.settings.switch_to_link_tabs);
+        assert!(!window.settings.confirm_quit);
+        assert!(!window.settings.show_feedback_bar);
+    }
+    crate::app::unregister_window(other.window_id);
+}
+
+#[test]
+fn unpolled_windows_apply_the_last_layout_preset_in_full() {
+    use elaris_core::settings::LayoutPresetId::{Dynamic, Horizontal};
+
+    let mut desk = Desk::sharing_by_default();
+    let mut other = AppState::new_window();
+    desk.state.set_layout_preset(Horizontal);
+    other.set_layout_preset(Dynamic);
+    for window in [&mut desk.state, &mut other] {
+        window.sync_shared_settings();
+        assert_eq!(window.layout_preset(), Some(Dynamic));
+    }
+    crate::app::unregister_window(other.window_id);
+}
+
+#[test]
+fn unpolled_windows_keep_the_new_provider_when_saving_a_keyword() {
+    let mut desk = Desk::new();
+    let mut other = AppState::new_window();
+    other.edit_search_keyword(SearchEngine::Bing);
+    other.keyword_form.input.replace_text("findhere");
+    desk.state.set_search_engine(SearchEngine::DuckDuckGo);
+    other.save_search_keyword(&mut Tx::default());
+    for window in [&mut desk.state, &mut other] {
+        window.sync_shared_settings();
+        assert_eq!(window.settings.search_engine, SearchEngine::DuckDuckGo);
+        assert_eq!(
+            window.settings.engine_for_keyword("findhere"),
+            Some(SearchEngine::Bing)
+        );
+    }
+    crate::app::unregister_window(other.window_id);
+}
+
+#[test]
+fn unpolled_windows_never_choose_or_remove_a_replacement_engine_by_index() {
+    let mut desk = Desk::new();
+    add_search_engine(&mut desk.state, "old", "https://old.example/?q=%s");
+    let mut choosing = AppState::new_window();
+    let mut removing = AppState::new_window();
+    desk.state.remove_search_engine(0);
+    add_search_engine(&mut desk.state, "new", "https://new.example/?q=%s");
+    choosing.set_search_engine(SearchEngine::Custom(0));
+    removing.remove_search_engine(0);
+    desk.state.sync_shared_settings();
+    assert_eq!(desk.state.settings.search_engine, SearchEngine::default());
+    let engines = &desk.state.settings.custom_search_engines;
+    assert_eq!(engines.len(), 1);
+    assert_eq!(engines[0].key(), "new");
+    crate::app::unregister_window(choosing.window_id);
+    crate::app::unregister_window(removing.window_id);
+}
+
+#[test]
+fn unpolled_windows_keep_a_completed_filter_save_on_an_unrelated_edit() {
+    let shared = crate::profiles::ProfileShared::detached();
+    let mut state = AppState::new_in(&shared, None);
+    let (saved, reply) = std::sync::mpsc::channel();
+    let filters = "||saved.example^";
+    let applied = shared.await_filter_write(String::new(), filters.into(), reply);
+    saved.send(Ok(())).unwrap();
+    state.set_confirm_quit(false);
+    state.sync_shared_settings();
+    assert_eq!(applied.try_recv().unwrap(), Ok(true));
+    assert_eq!(state.settings.content_blocking.custom_filters, filters);
+    assert!(!state.settings.confirm_quit);
+}
+
+#[test]
+fn unpolled_windows_keep_completed_filters_in_the_active_shields_policy() {
+    use crate::shields::Job;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let mut desk = Desk::new();
+    let services = desk.host.services(ProfileId::DEFAULT).unwrap();
+    let shared = services.shared();
+    let state = &mut desk.state;
+    state.settings.content_blocking.lists.clear();
+    shared.publish_settings(&state.settings);
+    shared
+        .shields
+        .configure(services.lease(), &state.settings.content_blocking, false);
+    let (hold, release) = mpsc::sync_channel(0);
+    assert!(shared.shields.submit(Job::Barrier(hold)));
+    let (saved, reply) = mpsc::channel();
+    let filters = "||saved.example^";
+    let applied = shared.await_filter_write(String::new(), filters.into(), reply);
+    saved.send(Ok(())).unwrap();
+    state.set_aggressive_shields(true);
+    state.sync_shared_settings();
+    let (done, ready) = mpsc::sync_channel(0);
+    assert!(shared.shields.submit(Job::Barrier(done)));
+    release.recv_timeout(Duration::from_secs(10)).unwrap();
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(applied.try_recv().unwrap(), Ok(true));
+    let config = &state.settings.content_blocking;
+    assert_eq!(config.custom_filters, filters);
+    assert!(config.aggressive);
+    let policy = shared.shields.policy(config, false);
+    assert!(policy.enabled);
+    let active = policy.filters().unwrap().to_str().unwrap();
+    assert!(active.contains(filters));
+}
+
 /// Shares `groups` from the window's profile, as the dialog does.
 fn share<const N: usize>(state: &mut AppState, groups: [SettingsGroup; N]) {
     state.edit_sharing();

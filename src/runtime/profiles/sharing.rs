@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use elaris_core::config;
-use elaris_core::settings::Settings;
+use elaris_core::settings::{Settings, SettingsChange};
 use elaris_core::shared_settings::{SettingsGroup, SharedSettings};
 
 /// [`SharedSettings`] with the file they are saved to. The default shares nothing and has no file.
@@ -106,15 +106,8 @@ impl Sharing {
         });
     }
 
-    /// Takes the values of `group` from `settings`. False when the group is not shared.
-    pub(super) fn update(&self, group: SettingsGroup, settings: &Settings) -> bool {
-        self.edit(|shared| {
-            let shares = shared.shares(group);
-            if shares {
-                shared.update(group, settings);
-            }
-            shares
-        })
+    pub(super) fn update(&self, change: &SettingsChange, settings: &Settings) -> bool {
+        change.group().is_some() && self.edit(|shared| shared.update_setting(change, settings))
     }
 
     pub(crate) fn reset(&self) {

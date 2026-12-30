@@ -68,7 +68,9 @@ macro_rules! groups {
     ($($group:ident {
         $($change:ident => $field:ident,)*
         ; apart { $($(#[$cfg:meta])* $apart:ident,)* }
-    })*) => {
+    })* ; own {
+        $($local:ident => $own:ident,)*
+    }) => {
         /// Copies the settings of `group`, and nothing else.
         fn copy(group: SettingsGroup, from: &Settings, to: &mut Settings) {
             match group {
@@ -95,6 +97,65 @@ macro_rules! groups {
             match change {
                 $($(SettingsChange::$change(..) => Some(SettingsGroup::$group),)*)*
                 _ => None,
+            }
+        }
+
+        impl SettingsChange {
+            pub fn apply_to_latest(&self, latest: &mut Settings, edited: &Settings) {
+                match self {
+                    $($(Self::$change(value) => latest.$field.clone_from(value),)*)*
+                    $(Self::$local(value) => latest.$own.clone_from(value),)*
+                    Self::SidebarWidth(width) => latest.sidebar_width = Some(*width),
+                    Self::Font(font) => {
+                        latest.set_font(font);
+                    }
+                    Self::SearchEngine(_) | Self::SearchEngines(_) | Self::SearchKeyword(..) => {
+                        copy(SettingsGroup::Search, edited, latest);
+                    }
+                    Self::AutomaticUpdate {
+                        checks: true,
+                        enabled,
+                    } => latest.automatic_update_checks = *enabled,
+                    Self::AutomaticUpdate {
+                        checks: false,
+                        enabled,
+                    } => latest.automatic_update_downloads = *enabled,
+                    Self::SiteZoom(origin, Some(zoom)) => {
+                        latest.site_zoom.insert(origin.clone(), *zoom);
+                    }
+                    Self::SiteZoom(origin, None) => {
+                        latest.site_zoom.remove(origin);
+                    }
+                    Self::AccentColor(value) => {
+                        latest.set_accent_color(*value);
+                    }
+                    Self::ExtensionWarningAcknowledged => {
+                        latest.extension_warning_acknowledged = true;
+                    }
+                    Self::SiteForceDark(host, crate::settings::SiteForceDark::FollowGlobal) => {
+                        latest.site_force_dark.remove(host);
+                    }
+                    Self::SiteForceDark(host, choice) => {
+                        latest.site_force_dark.insert(host.clone(), *choice);
+                    }
+                    Self::ContentBlocking(value) => latest.content_blocking.enabled = *value,
+                    Self::ShieldsAggressive(value) => latest.content_blocking.aggressive = *value,
+                    Self::ShieldsExceptions(value) => {
+                        latest.content_blocking.disabled_sites.clone_from(value)
+                    }
+                    Self::ContentBlockingList(list, true) => {
+                        latest.content_blocking.lists.insert(*list);
+                    }
+                    Self::ContentBlockingList(list, false) => {
+                        latest.content_blocking.lists.remove(list);
+                    }
+                    Self::ContentBlockingCustomFilters(value) => {
+                        latest.content_blocking.custom_filters.clone_from(value)
+                    }
+                    Self::ShieldsAdSources(sources) => {
+                        latest.content_blocking.ad_sources.clone_from(sources)
+                    }
+                }
             }
         }
     };
@@ -156,6 +217,28 @@ groups! {
     Keyboard {
         KeyBindings => keybindings,
         ; apart {}
+    }
+    ; own {
+        ConfirmQuit => confirm_quit,
+        GlobalPrivacyControl => global_privacy_control,
+        ClearOnQuit => clear_on_quit,
+        PageZoom => page_zoom,
+        Autoplay => autoplay,
+        SeparateFavourites => separate_favourites,
+        ArchiveHours => archive_hours,
+        LinkRoutes => link_routes,
+        ShowFeedbackBar => show_feedback_bar,
+        WindowDecorations => window_decorations,
+        RuneCompositor => rune_compositor,
+        ShowDockTag => show_dock_tag,
+        DownloadDirectory => download_directory,
+        AskDownloadLocation => ask_download_location,
+        HideIdleDownloadsButton => hide_idle_downloads_button,
+        Startup => startup,
+        PinnedExtensions => pinned_extensions,
+        ExtensionAccess => extension_access,
+        KeepAwakeSites => keep_awake_sites,
+        WebpageThemes => webpage_themes,
     }
 }
 
@@ -244,6 +327,14 @@ impl SharedSettings {
     /// Takes the shared values of `group` from `settings`.
     pub fn update(&mut self, group: SettingsGroup, settings: &Settings) {
         copy(group, settings, &mut self.values);
+    }
+
+    pub fn update_setting(&mut self, change: &SettingsChange, settings: &Settings) -> bool {
+        if !change.group().is_some_and(|group| self.shares(group)) {
+            return false;
+        }
+        change.apply_to_latest(&mut self.values, settings);
+        true
     }
 
     /// Puts the shared values over a profile's own.

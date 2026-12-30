@@ -257,16 +257,19 @@ impl ProfileShared {
     }
 
     /// A window that hasn't polled yet must not restore revoked grants or undo an acknowledgement.
+    fn window_settings(&self, settings: &Settings, own: &Settings) -> Settings {
+        let mut next = self.sharing.read().without_shared(settings, own);
+        next.content_blocking
+            .ad_sources
+            .clone_from(&own.content_blocking.ad_sources);
+        next.extension_access.clone_from(&own.extension_access);
+        next.extension_warning_acknowledged = own.extension_warning_acknowledged;
+        next
+    }
+
+    #[cfg(test)]
     pub(crate) fn publish_settings(&self, settings: &Settings) {
-        self.set_own_settings(settings, |own| {
-            let mut next = self.sharing.read().without_shared(settings, own);
-            next.content_blocking
-                .ad_sources
-                .clone_from(&own.content_blocking.ad_sources);
-            next.extension_access.clone_from(&own.extension_access);
-            next.extension_warning_acknowledged = own.extension_warning_acknowledged;
-            next
-        });
+        self.set_own_settings(settings, |own| self.window_settings(settings, own));
     }
 
     /// Makes `settings`, as the configuration file has them, this profile's own, the ones shared
@@ -310,35 +313,22 @@ impl ProfileShared {
     pub(crate) fn save_setting(
         &self,
         settings: &Settings,
+        revision: u64,
         change: SettingsChange,
         storage: Option<&Storage>,
     ) -> Result<(), String> {
-        if change
-            .group()
-            .is_some_and(|group| self.sharing.update(group, settings))
-        {
+        if self.sharing.update(&change, settings) {
             return self.save_sharing(storage);
         }
-        if let SettingsChange::ShieldsAdSources(sources) = &change {
-            self.set_own_settings(settings, |own| {
-                let mut next = own.clone();
-                next.content_blocking.ad_sources.clone_from(sources);
-                next
-            });
-        } else if let SettingsChange::ExtensionAccess(access) = &change {
-            self.set_own_settings(settings, |own| {
-                let mut next = own.clone();
-                next.extension_access.clone_from(access);
-                next
-            });
-        } else if matches!(change, SettingsChange::ExtensionWarningAcknowledged) {
-            self.set_own_settings(settings, |own| Settings {
-                extension_warning_acknowledged: true,
-                ..own.clone()
-            });
-        } else {
-            self.publish_settings(settings);
-        }
+        self.set_own_settings(settings, |own| {
+            let mut next = if self.settings_revision() == revision {
+                self.window_settings(settings, own)
+            } else {
+                own.clone()
+            };
+            change.apply_to_latest(&mut next, settings);
+            next
+        });
         storage.map_or(Ok(()), |storage| storage.save_setting(change))
     }
 

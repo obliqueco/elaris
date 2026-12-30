@@ -224,6 +224,7 @@ impl AppState {
     /// Changes whether Shields protect `host`, in the profile standing in for the window's.
     /// Whether anything changed.
     fn change_site_shields(&mut self, action: Action, host: String) -> bool {
+        self.sync_shared_settings();
         let private = self.browser.private;
         let sites = &mut self.settings.content_blocking.disabled_sites;
         match action {
@@ -319,7 +320,11 @@ impl AppState {
     }
 
     pub(crate) fn remove_shields_exception(&mut self, host: &str) {
-        if !self.browser.private && self.settings.content_blocking.disabled_sites.remove(host) {
+        if self.browser.private {
+            return;
+        }
+        self.sync_shared_settings();
+        if self.settings.content_blocking.disabled_sites.remove(host) {
             self.save_setting(SettingsChange::ShieldsExceptions(
                 self.settings.content_blocking.disabled_sites.clone(),
             ));

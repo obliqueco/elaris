@@ -40,6 +40,7 @@ impl AppState {
     }
 
     fn add_search_engine_change(&mut self) -> bool {
+        self.sync_shared_settings();
         let form = &self.search_engine_form;
         let added = self.settings.add_custom_search_engine(
             &form.name.text,
@@ -82,6 +83,7 @@ impl AppState {
 
     /// Saves the keyword being edited, or says what is wrong with it. Blank turns it off.
     pub(crate) fn save_search_keyword(&mut self, tx: &mut Tx) {
+        self.sync_shared_settings();
         let custom = &self.settings.custom_search_engines;
         let engine = self
             .keyword_form
@@ -118,11 +120,22 @@ impl AppState {
         }
     }
 
-    fn remove_search_engine_change(&mut self, index: usize) -> bool {
-        if index >= self.settings.custom_search_engines.len() {
-            return false;
+    pub(super) fn current_search_engine(&mut self, engine: SearchEngine) -> Option<SearchEngine> {
+        let custom = &self.settings.custom_search_engines;
+        if let SearchEngine::Custom(index) = engine {
+            custom.get(index)?;
         }
-        let engine = SearchEngine::Custom(index);
+        let selected = SearchEngineRef::new(engine, custom);
+        self.sync_shared_settings();
+        selected.resolve(&self.settings.custom_search_engines)
+    }
+
+    fn remove_search_engine_change(&mut self, index: usize) -> bool {
+        let Some(engine @ SearchEngine::Custom(index)) =
+            self.current_search_engine(SearchEngine::Custom(index))
+        else {
+            return false;
+        };
         let was_chosen = self.settings.search_engine == engine;
         let custom = &self.settings.custom_search_engines;
         if self

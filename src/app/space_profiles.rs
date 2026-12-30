@@ -473,11 +473,11 @@ impl AppState {
         let Some(home) = self.home() else {
             return;
         };
-        let (mut settings, _) = preferences(&home);
+        let ((mut settings, revision), _) = revised_preferences(&home);
         write(&mut settings);
         let saved = home
             .shared()
-            .save_setting(&settings, change, Some(home.storage()));
+            .save_setting(&settings, revision, change, Some(home.storage()));
         if let Err(error) = saved {
             self.configuration_issue = Some(error);
         }
@@ -506,13 +506,14 @@ impl AppState {
         let Some(services) = self.represented.get(&profile).cloned() else {
             return;
         };
-        let (mut settings, _) = preferences(&services);
+        let ((mut settings, revision), _) = revised_preferences(&services);
         let Some(change) = change(&mut settings) else {
             return;
         };
-        let saved = services
-            .shared()
-            .save_setting(&settings, change, Some(services.storage()));
+        let saved =
+            services
+                .shared()
+                .save_setting(&settings, revision, change, Some(services.storage()));
         if let Err(error) = saved {
             self.configuration_issue = Some(error);
         }

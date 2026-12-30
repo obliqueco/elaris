@@ -83,6 +83,8 @@ impl AppState {
             self.stop_recording();
             return true;
         };
+        self.sync_shared_settings();
+        self.claim_keybindings();
         let other = shortcuts::owner(chord).filter(|owner| *owner != shortcut);
         if let Some(other) = other
             && self.shortcut_recorder.pending != Some((chord, other))
@@ -114,6 +116,7 @@ impl AppState {
     /// Leaves `shortcut` with no keys at all.
     pub(crate) fn clear_shortcut(&mut self, shortcut: Shortcut) {
         if let Some(name) = shortcut.name() {
+            self.sync_shared_settings();
             let mut bindings = self.settings.keybindings.clone();
             if shortcut.default_chords().next().is_some() {
                 bindings.insert(name.to_owned(), Vec::new());
@@ -127,6 +130,7 @@ impl AppState {
     /// Gives `shortcut` its default keys back.
     pub(crate) fn reset_shortcut(&mut self, shortcut: Shortcut) {
         if let Some(name) = shortcut.name() {
+            self.sync_shared_settings();
             let mut bindings = self.settings.keybindings.clone();
             bindings.remove(name);
             self.set_keybindings(bindings);
@@ -134,6 +138,7 @@ impl AppState {
     }
 
     pub(crate) fn reset_all_shortcuts(&mut self) {
+        self.sync_shared_settings();
         self.shortcut_recorder = ShortcutRecorder::default();
         self.set_keybindings(KeyBindings::new());
     }

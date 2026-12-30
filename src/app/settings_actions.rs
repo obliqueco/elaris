@@ -173,6 +173,7 @@ impl super::AppState {
     }
 
     pub(crate) fn set_layout_preset(&mut self, id: LayoutPresetId) {
+        self.sync_shared_settings();
         let preset = id.preset();
         self.set_tab_layout(preset.tab_layout);
         self.set_address_bar(preset.address_bar);
@@ -828,6 +829,9 @@ impl super::AppState {
     }
 
     pub(crate) fn set_search_engine(&mut self, search_engine: SearchEngine) {
+        let Some(search_engine) = self.current_search_engine(search_engine) else {
+            return;
+        };
         if self.settings.search_engine == search_engine {
             return;
         }
@@ -1302,9 +1306,12 @@ impl super::AppState {
     }
 
     pub(super) fn save_setting(&mut self, change: SettingsChange) {
-        let saved = self
-            .shared
-            .save_setting(&self.settings, change, self.storage.as_deref());
+        let saved = self.shared.save_setting(
+            &self.settings,
+            self.shared_settings_revision,
+            change,
+            self.storage.as_deref(),
+        );
         if let Err(error) = saved {
             self.configuration_issue = Some(error);
         }
