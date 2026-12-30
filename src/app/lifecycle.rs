@@ -219,7 +219,7 @@ pub(crate) fn new_tab(state: &mut AppState, tx: &mut Tx) {
 
 /// A secondary press offers containers and destinations in regular windows.
 pub(crate) fn open_new_tab_menu(state: &mut AppState, point: elaris_ui::PointerPress, _: &mut Tx) {
-    if state.has_spaces() {
+    if state.settings.containers_enabled && state.has_spaces() {
         state.open_new_tab_menu(point);
     } else {
         state.open_context_menu(None, point);

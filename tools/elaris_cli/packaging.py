@@ -20,7 +20,7 @@ PACKAGING = ROOT / "packaging"
 LINUX_ASSETS = PACKAGING / "linux"
 # Compiled from the brand kit's Icon Composer documents, so the designer's layers and gradient carry over.
 APP_ICONS = ASSETS / "brand-kit" / "apple" / "Icon Exports"
-# Stable releases wear the blue icon; dev runs and canary builds the yellow one, so they are easy to tell apart.
+# Release builds use Eclipse. Dev and Canary share Honey (light) and Graphite (dark).
 # The app reads the channel from Info.plist and adds a DEV or ALPHA tag to its Dock icon.
 APP_ICON_SOURCES = {
     "stable": APP_ICONS / "Icon.icon",
@@ -117,7 +117,11 @@ def _macos_bundle_metadata(contents: Path, channel: str) -> bool:
         (icon / "Assets.car", contents / "Resources" / "Assets.car"),
         (icon / "Icon.icns", contents / "Resources" / "Icon.icns"),
     ):
-        changed |= _copy_if_changed(source, destination)
+        # A different channel's cached icon and plist may predate the current bundle.
+        if not destination.is_file() or destination.read_bytes() != source.read_bytes():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(source, destination)
+            changed = True
     return changed
 
 
@@ -348,7 +352,12 @@ def _write_linux_atomic_notice(prefix: Path) -> None:
                 (notice_dir / "source-package.txt").write_text(package.stdout.strip() + "\n")
 
 
-def linux_prefix_bundle(executable: Path, prefix: Path, *, fresh: bool = False) -> Path:
+def _install_linux_icons(prefix: Path, channel: str) -> None:
+    source = "icons-dev" if channel in ("dev", "canary") else "icons"
+    shutil.copytree(LINUX_ASSETS / source, prefix / "share/icons", dirs_exist_ok=True)
+
+
+def linux_prefix_bundle(executable: Path, prefix: Path, channel: str, *, fresh: bool = False) -> Path:
     """A prefix tree (bin/, lib/, libexec/, share/) that copying into ~/.local or /usr installs whole.
 
     Ladybird's layout is what its helpers search: they live in libexec/, their resources in share/Lagom, and each
@@ -384,15 +393,11 @@ def linux_prefix_bundle(executable: Path, prefix: Path, *, fresh: bool = False) 
         applications = prefix / "share" / "applications"
         applications.mkdir(parents=True)
         shutil.copy2(LINUX_ASSETS / f"{APP_ID}.desktop", applications / f"{APP_ID}.desktop")
-        icon_root = LINUX_ASSETS / "icons"
-        for source in icon_root.rglob("*"):
-            if source.is_file():
-                destination = prefix / "share" / "icons" / source.relative_to(icon_root)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, destination)
         LINUX_BUNDLE_STAMP.parent.mkdir(parents=True, exist_ok=True)
         LINUX_BUNDLE_STAMP.write_text(_linux_engine_key())
 
+    # A warm prefix can switch channels without rebuilding the engine.
+    _install_linux_icons(prefix, channel)
     run_path = {installed: "$ORIGIN/../lib"}
     run_path.update({prefix / "libexec" / helper.name: "$ORIGIN/../lib" for helper in helpers})
     run_path.update({library: "$ORIGIN" for library in library_directory.iterdir() if library.is_file()})

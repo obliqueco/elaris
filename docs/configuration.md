@@ -87,7 +87,7 @@ See [upgrades](profile-migrations.md) for the former `[profiles].default` key.
 
 ## Share settings
 
-Spaces that share history also share settings. When you use **New Profile**,
+Spaces that share history also share settings. When you turn on **Separate Profile**,
 **Settings → General → Spaces → Share settings** lets you keep selected preferences
 the same across all Spaces. Appearance, Tabs & sidebar, Performance, and Keyboard
 shortcuts start shared. Open windows keep their sidebar width and visibility.
@@ -109,6 +109,10 @@ sharing it. **Reset…** resets shared groups in all Spaces.
 
 ## Containers and website data
 
+**Settings → Experimental → Containers** saves `containers = true` under
+`[experimental]` for the current profile. It defaults to off. Turning it off
+hides the controls without changing saved containers or extension access.
+
 See [Spaces and containers](browsing-contexts.md) to choose what to share, open a
 page in a different container, or delete a Space. On a focused tab, press Shift+F10
 to open the tab menu. Use the arrow keys and Enter to choose an action.
@@ -127,7 +131,7 @@ about the risks. **Continue** saves `install_warning_acknowledged = true` under
 `[extensions]` in the original `config.toml` for all windows. You still review each
 extension separately. **Cancel** discards the selection and leaves the warning on.
 
-- **Works in** lists your containers, including the current one. Enabled extensions always
+- With **Containers** enabled, **Works in** lists your containers. Enabled extensions always
   have access to the original container. Every other container starts with access off.
   Spaces that share a container use the same switch.
 - **Allow in private windows** lets the extension see or change activity in private
@@ -293,9 +297,9 @@ peek_click = "shift" # "alt" or "off"
 
 Set the default under **Settings → Site settings**. Zooming with the shortcut or zoom menu
 remembers the level for the current HTTP(S) origin (scheme, host and port). The zoom level appears in the
-top right of the page for two seconds. On pages with an override, it then appears in the
-address bar. Click either percentage to adjust the zoom. **Reset Page Zoom** removes that site's override and returns
-to the browser default. Pinch gestures don't save a zoom level.
+top right of the page for two seconds. If it differs from the default, it then appears in the
+address bar. Click either percentage to adjust the zoom. **Reset Page Zoom**, or zooming back to
+the default level, removes that site's override. Pinch gestures don't save a zoom level.
 
 Regular-window overrides are stored by origin in `[site_zoom]` in `config.toml`:
 

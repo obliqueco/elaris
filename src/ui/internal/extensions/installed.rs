@@ -256,6 +256,7 @@ fn notice(cx: &PageContext, item: &InstalledExtension, message: &str) -> El {
 
 fn details(cx: &mut PageContext, item: &InstalledExtension) -> El {
     let theme = cx.theme;
+    let show_containers = !item.removal_pending && cx.state.settings.containers_enabled;
     let groups = match item.permissions.as_deref() {
         None => vec![note("Permissions couldn’t be read.", theme)],
         Some([]) => vec![note("This extension requests no permissions.", theme)],
@@ -281,8 +282,8 @@ fn details(cx: &mut PageContext, item: &InstalledExtension) -> El {
         .key(format!("extension-permissions-list-{}", item.id))
         .children((!item.removal_pending).then(|| private_access(cx, item)))
         .children((!item.removal_pending).then(|| hairline(theme.separator)))
-        .children((!item.removal_pending).then(|| works_in(cx, item)))
-        .children((!item.removal_pending).then(|| hairline(theme.separator)))
+        .children(show_containers.then(|| works_in(cx, item)))
+        .children(show_containers.then(|| hairline(theme.separator)))
         .child(permissions)
         .child(
             text(format!("ID: {}", item.id))

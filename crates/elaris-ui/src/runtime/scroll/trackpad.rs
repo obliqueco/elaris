@@ -1,12 +1,12 @@
-//! Phased trackpad panning, elastic edge rubber-band, and release momentum for hosts without
+//! Phased trackpad panning and release momentum for hosts without
 //! OS-supplied trackpad momentum (Linux and BSDs: Wayland `wl_pointer` finger/continuous scroll
 //! on both regular windows and layer-shell overlays).
 //!
 //! While fingers are on the trackpad (`GesturePhase::Began` .. `GesturePhase::Ended`), unclaimed
 //! precise scroll deltas drive Rune's touch-scroll rubber-band and momentum machinery
 //! (`runtime/scroll/touch.rs`), tracking recent travel in a fixed rolling window so lifting in
-//! motion coasts with exponential deceleration (`SCROLL_DECAY`), overshoots and rebounds cleanly
-//! at list ends, and stops dead when the fingers rest before lifting or under reduced motion.
+//! motion coasts with exponential deceleration (`SCROLL_DECAY`). On Linux, both direct pans
+//! and coasting stop at the edge, matching web content.
 
 use super::*;
 use crate::machine::{Attempt, Effects};
@@ -561,6 +561,7 @@ impl RuntimeCore {
                     st.halt();
                     inv_rubber_band(st.offset, st.max)
                 };
+                // A zero-delta catch holds the original rebound until StartPan takes over.
                 *self.pointer.touch_scroll_mut() = Some(scroll_touch::TouchScroll::Held { id, origin, horizontal });
             } else {
                 *self.pointer.touch_scroll_mut() = None;
@@ -619,6 +620,7 @@ impl RuntimeCore {
             st.mode = st.mode.to_rest();
             inv_rubber_band(st.offset, st.max)
         };
+        self.scroll.from_trackpad = true;
         *self.pointer.touch_scroll_mut() = Some(scroll_touch::TouchScroll::Dragging { id, origin, horizontal });
     }
 

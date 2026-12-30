@@ -1287,6 +1287,7 @@ mod tests {
             .lease();
         lease.create_container("Work", "blue").unwrap();
         let mut state = AppState::new(Some("https://example.org/"));
+        state.settings.containers_enabled = true;
         state.sync_profile_directory();
         let tab = state.browser.active_tab().unwrap().id();
         state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
@@ -1300,6 +1301,7 @@ mod tests {
         use elaris_core::profiles::{ProfileInfo, ProfileState};
 
         let mut state = AppState::new(Some("https://example.org/"));
+        state.settings.containers_enabled = true;
         let work = crate::profiles::other_profile_id();
         state.profile_directory = [(ProfileId::DEFAULT, "Personal"), (work, "Work")]
             .map(|(id, name)| ProfileInfo {

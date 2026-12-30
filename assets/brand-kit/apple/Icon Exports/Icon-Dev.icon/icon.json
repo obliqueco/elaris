@@ -1,37 +1,65 @@
 {
-  "fill" : {
-    "automatic-gradient" : "extended-srgb:0.16078,0.16863,0.20000,1.00000"
+  "fill": {
+    "automatic-gradient": "extended-srgb:1.00000,0.82353,0.18039,1.00000"
   },
-  "groups" : [
+  "groups": [
     {
-      "layers" : [
+      "layers": [
         {
-          "blend-mode" : "normal",
-          "image-name" : "logo-color.svg",
-          "name" : "logo-color",
-          "position" : {
-            "scale" : 0.9,
-            "translation-in-points" : [
+          "blend-mode": "normal",
+          "image-name": "logo-color.svg",
+          "name": "Elaris Orbit",
+          "position": {
+            "scale": 0.81,
+            "translation-in-points": [
               0,
               0
             ]
-          }
+          },
+          "fill-specializations": [
+            {
+              "appearance": "light",
+              "value": {
+                "solid": "extended-srgb:0.13333,0.10588,0.07059,1.00000"
+              }
+            },
+            {
+              "luminosity": "tinted",
+              "value": {
+                "solid": "extended-srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            },
+            {
+              "luminosity": "clear",
+              "value": {
+                "solid": "extended-srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
         }
       ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.38
       },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.3
+      "translucency": {
+        "enabled": true,
+        "value": 0.12
       }
     }
   ],
-  "supported-platforms" : {
-    "circles" : [
+  "supported-platforms": {
+    "circles": [
       "watchOS"
     ],
-    "squares" : "shared"
-  }
+    "squares": "shared"
+  },
+  "fill-specializations": [
+    {
+      "appearance": "dark",
+      "value": {
+        "automatic-gradient": "extended-srgb:0.14118,0.14510,0.17255,1.00000"
+      }
+    }
+  ]
 }

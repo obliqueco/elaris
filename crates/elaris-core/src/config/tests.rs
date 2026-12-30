@@ -251,15 +251,18 @@ fn page_style_defaults_to_card_and_round_trips() {
 }
 
 #[test]
-fn webpage_themes_are_opt_in_and_round_trip() {
+fn experiments_are_opt_in_and_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     assert!(!parse("").unwrap().settings.webpage_themes);
+    assert!(!parse("").unwrap().settings.containers_enabled);
     for enabled in [true, false] {
         write_change(&path, &SettingsChange::WebpageThemes(enabled)).unwrap();
+        write_change(&path, &SettingsChange::Containers(!enabled)).unwrap();
         let loaded = parse(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(loaded.issues.is_empty());
         assert_eq!(loaded.settings.webpage_themes, enabled);
+        assert_eq!(loaded.settings.containers_enabled, !enabled);
     }
 }
 

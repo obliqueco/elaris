@@ -23,6 +23,7 @@ fn containers() -> Containers {
     let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
     let office = lease.create_container("Office", "blue").unwrap();
     let mut page = Page::open();
+    page.runtime.state.settings.containers_enabled = true;
     page.answer(list(vec![extension(NOTES, true), extension("other", true)]));
     page.frame();
     Containers {

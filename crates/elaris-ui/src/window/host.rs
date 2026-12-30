@@ -93,6 +93,8 @@ pub(in crate::window) struct Host {
     pub(in crate::window) vsync: bool,
     /// Last winit theme applied to the live `self.win`, avoiding redundant `set_theme` calls.
     pub(in crate::window) applied_theme: Option<winit::window::Theme>,
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    icon_appearance: crate::platform::app_icon::IconAppearance,
     pub(in crate::window) native_handle: WindowHandle,
     pub(in crate::window) hooks: super::geometry::WindowHooks,
     pub(in crate::window) frame_reports: crate::frame::encoded::FrameReports,
@@ -716,6 +718,8 @@ impl Host {
             wide_color,
             vsync,
             applied_theme: None,
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            icon_appearance: Default::default(),
             native_handle,
             hooks,
             frame_reports,

@@ -647,6 +647,7 @@ pub(super) fn view(
     };
     let mut sidebar_tabs = col()
         .key("tab-sections")
+        .drawn_rect_into(&state.sidebar.pager.viewport)
         .w_full()
         .grow(1.0)
         .min_h(0.0)

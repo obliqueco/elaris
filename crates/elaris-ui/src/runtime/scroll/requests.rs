@@ -34,8 +34,11 @@ pub(crate) struct ScrollTables {
     pub(super) wheel_lock: scroll_x::WheelLock,
     /// Phased trackpad pan and release-velocity state machine (`runtime/scroll/trackpad.rs`).
     trackpad: super::trackpad::State,
-    /// Synthesize trackpad rubber-band and release coasting for hosts without OS momentum.
+    /// Synthesize release coasting for hosts without OS momentum.
     trackpad_momentum: bool,
+    pub(super) trackpad_elastic: bool,
+    /// The shared touch scroller keeps its input source after the trackpad goes idle on lift.
+    pub(super) from_trackpad: bool,
     pub(super) host: super::host::HostScroll,
     /// Whole notches of a mouse wheel ease where the platform's browsers do (`Runtime::set_wheel_glide`).
     wheel_glide: bool,
@@ -59,6 +62,8 @@ impl ScrollTables {
             wheel_lock: Default::default(),
             trackpad: super::trackpad::State::Idle,
             trackpad_momentum: false,
+            trackpad_elastic: !cfg!(target_os = "linux"),
+            from_trackpad: false,
             host: Default::default(),
             wheel_glide: true,
             wheel_curve: crate::WheelCurve::Chromium,

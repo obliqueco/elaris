@@ -313,8 +313,17 @@ impl Browser {
     }
 
     pub(crate) fn page_zoom(&self, tab: &Tab) -> u16 {
+        tab.zoom_override.unwrap_or(self.default_zoom(tab))
+    }
+
+    pub(crate) fn default_zoom(&self, tab: &Tab) -> u16 {
+        self.zoom_of(tab.profile()).default
+    }
+
+    /// The tab's zoom when it differs from its default. A site can be saved at the default.
+    pub(crate) fn custom_zoom(&self, tab: &Tab) -> Option<u16> {
         tab.zoom_override
-            .unwrap_or(self.zoom_of(tab.profile()).default)
+            .filter(|zoom| *zoom != self.default_zoom(tab))
     }
 
     /// Apply the new site's preference only once Ladybird confirms the navigation.
@@ -356,6 +365,7 @@ impl Browser {
     }
 
     /// Returns a setting change, for the tab's profile, only for an ordinary HTTP(S) site.
+    /// Reaching the default by any step resets the site, as a `delta` of 0 does.
     pub(crate) fn change_zoom(
         &mut self,
         id: TabId,
@@ -381,7 +391,7 @@ impl Browser {
         }
         let origin = PermissionStore::origin(&tab.committed_url);
         self.zoom_changed = Some(id);
-        let value = (delta != 0).then_some(zoom);
+        let value = (zoom != default).then_some(zoom);
         if let Some(origin) = origin {
             let sites = &mut self.zoom.entry(profile).or_insert(Zoom::NONE).sites;
             let previous = match value {

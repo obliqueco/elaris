@@ -1050,6 +1050,14 @@ impl super::AppState {
         self.save_setting(SettingsChange::Grain(grain));
     }
 
+    pub(crate) fn set_containers_enabled(&mut self, enabled: bool) {
+        if self.settings.containers_enabled != enabled {
+            self.settings.containers_enabled = enabled;
+            self.container_delete = None;
+            self.save_setting(SettingsChange::Containers(enabled));
+        }
+    }
+
     pub(crate) fn set_webpage_themes(&mut self, enabled: bool) {
         if self.settings.webpage_themes != enabled {
             self.settings.webpage_themes = enabled;

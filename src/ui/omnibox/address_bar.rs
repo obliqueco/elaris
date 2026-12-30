@@ -52,8 +52,8 @@ fn launcher_minimum(state: &AppState, width: f32) -> Option<f32> {
         if translate::offered(tab) {
             actions += theme::ICON_BUTTON;
         }
-        if let Some(zoom) = tab.zoom_override {
-            actions += sidebar::header::zoom_indicator_width(zoom) + theme::NAV_GAP;
+        if let Some(width) = sidebar::header::zoom_indicator_width(state) {
+            actions += width + theme::NAV_GAP;
         }
     }
     (width >= STAR_FIELD_MIN + actions)

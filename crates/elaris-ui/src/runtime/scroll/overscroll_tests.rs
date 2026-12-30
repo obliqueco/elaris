@@ -284,6 +284,7 @@ fn phased_trackpad_contain_rubber_bands_locally_while_none_suppresses_both() {
         Env::new(true, 1.0),
     );
     rt_contain.set_trackpad_momentum(true);
+    rt_contain.core_mut().scroll.trackpad_elastic = true;
     rt_contain.frame(0.0);
     rt_contain.update(|_, tx| tx.scroll_to_instant("outer", 0.0, 80.0));
     rt_contain.frame(DT);
@@ -323,6 +324,7 @@ fn phased_trackpad_contain_rubber_bands_locally_while_none_suppresses_both() {
         Env::new(true, 1.0),
     );
     rt_none.set_trackpad_momentum(true);
+    rt_none.core_mut().scroll.trackpad_elastic = true;
     rt_none.frame(0.0);
     rt_none.update(|_, tx| tx.scroll_to_instant("outer", 0.0, 80.0));
     rt_none.frame(DT);

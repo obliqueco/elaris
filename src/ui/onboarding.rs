@@ -194,15 +194,11 @@ fn planet(width: f32) -> El {
     })
 }
 
-fn app_icon(width: f32) -> El {
-    thread_local! {
-        static ICON: Pixels = elaris_ui::image::png_rgba8(include_bytes!(
-            "../../assets/brand-kit/apple/Icon Exports/Icon-iOS-Default-512@1x.png"
-        ))
-        .map(|image| Pixels::from_rgba(image.width(), image.height(), image.into_raw()))
-        .unwrap_or_else(|_| Pixels::new());
-    }
-    ICON.with(|image| el().size(width, width).pixels(image).a11y_hidden())
+fn app_icon(width: f32, dark: bool) -> El {
+    use crate::platform::app_icon;
+    el().size(width, width)
+        .pixels(app_icon::pixels(app_icon::development(), dark))
+        .a11y_hidden()
 }
 
 fn choice_row<T: Copy + PartialEq + 'static>(
@@ -527,7 +523,10 @@ fn default_browser(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let mut body = col()
         .items_center()
         .gap(20.)
-        .child(app_icon((cx.window_size().1 - 382.).clamp(88., 128.)))
+        .child(app_icon(
+            (cx.window_size().1 - 382.).clamp(88., 128.),
+            cx.system_dark(),
+        ))
         .child(choice);
     if !is_default && let Some(error) = &state.default_browser_error {
         body = body.child(status_text(error));
@@ -718,7 +717,7 @@ fn import_picker(state: &AppState, setup: &Setup, cx: &mut Cx<AppState>) -> El {
 }
 
 /// The chosen browser's logo on the left hands a stream of bookmarks to Elaris on the right.
-fn transfer_stage(state: &AppState, setup: &Setup, transfer: &Transfer) -> El {
+fn transfer_stage(state: &AppState, setup: &Setup, transfer: &Transfer, dark: bool) -> El {
     let import = &state.bookmark_import;
     let source = transfer.source;
     let e = transfer.elapsed;
@@ -799,7 +798,7 @@ fn transfer_stage(state: &AppState, setup: &Setup, transfer: &Transfer) -> El {
                     .opacity(if arrived.is_some() { 1. } else { 0. }),
             ),
         )
-        .child(app_icon(size).scale(1. + 0.1 * pulse))
+        .child(app_icon(size, dark).scale(1. + 0.1 * pulse))
         .child(if complete {
             el().absolute(size * 0.98, size * 0.03)
                 .size(24., 24.)
@@ -894,7 +893,7 @@ fn bookmarks(state: &AppState, setup: &Setup, cx: &mut Cx<AppState>) -> El {
     let completed = transfer.landed.is_some() && !status.is_some_and(|s| s.failed);
     let partial = completed && status.is_some_and(|s| s.partial);
     let failed = transfer.landed.is_some() && !completed;
-    let body = transfer_stage(state, setup, transfer);
+    let body = transfer_stage(state, setup, transfer, cx.system_dark());
     let browser = transfer.source.label();
     page(
         if partial {

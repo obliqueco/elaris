@@ -43,6 +43,8 @@ impl Host {
         }
         #[cfg(target_os = "macos")]
         let satisfied = self.win.as_ref().is_some_and(Win::take_redraw_on_paint);
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        if let Some(l) = &self.win { self.icon_appearance.refresh(&l.window, event_loop); }
         // A new accent, scroller style, light/dark, contrast, reduced-motion or double-click
         // preference asks every window to redraw.
         {

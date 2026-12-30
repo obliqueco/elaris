@@ -68,7 +68,7 @@ fn modal_actions_follow_the_panel_corners_and_stay_clear_of_content() {
         (
             "spaces-edit",
             "space-editor",
-            "space-cancel",
+            "space-delete",
             "space-save",
             "space-profile-options",
         ),
@@ -98,14 +98,7 @@ fn modal_actions_follow_the_panel_corners_and_stay_clear_of_content() {
             let [left, top, width, height] = surface.rect;
             let [x, y, w, h] = find(cancel).rect;
             let [sx, sy, sw, sh] = find(submit).rect;
-            let inset = if fixture_key == "spaces-edit" {
-                let [dx, dy, dw, dh] = find("space-delete").rect;
-                assert_eq!([dy, dw, dh], [y, h, h]);
-                assert_eq!(x - dx - dw, elaris_ui::tok::space::S2);
-                dx - left
-            } else {
-                x - left
-            };
+            let inset = x - left;
             let close = |a: f32, b: f32| {
                 assert!(
                     (a - b).abs() <= 0.5,
@@ -926,6 +919,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         let profile = elaris_core::context::ProfileId::DEFAULT;
         let lease = host.services(profile).unwrap().lease();
         let mut state = AppState::new(Some("https://news.example/"));
+        state.settings.containers_enabled = true;
         state.settings.glass_enabled = false;
         let mut tx = elaris_ui::Tx::default();
         if key == "page-extensions-works-in" {
@@ -1079,7 +1073,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 match key {
                     "containers-new-everything" => state.pick_space_profile(None),
                     "containers-new-separate" | "containers-reload" => {
-                        state.pick_space_container(Some(lease.containers().unwrap()[1].id))
+                        state.pick_space_container(lease.containers().unwrap()[1].id)
                     }
                     _ => {}
                 }

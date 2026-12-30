@@ -185,6 +185,33 @@ fn right_sidebar_and_compact_tabs_keep_the_mixer_reachable() {
 }
 
 #[test]
+fn only_an_active_colour_mix_selects_a_preset() {
+    use elaris_ui::accesskit::Toggled;
+
+    let mut ui = runtime(true);
+    let sorbet = "customize-preset-5";
+    let checked = |ui: &Runtime<AppState>| {
+        ui.accessibility_tree()
+            .nodes
+            .iter()
+            .find(|(_, node)| node.author_id() == Some(sorbet))
+            .unwrap()
+            .1
+            .toggled()
+    };
+    assert_eq!(checked(&ui), Some(Toggled::False));
+    click(&mut ui, sorbet);
+    assert_eq!(checked(&ui), Some(Toggled::True));
+    ui.update(|state, _| {
+        state.apply_customize(Change::Reset);
+        state.close_customize();
+        state.open_customize();
+    });
+    ui.frame(0.016);
+    assert_eq!(checked(&ui), Some(Toggled::False));
+}
+
+#[test]
 fn colour_count_modes_dice_and_cancel() {
     let mut ui = runtime(true);
     click(&mut ui, "customize-preset-0");

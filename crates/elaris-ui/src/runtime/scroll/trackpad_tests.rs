@@ -247,6 +247,7 @@ fn trackpad_pull_past_top_and_bottom_rubber_bands_holds_and_rebounds() {
     let sources = Rc::new(RefCell::new(Vec::<ScrollSource>::new()));
     let mut rt = Runtime::new(S { log: sources.clone() }, view, (300.0, 300.0), Env::new(true, 1.0));
     rt.set_trackpad_momentum(true);
+    rt.core_mut().scroll.trackpad_elastic = true;
     rt.frame(0.0);
     rt.pointer_move(150.0, 150.0);
     let max = scroll_max(&rt, "list").0;
@@ -292,6 +293,7 @@ fn trackpad_pull_past_top_and_bottom_rubber_bands_holds_and_rebounds() {
 #[test]
 fn fast_swipe_into_edge_coasts_overshoots_and_settles_at_end() {
     let mut rt = trackpad_rt();
+    rt.core_mut().scroll.trackpad_elastic = true;
     rt.update(|_, tx| tx.scroll_to_instant("list", 0.0, 300.0));
     rt.frame(DT);
 
@@ -336,6 +338,7 @@ fn horizontal_trackpad_swipe_coasts_and_rubber_bands_at_ends() {
     }
     let mut rt = Runtime::new((), hview, (300.0, 200.0), Env::new(true, 1.0));
     rt.set_trackpad_momentum(true);
+    rt.core_mut().scroll.trackpad_elastic = true;
     rt.frame(0.0);
     rt.pointer_move(150.0, 100.0);
 
@@ -406,6 +409,7 @@ fn coasting_interrupts_immediately_on_next_trackpad_pointer_wheel_or_touch() {
 
     // 4. Catching a rebounding overscrolled viewport starts panning with zero jump.
     let mut rt = trackpad_rt();
+    rt.core_mut().scroll.trackpad_elastic = true;
     rt.wheel_event(WheelEvent::new(0.0, 120.0).at(150.0, 150.0).phase(GesturePhase::Began).precise(true));
     rt.frame(DT);
     rt.wheel_event(WheelEvent::new(0.0, 0.0).at(150.0, 150.0).phase(GesturePhase::Ended).precise(true));
@@ -420,6 +424,7 @@ fn coasting_interrupts_immediately_on_next_trackpad_pointer_wheel_or_touch() {
 #[test]
 fn reduced_motion_disables_trackpad_coast_rubber_band_and_snaps_mid_coast() {
     let mut rt = trackpad_rt();
+    rt.core_mut().scroll.trackpad_elastic = true;
     rt.set_system_reduced_motion(true);
 
     // Pulling past top clamps to 0 with no rubber-band.
@@ -543,7 +548,7 @@ fn on_wheel_handler_first_refusal_and_declined_queued_gesture_still_coasts() {
 }
 
 #[test]
-fn nested_scrollers_chain_when_outer_has_room_and_rubber_band_when_both_at_end() {
+fn nested_scrollers_chain_when_outer_has_room_and_respect_platform_edges() {
     fn nested(_: &(), _: &mut Cx<()>) -> El {
         col().size(300.0, 300.0).child(
             col().key("outer").size(300.0, 300.0)
@@ -569,11 +574,16 @@ fn nested_scrollers_chain_when_outer_has_room_and_rubber_band_when_both_at_end()
     assert_eq!(scroll_offset(&rt, "outer").0, 40.0, "outer must take the scroll when it has room");
     assert_eq!(scroll_offset(&rt, "inner").0, 0.0);
 
-    // Both outer and inner at 0: pulling down over inner rubber-bands inner and rebounds.
+    // Both scrollers are at the top. Only the inner one can stretch on elastic hosts.
     rt.update(|_, tx| tx.scroll_to_instant("outer", 0.0, 0.0));
     rt.frame(DT);
     rt.wheel_event(WheelEvent::new(0.0, 100.0).at(150.0, 150.0).phase(GesturePhase::Began).precise(true));
-    assert!(scroll_offset(&rt, "inner").0 < -20.0, "inner must rubber-band when no ancestor has room");
+    assert_eq!(scroll_offset(&rt, "outer").0, 0.0);
+    if cfg!(target_os = "linux") {
+        assert_eq!(scroll_offset(&rt, "inner").0, 0.0);
+    } else {
+        assert!(scroll_offset(&rt, "inner").0 < -20.0, "inner must rubber-band when no ancestor has room");
+    }
     rt.wheel_event(WheelEvent::new(0.0, 0.0).at(150.0, 150.0).phase(GesturePhase::Ended).precise(true));
     settle(&mut rt, 120);
     assert_eq!(scroll_offset(&rt, "inner").0, 0.0);
@@ -614,6 +624,7 @@ fn stick_bottom_unpins_on_trackpad_up_and_repins_when_coast_settles_at_bottom() 
 #[test]
 fn focus_loss_rebounds_overscroll_and_rapid_double_swipe_starts_fresh_gesture() {
     let mut rt = trackpad_rt();
+    rt.core_mut().scroll.trackpad_elastic = true;
     // Focus loss while pulled past top must rebound instead of stranding offset < 0.
     rt.wheel_event(WheelEvent::new(0.0, 120.0).at(150.0, 150.0).phase(GesturePhase::Began).precise(true));
     assert!(scroll_offset(&rt, "list").0 < -30.0);
@@ -638,7 +649,7 @@ fn focus_loss_rebounds_overscroll_and_rapid_double_swipe_starts_fresh_gesture() 
 }
 
 #[test]
-fn wayland_layer_shell_finger_scroll_coasts_and_bounces_end_to_end() {
+fn wayland_layer_shell_finger_scroll_coasts_on_release() {
     let mut rt = trackpad_rt();
     let mut ls = ls_pointer::State::default();
     let send_frame = |rt: &mut Runtime<()>, ls: &mut ls_pointer::State, axis_val: Option<f64>, stop: bool| {
@@ -737,5 +748,117 @@ fn a_request_for_a_row_in_view_ends_what_is_left_of_a_flick() {
     for momentum in [Momentum::Runtime, Momentum::Platform] {
         let (asked_at, rest) = ask_mid_swipe(momentum, true, |tx| tx.scroll_into_view("row-7"));
         assert!((rest - asked_at).abs() < 0.5, "{momentum:?}: asked at {asked_at}, at rest {rest}");
+    }
+}
+
+#[test]
+fn linux_trackpad_clamps_pulls_reverses_immediately_and_coasts_to_the_edge() {
+    let mut rt = trackpad_rt();
+    #[cfg(not(target_os = "linux"))]
+    { rt.core_mut().scroll.trackpad_elastic = false; }
+    let wheel = |dy, phase| WheelEvent::new(0.0, dy).at(150.0, 150.0).phase(phase).precise(true);
+    rt.wheel_event(wheel(100.0, GesturePhase::Began));
+    rt.frame(DT);
+    assert_eq!(scroll_offset(&rt, "list").0, 0.0);
+    rt.wheel_event(wheel(-30.0, GesturePhase::Moved));
+    rt.frame(DT);
+    assert_eq!(scroll_offset(&rt, "list").0, 30.0);
+    rt.wheel_event(wheel(0.0, GesturePhase::Ended));
+    settle(&mut rt, 400);
+
+    let bottom = scroll_max(&rt, "list").0;
+    rt.update(|_, tx| tx.scroll_to_instant("list", 0.0, (bottom - 200.0) as f32));
+    rt.frame(DT);
+    rt.wheel_event(wheel(-50.0, GesturePhase::Began));
+    rt.frame(DT);
+    rt.wheel_event(wheel(-50.0, GesturePhase::Moved));
+    rt.frame(DT);
+    rt.wheel_event(wheel(0.0, GesturePhase::Ended));
+    assert!(rt.frame(DT));
+    assert!(scroll_offset(&rt, "list").0 > bottom - 100.0);
+    for _ in 0..60 {
+        let moving = rt.frame(DT);
+        assert!(scroll_offset(&rt, "list").0 <= bottom);
+        if !moving { break; }
+    }
+    assert_eq!(scroll_offset(&rt, "list").0, bottom);
+    assert!(!rt.frame(DT));
+}
+
+#[test]
+fn linux_trackpad_clamps_horizontal_pulls_without_disabling_touch_rebound() {
+    fn view(_: &(), _: &mut Cx<()>) -> El {
+        row().key("strip").size(300.0, 200.0).scroll_x().child(el().w(2000.0).h(200.0))
+    }
+    let mut rt = Runtime::new((), view, (300.0, 200.0), Env::default());
+    rt.set_trackpad_momentum(true);
+    #[cfg(not(target_os = "linux"))]
+    { rt.core_mut().scroll.trackpad_elastic = false; }
+    rt.frame(0.0);
+    rt.wheel_event(WheelEvent::new(80.0, 0.0).at(150.0, 100.0).phase(GesturePhase::Began).precise(true));
+    rt.frame(DT);
+    assert_eq!(scroll_offset(&rt, "strip").1, 0.0);
+    rt.wheel_event(WheelEvent::new(0.0, 0.0).at(150.0, 100.0).phase(GesturePhase::Ended).precise(true));
+    assert!(!rt.frame(DT));
+
+    let vertical = rt.touch_scroll_start(150.0, 100.0);
+    let (strip, _) = rt.touch_scroll_pan(150.0, 100.0, true, vertical);
+    rt.touch_scroll_move(strip.unwrap(), 80.0);
+    rt.frame(DT);
+    assert!(scroll_offset(&rt, "strip").1 < -20.0);
+    rt.touch_scroll_end(strip, 0.0);
+    settle(&mut rt, 180);
+    assert_eq!(scroll_offset(&rt, "strip").1, 0.0);
+}
+
+#[test]
+fn touch_outside_the_list_keeps_the_trackpad_coast_clamped() {
+    let mut rt = Runtime::new((), list_view, (500.0, 500.0), Env::default());
+    rt.set_trackpad_momentum(true);
+    rt.core_mut().scroll.trackpad_elastic = false;
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.scroll_to_instant("list", 0.0, 2500.0));
+    rt.frame(DT);
+    for phase in [GesturePhase::Began, GesturePhase::Moved] {
+        rt.wheel_event(WheelEvent::new(0.0, -50.0).at(150.0, 150.0).phase(phase).precise(true));
+        rt.frame(DT);
+    }
+    rt.wheel_event(WheelEvent::new(0.0, 0.0).at(150.0, 150.0).phase(GesturePhase::Ended).precise(true));
+    assert!(rt.frame(DT));
+    rt.touch(9, crate::TouchPhase::Started, 420.0, 420.0, 0.1);
+    rt.touch(9, crate::TouchPhase::Moved, 420.0, 350.0, 0.12);
+    let bottom = scroll_max(&rt, "list").0;
+    for _ in 0..60 {
+        let moving = rt.frame(DT);
+        assert!(scroll_offset(&rt, "list").0 <= bottom);
+        if !moving { break; }
+    }
+    assert_eq!(scroll_offset(&rt, "list").0, bottom);
+    rt.touch(9, crate::TouchPhase::Ended, 420.0, 350.0, 0.4);
+}
+
+#[test]
+fn trackpad_catches_touch_rebound_without_snapping_unless_motion_is_reduced() {
+    for reduced in [false, true] {
+        let mut rt = trackpad_rt();
+        rt.core_mut().scroll.trackpad_elastic = false;
+        let vertical = rt.touch_scroll_start(150.0, 150.0);
+        let (id, _) = rt.touch_scroll_pan(150.0, 150.0, false, vertical);
+        rt.touch_scroll_move(id.unwrap(), 100.0);
+        rt.touch_scroll_end(id, 0.0);
+        assert!(rt.frame(DT));
+        let before = scroll_offset(&rt, "list").0;
+        assert!(before < -20.0);
+        let event = |phase| WheelEvent::new(0.0, 0.0).at(150.0, 150.0).phase(phase).precise(true);
+        rt.wheel_event(event(GesturePhase::Began));
+        rt.frame(DT);
+        assert_eq!(scroll_offset(&rt, "list").0, before);
+        if reduced { rt.set_system_reduced_motion(true); }
+        rt.frame(DT);
+        assert_eq!(scroll_offset(&rt, "list").0, if reduced { 0.0 } else { before });
+        rt.wheel_event(event(GesturePhase::Ended));
+        assert_eq!(rt.frame(DT), !reduced);
+        settle(&mut rt, 180);
+        assert_eq!(scroll_offset(&rt, "list").0, 0.0);
     }
 }

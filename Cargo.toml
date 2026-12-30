@@ -114,6 +114,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[build-dependencies.winresource]
+version = "0.1.34"
+default-features = false
+
 [dependencies.elaris-ui]
 path = "crates/elaris-ui"
 default-features = false

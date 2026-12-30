@@ -81,7 +81,7 @@ This is from memory of Apple's rules, not checked against their documentation. V
 
 ## Spaces and shared credential services
 
-Choosing **New Profile** or deleting a Space leaves platform passkeys intact. Elaris has no password manager of its own. Passport holds membership data.
+Choosing **Separate Profile** or deleting a Space leaves platform passkeys intact. Elaris has no password manager of its own. Passport holds membership data.
 
 **Requests and answers stay with their view.** A passkey step is created by the `PasskeyPrompter` of the view whose page asked. Its step numbers belong to that view, a step that is replaced is answered with nothing, and the prompter abandons its step when its view goes away, and an answer must carry the number of the step now showing. On the Rust side every answer is a `ViewCommand` for one tab, and the engine host drops a command for a tab of another profile before it is queued. `prompt_replies_stay_with_the_profile_that_owns_the_view` checks passkey, permission, dialog, picker and external-link answers from the wrong profile (and the owner's own as a positive control). Permission answers also check the live document and decision generation (see `browsing-contexts.md`).
 

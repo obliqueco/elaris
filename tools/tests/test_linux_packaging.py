@@ -6,6 +6,23 @@ from unittest.mock import patch
 from tools.elaris_cli import packaging
 
 
+class LauncherIcons(unittest.TestCase):
+    def test_reusing_a_prefix_refreshes_every_icon_when_the_channel_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            prefix = Path(temp)
+            for channel in ("stable", "dev", "beta", "canary", "alpha"):
+                with self.subTest(channel=channel):
+                    packaging._install_linux_icons(prefix, channel)
+                    source = "icons-dev" if channel in ("dev", "canary") else "icons"
+                    for size in ("16x16", "24x24", "32x32", "48x48", "64x64", "128x128", "256x256", "512x512", "scalable"):
+                        suffix = "svg" if size == "scalable" else "png"
+                        icon = Path("hicolor", size, "apps", f"{packaging.APP_ID}.{suffix}")
+                        self.assertEqual(
+                            (prefix / "share/icons" / icon).read_bytes(),
+                            (packaging.LINUX_ASSETS / source / icon).read_bytes(),
+                        )
+
+
 class RuntimeLoadedLibraries(unittest.TestCase):
     def test_bundled_ffmpeg_sonames_are_found_without_duplicates(self):
         with tempfile.TemporaryDirectory() as temp:

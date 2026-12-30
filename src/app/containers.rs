@@ -248,13 +248,6 @@ impl AppState {
                 self.containers_changed();
                 if let Some(url) = editor.url {
                     self.open_in_container(profile, id, &url, tx);
-                } else if editor.id.is_none()
-                    && let Some(space) = &mut self.spaces_ui.editor
-                    && space.profile == Some(profile)
-                {
-                    space.container = id;
-                    space.error = None;
-                    tx.focus_when_shown("space-container-field", false);
                 }
             }
             Err(error) => self.profile_error = Some(error.to_string()),

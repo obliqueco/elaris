@@ -5,26 +5,29 @@ settings and containers. A **container** holds logins, cookies, website storage
 and cache. Regular windows share the list of Spaces and keep their own tabs and
 folders.
 
+To show container controls, turn on **Settings → Experimental → Containers**
+for the current profile. The switch is off by default. Turning it off again
+keeps existing tabs and Spaces in their assigned containers.
+
 ## Choose what to share
 
 In **New Space**, enter a name and choose an icon. By default the new Space uses
 the current Space's profile and container.
 
-- **Profile** lists profiles by name, including those without Spaces. Choose
-  **New Profile** to create a profile when you save the Space. You can still
+- **Share Profile with…** selects an existing profile. Turn on **Separate Profile**
+  to create a profile when you save the Space. You can still
   [share selected settings](configuration.md#share-settings).
-- **Container** chooses which logins new tabs use. **None** uses the profile's
-  ordinary session. Choose **New Container…** to start signed out while keeping
-  the same history and bookmarks. Choose a name, colour and icon, then click
-  **Create** to return to the Space with that container selected. The container
-  remains available even if you discard the Space.
+- With Containers enabled, go to **Settings → General → Spaces** and open the
+  Space’s actions menu. Choose **Container** to select which logins new tabs use.
+  **No Container** uses the profile’s ordinary session. Choose **New Container…**
+  to create a separate session, then select it from the same menu.
 
 [Passkeys](passkeys.md#spaces-and-shared-credential-services) and system credentials
 stay shared. Separate containers do not hide network activity. You can
 [choose where extensions work](configuration.md#extensions-and-containers).
 
-In **Edit Space**, use the arrows to reorder Spaces. You can change the profile,
-container and search engine of any Space. If the change affects open tabs,
+In **Edit Space**, open **More Space options** to reorder Spaces with the arrows
+or change the profile or search engine. If the change affects open tabs,
 choose **Leave them** to keep their current logins or **Reload open tabs** to
 reopen eligible regular and pinned tabs in the new container. Save unfinished
 work first. Reloading loses form contents and Back and Forward history. Staying
@@ -69,7 +72,7 @@ would leave them nowhere to appear. Read the confirmation before you continue.
 | Situation | What happens |
 | --- | --- |
 | Another Space uses the same container | Tabs move there and stay signed in. Nothing is erased. |
-| Only this Space uses the container and Elaris can erase it | Its regular and pinned tabs close. **Erase Container** removes cookies, website storage and cache. Shared history and bookmarks stay. **Erase Space data** also removes the separate history, bookmarks, settings and downloads list. Downloaded files and passkeys stay. |
+| Only this Space uses the container and Elaris can erase it | Its regular and pinned tabs close. **Erase site data** removes cookies, website storage and cache. Shared history and bookmarks stay. **Erase Space data** also removes the separate history, bookmarks, settings and downloads list. Downloaded files and passkeys stay. |
 | Elaris must keep the container | Tabs move to a neighbouring Space and keep their containers. The original container is protected. A tab elsewhere, a favourite, a saved window, a download or other containers in the profile can also prevent erasure. |
 
 Staying on a page that asks before closing cancels deletion. **Reopen Closed Tab**

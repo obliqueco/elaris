@@ -414,6 +414,36 @@ fn a_second_swipe_moves_the_pages_without_cutting_the_first_slide_short() {
 }
 
 #[test]
+fn a_reverse_swipe_catches_the_moving_strip_and_releases_from_there() {
+    let (mut window, first, second) = swipe_window();
+    let home = page_x(&window, first).unwrap();
+    let width = window.state.sidebar.width;
+    drag(&mut window, &[(-width * 1.2, 0.0)]);
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Began).momentum(true));
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended).momentum(true));
+    window.frame(0.016);
+    let moving = page_x(&window, second).unwrap();
+    drag(&mut window, &[(24.0, 0.0)]);
+    let caught = page_x(&window, second).unwrap();
+    assert!((caught - moving - 12.0).abs() < 0.5, "{moving} -> {caught}");
+    window.frame(0.032);
+    assert!((page_x(&window, second).unwrap() - caught).abs() < 0.5);
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+    let mut previous = caught;
+    for _ in 0..60 {
+        window.frame(1.0 / 120.0);
+        let x = page_x(&window, second).unwrap();
+        assert!(
+            x <= previous + 0.5 && previous - x < 20.0,
+            "{previous} -> {x}"
+        );
+        previous = x;
+    }
+    assert!((previous - home).abs() < 0.5);
+}
+
+#[test]
 fn an_instant_update_on_lift_does_not_land_the_space_strip() {
     let (mut window, first, second) = swipe_window();
     let home = page_x(&window, first).unwrap();
@@ -599,6 +629,8 @@ fn editing_a_space_keeps_the_actions_inside_the_panel() {
     for _ in 0..30 {
         window.frame(0.016);
     }
+    press_editor(&mut window, "space-more");
+    settle(&mut window);
     let ([left, top, width, height], _) = window.presented("space-editor").unwrap();
     assert!((left + width / 2.0 - 540.0).abs() < 0.5);
     assert!((top + height / 2.0 - 360.0).abs() < 0.5);
@@ -610,7 +642,6 @@ fn editing_a_space_keeps_the_actions_inside_the_panel() {
         "space-move--1",
         "space-move-1",
         "space-delete",
-        "space-cancel",
         "space-save",
     ] {
         let ([x, y, w, h], _) = window.presented(key).unwrap();
@@ -1046,6 +1077,7 @@ fn new_space_modal_offers_data_choices_and_discards_without_creating() {
     let _host =
         crate::profiles::host(elaris_core::paths::Paths::for_profile_root(dir.path())).unwrap();
     let mut window = window();
+    window.state.settings.containers_enabled = true;
     window.update(|state, tx| state.open_space_editor(None, tx));
     window.frame(1.0);
     let [x, y, width, height] = window.presented("space-creator").unwrap().0;
@@ -1062,7 +1094,7 @@ fn new_space_modal_offers_data_choices_and_discards_without_creating() {
     for key in [
         "space-icon-button",
         "space-name",
-        "space-container-field",
+        "space-separate-profile",
         "space-profile-field",
         "space-profile-options",
     ] {
@@ -1070,8 +1102,8 @@ fn new_space_modal_offers_data_choices_and_discards_without_creating() {
         assert!(left >= x && left + w <= x + width, "{key} outside panel");
         assert!(top >= y && top + h <= foot, "{key} under the actions");
     }
-    click(&mut window, "space-profile-field");
-    click(&mut window, "space-profile-item2");
+    assert!(window.presented("space-container-field").is_none());
+    click(&mut window, "space-separate-profile");
     assert!(
         window
             .state
@@ -1083,9 +1115,9 @@ fn new_space_modal_offers_data_choices_and_discards_without_creating() {
             .is_none()
     );
     assert!(window.presented("space-container-field").is_none());
-    click(&mut window, "space-profile-field");
-    click(&mut window, "space-profile-item0");
-    assert!(window.presented("space-container-field").is_some());
+    assert!(window.presented("space-profile-field").is_none());
+    click(&mut window, "space-separate-profile");
+    assert!(window.presented("space-profile-field").is_some());
     click(&mut window, "space-cancel");
     assert!(!window.state.making_space());
     assert_eq!(window.state.browser.spaces().len(), 2);
@@ -1319,6 +1351,8 @@ fn edit_space_moves_to_both_ends_without_wrapping() {
     let id = window.state.browser.active_space();
     window.update(|state, tx| state.open_space_editor(Some(id), tx));
     settle(&mut window);
+    press_editor(&mut window, "space-more");
+    settle(&mut window);
     assert!(window.presented("space-profile-field").is_some());
     for (step, index) in [(-1, 0), (1, 1), (1, 1), (-1, 0)] {
         press_editor(&mut window, &format!("space-move-{step}"));
@@ -1331,6 +1365,7 @@ fn edit_space_moves_to_both_ends_without_wrapping() {
 fn editing_a_space_with_its_own_profile_keeps_container_and_search() {
     let state = AppState::new(Some("elaris://newtab"));
     let mut window = Runtime::new(state, crate::ui::view, (1080.0, 720.0), Env::default());
+    window.state.settings.containers_enabled = true;
     let id = window.state.browser.active_space();
     for single in [true, false] {
         if !single {
@@ -1344,11 +1379,16 @@ fn editing_a_space_with_its_own_profile_keeps_container_and_search() {
         }
         window.update(|state, tx| state.open_space_editor(Some(id), tx));
         settle(&mut window);
+        assert!(window.presented("space-container-field").is_none());
+        assert!(window.presented("space-separate-profile").is_some());
+        assert!(window.presented("space-profile-field").is_none());
+        press_editor(&mut window, "space-more");
+        settle(&mut window);
         for key in ["space-move--1", "space-move-1", "space-delete"] {
             assert_eq!(window.presented(key).is_none(), single, "{key}");
         }
         assert!(window.presented("space-profile-field").is_some());
-        assert!(window.presented("space-container-field").is_some());
+        assert!(window.presented("space-container-field").is_none());
         assert!(window.presented("space-search-engine-field").is_some());
     }
 }
@@ -1433,6 +1473,8 @@ fn a_new_space_keeps_the_engine_picked_after_its_profile() {
     assert_eq!(window.state.browser.space_profile(id), other);
     window.update(|state, tx| state.open_space_editor(Some(id), tx));
     window.frame(1.0);
+    press_editor(&mut window, "space-more");
+    settle(&mut window);
     for key in ["space-search-engine-field", "space-search-engine-item1"] {
         let (x, y) = window.find(key).unwrap();
         window.pointer_move(x, y);
@@ -1459,6 +1501,8 @@ fn space_modal_dismisses_the_dropdown_before_the_editor() {
     let first = window.state.browser.active_space();
     window.update(|state, tx| state.open_space_editor(Some(first), tx));
     window.frame(1.0);
+    press_editor(&mut window, "space-more");
+    settle(&mut window);
     let ([x, y, w, h], _) = window.presented("space-search-engine-field").unwrap();
     window.pointer_move(x + w / 2.0, y + h / 2.0);
     window.pointer_down(x + w / 2.0, y + h / 2.0);
@@ -1497,6 +1541,8 @@ fn the_space_engine_dropdown_sits_above_its_editor_and_dismisses_first() {
     };
     settle(&mut window);
 
+    press_editor(&mut window, "space-more");
+    settle(&mut window);
     let trigger = window.find("space-search-engine-field").unwrap();
     click(&mut window, trigger);
     let [left, top, width, height] = window.presented("space-editor").unwrap().0;

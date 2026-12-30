@@ -307,7 +307,7 @@ fn another_windows_tab_keeps_the_container() {
     let mut other = AppState::new_window();
     other.open_in_container(HOME, desk.id, MAIL, &mut Tx::default());
     other.persist_session();
-    assert!(desk.ask().contains("“Campus” stays in Containers"));
+    assert!(desk.ask().contains("Data for “Campus” stays"));
     desk.confirm();
     assert!(desk.exists());
     assert!(desk.state.browser.tab(tab).is_some());
@@ -347,7 +347,7 @@ fn a_favourite_keeps_the_container() {
         .browser
         .move_tab_to(favourite, TabSection::Favourite, 0)
         .unwrap();
-    assert!(desk.ask().contains("Containers"));
+    assert!(desk.ask().contains("still in use"));
     desk.confirm();
     assert!(desk.exists());
     assert_eq!(
@@ -373,7 +373,7 @@ fn a_download_keeps_the_container() {
     );
     download.container = desk.id;
     desk.state.browser.seed_download(download);
-    assert!(desk.ask().contains("Containers"));
+    assert!(desk.ask().contains("still in use"));
     desk.confirm();
     assert_eq!(
         erase(&mut desk.state, HOME, desk.id),
@@ -555,7 +555,7 @@ fn a_late_delete_answer_cannot_replace_a_reload_question() {
     let state = &mut desk.state;
     let tx = &mut Tx::default();
     state.open_space_editor(Some(desk.space), tx);
-    state.pick_space_container(Some(ContainerId::DEFAULT));
+    state.pick_space_container(ContainerId::DEFAULT);
     state.save_space_editor(tx);
     state.ask_delete_space(tx);
     state.delete_space_confirmed(tx);
@@ -621,7 +621,7 @@ fn a_changed_space_stops_a_reload_while_pages_are_deciding() {
     state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
     let tx = &mut Tx::default();
     state.open_space_editor(Some(home), tx);
-    state.pick_space_container(Some(desk.id));
+    state.pick_space_container(desk.id);
     state.save_space_editor(tx);
     state.answer_space_reload(true, tx);
     assert!(state.browser.tab(tab).unwrap().awaiting_close);
@@ -705,7 +705,7 @@ fn separate_data_is_kept_when_another_container_shares_its_directory() {
         .browser
         .create_space("Clients", None, None, work)
         .unwrap();
-    assert!(ask(state, space).contains("Containers"));
+    assert!(ask(state, space).contains("still in use"));
     state.delete_space_confirmed(&mut Tx::default());
     assert_eq!(
         erase(state, work, ContainerId::DEFAULT),

@@ -20,9 +20,16 @@ pub(in crate::ui) const MAX_ZOOM: u16 = 500;
 
 const INDICATOR_PADDING: f32 = space::S1 + 2.0;
 
-pub(in crate::ui) fn zoom_indicator_width(zoom: u16) -> f32 {
-    elaris_ui::text::advance(&format!("{zoom}%"), type_::LABEL.features("'tnum' 1")).ceil()
-        + 2.0 * INDICATOR_PADDING
+/// The width the address bar keeps for the chip, also while the page shows the zoom instead.
+pub(in crate::ui) fn zoom_indicator_width(state: &AppState) -> Option<f32> {
+    let tab = state.browser.page_zoom_target()?;
+    let zoom = if state.zoom_menu == Some((tab.id(), ZoomAnchor::AddressBar)) {
+        state.browser.page_zoom(tab)
+    } else {
+        state.browser.custom_zoom(tab)?
+    };
+    let label = elaris_ui::text::advance(&format!("{zoom}%"), type_::LABEL.features("'tnum' 1"));
+    Some(label.ceil() + 2.0 * INDICATOR_PADDING)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,7 +142,10 @@ fn zoom_control(
     let after_close = if flashing {
         Some(ZoomAnchor::Hud)
     } else {
-        tab.zoom_override.map(|_| ZoomAnchor::AddressBar)
+        state
+            .browser
+            .custom_zoom(tab)
+            .map(|_| ZoomAnchor::AddressBar)
     };
     let visible = menu.map(|(_, pinned)| pinned).or(after_close)?;
     if visible != anchor {
@@ -144,7 +154,7 @@ fn zoom_control(
     let open = menu.is_some();
     let hud = anchor == ZoomAnchor::Hud;
     let zoom = state.browser.page_zoom(tab);
-    let default = state.settings.page_zoom;
+    let default = state.browser.default_zoom(tab);
     let caption = format!("{zoom}%");
     let reduced = state.reduced_motion();
     let key = if hud { "zoom-hud" } else { "zoom-indicator" };
@@ -394,13 +404,17 @@ mod tests {
         }
     }
 
-    fn flashing(mut state: AppState) -> Runtime<AppState> {
+    fn flashing(state: AppState) -> Runtime<AppState> {
+        flashing_by(state, 10)
+    }
+
+    fn flashing_by(mut state: AppState, delta: i16) -> Runtime<AppState> {
         #[cfg(elaris_ui = "linux")]
         {
             state.titlebar = crate::app::LinuxTitlebar::hover_for_tests();
         }
         let id = state.browser.active_tab().unwrap().id();
-        state.change_page_zoom(id, 10);
+        state.change_page_zoom(id, delta);
         let mut runtime = Runtime::new(
             state,
             crate::ui::view,
@@ -679,6 +693,98 @@ mod tests {
         let bar = runtime.presented("toolbar-address-bar").unwrap().0;
         let hud = runtime.presented("zoom-hud").unwrap().0;
         assert!(hud[1] >= bar[1] + bar[3]);
+    }
+
+    fn site(url: &str) -> (AppState, crate::tab::TabId) {
+        let mut state = AppState::new(Some(url));
+        let id = state.browser.active_tab().unwrap().id();
+        state.browser.tab_mut(id).unwrap().committed_url = url.into();
+        (state, id)
+    }
+
+    #[test]
+    fn stepping_back_to_the_default_saves_nothing_and_hides_the_chip() {
+        let (mut state, id) = site("https://example.org/");
+        state.change_page_zoom(id, 10);
+        assert_eq!(state.settings.site_zoom.len(), 1);
+        let mut runtime = flashing_by(state, -10);
+        assert!(runtime.state.settings.site_zoom.is_empty());
+        expire(&mut runtime);
+        assert!(runtime.presented("zoom-hud").is_none());
+        assert!(runtime.presented("zoom-indicator").is_none());
+    }
+
+    #[test]
+    fn the_chip_shows_only_while_a_saved_zoom_differs_from_the_default() {
+        let (mut state, id) = site("https://example.org/");
+        state.settings.site_zoom = [("https://example.org".to_owned(), 100)].into();
+        state.browser.set_zoom_preferences(
+            elaris_core::context::ProfileId::DEFAULT,
+            100,
+            &state.settings.site_zoom,
+        );
+        assert_eq!(state.browser.tab(id).unwrap().zoom_override, Some(100));
+        let mut runtime = Runtime::new(
+            state,
+            crate::ui::view,
+            (1080.0, 720.0),
+            Env::new(false, 1.0),
+        );
+        for (default, shown) in [(100, false), (120, true), (100, false)] {
+            runtime.update(|state, _| state.set_page_zoom(default));
+            runtime.frame(1.0);
+            runtime.frame(1.0);
+            assert_eq!(
+                runtime.presented("zoom-indicator").is_some(),
+                shown,
+                "default {default}"
+            );
+            assert_eq!(
+                super::zoom_indicator_width(&runtime.state).is_some(),
+                shown,
+                "default {default}"
+            );
+            assert_eq!(runtime.state.settings.site_zoom.len(), 1);
+        }
+    }
+
+    #[test]
+    fn an_open_stepper_stays_put_while_passing_the_default() {
+        let (mut state, id) = site("https://example.org/");
+        state.change_page_zoom(id, 10);
+        let mut runtime = Runtime::new(
+            state,
+            crate::ui::view,
+            (1080.0, 720.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        runtime.frame(1.0);
+        click(&mut runtime, "zoom-indicator");
+        runtime.frame(1.0);
+        let [x, top, w, _] = runtime.presented("zoom-indicator").unwrap().0;
+        let right = x + w;
+        for (step, zoom) in [
+            ("page-zoom-out", 100),
+            ("page-zoom-out", 90),
+            ("page-zoom-in", 100),
+        ] {
+            click(&mut runtime, step);
+            runtime.frame(1.0);
+            let tab = runtime.state.browser.tab(id).unwrap();
+            assert_eq!(runtime.state.browser.page_zoom(tab), zoom);
+            assert_eq!(runtime.state.zoom_menu, Some((id, ZoomAnchor::AddressBar)));
+            assert!(super::zoom_indicator_width(&runtime.state).is_some());
+            // The stepper hangs from the chip's right edge.
+            let [x, y, w, _] = runtime.presented("zoom-indicator").unwrap().0;
+            assert!((x + w - right).abs() < 0.5 && y == top, "{zoom}%");
+            assert!(runtime.presented("page-zoom-out").is_some());
+        }
+        runtime.update(|state, _| state.zoom_menu = None);
+        runtime.frame(1.0);
+        runtime.frame(1.0);
+        assert!(runtime.presented("zoom-indicator").is_none());
+        assert!(super::zoom_indicator_width(&runtime.state).is_none());
     }
 
     #[test]

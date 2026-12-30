@@ -672,6 +672,7 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         SettingsChange::Grain(value) => ("appearance", "grain", value.to_string()),
         SettingsChange::ForceDark(value) => ("pages", "force_dark", value.to_string()),
         SettingsChange::ReduceMotion(value) => ("performance", "reduce_motion", value.to_string()),
+        SettingsChange::Containers(value) => ("experimental", "containers", value.to_string()),
         SettingsChange::WebpageThemes(value) => {
             ("experimental", "webpage_themes", value.to_string())
         }
@@ -697,6 +698,7 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         || key == "reduce_motion"
         || key == "keep_spare_renderer"
         || key == "webpage_themes"
+        || key == "containers"
         || key == "force_dark"
         || key == "sidebar_collapsed"
         || key == "show_feedback_bar"

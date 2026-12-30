@@ -62,6 +62,22 @@ fn narrow_layout_choices_fit_their_row_even_in_an_overflow_pane() {
 }
 
 #[test]
+fn containers_are_opt_in_and_searchable_without_exposing_management() {
+    let mut state = settings_state("settings-experimental");
+    state.profile_directory = two_profiles().1;
+    let mut ui = runtime(state);
+    let hits = search("containers", &ui.state, CATEGORIES);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].category, "settings-experimental");
+    assert!(!ui.state.settings.containers_enabled);
+    for enabled in [true, false] {
+        click(&mut ui, "page-switch-0-enable-containers");
+        assert_eq!(ui.state.settings.containers_enabled, enabled);
+        assert_eq!((super::profiles::CONTAINERS.visible)(&ui.state), enabled);
+    }
+}
+
+#[test]
 fn webpage_themes_switch_is_searchable_and_reversible() {
     let mut state = settings_state("settings-experimental");
     state.set_space_theme(Some(Default::default()));
@@ -1560,11 +1576,11 @@ fn every_category_has_a_route_section_and_back() {
 #[test]
 fn spaces_are_found_by_the_previous_terms() {
     let state = settings_state("settings-general");
-    for query in ["profile", "container"] {
+    for (query, title) in [("profile", "Spaces"), ("container", "Containers")] {
         assert!(
             search(query, &state, CATEGORIES)
                 .iter()
-                .any(|hit| hit.title == "Spaces"),
+                .any(|hit| hit.title == title),
             "{query}"
         );
     }
@@ -1587,11 +1603,43 @@ fn two_profiles() -> (tempfile::TempDir, Vec<elaris_core::profiles::ProfileInfo>
 }
 
 #[test]
+fn a_space_can_change_its_container_from_general_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(dir.path())).unwrap();
+    let lease = host
+        .services(elaris_core::context::ProfileId::DEFAULT)
+        .unwrap()
+        .lease();
+    let work = lease.create_container("Work", "blue").unwrap();
+    let mut state = settings_state("settings-general");
+    state.sync_profile_directory();
+    state.settings.containers_enabled = true;
+    let key = format!("space-row-{}-actions", state.browser.active_space().raw());
+    let mut ui = runtime(state);
+    ui.update(|_, tx| tx.scroll_into_view(key.clone()));
+    ui.settle_all();
+    click(&mut ui, &key);
+    let rows =
+        crate::ui::components::menu::open_submenu(&mut ui, &format!("{key}-menu"), "Container");
+    ui.frame(1.0);
+    let choice = menu_row(&ui, &rows, "Work");
+    click(&mut ui, &choice);
+    if ui.presented("space-reload-question").is_some() {
+        click(&mut ui, "space-cancel");
+    }
+    assert_eq!(ui.state.browser.space_container(), Some(work));
+    assert!(ui.state.spaces_ui.editor.is_none());
+    crate::app::unregister_window(ui.state.window_id);
+}
+
+#[test]
 fn other_containers_offer_a_space_and_require_confirmation_to_erase() {
     let (_dir, listed) = two_profiles();
     let other = listed[1].id.raw();
     let mut state = settings_state("settings-general");
     state.profile_directory = listed;
+    state.settings.containers_enabled = true;
     let mut ui = runtime(state);
     let row = format!("container-{other}-1");
     let open = keys(&ui);
@@ -1625,8 +1673,7 @@ fn space_editor_round_trip_from_settings() {
         click(&mut ui, "space-create");
         click(&mut ui, "space-name");
         ui.paste("Work");
-        click(&mut ui, "space-profile-field");
-        click(&mut ui, "space-profile-item2");
+        click(&mut ui, "space-separate-profile");
         assert_eq!(host.list().unwrap().len(), 1);
         click(&mut ui, "space-save");
         let work = host.list().unwrap().pop().unwrap();

@@ -105,6 +105,35 @@ fn site_zoom_follows_committed_navigation_and_resets_to_the_default() {
 }
 
 #[test]
+fn stepping_to_the_default_removes_the_saved_zoom() {
+    const SITE: &str = "https://example.com";
+    let (mut browser, fake) = ready();
+    let id = browser.open_tab("example.com").unwrap();
+    commit_zoom_test_page(&mut browser, &fake, id, "https://example.com/");
+    let removed = Some((ProfileId::DEFAULT, SITE.into(), None));
+
+    browser.change_zoom(id, 10);
+    assert_eq!(browser.change_zoom(id, -10), removed);
+    let tab = browser.tab(id).unwrap();
+    assert_eq!((tab.zoom_override, browser.page_zoom(tab)), (None, 100));
+
+    // 100% is a custom zoom under another default, and the way back to that default resets it.
+    browser.set_zoom_preferences(ProfileId::DEFAULT, 120, &[(SITE.into(), 100)].into());
+    assert_eq!(browser.custom_zoom(browser.tab(id).unwrap()), Some(100));
+    assert_eq!(
+        browser.change_zoom(id, 10),
+        Some((ProfileId::DEFAULT, SITE.into(), Some(110)))
+    );
+    assert_eq!(browser.change_zoom(id, 10), removed);
+
+    commit_zoom_test_page(&mut browser, &fake, id, "file:///tmp/example.html");
+    browser.change_zoom(id, 10);
+    assert_eq!(browser.tab(id).unwrap().zoom_override, Some(130));
+    browser.change_zoom(id, -10);
+    assert_eq!(browser.tab(id).unwrap().zoom_override, None);
+}
+
+#[test]
 fn new_views_apply_saved_zoom_and_private_windows_use_temporary_overrides() {
     let saved = [("https://example.com".into(), 130)].into();
     let (mut browser, fake) = ready();

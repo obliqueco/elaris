@@ -10,23 +10,35 @@ struct Experiment {
     set: fn(&mut AppState, bool),
 }
 
-const EXPERIMENTS: &[Experiment] = &[Experiment {
-    entry: Entry::new(
-        "webpage-themes",
-        "Use webpage themes",
-        "Match the window to the active page’s colour instead of your space theme.",
-    )
-    .keywords(&[
-        "experimental",
-        "labs",
-        "website",
-        "theme-color",
-        "tint",
-        "custom",
-    ]),
-    enabled: |s| s.settings.webpage_themes,
-    set: AppState::set_webpage_themes,
-}];
+const EXPERIMENTS: &[Experiment] = &[
+    Experiment {
+        entry: Entry::new(
+            "webpage-themes",
+            "Use webpage themes",
+            "Match the window to the active page’s colour instead of your space theme.",
+        )
+        .keywords(&[
+            "experimental",
+            "labs",
+            "website",
+            "theme-color",
+            "tint",
+            "custom",
+        ]),
+        enabled: |s| s.settings.webpage_themes,
+        set: AppState::set_webpage_themes,
+    },
+    Experiment {
+        entry: Entry::new(
+            "enable-containers",
+            "Containers",
+            "Keep logins and site data separate within a profile.",
+        )
+        .keywords(&["experimental", "beta", "spaces", "accounts", "cookies"]),
+        enabled: |s| s.settings.containers_enabled,
+        set: AppState::set_containers_enabled,
+    },
+];
 
 pub(super) const ENTRIES: &[&Entry] = &{
     let mut entries = [&EXPERIMENTS[0].entry; EXPERIMENTS.len()];

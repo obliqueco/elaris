@@ -63,6 +63,8 @@ fn main() {
     // Matches the desktop entry's id, so Linux desktops show Elaris's name and icon for its windows.
     #[cfg(target_os = "linux")]
     elaris_ui::set_app_id("org.elarisbrowser.Elaris");
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    platform::app_icon::install();
     let app = startup_perf::measure_once("application_setup", || {
         let mut spec = app_spec(app::AppState::default, false);
         #[cfg(debug_assertions)]

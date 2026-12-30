@@ -119,7 +119,7 @@ def _package() -> Path:
     if sys.platform == "darwin":
         installed = packaging.macos_release_bundle(probe, "dev", fresh=True)
     else:
-        installed = packaging.linux_prefix_bundle(probe, ROOT / "build/dev-prefix", fresh=True)
+        installed = packaging.linux_prefix_bundle(probe, ROOT / "build/dev-prefix", "dev", fresh=True)
         subprocess.run([sys.executable, ROOT / "packaging/linux/check-glibc-baseline.py",
                         installed.parents[1], "2.39"], check=True)
     contents = installed.parents[1]

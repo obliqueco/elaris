@@ -40,13 +40,14 @@ fn swatch(mix: SpaceTheme, size: f32, theme: &Theme) -> El {
 }
 
 pub(super) fn presets<S: 'static>(mixer: Mixer, theme: &Theme, apply: Apply<S>) -> El {
-    let current = mixer.theme.unwrap_or_default();
+    let current = mixer.theme.filter(|mix| !mix.noise_only);
     let mut strip = row().absolute(12.0, 284.0).gap(3.0).center_y();
     for (index, name) in mixer::PRESETS.into_iter().enumerate() {
-        let preset = mixer::preset(index, current.mode);
-        let count = usize::from(current.count);
-        let selected =
-            current.count == preset.count && current.colors[..count] == preset.colors[..count];
+        let preset = mixer::preset(index, ThemeMode::Auto);
+        let count = usize::from(preset.count);
+        let selected = current.is_some_and(|mix| {
+            mix.count == preset.count && mix.colors[..count] == preset.colors[..count]
+        });
         let button = icon_button_frame(&format!("customize-preset-{index}"), name, 30.0, theme)
             .radius(15.0)
             .role("radio")
