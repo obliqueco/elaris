@@ -129,6 +129,9 @@ class ConfigureCommandTests(unittest.TestCase):
         # GNUInstallDirs picks lib64 on Fedora and openSUSE; the CLI looks for the bridge in lib.
         self.assertIn("-DCMAKE_INSTALL_LIBDIR=lib", cpp.configure_command())
 
+    def test_patched_bindings_build_with_cargo(self) -> None:
+        self.assertIn("-DLADYBIRD_CARGO_REPLAY=OFF", cpp.configure_command())
+
 
 if __name__ == "__main__":
     unittest.main()

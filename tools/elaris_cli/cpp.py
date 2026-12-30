@@ -150,6 +150,8 @@ def configure_command() -> list[str]:
         # GNUInstallDirs picks lib64 on Fedora and openSUSE; bridge lookup, packaging and caches expect lib.
         "-DCMAKE_INSTALL_LIBDIR=lib",
         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DENABLE_GUI_TARGETS=ON",
+        # Replay merges the upstream and patched bindings' build scripts into one OUT_DIR.
+        "-DLADYBIRD_CARGO_REPLAY=OFF",
         "-DELARIS_BUILD_SMOKE_TESTS=ON",
         *baseline, *hsts_input,
         f"-DVCPKG_INSTALLED_DIR={VCPKG_INSTALLED}",
