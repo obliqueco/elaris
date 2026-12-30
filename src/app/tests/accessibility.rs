@@ -215,6 +215,7 @@ fn extensions_name_the_actions_on_each_surface() {
         ("page-extensions-list", "Review Focus Mode"),
         ("page-extensions-filter", "Needs attention"),
         ("page-extensions-discover", "Add uBlock Origin to Elaris"),
+        ("page-extensions-warning", "Before you install extensions"),
         ("page-extensions-removal", "Remove extension?"),
         (
             "horizontal-extensions",

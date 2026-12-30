@@ -518,6 +518,14 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         | SettingsChange::SiteZoom(..)
         | SettingsChange::SiteForceDark(..)
         | SettingsChange::KeyBindings(_) => unreachable!("lists and tables are saved above"),
+        SettingsChange::ExtensionWarningAcknowledged => {
+            return set(
+                document,
+                "extensions",
+                "install_warning_acknowledged",
+                Value::from(true),
+            );
+        }
         SettingsChange::PageZoom(value) => ("pages", "zoom", value.to_string()),
         SettingsChange::Autoplay(value) => ("pages", "autoplay", value.key().to_owned()),
         SettingsChange::TabLayout(value) => {

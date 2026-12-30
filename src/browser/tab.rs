@@ -112,6 +112,7 @@ pub(crate) struct ExtensionReview {
     /// Installation list revision for each request, in engine reply order.
     pub(crate) pending: std::collections::VecDeque<u64>,
     pub(crate) packages: std::collections::VecDeque<std::path::PathBuf>,
+    pub(crate) install_warning: bool,
     pub(crate) download: Option<tempfile::TempPath>,
     pub(crate) prompts: std::collections::VecDeque<elaris::ladybird::ExtensionPrompt>,
 }
@@ -124,6 +125,7 @@ impl Default for ExtensionReview {
             visit: NEXT_VISIT.fetch_add(1, Ordering::Relaxed),
             pending: Default::default(),
             packages: Default::default(),
+            install_warning: false,
             download: None,
             prompts: Default::default(),
         }

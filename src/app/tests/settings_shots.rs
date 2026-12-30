@@ -402,6 +402,7 @@ pub(super) fn cases(
                 "page-extensions-discover",
                 "page-extensions-unmatched",
                 "page-extensions-installed",
+                "page-extensions-warning",
                 "page-extensions-install",
                 "page-privacy",
                 "page-unknown",
@@ -1141,6 +1142,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         | "page-extensions-filter"
         | "page-extensions-removal"
         | "page-extensions-empty"
+        | "page-extensions-warning"
         | "page-extensions-install"
         | "page-extensions-installed"
         | "page-extensions-discover" => "elaris://extensions",
@@ -1591,6 +1593,14 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             state.suggest_reloading_tabs("Reader View", &[website], &mut elaris_ui::Tx::default());
         }
         "page-extensions-empty" => state.extensions_page.list = Some(Vec::new()),
+        "page-extensions-warning" => {
+            state.extensions_page.list = Some(Vec::new());
+            let tab = state.browser.active_tab().unwrap().id();
+            let page = state.browser.tab_mut(tab).unwrap();
+            let review = page.extension_review.get_or_insert_default();
+            review.packages.push_back("notes.xpi".into());
+            review.install_warning = true;
+        }
         "page-extensions-unmatched" => {
             state.extensions_page.list = Some(Vec::new());
             let catalog = &mut state.extensions_page.catalog;

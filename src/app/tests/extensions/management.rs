@@ -19,7 +19,7 @@ impl Page {
         self.frame();
     }
 
-    fn key(&mut self, key: Key) {
+    pub(super) fn key(&mut self, key: Key) {
         self.runtime.key(KeyEvent {
             key,
             mods: Mods::default(),
@@ -27,7 +27,7 @@ impl Page {
         self.frame();
     }
 
-    fn focused(&self, key: &str) -> bool {
+    pub(super) fn focused(&self, key: &str) -> bool {
         self.runtime
             .elements()
             .iter()

@@ -122,6 +122,11 @@ requests session cookies for restored web tabs unless you cleared cookies on qui
 To manage extensions, open `elaris://extensions` in a regular tab using the original
 container. Open an extension's details to choose where it can run.
 
+The first time you add an extension from a file or Firefox Add-ons, Elaris warns you
+about the risks. **Continue** saves `install_warning_acknowledged = true` under
+`[extensions]` in the original `config.toml` for all windows. You still review each
+extension separately. **Cancel** discards the selection and leaves the warning on.
+
 - **Works in** lists your containers, including the current one. Enabled extensions always
   have access to the original container. Every other container starts with access off.
   Spaces that share a container use the same switch.

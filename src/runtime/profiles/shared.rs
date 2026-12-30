@@ -256,11 +256,12 @@ impl ProfileShared {
         &self.sharing
     }
 
-    /// An unrelated change in a window that hasn't polled yet must not restore revoked grants.
+    /// A window that hasn't polled yet must not restore revoked grants or undo an acknowledgement.
     pub(crate) fn publish_settings(&self, settings: &Settings) {
         self.set_own_settings(settings, |own| {
             let mut next = self.sharing.read().without_shared(settings, own);
             next.extension_access.clone_from(&own.extension_access);
+            next.extension_warning_acknowledged = own.extension_warning_acknowledged;
             next
         });
     }
@@ -320,6 +321,11 @@ impl ProfileShared {
                 let mut next = own.clone();
                 next.extension_access.clone_from(access);
                 next
+            });
+        } else if matches!(change, SettingsChange::ExtensionWarningAcknowledged) {
+            self.set_own_settings(settings, |own| Settings {
+                extension_warning_acknowledged: true,
+                ..own.clone()
             });
         } else {
             self.publish_settings(settings);

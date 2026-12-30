@@ -34,7 +34,13 @@ pub(super) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El>) {
 pub(super) fn pane(state: &AppState, tab: &Tab, theme: &Theme, pane: &str) -> Vec<El> {
     let mut layer = Vec::new();
     if state.browser.peek.is_none() {
-        build(state, tab, theme, Some(pane), &mut layer);
+        if let Some(review) = &tab.extension_review
+            && review.install_warning
+        {
+            super::extensions::install_warning(tab.id(), review.visit, theme, pane, &mut layer);
+        } else {
+            build(state, tab, theme, Some(pane), &mut layer);
+        }
     }
     layer
 }

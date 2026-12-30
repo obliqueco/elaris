@@ -7,9 +7,63 @@ use elaris_ui::{El, ScrollSpec, col, row, text};
 use elaris_ui_kit::{Button, ButtonVariant, Dialog};
 
 use crate::app::AppState;
-use crate::tab::Tab;
+use crate::tab::{Tab, TabId};
 use crate::ui::components::widgets;
 use crate::ui::theme::{self, Theme};
+
+pub(super) fn install_warning(
+    tab: TabId,
+    visit: u64,
+    theme: &Theme,
+    pane: &str,
+    layer: &mut Vec<El>,
+) {
+    let kit = theme.dialog_kit();
+    let cancel = move |state: &mut AppState| state.answer_extension_warning(tab, visit, false);
+    let actions = widgets::dialog_actions(
+        &kit,
+        [
+            Button::new("Cancel")
+                .on_press(cancel)
+                .build(&kit)
+                .key("extension-warning-cancel")
+                .autofocus(),
+            Button::new("Continue")
+                .variant(ButtonVariant::Submit)
+                .on_press(move |state: &mut AppState| {
+                    state.answer_extension_warning(tab, visit, true)
+                })
+                .build(&kit)
+                .key("extension-warning-continue"),
+        ],
+    );
+    let message = text(
+        "Firefox extensions may read or change sensitive data on the websites you visit. \
+         Elaris cannot take responsibility for what they do.\n\n\
+         Only install extensions you trust. You’ll review each one before installing it.",
+    )
+    .font(type_::BODY)
+    .color(theme.text)
+    .wrap();
+    Dialog::new(
+        format!("extension-warning-{}", tab.raw()),
+        "Before you install extensions",
+    )
+    .instance(visit)
+    .scope(pane)
+    .open(true)
+    .fit()
+    .width(theme::PAGE_DIALOG_WIDTH)
+    .click_outside(false)
+    .on_close(cancel)
+    .child(widgets::dialog_fields(
+        "extension-warning-message",
+        message,
+        &kit,
+    ))
+    .child(actions)
+    .build(&kit, layer);
+}
 
 pub(super) fn dialog(
     tab: &Tab,

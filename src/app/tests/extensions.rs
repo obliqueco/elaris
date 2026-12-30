@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod first_install;
 mod management;
 mod private;
 mod works_in;
@@ -47,7 +48,19 @@ struct Page {
 
 impl Page {
     fn open() -> Self {
-        let mut state = AppState::new(Some("elaris://extensions"));
+        Self::from_state(AppState::new(Some("elaris://extensions")))
+    }
+
+    fn after_warning() -> Self {
+        let mut page = Self::open();
+        page.runtime.state.save_app_setting(
+            elaris_core::settings::SettingsChange::ExtensionWarningAcknowledged,
+            |settings| settings.extension_warning_acknowledged = true,
+        );
+        page
+    }
+
+    fn from_state(mut state: AppState) -> Self {
         let tab = state.browser.active_tab().unwrap().id();
         let (engine, fake) = crate::engine::Engine::fake();
         state.browser.connect(engine.clone());
@@ -125,7 +138,7 @@ impl Page {
 #[ignore = "queries Firefox Add-ons and downloads a public XPI"]
 fn live_catalog_download_uses_the_existing_review_queue() {
     use ExtensionManagement::*;
-    let mut page = Page::open();
+    let mut page = Page::after_warning();
     page.answer(list(vec![]));
     assert_eq!(page.sent(), [List]);
     let wait = |page: &mut Page| {
@@ -212,7 +225,7 @@ fn live_catalog_download_uses_the_existing_review_queue() {
 #[test]
 fn packages_wait_for_each_decision_and_notice_even_with_a_list_in_flight() {
     use ExtensionManagement::*;
-    let mut page = Page::open();
+    let mut page = Page::after_warning();
     page.runtime.update(AppState::choose_extension_to_install);
     page.runtime.resolve_file_dialog_files(None).unwrap();
     page.frame();
@@ -260,7 +273,7 @@ fn packages_wait_for_each_decision_and_notice_even_with_a_list_in_flight() {
 #[test]
 fn leaving_and_returning_cancels_queued_packages_and_declines_late_prompts() {
     use ExtensionManagement::*;
-    let mut page = Page::open();
+    let mut page = Page::after_warning();
     page.answer(list(vec![]));
     page.pick(&["first.xpi", "second.zip"]);
     assert_eq!(page.sent(), [List, Install("first.xpi".into())]);
@@ -401,7 +414,7 @@ fn a_late_old_registry_prompt_cannot_decline_a_reused_request_number() {
 #[test]
 fn terminal_failure_cancels_review_and_stays_visible_until_reconnect() {
     use ExtensionManagement::*;
-    let mut page = Page::open();
+    let mut page = Page::after_warning();
     page.answer(list(vec![]));
     page.pick(&["first.zip", "queued.xpi"]);
     assert_eq!(page.sent(), [List, Install("first.zip".into())]);
@@ -447,7 +460,7 @@ fn terminal_failure_cancels_review_and_stays_visible_until_reconnect() {
 fn restart_clears_unanswered_requests_and_prompts_before_the_next_pick() {
     use ExtensionManagement::*;
     for showing_prompt in [false, true] {
-        let mut page = Page::open();
+        let mut page = Page::after_warning();
         page.answer(list(vec![]));
         page.pick(&["first.zip", "queued.xpi"]);
         assert_eq!(page.sent(), [List, Install("first.zip".into())]);

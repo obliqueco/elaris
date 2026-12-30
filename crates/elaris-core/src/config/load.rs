@@ -546,6 +546,14 @@ fn read(document: &DocumentMut) -> ConfigLoad {
             issues.push("[privacy].clear_on_quit must be a list of categories".to_owned());
         }
     }
+    if let Some(value) = bool_value(
+        document,
+        "extensions",
+        "install_warning_acknowledged",
+        &mut issues,
+    ) {
+        settings.extension_warning_acknowledged = value;
+    }
     if let Some(item) = scalar_item(document, "extensions", "pinned", &mut issues) {
         match item.as_array() {
             Some(pins) => {

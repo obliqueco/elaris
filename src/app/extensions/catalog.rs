@@ -30,6 +30,18 @@ enum Reply {
 }
 
 impl Catalog {
+    fn cancel_request(&mut self) {
+        self.work.cancel();
+        self.owner = None;
+        self.downloading = None;
+    }
+
+    pub(super) fn cancel_download(&mut self, tab: TabId, visit: u64) {
+        if self.owner == Some((tab, visit)) && self.downloading.is_some() {
+            self.cancel_request();
+        }
+    }
+
     pub(crate) fn set_waker(&self, waker: Waker) {
         self.work.set_waker(waker.clone());
         self.icon_work.set_waker(waker);
@@ -144,9 +156,7 @@ impl AppState {
         let current = self.catalog_owner();
         let catalog = &mut self.extensions_page.catalog;
         if current != Some((tab, visit)) || !catalog.open {
-            catalog.work.cancel();
-            catalog.owner = None;
-            catalog.downloading = None;
+            catalog.cancel_request();
             if catalog.page == 0 {
                 catalog.open = false;
             }
@@ -187,5 +197,31 @@ impl AppState {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+impl Catalog {
+    pub(in crate::app) fn stage_request(&mut self, owner: (TabId, u64), downloading: bool) {
+        self.open = true;
+        self.owner = Some(owner);
+        self.downloading = downloading.then(|| "notes@example.org".into());
+    }
+
+    pub(in crate::app) fn stage_package(&mut self) -> std::path::PathBuf {
+        let package = tempfile::Builder::new()
+            .suffix(".xpi")
+            .tempfile()
+            .unwrap()
+            .into_temp_path();
+        let path = package.to_path_buf();
+        let (ready, landed) = std::sync::mpsc::channel();
+        self.work
+            .set_waker(std::sync::Arc::new(move || ready.send(()).unwrap()));
+        self.work.request(package, |path| Ok(Reply::Package(path)));
+        landed
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        path
     }
 }

@@ -1995,6 +1995,29 @@ fn space_heading_defaults_on_and_can_be_hidden_across_launches() {
 }
 
 #[test]
+fn extension_install_warning_requires_an_explicit_acknowledgement() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("config.toml");
+    let defaults = load_or_create(&path).unwrap();
+    assert!(!defaults.settings.extension_warning_acknowledged);
+    assert!(!fs::read_to_string(&path).unwrap().contains("[extensions]"));
+    assert!(!parse("").unwrap().settings.extension_warning_acknowledged);
+    let invalid = parse("[extensions]\ninstall_warning_acknowledged = 'true'").unwrap();
+    assert!(!invalid.settings.extension_warning_acknowledged);
+    assert_eq!(invalid.issues.len(), 1);
+    write_change(&path, &SettingsChange::ExtensionWarningAcknowledged).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("[extensions]\ninstall_warning_acknowledged = true"));
+    write_change(&path, &SettingsChange::PinnedExtensions(Default::default())).unwrap();
+    let loaded = load_or_create(&path).unwrap();
+    assert!(loaded.issues.is_empty());
+    assert!(loaded.settings.extension_warning_acknowledged);
+    reset_settings(&path, ResetScope::All).unwrap();
+    let reset = load_or_create(&path).unwrap();
+    assert!(!reset.settings.extension_warning_acknowledged);
+}
+
+#[test]
 fn pinned_extensions_round_trip_in_order_and_skip_invalid_pins() {
     use crate::pinned_extensions::{PinnedExtension, PinnedExtensions};
     let directory = std::env::temp_dir().join(format!(

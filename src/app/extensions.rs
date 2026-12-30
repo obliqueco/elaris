@@ -18,6 +18,7 @@ use elaris::ladybird::{
     ExtensionManagement, ExtensionPrompt, ExtensionPromptKind, InstalledExtension,
 };
 use elaris_core::context::{ContainerId, ProfileId};
+use elaris_core::settings::SettingsChange;
 use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_ui::{TextEdit, Tx};
 
@@ -434,6 +435,7 @@ impl AppState {
                         && review.visit == visit
                     {
                         review.packages.extend(paths);
+                        state.sync_shared_settings();
                         state.advance_extension_review(tab);
                     }
                 }
@@ -446,24 +448,57 @@ impl AppState {
     // Every management action returns a list and may include a prompt. Drain all
     // replies and dismiss any notices before asking about the next package.
     fn advance_extension_review(&mut self, tab: TabId) {
+        let acknowledged = self.app_setting(|settings| settings.extension_warning_acknowledged);
         let Some(page) = self.browser.tab_mut(tab) else {
             return;
         };
         let Some(review) = &mut page.extension_review else {
             return;
         };
-        if page.extension_prompt.is_some() {
+        if page.extension_prompt.is_some() || review.install_warning {
             return;
         }
         if let Some(prompt) = review.prompts.pop_front() {
             page.extension_prompt = Some(prompt);
-        } else if review.pending.is_empty()
-            && let Some(path) = review.packages.pop_front()
-        {
-            self.request_extensions(tab, ExtensionManagement::Install(path));
         } else if review.pending.is_empty() {
-            review.download = None;
+            if !acknowledged && !review.packages.is_empty() {
+                review.install_warning = true;
+            } else if let Some(path) = review.packages.pop_front() {
+                self.request_extensions(tab, ExtensionManagement::Install(path));
+            } else {
+                review.download = None;
+            }
         }
+    }
+
+    pub(crate) fn answer_extension_warning(&mut self, tab: TabId, visit: u64, proceed: bool) {
+        if !self.browser.visible_tabs().contains(&Some(tab))
+            || !self
+                .browser
+                .extension_engine(tab)
+                .is_some_and(|engine| engine.generation() == engine.restarts())
+        {
+            return;
+        }
+        let Some(review) = self
+            .browser
+            .tab_mut(tab)
+            .and_then(|page| page.extension_review.as_mut())
+            .filter(|review| review.visit == visit && review.install_warning)
+        else {
+            return;
+        };
+        review.install_warning = false;
+        if proceed {
+            self.save_app_setting(SettingsChange::ExtensionWarningAcknowledged, |settings| {
+                settings.extension_warning_acknowledged = true;
+            });
+        } else {
+            review.packages.clear();
+            review.download = None;
+            self.extensions_page.catalog.cancel_download(tab, visit);
+        }
+        self.advance_extension_review(tab);
     }
 
     /// Answers a prompt on `tab`: an install is accepted or declined by the engine, and a notice
