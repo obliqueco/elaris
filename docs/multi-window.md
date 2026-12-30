@@ -86,7 +86,7 @@ stays open (see [Private browsing](private-browsing.md)).
 
 Favourites and pinned tabs come back with either **On startup** option. With **Open a
 blank window**, the first saved window opens with only those tabs, and each other window that has
-any does the same. **Open pinned pages at startup** decides whether they open on their pinned page
+any does the same. **Reopen the pinned page at startup** decides whether they open on their pinned page
 or on the page they were last on.
 
 ## Mini windows
