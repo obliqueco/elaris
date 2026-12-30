@@ -33,7 +33,8 @@ pub(crate) const SCROLL: &str = "horizontal-tabs-scroll";
 const CONTENT: &str = "horizontal-tab-sections";
 
 pub(crate) fn tab_bar_visible(state: &AppState) -> bool {
-    !state.browser.shown_tabs().is_empty() || state.settings.show_tab_strip_when_empty
+    !state.browser.shown_tabs().is_empty()
+        || (!state.compact_tabs() && state.settings.show_tab_strip_when_empty)
 }
 
 pub(super) fn chrome_height(state: &AppState) -> f32 {

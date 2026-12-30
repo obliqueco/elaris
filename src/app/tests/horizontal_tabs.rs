@@ -1786,6 +1786,22 @@ fn empty_horizontal_header_does_not_double_the_bottom_padding() {
 }
 
 #[test]
+fn compact_empty_windows_ignore_the_strip_preference_until_tabs_move_back() {
+    let mut state = AppState::new(Some("one.example"));
+    state.set_layout_preset(elaris_core::settings::LayoutPresetId::Horizontal);
+    state.set_compact_tabs(true);
+    let id = state.browser.active_tab().unwrap().id();
+    state.browser.close_tab(id);
+    let mut window = runtime(state, 960.0);
+    settle(&mut window);
+    assert!(window.presented("horizontal-tab-strip").is_none());
+    assert!(rect(&window, "toolbar-address-bar")[2] > theme::COMPACT_ADDRESS_WIDTH);
+    window.update(|state, _| state.set_compact_tabs(false));
+    settle(&mut window);
+    assert!(window.presented("horizontal-tab-strip").is_some());
+}
+
+#[test]
 fn horizontal_layout_switch_preserves_pinned_folders_favourites_and_toolbar() {
     use elaris_core::settings::{LayoutPresetId, ToolbarItem};
     let mut state = AppState::new(Some("one.example"));
