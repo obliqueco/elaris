@@ -274,7 +274,8 @@ fn profile_options(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
             .child(divider())
             .child(setting("Search").child(fields::engine_picker(state, theme, native, menus)));
     } else {
-        well = well.child(setting("Separate Profile").child(switch));
+        let inset = (height - theme::SWITCH_HEIGHT) / 2.0;
+        well = well.child(setting("Separate Profile").pr(inset).child(switch));
         if !separate {
             well = well.child(divider()).child(
                 setting("Share Profile with…")
