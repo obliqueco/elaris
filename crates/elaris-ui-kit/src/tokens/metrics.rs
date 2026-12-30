@@ -447,7 +447,6 @@ impl StandardSwitchMetrics {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Metrics {
     /// Push [`Button`](crate::Button) boxes per [`ControlSize`]; else [`ButtonMetrics::kit`].
-    /// The deprecated `ButtonSize` sizes keep their own metrics.
     pub button: Option<BySize<ButtonMetrics>>,
     /// Square [`IconButton`](crate::IconButton) boxes and glyph sizes per [`ControlSize`]; else
     /// [`IconButtonMetrics::kit`].

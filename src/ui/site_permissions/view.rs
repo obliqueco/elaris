@@ -8,9 +8,10 @@ use super::content::shell;
 use super::{Panel, content};
 use crate::app::AppState;
 use crate::site_controls::SiteControlPresentation;
+use crate::ui::components::frosted::Frosted;
 use crate::ui::icons;
 use crate::ui::site_control_style as design;
-use crate::ui::theme::Theme;
+use crate::ui::theme::{self, Theme};
 
 pub(crate) fn view(
     cx: &mut elaris_ui::Cx<AppState>,
@@ -36,7 +37,7 @@ pub(crate) fn view(
             .key("site-controls-arrow")
             .size(20.0, 10.0)
             .anchored("site-controls", Side::Bottom, Align::Center, -1.0)
-            .color(theme.overlay_panel),
+            .color(theme.panel_fill(state)),
     );
     let panel = Panel {
         site: &presentation,
@@ -49,10 +50,14 @@ pub(crate) fn view(
         state.apply_site_control(event, site, tx);
     });
     let scroll = elaris_ui_kit::popover::fit_scroll(content);
-    layer.push(shell(theme, reduced_motion, scroll).anchored_fit(
-        "site-controls",
-        Side::Bottom,
-        Align::Center,
-        7.0,
-    ));
+    layer.push(
+        shell(theme, reduced_motion, scroll)
+            .glass_surface(
+                theme::menu_panel_glass(state),
+                theme.menu_glass(theme.overlay_panel),
+                theme::MENU_BACKDROP_BLUR,
+                design::OUTER_RADIUS,
+            )
+            .anchored_fit("site-controls", Side::Bottom, Align::Center, 7.0),
+    );
 }

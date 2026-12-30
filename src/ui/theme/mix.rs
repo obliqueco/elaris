@@ -102,7 +102,8 @@ pub(crate) fn for_mix(settings: &Settings, mix: SpaceTheme, system_dark: bool) -
     theme.internal_page = surface(tint * 34.0, 11.0, 98.0);
     theme.settings_surface = surface(6.0 + tint * 42.0, 15.0, 95.0);
     theme.settings_panel = surface(10.0 + tint * 52.0, 14.0, 93.0);
-    theme.overlay_panel = surface(14.0, 15.0, 98.0);
+    // Every menu, panel and dialog sits on this colour, tinted as strongly as the space is.
+    theme.overlay_panel = surface(10.0 + tint * 30.0, 17.0, 97.0);
     theme.overlay_glass = theme.overlay_panel.alpha(super::OVERLAY_GLASS_ALPHA);
     theme.overlay_header = theme.settings_panel;
     theme.text = color::hex(if dark { "#fbf9ff" } else { "#201e30" }).unwrap();

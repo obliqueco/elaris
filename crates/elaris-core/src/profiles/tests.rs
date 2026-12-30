@@ -97,7 +97,9 @@ fn profiles_get_separate_roots_and_renaming_never_moves_them() {
             .application_dir
             .starts_with(dir.path().join("profiles"))
     );
-    registry.rename(work, "Office").unwrap();
+    registry
+        .update_details(work, Some("Office"), None, None)
+        .unwrap();
     assert_eq!(registry.get(work).unwrap().name, "Office");
     assert_eq!(registry.paths(work), before);
     assert!(before.application_dir.is_dir());

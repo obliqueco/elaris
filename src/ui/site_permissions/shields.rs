@@ -37,7 +37,7 @@ fn status(site: &Site) -> (&'static str, String) {
 
 fn card(theme: &Theme, site: &Site, title: &str, detail: &str) -> El {
     let (ink, well) = if site.enabled && !site.excluded && !site.paused {
-        (theme.accent, theme.accent.alpha(0.14))
+        (theme.accent, theme.accent.alpha(theme::BADGE_TINT))
     } else {
         (theme.icon, theme.overlay_control)
     };
@@ -302,7 +302,7 @@ pub(super) fn body<S: 'static>(
                 .py(GAP)
                 .radius(design::INNER_RADIUS)
                 .fill(if active {
-                    theme.accent.alpha(0.09)
+                    theme.hover
                 } else {
                     theme.overlay_control
                 })

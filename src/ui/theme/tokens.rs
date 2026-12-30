@@ -527,6 +527,8 @@ pub(crate) const TOAST_PRESENCE: SpringPair =
     SpringPair::new(Spring::new(0.35, 0.0), Spring::new(0.25, 0.0));
 /// Critically damped so stacked cards settle without crossing each other.
 pub(crate) const TOAST_STACK: Spring = Spring::new(0.3, 0.0);
+/// How strongly an icon's round badge is tinted with the icon's own colour.
+pub(crate) const BADGE_TINT: f32 = 0.14;
 
 /// Concentric panel/item radii: `MENU_ITEM_RADIUS = MENU_RADIUS - MENU_INSET`.
 pub(crate) const MENU_RADIUS: f32 = radius::LG;
@@ -573,8 +575,6 @@ pub(crate) const ROW_GAP: f32 = space::S2;
 pub(crate) const TAB_GAP: f32 = space::S1;
 pub(crate) const FOLDER_INDENT: f32 = 24.0;
 pub(crate) const FOLDER_INDENT_SHARE: f32 = 0.3;
-pub(crate) const ACTIVE_SHADOW_Y: f32 = 1.0;
-pub(crate) const ACTIVE_SHADOW_BLUR: f32 = 1.5;
 pub(crate) const TOOLBAR_COLOR_MOTION: Spring = motion::CALM;
 pub(crate) const WEBPAGE_COLOR_MOTION: Spring = motion::SETTLE;
 pub(crate) const TOOLBAR_FLOAT_MOTION: Spring = motion::SETTLE;

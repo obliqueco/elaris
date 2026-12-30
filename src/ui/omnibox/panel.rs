@@ -67,7 +67,6 @@ pub(crate) fn view(
 
     let panel = anchor
         .surface(theme)
-        .border(theme::OMNIBOX_BORDER_WIDTH, theme.overlay_border)
         .preserve_focus_on_press(true)
         .modal_tx(true, |state: &mut AppState, tx| {
             state.omnibox.close();

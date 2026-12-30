@@ -70,7 +70,7 @@ impl AnchoredPanel {
             .fill(if self.glass {
                 theme.settings_panel
             } else {
-                theme.settings_panel.alpha(1.0)
+                theme.overlay_panel
             })
             .glass_surface(
                 self.glass,
@@ -78,7 +78,7 @@ impl AnchoredPanel {
                 theme::OMNIBOX_BACKDROP_BLUR,
                 self.radius,
             )
-            .border(theme::OMNIBOX_BORDER_WIDTH, theme.control_border)
+            .border(theme::OMNIBOX_BORDER_WIDTH, theme.overlay_border)
             .shadow(
                 theme::OMNIBOX_SHADOW_Y,
                 theme::OMNIBOX_SHADOW_BLUR,

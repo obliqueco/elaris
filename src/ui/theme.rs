@@ -366,6 +366,15 @@ impl Theme {
         })
     }
 
+    /// What a menu or panel is filled with in `state`'s window, for an arrow that joins one.
+    pub(crate) fn panel_fill(&self, state: &crate::app::AppState) -> Color {
+        if menu_panel_glass(state) {
+            self.menu_glass(self.overlay_panel)
+        } else {
+            self.overlay_panel
+        }
+    }
+
     pub(crate) fn dialog_kit(&self) -> Kit {
         let mut kit = self.kit(self.overlay_panel);
         kit.metrics.dialog_header_gap = Some(elaris_ui::tok::space::S3);
@@ -454,7 +463,9 @@ pub(crate) fn window_glass_requested(state: &crate::app::AppState) -> bool {
 }
 
 pub(super) fn window_panel_glass(state: &crate::app::AppState) -> bool {
-    if state.color_mix().is_some() {
+    if INCREASED_CONTRAST.get() {
+        false
+    } else if state.color_mix().is_some() {
         window_glass(state) && state.browser.fullscreen_tab().is_none()
     } else {
         panel_glass(&state.settings)
@@ -462,9 +473,11 @@ pub(super) fn window_panel_glass(state: &crate::app::AppState) -> bool {
 }
 
 /// Whether in-window menus and popovers frost over the window, honoring the user's glass setting
-/// on macOS as well as Linux.
+/// on macOS as well as Linux. Increase Contrast keeps them solid.
 pub(crate) fn menu_panel_glass(state: &crate::app::AppState) -> bool {
-    window_glass(state) && (state.color_mix().is_none() || state.browser.fullscreen_tab().is_none())
+    !INCREASED_CONTRAST.get()
+        && window_glass(state)
+        && (state.color_mix().is_none() || state.browser.fullscreen_tab().is_none())
 }
 
 pub(crate) fn panel_glass(look: &Settings) -> bool {

@@ -3,7 +3,6 @@ mod closure_builders;
 mod collapsible;
 mod combobox;
 mod context_menu;
-#[allow(deprecated)]
 mod control_size;
 mod dialog_select;
 mod diff;

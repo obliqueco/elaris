@@ -67,8 +67,6 @@ pub use containers::table::TableColumn;
 pub use containers::table::TableState;
 pub use containers::table::TableStyle;
 pub use controls::actions::Button;
-#[allow(deprecated)]
-pub use controls::actions::ButtonSize;
 pub use controls::actions::ButtonSkin;
 pub use controls::actions::ButtonVariant;
 pub use controls::actions::IconButton;

@@ -500,3 +500,23 @@ fn preview_and_stage_accept_phased_pinch_magnify_on_every_platform() {
     let zoomed = rect_of(&rt, "stage-picture");
     assert!(approx4(zoomed, [-136.0, -102.0, 672.0, 504.0]), "2x pinched stage rect: {zoomed:?}");
 }
+
+/// The zoom level keeps its own compact box, so it doesn't widen as the level passes 100%.
+#[test]
+fn preview_zoom_level_keeps_its_compact_metrics() {
+    let mut rt = opened(false);
+    let k = Kit::neutral(true);
+    let check = |rt: &Runtime<App>, label: &str| {
+        let elements = rt.elements();
+        assert!(elements.iter().any(|e| !e.exiting && e.text.as_deref() == Some(label)), "expected {label}");
+        let level = elements.iter().find(|e| e.key.as_deref() == Some("image-preview-zoom-level")).unwrap();
+        assert_eq!((level.rect[2], level.rect[3], level.radius), (58.0, 24.0, k.radius.sm));
+        assert_eq!(level.inset, [9.0, 0.0, 9.0, 0.0]);
+    };
+    check(&rt, "98%");
+    rt.poll = Some(|s: &mut App, now, tx| s.zoom.poll(now, tx));
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    check(&rt, "139%");
+}

@@ -2,9 +2,7 @@
 
 //! Shared dimensions for the Site Control Centre.
 
-use elaris_ui::{Color, TextStyle};
-
-use super::theme::Theme;
+use elaris_ui::TextStyle;
 use elaris_ui::tok::space;
 
 pub(crate) const WIDTH: f32 = 240.0;
@@ -50,18 +48,9 @@ pub(crate) fn extension_width(panel: f32) -> f32 {
     (panel - 2.0 * PADDING - (EXTENSION_COLUMNS - 1) as f32 * ACTION_GAP) / EXTENSION_COLUMNS as f32
 }
 
-/// A shallow raised control, distinct from the quiet settings rows beneath it.
-pub(super) fn action_surface(theme: &Theme) -> Color {
-    if theme.dark {
-        theme.overlay_header
-    } else {
-        theme.page
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use elaris_ui::Color;
 
     fn luminance(color: Color) -> f32 {
         // Color already stores straight-alpha linear sRGB.
@@ -95,7 +84,7 @@ mod tests {
             assert!(contrast(theme.text_muted, card) >= 4.5);
             assert!(contrast(theme.icon, card) >= 3.0);
             assert!(contrast(theme.danger, card) >= 3.0);
-            assert!(contrast(theme.text, action_surface(&theme)) >= 3.0);
+            assert!(contrast(theme.text, card) >= 4.5);
         }
     }
 }

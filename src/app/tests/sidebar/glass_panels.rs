@@ -65,7 +65,7 @@ fn disabling_window_glass_keeps_the_address_and_downloads_glass() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn sidebar_address_uses_native_glass_unless_transparency_is_reduced() {
+fn address_glass_respects_system_accessibility_preferences() {
     fn runtime(
         reduced_transparency: bool,
         collapsed_sidebar: bool,
@@ -168,6 +168,24 @@ fn sidebar_address_uses_native_glass_unless_transparency_is_reduced() {
     assert!(!reduced.system_materials().iter().any(|material| {
         material.material == elaris_ui::SystemMaterial::Glass && material.rect == address
     }));
+
+    for (mut window, key) in [
+        (glass, "omnibox-launcher"),
+        (runtime(false, false, false, true), "toolbar-address-bar"),
+        (runtime(false, true, true, false), "sidebar-peek"),
+    ] {
+        window.set_system_increased_contrast(true);
+        settle(&mut window);
+        let field = window
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .expect(key);
+        assert_eq!(field.fill.a, 1.0, "{key}");
+        assert!(!window.system_materials().iter().any(|material| {
+            material.material == elaris_ui::SystemMaterial::Glass && material.rect == field.rect
+        }));
+    }
 }
 
 #[test]

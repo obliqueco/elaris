@@ -79,12 +79,13 @@ pub(crate) fn content<S: 'static>(cx: &mut elaris_ui::Cx<S>, panel: &Panel, appl
         apply,
         site: panel.site,
     };
-    let Panel {
-        site,
-        ref page,
+    let theme = &panel.theme.for_panel();
+    let panel = &Panel {
+        page: panel.page.clone(),
         theme,
-        ..
-    } = *panel;
+        ..*panel
+    };
+    let Panel { site, ref page, .. } = *panel;
     let transition = if panel.reduced {
         Transition::none()
     } else {
@@ -222,7 +223,7 @@ fn site_footer<S: 'static>(
     let well = if presentation.https_scheme {
         theme.overlay_control
     } else {
-        theme.danger.alpha(0.14)
+        theme.danger.alpha(theme::BADGE_TINT)
     };
     let chip = row()
         .key("site-security-chip")
@@ -277,7 +278,6 @@ fn header_button(
     theme: &Theme,
 ) -> El {
     controls::icon_button_style(key, label, glyph, size, theme)
-        .hover(theme.overlay_control_hover)
         .role("button")
         .focusable(true)
 }
@@ -710,13 +710,8 @@ fn action_tiles<S: 'static>(panel: &Panel, apply: Edit<'_, S>) -> El {
             .h(design::ACTION_HEIGHT)
             .center()
             .radius(design::INNER_RADIUS)
-            .fill(design::action_surface(theme))
+            .fill(theme.overlay_control)
             .border(1.0, theme.overlay_border)
-            .shadow(
-                theme::ACTIVE_SHADOW_Y,
-                theme::ACTIVE_SHADOW_BLUR,
-                theme.tab_active_shadow,
-            )
             .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
             .label(label)
             .help(if confirmed {
@@ -797,8 +792,8 @@ fn cycle_row<S: 'static>(
 ) -> El {
     let (glyph_color, well) = match tone {
         Tone::Neutral => (theme.icon, theme.overlay_control),
-        Tone::Accent => (theme.accent, theme.accent.alpha(0.14)),
-        Tone::Danger => (theme.danger, theme.danger.alpha(0.14)),
+        Tone::Accent => (theme.accent, theme.accent.alpha(theme::BADGE_TINT)),
+        Tone::Danger => (theme.danger, theme.danger.alpha(theme::BADGE_TINT)),
     };
 
     let row = row()
@@ -1028,8 +1023,8 @@ fn extensions<S: 'static>(
         el().size(width, design::EXTENSION_HEIGHT)
             .center()
             .radius(design::INNER_RADIUS)
-            .fill(theme.hover)
-            .hover(theme.press)
+            .fill(theme.overlay_control)
+            .hover(theme.hover)
             .press(theme.press)
             .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
             .label(label)

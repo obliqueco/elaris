@@ -4,86 +4,39 @@
 /// Animation time `τ = base + (host − anchor) · scale`, re-anchored whenever the scale changes so
 /// running animations continue from where they are.
 ///
-/// - Display mode: call [`Clock::frame`] with the display link's **target presentation timestamp**,
-///   so a late frame still lands on the right pose.
-/// - Manual mode: prefer [`ManualClock`] for tests and offline renders so stepping a display clock
-///   is rejected at compile time rather than panicking at runtime.
+/// Call [`Clock::frame`] with the display link's **target presentation timestamp**, so a late frame
+/// still lands on the right pose. Tests and offline renders step a [`ManualClock`] instead.
 #[derive(Clone, Copy, Debug)]
 pub struct Clock {
     base: f64,
-    source: Source,
+    /// Host time at which τ was `base`. None until the first frame after creation or a seek, so
+    /// that frame shows `base` exactly.
+    anchor: Option<f64>,
     scale: f64,
     paused: bool,
     frame: u64,
     now: f64,
 }
 
-/// What moves the clock.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Source {
-    /// Host timestamps: τ runs from `base` at host time `anchor`. No anchor until the first
-    /// frame after creation or a seek, so that frame shows `base` exactly.
-    Host { anchor: Option<f64> },
-    /// [`Clock::step`], `1/hz` seconds a frame.
-    Manual { hz: f64 },
-}
-
 impl Clock {
     /// Driven by host timestamps (seconds, any epoch).
     pub fn display() -> Clock {
-        Clock { base: 0.0, source: Source::Host { anchor: None }, scale: 1.0, paused: false, frame: 0, now: 0.0 }
-    }
-
-    /// Driven by `step()` at a fixed rate, starting at τ = 0.
-    ///
-    /// Prefer [`ManualClock::new`] when stepping manually so calling `step()` on a display clock
-    /// is rejected at compile time.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `hz` is not finite or not greater than `0.0`.
-    pub fn manual(hz: f64) -> Clock {
-        ManualClock::new(hz).to_clock()
+        Clock { base: 0.0, anchor: None, scale: 1.0, paused: false, frame: 0, now: 0.0 }
     }
 
     /// Animation time for a host timestamp, without advancing.
     pub fn time_at(&self, host: f64) -> f64 {
-        match self.source {
-            Source::Host { anchor: Some(anchor) } if !self.paused => self.base + (host - anchor) * self.scale,
+        match self.anchor {
+            Some(anchor) if !self.paused => self.base + (host - anchor) * self.scale,
             _ => self.base,
         }
     }
 
     /// Advances to the frame presented at host time `host` and returns τ.
     pub fn frame(&mut self, host: f64) -> f64 {
-        if let Source::Host { anchor: anchor @ None } = &mut self.source {
-            *anchor = Some(host);
-        }
+        self.anchor.get_or_insert(host);
         self.now = self.time_at(host);
         self.frame += 1;
-        self.now
-    }
-
-    /// Manual mode: one frame (`1/hz` seconds × scale, or nothing while paused). Returns τ.
-    ///
-    /// # Panics
-    ///
-    /// Panics if called on a display clock ([`Clock::display`]). Use [`Clock::frame`] for display
-    /// clocks, or [`ManualClock::new`] and [`ManualClock::step`] for manual stepping.
-    #[deprecated(
-        note = "use `ManualClock::new(hz)` and `ManualClock::step` so stepping a display clock is a compile error"
-    )]
-    pub fn step(&mut self) -> f64 {
-        let Source::Manual { hz } = self.source else {
-            panic!(
-                "Clock::step called on a display clock; use Clock::frame(host) for display clocks or ManualClock::new(hz) for manual stepping"
-            );
-        };
-        self.frame += 1;
-        if !self.paused {
-            self.base += self.scale / hz;
-        }
-        self.now = self.base;
         self.now
     }
 
@@ -91,17 +44,15 @@ impl Clock {
     pub fn seek(&mut self, t: f64) {
         self.base = t;
         self.now = t;
-        if let Source::Host { anchor } = &mut self.source {
-            *anchor = None;
-        }
+        self.anchor = None;
     }
 
     /// Slow motion (< 1) or fast-forward (> 1), clamped to [0.02, 4]. Re-anchors at `host`.
     pub fn set_scale(&mut self, scale: f64, host: f64) {
         let scale = scale.clamp(0.02, 4.0);
-        if let Source::Host { anchor: Some(_) } = self.source {
+        if self.anchor.is_some() {
             self.base = self.time_at(host);
-            self.source = Source::Host { anchor: Some(host) };
+            self.anchor = Some(host);
         }
         self.scale = scale;
     }
@@ -116,9 +67,7 @@ impl Clock {
     pub fn resume(&mut self, host: f64) {
         if self.paused {
             self.paused = false;
-            if let Source::Host { anchor } = &mut self.source {
-                *anchor = Some(host);
-            }
+            self.anchor = Some(host);
         }
     }
 
@@ -134,20 +83,13 @@ impl Clock {
     pub fn frame_count(&self) -> u64 {
         self.frame
     }
-    /// The manual frame interval, if any.
-    pub fn frame_interval(&self) -> Option<f64> {
-        match self.source {
-            Source::Manual { hz } => Some(1.0 / hz),
-            Source::Host { .. } => None,
-        }
-    }
 }
 
 /// A manually stepped animation clock for deterministic tests and offline renders.
 ///
 /// [`ManualClock::step`] advances by `1 / hz` seconds × scale (or nothing while paused) and
-/// [`ManualClock::seek`] jumps directly to a timestamp. Kept separate from [`Clock`] so stepping
-/// a display clock is rejected at compile time rather than panicking at runtime.
+/// [`ManualClock::seek`] jumps directly to a timestamp. Kept separate from [`Clock`] so a
+/// display clock can't be stepped.
 #[derive(Clone, Copy, Debug)]
 pub struct ManualClock {
     base: f64,
@@ -214,24 +156,6 @@ impl ManualClock {
     pub fn frame_interval(&self) -> f64 {
         1.0 / self.hz
     }
-
-    /// Snapshot as a [`Clock`] in manual mode.
-    pub fn to_clock(&self) -> Clock {
-        Clock {
-            base: self.base,
-            source: Source::Manual { hz: self.hz },
-            scale: self.scale,
-            paused: self.paused,
-            frame: self.frame,
-            now: self.now,
-        }
-    }
-}
-
-impl From<ManualClock> for Clock {
-    fn from(clock: ManualClock) -> Clock {
-        clock.to_clock()
-    }
 }
 
 #[cfg(test)]
@@ -273,36 +197,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(deprecated)]
-    fn a_manual_clock_never_reads_host_time() {
-        let mut c = Clock::manual(60.0);
-        assert_eq!(c.frame(100.0), 0.0);
-        assert_eq!(c.frame(101.0), 0.0, "only step moves a manual clock");
-        c.set_scale(0.5, 102.0);
-        c.pause(103.0);
-        c.resume(200.0);
-        assert!((c.step() - 0.5 / 60.0).abs() < 1e-12);
-        assert_eq!(c.time_at(300.0), c.now());
-    }
-
-    #[test]
-    #[allow(deprecated)]
-    fn manual_steps_are_exact() {
-        let mut c = Clock::manual(120.0);
-        for _ in 0..120 {
-            c.step();
-        }
-        assert!((c.now() - 1.0).abs() < 1e-9);
-    }
-
-    #[test]
-    #[should_panic]
-    fn manual_rejects_infinite_rate() {
-        let _ = Clock::manual(f64::INFINITY);
-    }
-
-    #[test]
-    fn manual_clock_steps_pauses_scales_seeks_and_converts() {
+    fn manual_clock_steps_pauses_scales_and_seeks() {
         let mut c = ManualClock::new(120.0);
         assert!((c.frame_interval() - 1.0 / 120.0).abs() < 1e-12);
         assert_eq!(c.frame_count(), 0);
@@ -326,23 +221,11 @@ mod tests {
 
         c.seek(2.25);
         assert_eq!(c.now(), 2.25);
-        let snap: Clock = c.into();
-        assert_eq!(snap.now(), 2.25);
-        assert_eq!(snap.scale(), 0.5);
-        assert_eq!(snap.frame_count(), c.frame_count());
-        assert_eq!(snap.frame_interval(), Some(c.frame_interval()));
     }
 
     #[test]
     #[should_panic]
     fn manual_clock_rejects_infinite_rate() {
         let _ = ManualClock::new(f64::INFINITY);
-    }
-
-    #[test]
-    #[should_panic(expected = "Clock::frame(host)")]
-    #[allow(deprecated)]
-    fn display_clock_step_panics_with_guidance() {
-        Clock::display().step();
     }
 }

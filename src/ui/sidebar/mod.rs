@@ -226,7 +226,7 @@ pub(crate) fn view(
     reduced_motion: bool,
 ) -> El {
     let collapsed = state.sidebar.collapsed;
-    let native_address_glass =
+    let native_controls_glass =
         !collapsed && cfg!(elaris_ui = "macos") && !cx.system_reduced_transparency();
     let docked = !collapsed || state.sidebar.collapsing;
     let surface = docked.then(|| {
@@ -241,7 +241,7 @@ pub(crate) fn view(
                 theme,
                 overlays,
                 reduced_motion,
-                native_address_glass,
+                native_controls_glass,
             ));
         if state.sidebar.promoting_peek {
             // A live fill skips interpolation from the translucent native glass tint.
@@ -313,6 +313,7 @@ pub(crate) fn peek(
     let native_peek_glass = (state.sidebar.peeking || closing)
         && !state.toolbar_address_bar()
         && cfg!(elaris_ui = "macos")
+        && !cx.system_increased_contrast()
         && !cx.system_reduced_transparency();
     // The peek panel is in front of its native material views, so let its backdrop show through.
     let peek_tint_alpha = if native_peek_glass {
@@ -773,7 +774,7 @@ fn body(
     theme: &Theme,
     overlays: &mut Vec<El>,
     reduced_motion: bool,
-    native_address_glass: bool,
+    native_controls_glass: bool,
 ) -> El {
     let mut body = col()
         .key("sidebar-body")
@@ -815,13 +816,19 @@ fn body(
     }
     body = body.children(spaces::edge(state, theme));
     if !state.toolbar_address_bar() {
-        body = body.child(search_launcher(
+        let increased_contrast = cx.system_increased_contrast();
+        let launcher = search_launcher(
             state,
             theme,
             reduced_motion,
-            native_address_glass.then_some(&mut *cx),
+            (native_controls_glass && !increased_contrast).then_some(&mut *cx),
             overlays,
-        ));
+        );
+        body = body.child(if increased_contrast {
+            launcher.fill(theme.address_field.alpha(1.0))
+        } else {
+            launcher
+        });
     } else if state.sidebar.collapsing && state.settings.address_bar == AddressBarPosition::Sidebar
     {
         body = body.child(el().h(theme::FIELD_HEIGHT));
@@ -859,7 +866,7 @@ fn body(
                         ToolbarArea::End,
                         super::toolbar::Bar::Vertical,
                         overlays,
-                        native_address_glass.then_some(cx),
+                        native_controls_glass.then_some(cx),
                     )
                     .map(|row| super::toolbar::measure(row, ToolbarArea::End)),
                 ),

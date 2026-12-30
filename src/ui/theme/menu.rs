@@ -87,6 +87,47 @@ impl Theme {
         )
     }
 
+    /// This theme for a floating panel's content, whose rows and buttons highlight as a menu's do.
+    pub(crate) fn for_panel(&self) -> Theme {
+        let (hover, press) = self.menu_highlights(self.overlay_panel);
+        // As in pressed_background, the worst glass backdrop also bounds solid panels.
+        let over: fn(Color, Color) -> Color = if self.dark { paint } else { srgb_over };
+        let backdrop = if self.dark {
+            Color::WHITE
+        } else {
+            Color::BLACK
+        };
+        let panel = over(self.menu_glass(self.overlay_panel), backdrop);
+        let pressed = |base| over(press, over(hover, base));
+        let well = |base| over(self.overlay_control, base);
+        let row = pressed(panel);
+        let card = well(panel);
+        let button = pressed(card);
+        // Shifting the ink shifts the badge tinted with it, so this repeats until it settles.
+        let badge_ink = |mut ink: Color| {
+            for _ in 0..8 {
+                let badge = over(ink.alpha(theme::BADGE_TINT), row);
+                let next = ink_on(ink, &[card, badge], 3.0);
+                if next == ink {
+                    break;
+                }
+                ink = next;
+            }
+            ink
+        };
+        Theme {
+            hover,
+            press,
+            text: ink_on(self.text, &[button], 4.5),
+            text_muted: ink_on(self.text_muted, &[row, card], 4.5),
+            icon: ink_on(self.icon, &[button, well(row), well(card)], 3.0),
+            focus: ink_on(self.focus, &[row], 3.0),
+            accent: badge_ink(self.accent),
+            danger: badge_ink(self.danger),
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn menu_style(&self, context: bool) -> MenuStyle<'_> {
         let context = context && !cfg!(elaris_ui = "macos");
         if !context {
@@ -112,11 +153,7 @@ impl Theme {
 
     pub(crate) fn context_menu_style(&self) -> MenuStyle<'_> {
         let inset = 6.0;
-        let panel = if self.dark {
-            self.overlay_panel.mix(Color::WHITE, 0.032)
-        } else {
-            self.overlay_panel
-        };
+        let panel = self.overlay_panel;
         let (hover, press) = self.menu_highlights(panel);
         let mut style = MenuStyle {
             theme: self,
