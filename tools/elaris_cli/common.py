@@ -182,9 +182,12 @@ def prepare_ladybird_paths(*, normalize_git_pointer: bool = True) -> None:
     git_dir_path = Path(git_dir.stdout.strip())
     if git_pointer.is_file():
         if not git_pointer.is_symlink():
-            expected_pointer = f"gitdir: {git_dir_path}\n"
+            expected_pointer = f"gitdir: {git_dir_path.as_posix()}\n"
             if normalize_git_pointer and git_pointer.read_text() != expected_pointer:
-                git_pointer.write_text(expected_pointer)
+                # Git hides .git on Windows, where create-or-truncate fails on hidden files.
+                with git_pointer.open("r+", newline="\n") as pointer:
+                    pointer.write(expected_pointer)
+                    pointer.truncate()
         main_source_dir = git_dir_path.parent.parent
         if main_source_dir.name == ".git":
             main_source_dir = main_source_dir.parent
