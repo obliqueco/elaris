@@ -270,6 +270,35 @@ fn tab_search_names_its_dialog_field_and_options() {
 }
 
 #[test]
+fn tab_search_exposes_selection_as_state_when_moving_between_results() {
+    let mut state = AppState::new(Some("first.example"));
+    state.browser.open_tab("second.example").unwrap();
+    let mut runtime = scene(state, (960.0, 640.0));
+    runtime.update(crate::ui::tab_switcher::search);
+    let check = |runtime: &mut Runtime<AppState>, selected: usize| {
+        settle(runtime);
+        let tree = runtime.accessibility_json();
+        let options = nodes(key_of(&tree, "quick-tab-switcher"), "list-box-option");
+        assert_eq!(options.len(), 2);
+        assert_eq!(
+            key_of(&tree, "tab-search-input")["activeDescendant"],
+            options[selected]["key"]
+        );
+        for (index, option) in options.iter().enumerate() {
+            assert_eq!(has_state(option, "selected"), index == selected, "{option}");
+            assert_eq!(
+                has_state(option, "unselected"),
+                index != selected,
+                "{option}"
+            );
+        }
+    };
+    check(&mut runtime, 0);
+    runtime.key(elaris_ui::Key::Down.into());
+    check(&mut runtime, 1);
+}
+
+#[test]
 fn the_tab_name_field_and_card_are_named() {
     for section in [TabSection::Regular, TabSection::Favourite] {
         let mut state = AppState::new(Some("example.com"));

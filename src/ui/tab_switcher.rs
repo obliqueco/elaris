@@ -16,8 +16,8 @@ use crate::ui::components::{
     widgets,
 };
 use crate::ui::{
-    VIEWPORT,
     theme::{self, Theme},
+    viewport,
 };
 
 const PANEL: &str = "quick-tab-switcher";
@@ -113,6 +113,7 @@ pub(crate) fn cycle(state: &mut AppState, backwards: bool, control: bool, tx: &m
 pub(crate) fn search(state: &mut AppState, tx: &mut Tx) {
     if !state.is_mini() && !state.tab_drag.is_dragging() {
         open(state, Mode::Search, tx);
+        tx.scroll_to_instant(LIST, 0.0, 0.0);
     }
 }
 
@@ -178,10 +179,12 @@ pub(crate) fn finish(state: &mut AppState, target: Option<TabId>, tx: &mut Tx) {
         state.choose_open_tab(target);
         crate::app::focus_opened_tab(state, tx);
     } else if same_origin {
-        tx.focus(
-            switcher.previous_focus.as_deref().unwrap_or(VIEWPORT),
-            false,
-        );
+        let focus = switcher
+            .previous_focus
+            .as_deref()
+            .filter(|&key| key != "omnibox-input" || state.omnibox.open)
+            .unwrap_or_else(|| viewport::focus_key(&state.browser));
+        tx.focus(focus, false);
     }
     tx.instant();
 }
@@ -519,6 +522,7 @@ mod tests {
 
     use super::*;
     use crate::tab::TabSection;
+    use crate::ui::VIEWPORT;
 
     fn runtime() -> (Runtime<AppState>, Vec<TabId>) {
         let mut state = AppState::new(Some("first.example"));
@@ -761,16 +765,61 @@ mod tests {
         runtime.state.reset_shortcut(Shortcut::SearchTabs);
     }
 
+    fn cancel_search_from_palette(runtime: &mut Runtime<AppState>) {
+        runtime.update(|state, tx| shortcuts::dispatch(state, Shortcut::CommandPalette, tx));
+        runtime.frame(0.0);
+        press(runtime, Key::Text("search tabs".into()));
+        press(runtime, Key::Enter);
+        runtime.update(|_, tx| assert_eq!(tx.focused(), Some(INPUT)));
+        press(runtime, Key::Escape);
+        assert!(!runtime.state.omnibox.open);
+    }
+
     #[test]
     fn cancelling_a_search_run_from_the_command_palette_returns_to_the_page() {
         let (mut runtime, _) = runtime();
-        runtime.update(|state, tx| shortcuts::dispatch(state, Shortcut::CommandPalette, tx));
-        runtime.frame(0.0);
-        press(&mut runtime, Key::Text("search tabs".into()));
-        press(&mut runtime, Key::Enter);
-        runtime.update(|_, tx| assert_eq!(tx.focused(), Some(INPUT)));
-        press(&mut runtime, Key::Escape);
+        cancel_search_from_palette(&mut runtime);
         runtime.update(|_, tx| assert_eq!(tx.focused(), Some(VIEWPORT)));
+    }
+
+    #[test]
+    fn cancelling_tab_search_from_the_inline_palette_restores_the_page() {
+        let (mut runtime, _) = runtime();
+        runtime.update(|state, _| state.sidebar.collapsed = true);
+        runtime.frame(1.0);
+        cancel_search_from_palette(&mut runtime);
+        runtime.update(|_, tx| assert_eq!(tx.focused(), Some(VIEWPORT)));
+    }
+
+    #[test]
+    fn cancelling_tab_search_from_the_inline_palette_restores_the_active_split() {
+        let (mut runtime, ids) = runtime();
+        runtime.update(|state, tx| {
+            state.sidebar.collapsed = true;
+            state.place_split_tab(ids[2], 1);
+            tx.focus(viewport::focus_key(&state.browser), false);
+        });
+        runtime.frame(1.0);
+        runtime.update(|_, tx| assert_eq!(tx.focused(), Some("right-page-viewport")));
+        cancel_search_from_palette(&mut runtime);
+        runtime.update(|_, tx| assert_eq!(tx.focused(), Some("right-page-viewport")));
+    }
+
+    #[test]
+    fn cancelling_tab_search_keeps_an_open_inline_omnibox_draft() {
+        let (mut runtime, _) = runtime();
+        runtime.update(|state, tx| {
+            state.sidebar.collapsed = true;
+            state.open_omnibox(crate::omnibox::Mode::Current);
+            state.omnibox.input.replace_text("draft");
+            tx.focus("omnibox-input", false);
+        });
+        runtime.frame(1.0);
+        search(&mut runtime);
+        press(&mut runtime, Key::Escape);
+        assert!(runtime.state.omnibox.open);
+        assert_eq!(runtime.state.omnibox.input.text, "draft");
+        runtime.update(|_, tx| assert_eq!(tx.focused(), Some("omnibox-input")));
     }
 
     #[test]

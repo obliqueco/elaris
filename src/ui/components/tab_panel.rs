@@ -179,11 +179,8 @@ fn tab_entry(tab: &Tab, selected: bool, full_address: bool, theme: &Theme) -> El
         .px(space::S3)
         .gap(space::S3)
         .role("option")
-        .label(if selected {
-            format!("{title}, selected")
-        } else {
-            title.to_owned()
-        })
+        .label(title)
+        .checked(selected)
         .preserve_focus_on_press(true)
         .child(symbol)
         .child(labels)

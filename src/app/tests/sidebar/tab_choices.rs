@@ -108,6 +108,24 @@ fn tab_search_reveals_virtual_rows_and_resets_scroll_after_an_edit() {
 }
 
 #[test]
+fn invoking_tab_search_again_reveals_the_first_result_after_wrapping() {
+    let (mut ui, _, last) = choices();
+    let first = ui.state.browser.active_tab().unwrap().id();
+    let open = |state: &mut AppState, tx: &mut elaris_ui::Tx| {
+        crate::shortcuts::dispatch(state, crate::shortcuts::Shortcut::SearchTabs, tx);
+    };
+    ui.update(open);
+    settle(&mut ui);
+    key(&mut ui, Key::Up);
+    check_window(&ui, "quick-tab-", last);
+    ui.update(open);
+    settle(&mut ui);
+    check_window(&ui, "quick-tab-", first);
+    key(&mut ui, Key::Enter);
+    assert_eq!(ui.state.browser.active_tab().unwrap().id(), first);
+}
+
+#[test]
 fn folder_search_reaches_unmounted_tabs_resets_the_scroll_and_tracks_renames() {
     let (mut ui, header, last) = choices();
     search(&mut ui, &header);
