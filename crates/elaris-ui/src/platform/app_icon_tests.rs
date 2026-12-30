@@ -65,8 +65,19 @@ mod linux {
         assert!(ICONS.lock().unwrap().as_ref().unwrap().1.is_none());
         set_app_icon_choice(AppIcon::Pair { light: png(16), dark: png(32) }).unwrap();
         assert!(ICONS.lock().unwrap().as_ref().unwrap().1.is_some());
-        assert!(with_icon(winit::window::WindowAttributes::default()).window_icon.is_some());
+        for dark in [true, false] {
+            let forced = if dark { winit::window::Theme::Light } else { winit::window::Theme::Dark };
+            let attrs = winit::window::WindowAttributes::default().with_theme(Some(forced));
+            let mut sampled = None;
+            let attrs = with_icon(attrs, || {
+                sampled = Some(dark);
+                dark
+            });
+            assert_eq!(sampled, Some(dark));
+            assert_eq!(attrs.preferred_theme, Some(forced));
+            assert!(attrs.window_icon.is_some());
+        }
         assert!(set_app_icon_choice(AppIcon::Bundle).is_ok());
-        assert!(with_icon(winit::window::WindowAttributes::default()).window_icon.is_none());
+        assert!(with_icon(winit::window::WindowAttributes::default(), || unreachable!()).window_icon.is_none());
     }
 }

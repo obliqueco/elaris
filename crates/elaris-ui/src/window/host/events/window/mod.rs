@@ -156,8 +156,6 @@ impl Host {
         let Some(l) = self.win.as_mut() else { return };
         let app = &mut *self.app;
         if self.args.theme.is_none() {
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
-            crate::platform::app_icon::apply_pair(&l.window, theme == Theme::Dark);
             app.rt_mut().set_system_dark(theme == Theme::Dark);
             l.request_redraw();
             #[cfg(target_os = "windows")]

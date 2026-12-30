@@ -43,6 +43,8 @@ impl Host {
         }
         #[cfg(target_os = "macos")]
         let satisfied = self.win.as_ref().is_some_and(Win::take_redraw_on_paint);
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        if let Some(l) = &self.win { self.icon_appearance.refresh(&l.window, event_loop); }
         // A new accent, scroller style, light/dark, contrast, reduced-motion or double-click
         // preference asks every window to redraw.
         {
@@ -64,10 +66,6 @@ impl Host {
                 rt.set_system_caret_blink(crate::platform::caret_blink::current());
             }
             if self.args.theme.is_none() && let Some(dark) = self.win.as_ref().and_then(|l| crate::platform::preferences::desktop_dark(&l.window)) {
-                #[cfg(target_os = "linux")]
-                if dark != rt.env.system_dark && let Some(l) = &self.win {
-                    crate::platform::app_icon::apply_pair(&l.window, dark);
-                }
                 rt.set_system_dark(dark);
             }
         }

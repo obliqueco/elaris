@@ -87,7 +87,7 @@ pub fn set_app_icon(bytes: impl Into<Vec<u8>>) -> Result<(), String> {
 ///   compiled icon exactly as macOS shows it. `AppIcon::Pair` follows the app's
 ///   `effectiveAppearance`, with or without a window open, so an app that forces Light or Dark
 ///   gets the matching side. Finder's icon for the bundle doesn't change.
-/// - **Windows:** as [`set_app_icon`] for `Image`. `Pair` follows the window's system theme. `Bundle` drops the image for windows opened
+/// - **Windows:** as [`set_app_icon`] for `Image`. `Pair` follows the desktop appearance, independent of the window theme. `Bundle` drops the image for windows opened
 ///   afterwards: they show the icon resource given to `set_app_icon_resource` if the app gave
 ///   one, else Windows' default window icon (Rune doesn't load the executable's icon by itself).
 /// - **Linux:** as [`set_app_icon`] for `Image`. `Pair` follows the desktop appearance.
@@ -169,14 +169,18 @@ impl WindowIcon {
 }
 
 #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
-pub(crate) fn with_icon(attrs: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
+pub(crate) fn with_icon(
+    attrs: winit::window::WindowAttributes,
+    desktop_dark: impl FnOnce() -> bool,
+) -> winit::window::WindowAttributes {
     #[cfg(target_os = "windows")]
     use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
-    let icons = ICONS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((light, _)) = icons.as_ref() {
+    let icons = ICONS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some((light, dark)) = icons {
+        let icon = dark.filter(|_| desktop_dark()).unwrap_or(light);
         #[cfg(target_os = "windows")]
-        let attrs = attrs.with_taskbar_icon(Some(light.taskbar.clone()));
-        return attrs.with_window_icon(Some(light.window.clone()));
+        let attrs = attrs.with_taskbar_icon(Some(icon.taskbar));
+        return attrs.with_window_icon(Some(icon.window));
     }
     #[cfg(target_os = "windows")]
     if let Some(id) = *RESOURCE.lock().unwrap_or_else(|e| e.into_inner()) {
@@ -188,7 +192,43 @@ pub(crate) fn with_icon(attrs: winit::window::WindowAttributes) -> winit::window
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-pub(crate) fn apply_pair(window: &winit::window::Window, dark: bool) {
+#[derive(Default)]
+pub(crate) struct IconAppearance {
+    dark: Option<bool>,
+    #[cfg(target_os = "windows")]
+    generation: usize,
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+impl IconAppearance {
+    pub(crate) fn sample(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
+        #[cfg(target_os = "windows")]
+        let dark = {
+            self.generation = super::win32::dark_mode::color_generation();
+            super::win32::dark_mode::with_system_theme_query(|| {
+                event_loop.system_theme() == Some(winit::window::Theme::Dark)
+            })
+        };
+        #[cfg(target_os = "linux")]
+        let dark = {
+            let _ = event_loop;
+            super::preferences::resolved_linux_dark(None)
+        };
+        self.dark = Some(dark);
+        dark
+    }
+
+    pub(crate) fn refresh(&mut self, window: &winit::window::Window, event_loop: &winit::event_loop::ActiveEventLoop) {
+        let Some(previous) = self.dark else { return };
+        #[cfg(target_os = "windows")]
+        if self.generation == super::win32::dark_mode::color_generation() { return; }
+        let dark = self.sample(event_loop);
+        if previous != dark { apply_pair(window, dark); }
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn apply_pair(window: &winit::window::Window, dark: bool) {
     let icon = {
         let icons = ICONS.lock().unwrap_or_else(|e| e.into_inner());
         let Some((day, Some(night))) = icons.as_ref() else { return };

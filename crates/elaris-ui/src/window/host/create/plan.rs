@@ -107,7 +107,6 @@ impl Host {
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             attrs = crate::windows::apply_unix_app_id(attrs, self.app_id.as_deref(), crate::tooling::app_id());
-            attrs = crate::platform::app_icon::with_icon(attrs);
             if self.float_on_open { attrs = float_on_open::fixed(attrs, &self.options, size); }
             // `monitor_at(UnderPointer)` selects the monitor under the pointer and falls back to
             // the primary monitor (then `monitors[0]`), whereas winit's X11 scale guess falls back
@@ -143,13 +142,20 @@ impl Host {
         let chrome = frame_chrome(self.chrome, self.titlebar, self.app.rt().titlebar_set());
         #[cfg(target_os = "macos")]
         let attrs = self.macos_window.apply_attributes(attrs, self.options.borderless, chrome.full_size_content);
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            self.icon_appearance = Default::default();
+            attrs = crate::platform::app_icon::with_icon(attrs, || self.icon_appearance.sample(event_loop));
+        }
+        #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+        let attrs = crate::platform::app_icon::with_icon(attrs, || false);
         // Windows opens it hidden, then shows it cloaked until its first frame lands
         // (`Cloak`), so it never comes on screen empty. The show doesn't activate it: the cloak
         // does as it lifts, so the text services' start-up follows the frame.
         #[cfg(target_os = "windows")]
         let focus = focus && !self.no_activate();
         #[cfg(target_os = "windows")]
-        let attrs = self.windows_window.apply_attributes(crate::platform::app_icon::with_icon(winit::platform::windows::WindowAttributesExtWindows::with_drag_and_drop(attrs.with_visible(false).with_active(false), false)));
+        let attrs = self.windows_window.apply_attributes(winit::platform::windows::WindowAttributesExtWindows::with_drag_and_drop(attrs.with_visible(false).with_active(false), false));
         WindowPlan {
             attrs,
             size,

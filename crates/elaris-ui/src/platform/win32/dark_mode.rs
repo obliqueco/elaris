@@ -408,6 +408,12 @@ fn refresh_fn() -> Option<unsafe extern "system" fn()> {
     })
 }
 
+static COLOR_GENERATION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn color_generation() -> usize {
+    COLOR_GENERATION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Subclasses `window` so `WM_SETTINGCHANGE` refreshes uxtheme's cached immersive color policy
 /// before winit's window procedure checks `ShouldAppsUseDarkMode` and emits
 /// `WindowEvent::ThemeChanged`.
@@ -435,6 +441,11 @@ unsafe extern "system" fn theme_subclass(
         crate::system_material::windows::notify_wm_setting_change();
     }
     if refresh_theme {
+        // winit suppresses ThemeChanged for windows with an explicit theme. Wake those
+        // windows too so their icons can follow the desktop independently.
+        COLOR_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: hwnd is the live window receiving this broadcast.
+        unsafe { windows_sys::Win32::Graphics::Gdi::InvalidateRect(hwnd, std::ptr::null(), 0); }
         with_system_theme_query_and_flush(|| {
             // SAFETY: forwards the message to the next procedure in this window's subclass chain (winit).
             unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
