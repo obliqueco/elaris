@@ -10,8 +10,10 @@ use crate::shortcuts::{self, Shortcut};
 use crate::tab::{Tab, TabId};
 use crate::ui::components::frosted::Frosted;
 use crate::ui::components::{
+    anchored_panel::AnchoredPanel,
     surface,
-    tab_panel::{tab_labels, tab_symbol},
+    tab_panel::{ROW, TabRows, tab_filter, tab_labels, tab_symbol},
+    widgets,
 };
 use crate::ui::{
     VIEWPORT,
@@ -20,6 +22,7 @@ use crate::ui::{
 
 const PANEL: &str = "quick-tab-switcher";
 const LIST: &str = "quick-tab-list";
+const INPUT: &str = "tab-search-input";
 const CARD: f32 = 208.0;
 const GAP: f32 = space::S2;
 const PREVIEW_RADIUS: f32 = radius::MD;
@@ -28,23 +31,35 @@ const PANEL_RADIUS: f32 = CARD_RADIUS + GAP;
 const STRIDE: f32 = CARD + GAP;
 const HEIGHT: f32 = 166.0;
 
+enum Mode {
+    Cycle { control: bool },
+    Search,
+}
+
 pub(crate) struct Switcher {
-    control: bool,
+    mode: Mode,
     origin: Option<TabId>,
     previous_focus: Option<String>,
     candidates: Vec<TabId>,
     selected: TabId,
-    membership_revision: u64,
+    revision: u64,
 }
 
 impl Switcher {
+    fn selection(&self) -> Option<TabId> {
+        (self.selected != TabId::NONE).then_some(self.selected)
+    }
+
     fn advance(&mut self, backwards: bool) {
         let count = self.candidates.len();
+        if count == 0 {
+            return;
+        }
         let index = self
             .candidates
             .iter()
             .position(|&id| id == self.selected)
-            .unwrap_or(0);
+            .unwrap_or(if backwards { 0 } else { count - 1 });
         self.selected = self.candidates[if backwards {
             (index + count - 1) % count
         } else {
@@ -66,7 +81,13 @@ pub(crate) fn cycle_key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> 
         _ => return false,
     };
     cycle(state, backwards, event.mods.ctrl, tx);
-    if !event.mods.cmd && !event.mods.ctrl {
+    if !event.mods.cmd
+        && !event.mods.ctrl
+        && state
+            .tab_switcher
+            .as_ref()
+            .is_some_and(|s| matches!(s.mode, Mode::Cycle { .. }))
+    {
         commit(state, tx);
     }
     true
@@ -77,40 +98,56 @@ pub(crate) fn cycle(state: &mut AppState, backwards: bool, control: bool, tx: &m
         return;
     }
     reconcile(state, tx);
-    if let Some(switcher) = &mut state.tab_switcher {
+    if let Some(switcher) = &mut state.tab_switcher
+        && matches!(switcher.mode, Mode::Cycle { .. })
+    {
         switcher.advance(backwards);
         tx.motion(theme::TAB_REORDER_MOTION);
-    } else {
-        let candidates = state.browser.recent_tabs();
-        if candidates.len() < 2 {
-            return;
-        }
-        let origin = state.browser.active_tab().map(Tab::id);
-        let mut switcher = Switcher {
-            control,
-            origin,
-            previous_focus: tx.focused().map(str::to_owned),
-            selected: candidates[0],
-            membership_revision: state.browser.tab_membership_revision(),
-            candidates,
-        };
-        if origin.is_some() || backwards {
-            switcher.advance(backwards);
-        }
-        state.dismiss_context_menu();
-        state.dismiss_page_menu();
-        state.tab_switcher = Some(switcher);
-        tx.focus(PANEL, false);
-        tx.motion(theme::TAB_PRESENCE_MOTION);
+    } else if let Some(switcher) = open(state, Mode::Cycle { control }, tx)
+        && (switcher.origin.is_some() || backwards)
+    {
+        switcher.advance(backwards);
     }
 }
 
+pub(crate) fn search(state: &mut AppState, tx: &mut Tx) {
+    if !state.is_mini() && !state.tab_drag.is_dragging() {
+        open(state, Mode::Search, tx);
+    }
+}
+
+fn open<'a>(state: &'a mut AppState, mode: Mode, tx: &mut Tx) -> Option<&'a mut Switcher> {
+    let candidates = state.browser.recent_tabs();
+    let (focus, revision) = match mode {
+        Mode::Cycle { .. } if candidates.len() < 2 => return None,
+        Mode::Cycle { .. } => (PANEL, state.browser.tab_membership_revision()),
+        Mode::Search => (INPUT, state.browser.tabs_revision()),
+    };
+    if matches!(mode, Mode::Search) || state.tab_switcher.is_some() {
+        state.tab_search_input = Default::default();
+    }
+    let previous_focus = state.tab_switcher.take().map_or_else(
+        || tx.focused().map(str::to_owned),
+        |switcher| switcher.previous_focus,
+    );
+    state.dismiss_context_menu();
+    state.dismiss_page_menu();
+    tx.focus(focus, false);
+    tx.motion(theme::TAB_PRESENCE_MOTION);
+    Some(state.tab_switcher.insert(Switcher {
+        mode,
+        origin: state.browser.active_tab().map(Tab::id),
+        previous_focus,
+        selected: candidates.first().copied().unwrap_or(TabId::NONE),
+        candidates,
+        revision,
+    }))
+}
+
 pub(crate) fn commit(state: &mut AppState, tx: &mut Tx) {
-    let target = state
-        .tab_switcher
-        .as_ref()
-        .map(|switcher| switcher.selected);
-    finish(state, target, tx);
+    if let Some(id) = state.tab_switcher.as_ref().and_then(Switcher::selection) {
+        finish(state, Some(id), tx);
+    }
 }
 
 pub(crate) fn finish(state: &mut AppState, target: Option<TabId>, tx: &mut Tx) {
@@ -119,14 +156,19 @@ pub(crate) fn finish(state: &mut AppState, target: Option<TabId>, tx: &mut Tx) {
     };
     let active = state.browser.active_tab();
     let same_origin = switcher.origin == active.map(Tab::id);
-    if let Some(target) = target.filter(|&id| {
+    let searching = matches!(switcher.mode, Mode::Search);
+    let target = target.filter(|&id| {
         same_origin
             && switcher.candidates.contains(&id)
-            && state
-                .browser
-                .tab(id)
-                .is_some_and(|tab| state.browser.shows(tab))
-    }) {
+            && state.browser.tab(id).is_some_and(|tab| {
+                state.browser.shows(tab)
+                    && (!searching || tab_filter(&state.tab_search_input.text)(tab))
+            })
+    });
+    if searching {
+        state.tab_search_input = Default::default();
+    }
+    if let Some(target) = target {
         if active.and_then(Tab::display_address).is_some() {
             state.omnibox.close();
         }
@@ -152,14 +194,17 @@ pub(crate) fn reconcile(state: &mut AppState, tx: &mut Tx) -> bool {
         finish(state, None, tx);
         return true;
     }
+    if matches!(switcher.mode, Mode::Search) {
+        return filter(state, false, tx);
+    }
     let revision = state.browser.tab_membership_revision();
-    if switcher.membership_revision == revision {
+    if switcher.revision == revision {
         return false;
     }
     let before = switcher.candidates.len();
     let live: std::collections::HashSet<_> = state.browser.space_tabs().map(Tab::id).collect();
     switcher.candidates.retain(|id| live.contains(id));
-    switcher.membership_revision = revision;
+    switcher.revision = revision;
     if switcher.candidates.len() < 2 || !switcher.candidates.contains(&switcher.selected) {
         finish(state, None, tx);
         true
@@ -168,17 +213,45 @@ pub(crate) fn reconcile(state: &mut AppState, tx: &mut Tx) -> bool {
     }
 }
 
+fn filter(state: &mut AppState, edited: bool, tx: &mut Tx) -> bool {
+    let Some(switcher) = state
+        .tab_switcher
+        .as_mut()
+        .filter(|s| matches!(s.mode, Mode::Search))
+    else {
+        return false;
+    };
+    let revision = state.browser.tabs_revision();
+    if !edited && switcher.revision == revision {
+        return false;
+    }
+    let matches = tab_filter(&state.tab_search_input.text);
+    let mut found = state.browser.recent_tabs();
+    found.retain(|&id| state.browser.tab(id).is_some_and(&matches));
+    if edited || switcher.candidates.is_empty() {
+        switcher.selected = found.first().copied().unwrap_or(TabId::NONE);
+        tx.scroll_to_instant(LIST, 0.0, 0.0);
+    } else if !found.contains(&switcher.selected) {
+        switcher.selected = TabId::NONE;
+    } else if found != switcher.candidates {
+        tx.scroll_into_view_in(LIST, entry_key(switcher.selected));
+    }
+    switcher.candidates = found;
+    switcher.revision = revision;
+    true
+}
+
 fn physical(state: &mut AppState, input: &PhysicalInput, tx: &mut Tx) -> bool {
     match input {
         PhysicalInput::Modifiers(mods) => {
-            let Some(switcher) = &state.tab_switcher else {
+            let Some(Switcher {
+                mode: Mode::Cycle { control },
+                ..
+            }) = &state.tab_switcher
+            else {
                 return false;
             };
-            let held = if switcher.control {
-                mods.ctrl
-            } else {
-                mods.cmd
-            };
+            let held = if *control { mods.ctrl } else { mods.cmd };
             if held {
                 return false;
             }
@@ -193,16 +266,24 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     if cycle_key(state, event, tx) {
         return true;
     }
+    let Some(switcher) = &mut state.tab_switcher else {
+        return false;
+    };
+    let searching = matches!(switcher.mode, Mode::Search);
     match event.key {
         Key::Escape => finish(state, None, tx),
-        Key::Left | Key::Right => {
-            if let Some(switcher) = &mut state.tab_switcher {
-                switcher.advance(matches!(event.key, Key::Left));
-                tx.motion(theme::TAB_REORDER_MOTION);
+        Key::Up | Key::Down if searching => {
+            switcher.advance(event.key == Key::Up);
+            if let Some(id) = switcher.selection() {
+                tx.scroll_into_view_in(LIST, entry_key(id));
             }
         }
+        Key::Left | Key::Right if !searching => {
+            switcher.advance(event.key == Key::Left);
+            tx.motion(theme::TAB_REORDER_MOTION);
+        }
         Key::Enter => commit(state, tx),
-        _ if event.mods.cmd || event.mods.logo => return false,
+        _ if searching || event.mods.cmd || event.mods.logo => return false,
         _ => {}
     }
     true
@@ -219,6 +300,9 @@ pub(crate) fn view(
     reduced: bool,
 ) -> Option<El> {
     let switcher = state.tab_switcher.as_ref()?;
+    if matches!(switcher.mode, Mode::Search) {
+        return Some(search_view(state, switcher, cx, theme));
+    }
     let tabs = &switcher.candidates;
     let selected = tabs.iter().position(|&id| id == switcher.selected)?;
     let available = super::window::size(state)[0] - 2.0 * (space::S6 + GAP);
@@ -309,6 +393,60 @@ pub(crate) fn view(
             )
             .child(panel),
     )
+}
+
+fn search_view(state: &AppState, switcher: &Switcher, cx: &mut Cx<AppState>, theme: &Theme) -> El {
+    let anchor = AnchoredPanel::new(state, cx, PANEL, true);
+    let selected = switcher.selection();
+    let input = &state.tab_search_input;
+    let mut field = widgets::search_editor(theme, input, INPUT, "Search open tabs", |state| {
+        &mut state.tab_search_input
+    })
+    .description_static("Use the arrow keys to select a tab, Enter to switch or Escape to cancel.")
+    .on_input_change(|state, tx| {
+        filter(state, true, tx);
+    })
+    .on_input_key(key);
+    if let Some(id) = selected {
+        field = field.active_descendant(entry_key(id));
+    }
+    let search = widgets::search_field(
+        theme,
+        field,
+        INPUT,
+        "tab-search-clear",
+        !input.text.is_empty(),
+        |state, tx| {
+            state.tab_search_input.replace_text("");
+            filter(state, true, tx);
+        },
+    );
+    let height = anchor.list_limit(theme::FIELD_HEIGHT + GAP);
+    let results = TabRows {
+        key: "tab-search-items",
+        tabs: &switcher.candidates,
+        selected,
+        full_address: true,
+        option_key: entry_key,
+    }
+    .search_results(state, theme, "tab-search-empty", |entry, tab| {
+        let id = tab.id();
+        entry.on_press_tx(move |state: &mut AppState, tx| finish(state, Some(id), tx))
+    })
+    .key(LIST)
+    .label("Open tabs")
+    .h((switcher.candidates.len().max(1) as f32 * ROW).min(height));
+    let panel = anchor
+        .surface(theme)
+        .role("dialog")
+        .label("Search tabs")
+        .modal_tx(true, |state, tx| finish(state, None, tx))
+        .preserve_focus_on_press(true)
+        .keys_scroll(LIST)
+        .gap(GAP)
+        .child(search)
+        .child(results);
+    anchor.wrap(cx, theme, "quick-tab-overlay", panel)
 }
 
 fn entry(state: &AppState, tab: &Tab, selected: bool, theme: &Theme) -> El {
@@ -420,6 +558,231 @@ mod tests {
     fn release(runtime: &mut Runtime<AppState>) {
         runtime.physical_input(PhysicalInput::Modifiers(Mods::default()));
         runtime.frame(0.0);
+    }
+
+    fn search_chord() -> KeyEvent {
+        KeyEvent {
+            key: Key::Command('a'),
+            mods: Mods {
+                cmd: true,
+                ctrl: cfg!(not(target_os = "macos")),
+                logo: cfg!(target_os = "macos"),
+                shift: true,
+                ..Mods::default()
+            },
+        }
+    }
+
+    fn search(runtime: &mut Runtime<AppState>) {
+        runtime.on_key = Some(shortcuts::on_key);
+        runtime.set_on_key_capture(Some(shortcuts::capture));
+        runtime.poll = Some(crate::app::poll);
+        runtime.key(search_chord());
+        runtime.frame(0.0);
+        release(runtime);
+        runtime.update(|_, tx| assert_eq!(tx.focused(), Some(INPUT)));
+    }
+
+    fn press(runtime: &mut Runtime<AppState>, key: Key) {
+        runtime.key(key.into());
+        runtime.frame(0.016);
+    }
+
+    fn results(runtime: &Runtime<AppState>) -> &[TabId] {
+        &runtime.state.tab_switcher.as_ref().unwrap().candidates
+    }
+
+    #[test]
+    fn search_filters_open_tabs_with_the_sidebar_hidden() {
+        let (mut runtime, ids) = runtime();
+        runtime.update(|state, _| state.sidebar.collapsed = true);
+        runtime.frame(1.0);
+        search(&mut runtime);
+        assert_eq!(results(&runtime), ids);
+        press(&mut runtime, Key::Text("example".into()));
+        assert_eq!(results(&runtime), [ids[0], ids[2]]);
+        press(&mut runtime, Key::Down);
+        runtime.pointer_move(2.0, 320.0);
+        runtime.frame(0.1);
+        runtime.pointer_move(480.0, 320.0);
+        assert_eq!(runtime.state.browser.recent_tabs(), ids);
+        assert!(
+            runtime
+                .state
+                .browser
+                .tab(ids[2])
+                .unwrap()
+                .engine
+                .deferred_load
+        );
+        assert!(runtime.state.sidebar.collapsed && !runtime.state.sidebar.peeking);
+        press(&mut runtime, Key::Enter);
+        assert_eq!(runtime.state.browser.active_tab().unwrap().id(), ids[2]);
+        assert!(runtime.state.tab_switcher.is_none());
+        assert!(runtime.state.sidebar.collapsed && !runtime.state.sidebar.peeking);
+        runtime.update(|_, tx| assert_eq!(tx.focused(), Some(VIEWPORT)));
+    }
+
+    #[test]
+    fn editing_and_cancelling_a_search_preserves_the_omnibox_and_recent_tabs() {
+        let (mut runtime, ids) = runtime();
+        runtime.update(|state, tx| {
+            state.browser.tab_mut(ids[2]).unwrap().title = "Original title".into();
+            state.browser.rename_tab(ids[2], "Résumé");
+            state.open_omnibox(crate::omnibox::Mode::Current);
+            state.omnibox.input.replace_text("unfinished");
+            tx.focus("omnibox-input", false);
+        });
+        runtime.frame(0.0);
+        search(&mut runtime);
+        press(&mut runtime, Key::Text("rÉsumxé".into()));
+        assert!(runtime.presented("tab-search-empty").is_some());
+        press(&mut runtime, Key::Enter);
+        press(&mut runtime, Key::Left);
+        press(&mut runtime, Key::Backspace);
+        assert_eq!(runtime.state.tab_search_input.text, "rÉsumé");
+        assert_eq!(results(&runtime), [ids[2]]);
+        press(&mut runtime, Key::Delete);
+        assert_eq!(runtime.state.tab_search_input.text, "rÉsum");
+        press(&mut runtime, Key::Escape);
+        assert!(runtime.state.tab_switcher.is_none());
+        assert_eq!(runtime.state.browser.recent_tabs(), ids);
+        assert!(
+            runtime
+                .state
+                .browser
+                .tab(ids[2])
+                .unwrap()
+                .engine
+                .deferred_load
+        );
+        assert_eq!(runtime.state.omnibox.input.text, "unfinished");
+        runtime.update(|_, tx| assert_eq!(tx.focused(), Some("omnibox-input")));
+        search(&mut runtime);
+        press(&mut runtime, Key::Text("original".into()));
+        assert_eq!(results(&runtime), [ids[2]]);
+    }
+
+    #[test]
+    fn a_live_search_tracks_titles_and_url_paths_even_with_one_tab() {
+        let (mut runtime, ids) = runtime();
+        runtime.update(|state, _| {
+            state.browser.close_tab(ids[1]);
+            state.browser.close_tab(ids[2]);
+        });
+        search(&mut runtime);
+        press(&mut runtime, Key::Text("notes".into()));
+        assert!(runtime.presented("tab-search-empty").is_some());
+        runtime.update(|state, _| state.browser.rename_tab(ids[0], "Notes"));
+        runtime.frame(0.0);
+        assert_eq!(results(&runtime), [ids[0]]);
+        runtime.update(|state, _| state.browser.rename_tab(ids[0], ""));
+        runtime.frame(0.0);
+        assert!(runtime.presented("tab-search-empty").is_some());
+        runtime.update(|state, _| {
+            state
+                .browser
+                .navigate(ids[0], "first.example/notes")
+                .unwrap()
+        });
+        runtime.frame(0.0);
+        press(&mut runtime, Key::Enter);
+        assert!(runtime.state.tab_switcher.is_none());
+        assert_eq!(runtime.state.browser.active_tab().unwrap().id(), ids[0]);
+    }
+
+    #[test]
+    fn losing_a_search_result_never_switches_to_its_neighbour() {
+        for close in [false, true] {
+            let (mut runtime, ids) = runtime();
+            search(&mut runtime);
+            press(&mut runtime, Key::Up);
+            assert_eq!(
+                runtime.state.tab_switcher.as_ref().unwrap().selected,
+                ids[2]
+            );
+            runtime.update(|state, _| {
+                if close {
+                    state.browser.close_tab(ids[2]);
+                } else {
+                    let work = state
+                        .browser
+                        .create_space("Work", None, None, state.browser.active_profile())
+                        .unwrap();
+                    assert!(state.browser.move_tab_to_space(ids[2], work));
+                }
+            });
+            runtime.frame(0.0);
+            assert_eq!(results(&runtime), &ids[..2]);
+            press(&mut runtime, Key::Enter);
+            assert_eq!(runtime.state.browser.active_tab().unwrap().id(), ids[0]);
+            press(&mut runtime, Key::Up);
+            press(&mut runtime, Key::Enter);
+            assert_eq!(runtime.state.browser.active_tab().unwrap().id(), ids[1]);
+        }
+    }
+
+    #[test]
+    fn search_rechecks_the_match_before_accepting_a_stale_row() {
+        let (mut runtime, ids) = runtime();
+        runtime.update(|state, _| state.browser.rename_tab(ids[2], "Notes"));
+        search(&mut runtime);
+        press(&mut runtime, Key::Text("notes".into()));
+        runtime.update(|state, tx| {
+            state.browser.rename_tab(ids[2], "Calendar");
+            commit(state, tx);
+        });
+        assert_eq!(runtime.state.browser.active_tab().unwrap().id(), ids[0]);
+    }
+
+    #[test]
+    fn the_recorded_search_shortcut_replaces_its_default_in_an_empty_space() {
+        let (mut runtime, ids) = runtime();
+        runtime.on_key = Some(shortcuts::on_key);
+        let event = KeyEvent::from(Key::Function(8));
+        runtime.update(|state, _| {
+            for id in ids {
+                state.browser.close_tab(id);
+            }
+            state.toggle_recording(Shortcut::SearchTabs);
+            assert!(state.record_key(&event, None));
+        });
+        runtime.frame(0.0);
+        runtime.key(search_chord());
+        runtime.frame(0.0);
+        assert!(runtime.state.tab_switcher.is_none());
+        runtime.key(event);
+        runtime.frame(0.0);
+        press(&mut runtime, Key::Down);
+        press(&mut runtime, Key::Enter);
+        assert!(runtime.presented("tab-search-empty").is_some());
+        press(&mut runtime, Key::Escape);
+        assert!(runtime.state.browser.tabs().is_empty());
+        runtime.state.reset_shortcut(Shortcut::SearchTabs);
+    }
+
+    #[test]
+    fn cancelling_a_search_run_from_the_command_palette_returns_to_the_page() {
+        let (mut runtime, _) = runtime();
+        runtime.update(|state, tx| shortcuts::dispatch(state, Shortcut::CommandPalette, tx));
+        runtime.frame(0.0);
+        press(&mut runtime, Key::Text("search tabs".into()));
+        press(&mut runtime, Key::Enter);
+        runtime.update(|_, tx| assert_eq!(tx.focused(), Some(INPUT)));
+        press(&mut runtime, Key::Escape);
+        runtime.update(|_, tx| assert_eq!(tx.focused(), Some(VIEWPORT)));
+    }
+
+    #[test]
+    fn cycling_from_a_search_uses_unfiltered_recent_tabs_and_commits_on_release() {
+        let (mut runtime, ids) = runtime();
+        search(&mut runtime);
+        press(&mut runtime, Key::Text("third".into()));
+        cycle(&mut runtime, false);
+        assert_eq!(runtime.state.browser.active_tab().unwrap().id(), ids[0]);
+        release(&mut runtime);
+        assert_eq!(runtime.state.browser.active_tab().unwrap().id(), ids[1]);
+        assert!(runtime.state.tab_switcher.is_none());
     }
 
     #[test]

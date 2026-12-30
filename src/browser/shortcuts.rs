@@ -359,7 +359,9 @@ pub(crate) fn dispatch_with_repeat(
     {
         return;
     }
-    crate::ui::tab_switcher::finish(state, None, tx);
+    if shortcut != Shortcut::SearchTabs {
+        ui::tab_switcher::finish(state, None, tx);
+    }
     let active = state.browser.active_tab().map(Tab::id);
     match shortcut {
         Shortcut::PeekToTab | Shortcut::PeekToSplit | Shortcut::ClosePeek
@@ -554,6 +556,7 @@ pub(crate) fn dispatch_with_repeat(
                 ui::viewport::paste(id, true, tx);
             }
         }
+        Shortcut::SearchTabs => ui::tab_switcher::search(state, tx),
         Shortcut::CycleRecentTab | Shortcut::CycleRecentTabBack => {
             ui::tab_switcher::cycle(state, shortcut == Shortcut::CycleRecentTabBack, false, tx);
             ui::tab_switcher::commit(state, tx);

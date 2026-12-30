@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use elaris_ui::tok::{radius, space, type_};
-use elaris_ui::{El, GrowthSpec, col, el, icon, text};
+use elaris_ui::{El, GrowthSpec, OverscrollBehavior, ScrollSpec, col, el, icon, row, text};
 
 use crate::app::AppState;
 use crate::tab::{Tab, TabId};
@@ -21,14 +21,59 @@ pub(in crate::ui) fn tab_panel(key: &str, theme: &Theme) -> El {
         .padding(space::S2)
 }
 
+pub(in crate::ui) fn tab_filter(query: &str) -> impl Fn(&Tab) -> bool {
+    let query = query.trim().to_lowercase();
+    move |tab| {
+        query.is_empty()
+            || tab.display_title().to_lowercase().contains(&query)
+            || (tab.display_title() != tab.title && tab.title.to_lowercase().contains(&query))
+            || tab.url.to_lowercase().contains(&query)
+    }
+}
+
 pub(in crate::ui) struct TabRows<'a> {
     pub key: &'static str,
     pub tabs: &'a [TabId],
     pub selected: Option<TabId>,
+    pub full_address: bool,
     pub option_key: fn(TabId) -> String,
 }
 
 impl TabRows<'_> {
+    pub(in crate::ui) fn search_results(
+        self,
+        state: &AppState,
+        theme: &Theme,
+        empty_key: &str,
+        attach: impl Fn(El, &Tab) -> El + 'static,
+    ) -> El {
+        let empty = self.tabs.is_empty();
+        let mut items = self.build(state, theme, attach);
+        if empty {
+            items = items.child(
+                row()
+                    .key(empty_key)
+                    .w_full()
+                    .h(ROW)
+                    .px(space::S3)
+                    .center_y()
+                    .child(
+                        text("No matching tabs")
+                            .font(type_::LABEL)
+                            .color(theme.text_muted),
+                    ),
+            );
+        }
+        col()
+            .w_full()
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .overscroll_behavior_y(OverscrollBehavior::Contain)
+            .role("listbox")
+            .child(items)
+    }
+
     pub(in crate::ui) fn build(
         self,
         state: &AppState,
@@ -39,6 +84,7 @@ impl TabRows<'_> {
             key,
             tabs,
             selected,
+            full_address,
             option_key,
         } = self;
         let count = tabs.len();
@@ -47,7 +93,10 @@ impl TabRows<'_> {
             let Some(tab) = state.browser.tab(id) else {
                 return el();
             };
-            attach(tab_entry(tab, selected == Some(id), theme), tab)
+            attach(
+                tab_entry(tab, selected == Some(id), full_address, theme),
+                tab,
+            )
         };
         if count <= INLINE_ROWS {
             return items.children(tabs.iter().enumerate().map(|(index, &id)| {
@@ -100,8 +149,13 @@ pub(in crate::ui) fn tab_symbol(tab: &Tab, size: f32, theme: &Theme) -> El {
     )
 }
 
-fn tab_entry(tab: &Tab, selected: bool, theme: &Theme) -> El {
+fn tab_entry(tab: &Tab, selected: bool, full_address: bool, theme: &Theme) -> El {
     let (title, address) = tab_labels(tab);
+    let address = if full_address {
+        tab.display_address().unwrap_or(address)
+    } else {
+        address
+    };
     let symbol = tab_symbol(tab, 18.0, theme);
     let mut labels = col().min_w(0.0).grow(1.0).child(
         text(title)

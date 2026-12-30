@@ -624,6 +624,7 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `reset_zoom` | `mod+0` |
 | `previous_tab` | `mod+shift+[` |
 | `next_tab` | `mod+shift+]` |
+| `search_tabs` | `mod+shift+a` (search open tabs in this Space by title or address; use ↑/↓ to select, Enter to switch or Escape to cancel) |
 | `cycle_recent_tab` | `ctrl+tab` |
 | `cycle_recent_tab_back` | `ctrl+shift+tab` |
 | `page_previous_tab` | `ctrl+pageup` |

@@ -193,6 +193,7 @@ pub(crate) struct AppState {
     /// Whether the floating Find in Page bar is mounted.
     pub(crate) find_open: bool,
     pub(crate) tab_switcher: Option<crate::ui::tab_switcher::Switcher>,
+    pub(crate) tab_search_input: TextEdit,
     /// The active tab's find input. Each tab separately remembers its last query.
     pub(crate) find_input: TextEdit,
     /// The font family the interface was last given, so a change applies once.

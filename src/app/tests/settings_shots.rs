@@ -288,6 +288,7 @@ pub(super) fn cases(
                 "cheatsheet",
                 "tabs",
                 "tab-switcher",
+                "tab-switcher-search",
                 "horizontal-tabs",
                 "horizontal-spaces",
                 "horizontal-browser-menu",
@@ -675,6 +676,25 @@ pub(super) fn stage(
                 },
                 tx,
             );
+        });
+    }
+    if key == "tab-switcher-search" {
+        use elaris_ui::{Key, KeyEvent, Mods, PhysicalInput};
+        runtime.on_key = Some(crate::shortcuts::on_key);
+        runtime.frame(0.0);
+        runtime.key(KeyEvent {
+            key: Key::Command('a'),
+            mods: Mods {
+                cmd: true,
+                shift: true,
+                ..Mods::default()
+            },
+        });
+        runtime.frame(0.0);
+        runtime.physical_input(PhysicalInput::Modifiers(Mods::default()));
+        runtime.key(KeyEvent {
+            key: Key::Text("design".into()),
+            mods: Mods::default(),
         });
     }
     // Long enough for the layout to settle after the first measurement.
@@ -1451,6 +1471,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         }
         "tabs"
         | "tab-switcher"
+        | "tab-switcher-search"
         | "horizontal-tabs"
         | "horizontal-bookmarks"
         | "horizontal-bookmarks-menu"
@@ -1471,6 +1492,17 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             ] {
                 let id = state.browser.open_tab(route).unwrap();
                 state.browser.move_tab_to(id, section, 0).unwrap();
+            }
+            if key == "tab-switcher-search" {
+                state.sidebar.collapsed = true;
+                for (url, title) in [
+                    ("https://docs.example.org/design", "Component guidelines"),
+                    ("https://design.example.org", "Design system"),
+                    ("https://calendar.example.org", "Design review"),
+                ] {
+                    let id = state.browser.open_tab(url).unwrap();
+                    state.browser.tab_mut(id).unwrap().title = title.into();
+                }
             }
             if key.starts_with("horizontal-") {
                 state.set_layout_preset(elaris_core::settings::LayoutPresetId::Horizontal);

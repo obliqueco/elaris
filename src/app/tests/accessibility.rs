@@ -254,6 +254,22 @@ fn the_browser_window_names_every_control() {
 }
 
 #[test]
+fn tab_search_names_its_dialog_field_and_options() {
+    let mut runtime = window("example.com", (960.0, 640.0));
+    runtime.update(crate::ui::tab_switcher::search);
+    settle(&mut runtime);
+    assert_named("tab search", &runtime);
+    let tree = runtime.accessibility_json();
+    let dialog = key_of(&tree, "quick-tab-switcher");
+    assert_eq!(dialog["role"], "dialog");
+    assert_eq!(
+        key_of(dialog, "tab-search-input")["name"],
+        "Search open tabs"
+    );
+    assert_eq!(nodes(dialog, "list-box-option").len(), 1);
+}
+
+#[test]
 fn the_tab_name_field_and_card_are_named() {
     for section in [TabSection::Regular, TabSection::Favourite] {
         let mut state = AppState::new(Some("example.com"));

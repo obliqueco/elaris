@@ -65,6 +65,7 @@ pub enum Shortcut {
     ResetZoom,
     PreviousTab,
     NextTab,
+    SearchTabs,
     CycleRecentTab,
     CycleRecentTabBack,
     PagePreviousTab,
@@ -191,6 +192,7 @@ pub(super) const DEFAULTS: &[Binding] = &[
     bind(ResetZoom, Chord::new('0', false, false)),
     bind(PreviousTab, Chord::new('[', true, false)),
     bind(NextTab, Chord::new(']', true, false)),
+    bind(SearchTabs, Chord::new('a', true, false)),
     bind(CycleRecentTab, Chord::control('\t', false, false)),
     bind(CycleRecentTabBack, Chord::control('\t', true, false)),
     bind(
@@ -283,6 +285,7 @@ const GROUPS: &[(&str, &[Action])] = &[
             (TogglePin, "toggle_pin", "Pin or unpin tab"),
             (PreviousTab, "previous_tab", "Previous tab"),
             (NextTab, "next_tab", "Next tab"),
+            (SearchTabs, "search_tabs", "Search tabs"),
             (
                 CycleRecentTab,
                 "cycle_recent_tab",

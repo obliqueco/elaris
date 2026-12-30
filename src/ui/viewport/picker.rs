@@ -51,6 +51,7 @@ pub(super) fn view(state: &AppState, theme: &Theme, side: usize) -> El {
             key,
             tabs: &ids,
             selected,
+            full_address: false,
             option_key: choice_key,
         }
         .build(state, theme, move |entry, tab| {

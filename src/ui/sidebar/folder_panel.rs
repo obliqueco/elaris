@@ -6,8 +6,7 @@
 
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{
-    Cx, El, Key, KeyEvent, ScrollSpec, SelectionStyle, TextEdit, Transition, Tx, col, icon, row,
-    text, text_input,
+    Cx, El, Key, KeyEvent, SelectionStyle, TextEdit, Transition, Tx, icon, row, text_input,
 };
 
 use super::hover::{self, OPEN_DELAY, SWITCH_DELAY};
@@ -15,7 +14,7 @@ use super::tabs::{dim_if_asleep, folder_key};
 use crate::app::AppState;
 use crate::tab::{FolderId, Tab, TabId};
 use crate::ui::components::rule::hairline;
-use crate::ui::components::tab_panel::{ROW, TabRows, tab_panel};
+use crate::ui::components::tab_panel::{ROW, TabRows, tab_filter, tab_panel};
 use crate::ui::{icons, theme, theme::Theme};
 
 /// Long enough to cross from the header into the panel.
@@ -100,13 +99,9 @@ fn valid(state: &AppState, folder: FolderId, engaged: bool) -> bool {
 /// The folder's tabs at any depth, the most recently used first, that match the query by title
 /// or address.
 fn matches(state: &AppState, folder: FolderId) -> Vec<TabId> {
-    let query = state.sidebar.folder_panel.query.text.trim().to_lowercase();
-    state.browser.recent_folder_tabs(folder, |tab| {
-        query.is_empty()
-            || tab.display_title().to_lowercase().contains(&query)
-            || (tab.display_title() != tab.title && tab.title.to_lowercase().contains(&query))
-            || tab.url.to_lowercase().contains(&query)
-    })
+    state
+        .browser
+        .recent_folder_tabs(folder, tab_filter(&state.sidebar.folder_panel.query.text))
 }
 
 fn entry_key(id: TabId) -> String {
@@ -422,13 +417,14 @@ pub(in crate::ui) fn view(
         )
         .child(field);
 
-    let mut items = TabRows {
+    let results = TabRows {
         key: "folder-panel-items",
         tabs: found,
         selected: panel.selected,
+        full_address: false,
         option_key: entry_key,
     }
-    .build(state, theme, |entry, tab| {
+    .search_results(state, theme, "folder-panel-empty", |entry, tab| {
         let id = tab.id();
         dim_if_asleep(entry, tab)
             .on_pointer_move_local(move |state: &mut AppState, _, tx| {
@@ -439,22 +435,10 @@ pub(in crate::ui) fn view(
                 }
             })
             .on_press_tx(move |state: &mut AppState, tx| pick(state, id, tx))
-    });
-    if found.is_empty() {
-        items = items.child(
-            row()
-                .key("folder-panel-empty")
-                .w_full()
-                .h(ROW)
-                .px(space::S3)
-                .center_y()
-                .child(
-                    text("No matching tabs")
-                        .font(type_::LABEL)
-                        .color(theme.text_muted),
-                ),
-        );
-    }
+    })
+    .key(LIST)
+    .h(list_height)
+    .label(format!("Tabs in {}", folder.name));
 
     let mut surface = tab_panel(PANEL, theme)
         .absolute(x, y)
@@ -488,19 +472,7 @@ pub(in crate::ui) fn view(
         })
         .child(search)
         .child(hairline(theme.overlay_border))
-        .child(
-            col()
-                .key(LIST)
-                .w_full()
-                .h(list_height)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .overscroll_behavior_y(elaris_ui::OverscrollBehavior::Contain)
-                .role("listbox")
-                .label(format!("Tabs in {}", folder.name))
-                .child(items),
-        );
+        .child(results);
     if panel.engaged {
         surface = surface.modal_tx(true, |state: &mut AppState, tx| {
             close(state, tx, true);

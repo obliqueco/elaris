@@ -237,6 +237,7 @@ impl AppState {
             shields_picker: None,
             find_open: false,
             tab_switcher: None,
+            tab_search_input: TextEdit::default(),
             find_input: TextEdit::default(),
             applied_font: None,
             font_search: TextEdit::default(),
