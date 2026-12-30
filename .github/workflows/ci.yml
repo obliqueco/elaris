@@ -83,15 +83,14 @@ jobs:
             .github/workflows/ladybird-bridge-macos.yml .github/workflows/release-engine.yml \
             ':(exclude,glob)bridge/**/*.md')
           unchanged skip-native "${native[@]}"
-          if git diff --quiet --no-renames "$BASE" HEAD -G 'macos|target_vendor = "apple"|AppKit|SwiftUI' -- src; then
-            unchanged skip-macos "${native[@]}" src/platform src/main.rs src/lib.rs crates vendor packaging/macos \
-              scripts/vendor-accesskit-macos.sh .clippy.toml clippy.toml \
-              ':(glob)**/*.swift' ':(glob)**/*.metal' ':(glob)**/build.rs' ':(glob)**/Cargo.toml' \
-              tools/check_swiftui_release_link.py tools/ci_rust_cache.py .github/actions/ui-package \
-              .github/actions/rust-path-cache .github/workflows/ci.yml .github/workflows/release.yml \
-              ':(exclude)src/platform/linux' ':(exclude,glob)crates/**/platform/linux/**' \
-              ':(exclude,glob)crates/**/platform/wayland/**' ':(exclude,glob)crates/**/platform/x11/**'
-          fi
+          # Shared Rust can break the Mac build without changing a platform guard.
+          unchanged skip-macos "${native[@]}" src crates vendor packaging/macos \
+            scripts/vendor-accesskit-macos.sh .clippy.toml clippy.toml \
+            ':(glob)**/*.swift' ':(glob)**/*.metal' ':(glob)**/build.rs' ':(glob)**/Cargo.toml' \
+            tools/check_swiftui_release_link.py tools/ci_rust_cache.py .github/actions/ui-package \
+            .github/actions/rust-path-cache .github/workflows/ci.yml .github/workflows/release.yml \
+            ':(exclude)src/platform/linux' ':(exclude,glob)crates/**/platform/linux/**' \
+            ':(exclude,glob)crates/**/platform/wayland/**' ':(exclude,glob)crates/**/platform/x11/**'
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then exit 0; fi
           unchanged skip-browser . "${docs[@]}" \
             ':(exclude)services' ':(exclude)tools/tests' ':(exclude).github/ISSUE_TEMPLATE'
