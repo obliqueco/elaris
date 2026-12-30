@@ -251,7 +251,7 @@ impl Window<'_> {
         } else {
             "Coral reef"
         };
-        let tabs = if top { row() } else { col() };
+        let tabs = if top { row().shrink() } else { col() };
         let sites = [
             (title, self.theme.text),
             ("Train times", theme::accent_color(AccentColor::Orange)),
@@ -272,7 +272,7 @@ impl Window<'_> {
                     let mut tab = row()
                         .h(space::S6)
                         .center_y()
-                        .px(space::S2)
+                        .px(if top { space::S1 } else { space::S2 })
                         .gap(space::S1)
                         .radius(radius::SM)
                         .child(dot(color))
@@ -282,7 +282,7 @@ impl Window<'_> {
                             self.theme.text_muted
                         }));
                     if top {
-                        tab = tab.w(96.0);
+                        tab = tab.shrink();
                     }
                     if i == 0 {
                         tab = tab.key("preview-active-tab");
