@@ -62,7 +62,9 @@ mod linux {
         assert!(set_app_icon(b"not an image".to_vec()).is_err());
         assert!(set_app_icon_choice(AppIcon::Pair { light: png(16), dark: b"not an image".to_vec() }).is_err());
         assert!(set_app_icon(png(16)).is_ok());
-        assert_eq!(LINUX.lock().unwrap().as_ref().map(Vec::len), Some((LINUX_SIZE * LINUX_SIZE * 4) as usize));
+        assert!(ICONS.lock().unwrap().as_ref().unwrap().1.is_none());
+        set_app_icon_choice(AppIcon::Pair { light: png(16), dark: png(32) }).unwrap();
+        assert!(ICONS.lock().unwrap().as_ref().unwrap().1.is_some());
         assert!(with_icon(winit::window::WindowAttributes::default()).window_icon.is_some());
         assert!(set_app_icon_choice(AppIcon::Bundle).is_ok());
         assert!(with_icon(winit::window::WindowAttributes::default()).window_icon.is_none());

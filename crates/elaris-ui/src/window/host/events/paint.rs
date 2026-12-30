@@ -64,6 +64,10 @@ impl Host {
                 rt.set_system_caret_blink(crate::platform::caret_blink::current());
             }
             if self.args.theme.is_none() && let Some(dark) = self.win.as_ref().and_then(|l| crate::platform::preferences::desktop_dark(&l.window)) {
+                #[cfg(target_os = "linux")]
+                if dark != rt.env.system_dark && let Some(l) = &self.win {
+                    crate::platform::app_icon::apply_pair(&l.window, dark);
+                }
                 rt.set_system_dark(dark);
             }
         }
