@@ -48,6 +48,9 @@ TEST_TARGETS = (
 if sys.platform == "darwin":
     # The app bundle's executable is Ladybird's own app target; the bundle step fails without it on a clean build.
     RUNTIME_TARGETS += ("ladybird", "ProcessReaper", "elaris_ladybird_picture_in_picture")
+elif sys.platform == "win32":
+    # The Windows UI stages Ladybird's DLLs and helper executables together in bin.
+    RUNTIME_TARGETS += ("ladybird",)
 
 
 def toolchain_fingerprint() -> str:
@@ -100,10 +103,32 @@ def dependencies_are_current(*, upgrade: bool = True) -> bool:
     return True
 
 
-def local_runtime_is_current() -> bool:
-    """Recognize both existing and new CLI builds without modifying or rebuilding them."""
+def _runtime_files_present(triplet: str) -> bool:
     from . import release_engine as native
 
+    if triplet == "x64-windows":
+        binaries = CPP_BUILD_DIR / "bin"
+        files = [CPP_BUILD_DIR / "lib/elaris_ladybird.lib", binaries / "elaris_ladybird.dll"]
+        files.extend(binaries / f"{name}.exe" for name in native.HELPERS | {"ladybird", "ladybird-screen"})
+        return all(path.is_file() and path.stat().st_size for path in files) and (
+            CPP_BUILD_DIR / "share/Lagom/themes/Default.ini"
+        ).is_file()
+
+    suffix = "dylib" if sys.platform == "darwin" else "so"
+    layout = {name: path for path, name in native._layout().items()}
+    if not native._elf_or_macho(layout["native"] / f"libelaris_ladybird.{suffix}", local=True):
+        return False
+    helpers = native.HELPERS | ({"ladybird", "ladybird-reaper"} if sys.platform == "darwin" else set())
+    for helper in helpers:
+        path = layout["helpers"] / helper
+        if not native._elf_or_macho(path, local=True) or not os.access(path, os.X_OK):
+            return False
+    # Linux resources live only in subdirectories such as fonts/ and themes/.
+    return any(path.is_file() for path in layout["resources"].rglob("*"))
+
+
+def local_runtime_is_current() -> bool:
+    """Recognize both existing and new CLI builds without modifying or rebuilding them."""
     if not (CPP_BUILD_DIR / "build.ninja").is_file() or not (ENGINE / ".git").exists():
         return False
     names = ("LADYBIRD_MAIN_SOURCE_DIR", "LADYBIRD_CACHE_DIR", "VCPKG_ROOT")
@@ -119,19 +144,9 @@ def local_runtime_is_current() -> bool:
             return False
         if not dependencies_are_current(upgrade=False):
             return False
-        if not cpp.configure_is_current(cpp.configure_command()) or not cpp.configured_version_is_current():
+        if not cpp.configure_is_current(cpp.configure_command()):
             return False
-        suffix = "dylib" if sys.platform == "darwin" else "so"
-        layout = {name: path for path, name in native._layout().items()}
-        if not native._elf_or_macho(layout["native"] / f"libelaris_ladybird.{suffix}", local=True):
-            return False
-        helpers = native.HELPERS | ({"ladybird", "ladybird-reaper"} if sys.platform == "darwin" else set())
-        for helper in helpers:
-            path = layout["helpers"] / helper
-            if not native._elf_or_macho(path, local=True) or not os.access(path, os.X_OK):
-                return False
-        # Linux resources live only in subdirectories such as fonts/ and themes/.
-        if not any(path.is_file() for path in layout["resources"].rglob("*")):
+        if not _runtime_files_present(triplet):
             return False
         probe = subprocess.run(
             ["ninja", "-C", str(CPP_BUILD_DIR), "-n", *RUNTIME_TARGETS],
@@ -157,11 +172,15 @@ def build_for_elaris(jobs: Optional[str] = None, *, include_tests: bool = False)
     require("cmake", "ninja", "rustup")
     jobs = _jobs(jobs)
 
-    if dependencies_are_current():
+    windows = vcpkg_triplet() == "x64-windows"
+    current = dependencies_are_current()
+    if current:
         ui.muted("Ladybird dependencies match the pinned revision; skipping them.")
     else:
         build_dependencies(jobs)
-    cpp.cpp_configure(argparse.Namespace(force=False))
+    cpp.cpp_configure(argparse.Namespace(force=windows and not current))
+    if windows and not current:
+        write_dependencies_stamp()
     targets = (*RUNTIME_TARGETS, *TEST_TARGETS) if include_tests else RUNTIME_TARGETS
     defaults = {"CCACHE_BASEDIR": str(ROOT)}
     if os.environ.get("DISTCC_HOSTS") and "CCACHE_PREFIX" not in os.environ:
@@ -184,6 +203,9 @@ def build_dependencies(jobs: str) -> None:
         "Ladybird vcpkg packages", sys.executable, ladybird_script, "vcpkg", "--preset", "Release", "--jobs", jobs,
         cwd=ENGINE,
     )
+    if vcpkg_triplet() == "x64-windows":
+        # Ladybird only supports the standalone deps command on Unix.
+        return
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=BUILD_DIR) as staging:
         script = patches.stage_dependencies(Path(staging), Path(os.environ["VCPKG_ROOT"]))

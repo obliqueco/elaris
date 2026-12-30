@@ -27,6 +27,8 @@ _PROGRESS = re.compile(r"\[\s*(\d+)/(\d+)\]")
 
 def vcpkg_triplet() -> Optional[str]:
     """Ladybird's vcpkg triplet for this host, or None on a host the bridge does not support."""
+    if platform.system() == "Windows":
+        return "x64-windows" if platform.machine().lower() in {"amd64", "x86_64"} else None
     os_name = {"Darwin": "osx", "Linux": "linux"}.get(platform.system())
     if os_name is None:
         return None
@@ -244,7 +246,9 @@ def toolchain_identity() -> str:
     A tool that is missing contributes nothing; setup verifies the required ones separately.
     """
     parts = []
-    for command in (("cc", "--version"), ("c++", "--version"), ("cmake", "--version"), ("ninja", "--version")):
+    compilers = ("clang-cl",) if platform.system() == "Windows" else ("cc", "c++")
+    for name in (*compilers, "cmake", "ninja"):
+        command = (name, "--version")
         executable = shutil.which(command[0])
         if executable:
             result = subprocess.run((executable, *command[1:]), capture_output=True, text=True, check=False)

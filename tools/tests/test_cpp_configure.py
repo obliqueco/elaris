@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from elaris_cli import cpp
+from elaris_cli import common, cpp
 
 
 class ConfigureStampTests(unittest.TestCase):
@@ -89,6 +89,18 @@ class ConfigureFingerprintTests(unittest.TestCase):
             value = change()
             self.assertNotIn(value, seen, f"{name} did not change the fingerprint")
             seen.add(value)
+
+
+class WindowsConfigureTests(unittest.TestCase):
+    @mock.patch("platform.system", return_value="Windows")
+    def test_windows_uses_upstream_preset_before_packages_exist(self, _system) -> None:
+        with mock.patch("platform.machine", return_value="AMD64"):
+            command = cpp.configure_command()
+        self.assertEqual(command[1:3], ["--preset", "Release"])
+        self.assertIn("-DVCPKG_TARGET_TRIPLET=x64-windows", command)
+        self.assertIn(f"-DVCPKG_MANIFEST_DIR={cpp.CPP_BUILD_DIR / 'manifest'}", command)
+        with mock.patch("platform.machine", return_value="ARM64"):
+            self.assertIsNone(common.vcpkg_triplet())
 
 
 class ConfigureCommandTests(unittest.TestCase):

@@ -12,6 +12,42 @@ from elaris_cli import common, cpp, engine, project, shots
 
 
 class NativeBuildTests(unittest.TestCase):
+    def test_windows_reuse_requires_the_full_runtime(self):
+        from elaris_cli import release_engine
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(engine, "CPP_BUILD_DIR", Path(directory)):
+            root = Path(directory)
+            for name in release_engine.HELPERS | {"ladybird", "ladybird-screen"}:
+                binary = root / "bin" / f"{name}.exe"
+                binary.parent.mkdir(exist_ok=True)
+                binary.write_bytes(b"MZ")
+            for name in ("lib/elaris_ladybird.lib", "bin/elaris_ladybird.dll", "share/Lagom/themes/Default.ini"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"fixture")
+            self.assertTrue(engine._runtime_files_present("x64-windows"))
+            (root / "bin/ladybird-render.exe").unlink()
+            self.assertFalse(engine._runtime_files_present("x64-windows"))
+
+    def test_windows_bridge_links_import_library_and_loads_runtime_dlls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lib = root / "lib"
+            lib.mkdir()
+            (lib / "elaris_ladybird.lib").touch()
+            bins = root / "vcpkg" / "x64-windows" / "bin"
+            bins.mkdir(parents=True)
+            with (
+                patch.object(sys, "platform", "win32"),
+                patch.object(project, "BRIDGE_LIB_DIRS", (lib,)),
+                patch.object(project, "VCPKG_INSTALLED", root / "vcpkg"),
+                patch.object(project, "vcpkg_triplet", return_value="x64-windows"),
+                patch.dict(os.environ, {"PATH": "original"}, clear=True),
+            ):
+                project._configure_bridge_environment(project.bridge_lib_dir())
+                self.assertEqual(os.environ["ELARIS_LADYBIRD_LIB_DIR"], str(lib))
+                self.assertEqual(os.environ["PATH"], os.pathsep.join([str(root / "bin"), str(bins), "original"]))
+
     def test_debug_tools_are_scoped_and_respect_caller_settings(self):
         with patch.dict(os.environ, {"ELARIS_JOBS": "2"}, clear=True), patch.object(sys, "platform", "linux"), \
              patch.object(common, "command_path", side_effect=lambda name: name):
@@ -172,7 +208,15 @@ class NativeBuildTests(unittest.TestCase):
              patch.multiple(engine, BUILD_DIR=Path(folder), DEPENDENCIES_STAMP=Mock(), patches=Mock()), \
              patch.object(engine, "dependencies"), \
              patch.object(engine, "write_dependencies_stamp") as save, patch.object(engine, "run_step") as run:
-            engine.build_dependencies("3")
+            with patch.object(engine, "vcpkg_triplet", return_value="x64-windows"):
+                engine.build_dependencies("3")
+            self.assertEqual([call.args[-5:] for call in run.call_args_list], [
+                ("vcpkg", "--preset", "Release", "--jobs", "3"),
+            ])
+            save.assert_not_called()
+            run.reset_mock()
+            with patch.object(engine, "vcpkg_triplet", return_value="x64-linux-dynamic"):
+                engine.build_dependencies("3")
             self.assertEqual([call.args[-5:] for call in run.call_args_list], [
                 ("vcpkg", "--preset", "Release", "--jobs", "3"),
                 ("deps", "--preset", "Release", "--jobs", "3"),

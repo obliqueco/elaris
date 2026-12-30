@@ -79,10 +79,10 @@ class DevEngine(unittest.TestCase):
 
     def test_host_limits(self):
         with patch.object(dev.sys, "platform", "linux"), patch.object(dev.platform, "machine", return_value="aarch64"):
-            with patch.object(os, "confstr", return_value="glibc 2.39"):
+            with patch.object(os, "confstr", create=True, return_value="glibc 2.39"):
                 self.assertEqual(dev.target(), "linux-aarch64")
             for version in ("glibc 2.38", "musl 1.2"):
-                with patch.object(os, "confstr", return_value=version), self.assertRaises(ValueError):
+                with patch.object(os, "confstr", create=True, return_value=version), self.assertRaises(ValueError):
                     dev.target()
         with patch.object(dev.sys, "platform", "darwin"), patch.object(dev.platform, "machine", return_value="arm64"):
             with patch.object(dev.platform, "mac_ver", return_value=("26.1",)):
@@ -387,7 +387,7 @@ class DevEngine(unittest.TestCase):
         remote.assert_not_called()
         native_build.assert_not_called()
         rust_build.assert_called_once()
-        run.assert_called_once_with(str(target / "elaris"))
+        run.assert_called_once_with(str(target / ("elaris.exe" if os.name == "nt" else "elaris")))
 
     def test_existing_local_engine_must_be_complete_and_ninja_must_report_no_work(self):
         engine = project.engine
@@ -423,7 +423,6 @@ class DevEngine(unittest.TestCase):
              patch.object(dev.sys, "platform", "linux"), \
              patch.object(engine.cpp, "configure_command", return_value=["cmake"]), \
              patch.object(engine.cpp, "configure_is_current", return_value=True) as cfg, \
-             patch.object(engine.cpp, "configured_version_is_current", return_value=True), \
              patch.object(engine.subprocess, "check_output", return_value=b"native-pin") as pin, \
              patch.object(engine.subprocess, "run") as ninja:
             ninja.return_value.stdout = "ninja: Entering directory /build\nninja: no work to do.\n"

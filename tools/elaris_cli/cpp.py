@@ -6,13 +6,13 @@ import json
 import os
 import platform
 import re
-import shlex
+import shutil
 import subprocess
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import ui
-from .version import application_version
+from . import patches, ui
 from .common import (
     CPP_BUILD_DIR,
     ENGINE,
@@ -70,19 +70,6 @@ def configure_is_current(command: list) -> bool:
     )
 
 
-def configured_version_is_current() -> bool:
-    """Cargo.toml supplies a native compile definition but UI-only edits do not change it."""
-    try:
-        commands = json.loads((CPP_BUILD_DIR / "compile_commands.json").read_text())
-        expected = f'-DELARIS_APPLICATION_VERSION="{application_version(ROOT / "Cargo.toml")}"'
-        for entry in commands:
-            if Path(entry["file"]).name == "ReportSubmission.cpp":
-                return expected in shlex.split(entry["command"])
-    except (KeyError, OSError, RuntimeError, TypeError, ValueError):
-        pass
-    return False
-
-
 def optimization_flags() -> list[str]:
     profile = os.environ.get("ELARIS_RELEASE_PGO_PROFILE")
     if not profile:
@@ -115,6 +102,17 @@ def configure_command() -> list[str]:
     triplet = vcpkg_triplet()
     if triplet is None:
         raise SystemExit(f"elaris: unsupported Ladybird bridge host: {platform.system()}/{platform.machine()}")
+    if triplet == "x64-windows":
+        # The Windows preset selects clang-cl and installs the manifest during configuration.
+        return [
+            "cmake", "--preset", "Release", "-S", str(ENGINE), "-B", str(CPP_BUILD_DIR),
+            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DENABLE_GUI_TARGETS=ON",
+            f"-DVCPKG_MANIFEST_DIR={CPP_BUILD_DIR / 'manifest'}",
+            f"-DVCPKG_INSTALLED_DIR={VCPKG_INSTALLED}",
+            f"-DVCPKG_TARGET_TRIPLET={triplet}",
+            f"-DELARIS_VCPKG_PREFIX={VCPKG_INSTALLED / triplet}",
+            f"-DCMAKE_PROJECT_ladybird_INCLUDE={(ROOT / 'bridge' / 'CMakeLists.txt').as_posix()}",
+        ]
     library_suffix = "dylib" if platform.system() == "Darwin" else "so"
 
     prefix = VCPKG_INSTALLED / triplet
@@ -174,10 +172,16 @@ def cpp_configure(args: argparse.Namespace) -> None:
     require("cmake", "ninja", "rustup")
     CPP_BUILD_DIR.parent.mkdir(parents=True, exist_ok=True)
     command = configure_command()
-    if not getattr(args, "force", True) and configure_is_current(command) and configured_version_is_current():
+    if not getattr(args, "force", True) and configure_is_current(command):
         ui.muted("Bridge configuration is unchanged; skipping CMake.")
         return
     CONFIGURE_STAMP.unlink(missing_ok=True)
+    if vcpkg_triplet() == "x64-windows":
+        # Ninja can rerun CMake after this command exits, so keep the patched manifest with the build.
+        with tempfile.TemporaryDirectory() as directory:
+            staging = Path(directory)
+            patches.stage_dependencies(staging, Path(os.environ["VCPKG_ROOT"]))
+            shutil.copytree(staging, CPP_BUILD_DIR / "manifest", dirs_exist_ok=True)
     run_step("Bridge configuration", *command)
     CONFIGURE_STAMP.write_text(configure_fingerprint(command))
 

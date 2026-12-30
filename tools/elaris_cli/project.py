@@ -347,22 +347,25 @@ def format_sources(_args: argparse.Namespace) -> None:
 def bridge_lib_dir() -> str:
     if configured := os.environ.get("ELARIS_LADYBIRD_LIB_DIR"):
         return configured
+    pattern = "elaris_ladybird.lib" if sys.platform == "win32" else "libelaris_ladybird.*"
     for directory in BRIDGE_LIB_DIRS:
-        if any(directory.glob("libelaris_ladybird.*")):
+        if any(directory.glob(pattern)):
             return str(directory)
     raise SystemExit("elaris: no built Ladybird bridge found; build it as bridge/README.md describes")
 
 
 def runtime_library_dirs(bridge_dir: str) -> list[str]:
-    directories = [bridge_dir]
-    if (triplet := vcpkg_triplet()) and (vcpkg_lib := VCPKG_INSTALLED / triplet / "lib").is_dir():
+    windows = sys.platform == "win32"
+    directories = [str(Path(bridge_dir).parent / "bin") if windows else bridge_dir]
+    subdir = "bin" if windows else "lib"
+    if (triplet := vcpkg_triplet()) and (vcpkg_lib := VCPKG_INSTALLED / triplet / subdir).is_dir():
         directories.append(str(vcpkg_lib))
     return directories
 
 
 def _configure_bridge_environment(bridge_dir: str) -> None:
     os.environ["ELARIS_LADYBIRD_LIB_DIR"] = bridge_dir
-    loader_variable = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+    loader_variable = {"darwin": "DYLD_LIBRARY_PATH", "win32": "PATH"}.get(sys.platform, "LD_LIBRARY_PATH")
     directories = runtime_library_dirs(bridge_dir)
     if existing := os.environ.get(loader_variable):
         directories.append(existing)

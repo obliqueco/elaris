@@ -89,9 +89,19 @@ or prompts for a native build.
 - On Linux, the interface needs both `xkbcommon` and `wayland-client` discoverable via `pkg-config`. Rerun `./elaris setup --ui` to install missing packages, or check `PKG_CONFIG_PATH` for a custom installation. For a full build blocked by an old Qt, use [Docker](#linux-in-docker).
 - No Rust yet? You can still run `./elaris check --list` and `./elaris check --only ui-source` from a fresh clone.
 
-### Windows UI preview
+### Windows (experimental)
 
-Windows support is experimental and UI-only. With Rust and the MSVC build tools installed, run `cargo run --locked` from the repository root. Move the pointer to the top edge to reveal the custom toolbar. To restore the native Windows title bar, choose Settings → Advanced → Window frame → System and restart. Debug builds keep settings and profiles under `%LOCALAPPDATA%\Elaris\development`. Set `ELARIS_DATA_DIR` to an absolute path to use a different directory.
+With Rust and the MSVC build tools installed, run `cargo run --locked` from the repository root for the UI preview. Move the pointer to the top edge to reveal the custom toolbar. To restore the native Windows title bar, choose Settings → Advanced → Window frame → System and restart. Debug builds keep settings and profiles under `%LOCALAPPDATA%\Elaris\development`. Set `ELARIS_DATA_DIR` to an absolute path to use a different directory.
+
+The native Ladybird build is experimental on x64 Windows. Use an x64 Visual Studio Developer PowerShell with Clang-CL, CMake, Ninja, Python, Git, GNU patch, pkg-config and rustup on `PATH`. See [Ladybird's Clang-CL instructions](vendor/ladybird/Documentation/BuildInstructionsLadybird.md#clang-cl). The build tree needs directory symlinks and permission to run Cargo build scripts.
+
+```powershell
+git submodule update --init vendor/ladybird
+python tools/cli.py build --ladybird --jobs 4
+python tools/cli.py run --release --jobs 4
+```
+
+The `--ladybird` build uses the pinned sources with the bridge patches. The launcher adds the build and vcpkg DLL directories to the process search path. To run the UI independently, use `python tools/cli.py run --ui --release`.
 
 ### Updating an existing checkout
 

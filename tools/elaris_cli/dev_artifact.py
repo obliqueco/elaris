@@ -65,7 +65,7 @@ def candidates(identity: str, workflow: str, target: str):
 
 def _member(name: str) -> Path:
     path = Path(name)
-    if (not path.parts or path.is_absolute() or ".." in path.parts or path.as_posix() != name
+    if (not path.parts or path.anchor or ".." in path.parts or path.as_posix() != name
             or "\\" in name or "\0" in name or name == native.MANIFEST):
         raise ValueError("invalid developer runtime path")
     return path
