@@ -1348,13 +1348,15 @@ fn new_tab_only_bookmarks_bar_follows_selection_and_navigation() {
     let mut window = runtime(state, 960.0);
     window.update(|_, tx| tx.scroll_into_view("setting-bookmarks-bar"));
     settle(&mut window);
-    click(&mut window, "settings-bookmarks-bar-field");
-    let choice = window
-        .elements()
-        .into_iter()
-        .find(|row| row.role == "menuitem" && row.label.as_deref() == Some("New Tab page only"))
-        .unwrap();
-    click(&mut window, &choice.key.unwrap());
+    let [x, y] = center(
+        window
+            .presented("setting-bookmarks-bar/segment1")
+            .unwrap()
+            .0,
+    );
+    window.pointer_down(x, y);
+    window.pointer_up(x, y);
+    settle(&mut window);
     assert_eq!(window.state.settings.bookmarks_bar, BookmarksBar::NewTab);
     assert!(window.presented("bookmarks-bar").is_none());
     let without_bar = rect(&window, "page-layout")[1];
