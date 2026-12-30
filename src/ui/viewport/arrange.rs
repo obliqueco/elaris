@@ -458,7 +458,7 @@ pub(super) fn card(state: &AppState, theme: &Theme, overlays: &mut Vec<El>) {
         .radius(theme::ROW_RADIUS)
         .continuous_corners()
         .clip_soft(0.0)
-        .fill(theme.tab_drag)
+        .fill(theme.carried(theme.tab_drag))
         .shadow(
             theme::TAB_DRAG_SHADOW_Y,
             theme::TAB_DRAG_SHADOW_BLUR,

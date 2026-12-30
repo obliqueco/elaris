@@ -163,6 +163,18 @@ fn zoom_control(
             .radius(radius::SM)
             .px(INDICATOR_PADDING)
     };
+    let muted = if hud || state.connected_tabs() {
+        theme.text_muted
+    } else {
+        theme.control_muted()
+    };
+    let pill = if muted == theme.text_muted {
+        pill.hover(theme.press).press(theme.press)
+    } else {
+        // On glass the pill already has a tint, and the sidebar launcher can highlight too.
+        pill.hover_fill(theme.press)
+            .press(elaris_ui_kit::press_over(theme.hover, theme.press))
+    };
     let trigger = keyboard_reachable(pill)
         .key(key)
         .h(theme::COMPACT_PILL_HEIGHT)
@@ -174,8 +186,6 @@ fn zoom_control(
         .center()
         .continuous_corners()
         .border(1.0, theme.overlay_border)
-        .hover(theme.press)
-        .press(theme.press)
         .press_scale(if reduced { 1.0 } else { theme::PRESS_SCALE })
         .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
         .live_region(if hud && !open {
@@ -188,11 +198,7 @@ fn zoom_control(
         .child(
             text(caption.clone())
                 .font(type_::LABEL.features("'tnum' 1"))
-                .color(if open || hud {
-                    theme.text
-                } else {
-                    theme.text_muted
-                })
+                .color(if open || hud { theme.text } else { muted })
                 .single_line(),
         )
         .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {

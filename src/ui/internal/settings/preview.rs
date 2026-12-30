@@ -278,7 +278,7 @@ impl Window<'_> {
                         tab = if self.state.connected_tabs() {
                             tab.h(32.0)
                                 .corners([radius::SM, radius::SM, 0.0, 0.0])
-                                .fill(self.theme.tab_active.alpha(1.0))
+                                .fill(self.theme.opaque_tab())
                         } else {
                             tab.fill(self.theme.accent.alpha(theme::PAGE_HIGHLIGHT_ALPHA))
                         };
@@ -427,7 +427,7 @@ impl Window<'_> {
             }));
         let mut page = self.page();
         if connected {
-            toolbar = toolbar.fill(self.theme.tab_active.alpha(1.0));
+            toolbar = toolbar.fill(self.theme.opaque_tab());
         } else {
             page = page.px(space::S2).pb(space::S2);
         }

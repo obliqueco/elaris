@@ -847,7 +847,7 @@ fn body(
         )
         .corners(address_corners(state, cx));
         body = body.child(if increased_contrast {
-            launcher.fill(theme.address_field.alpha(1.0))
+            launcher.fill(theme.opaque_field())
         } else {
             launcher
         });
@@ -953,7 +953,7 @@ fn search_field(
         if address.is_some() {
             theme.text
         } else {
-            theme.text_muted
+            theme.control_muted()
         },
     );
     let launcher = row_button_titled(

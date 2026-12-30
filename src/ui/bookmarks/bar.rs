@@ -23,7 +23,7 @@ pub(in crate::ui) fn bar(state: &AppState, theme: &Theme, overlays: &mut Vec<El>
         .label("Bookmarks bar")
         .on_secondary_press(|state: &mut AppState, press, _| state.open_context_menu(None, press));
     if state.connected_tabs() {
-        bar = bar.fill(theme.tab_active.alpha(1.0));
+        bar = bar.fill(theme.opaque_tab());
     }
     let manage = button(theme, "Manage Bookmarks")
         .key("bookmarks-bar-manage")

@@ -43,7 +43,7 @@ pub(super) fn navigation(
         .on_secondary_press(|state: &mut AppState, press, _| state.open_context_menu(None, press))
         .children(navigation_contents(state, cx, theme, overlays, reduced));
     if state.connected_tabs() {
-        bar.fill(theme.tab_active.alpha(1.0))
+        bar.fill(theme.opaque_tab())
     } else {
         bar
     }

@@ -349,7 +349,7 @@ fn captured_card(image: &elaris_ui::Pixels, visual: DragVisual, theme: &Theme) -
             el().key("tab-drag-visual")
                 .absolute(visual.to[0], visual.to[1])
                 .size(visual.to_size[0], visual.to_size[1])
-                .fill(theme.tab_drag)
+                .fill(theme.carried(theme.tab_drag))
                 .radius(if visual.horizontal {
                     theme::HORIZONTAL_TAB_RADIUS
                 } else if visual.tile {
@@ -415,7 +415,13 @@ fn split_drag_visual(
         })
         .continuous_corners()
         .clip_soft(0.0)
-        .fill(flat.unwrap_or(theme.tab_active));
+        .fill(flat.unwrap_or_else(|| {
+            if visual.settling {
+                theme.tab_active
+            } else {
+                theme.carried(theme.tab_active)
+            }
+        }));
     if flat.is_none() {
         group = group.shadow(
             theme::TAB_DRAG_SHADOW_Y,
@@ -557,12 +563,19 @@ fn single_drag_visual(
     if tile {
         row = row.justify_center();
     }
-    if active {
-        row = row.fill(theme.tab_active);
+    let resting = if active {
+        Some(theme.tab_active)
     } else if tile {
-        row = row.fill(theme.address_field);
-    } else if selected || !visual.settling {
-        row = row.fill(theme.tab_drag);
+        Some(theme.address_field)
+    } else {
+        (selected || !visual.settling).then_some(theme.tab_drag)
+    };
+    if let Some(resting) = resting {
+        row = row.fill(if visual.settling {
+            resting
+        } else {
+            theme.carried(resting)
+        });
     }
     if !(incoming || selected) || !visual.settling {
         row = row.shadow(

@@ -59,7 +59,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme, front
                     icon(&crate::ui::icons::SEARCH, theme::OMNIBOX_SEARCH_ICON).color(theme.icon),
                 )
         }))
-        .child(editor(state, &suggestions, theme));
+        .child(editor(state, &suggestions, theme, theme.text_muted));
 
     let status = status.map(|message| {
         row()

@@ -75,15 +75,12 @@ pub(in crate::ui) fn address_bar(
     let horizontal = state.horizontal_bar();
     let increased_contrast = cx.system_increased_contrast();
     let connected = state.connected_tabs();
-    let field = if horizontal && !connected {
-        theme.tab_active
-    } else {
-        theme.address_field
-    };
-    let field = if connected || increased_contrast {
-        field.alpha(1.0)
-    } else {
-        field
+    let opaque = connected || increased_contrast;
+    let field = match (horizontal && !connected, opaque) {
+        (true, false) => theme.tab_active,
+        (true, true) => theme.opaque_tab(),
+        (false, false) => theme.address_field,
+        (false, true) => theme.opaque_field(),
     };
     let blurred = !horizontal
         && cfg!(target_os = "macos")
@@ -147,7 +144,7 @@ pub(in crate::ui) fn address_bar(
         let theme = page_theme.as_ref().unwrap_or(theme);
         // Over the page, a field that does not blur it is opaque, so the page cannot show through.
         let field = match page_background {
-            _ if increased_contrast => theme.address_field.alpha(1.0),
+            _ if increased_contrast => theme.opaque_field(),
             Some(background) if floating && !blurred => {
                 viewport::opaque_over(theme.address_field, background)
             }
@@ -257,7 +254,13 @@ pub(in crate::ui) fn address_bar(
                 .child(glyph)
         })
     });
-    let mut input = editor(state, suggestions, theme).transition(Transition::none());
+    let use_field = horizontal && !hangs && !state.compact_tabs();
+    let placeholder = if use_field && !opaque {
+        theme.control_muted()
+    } else {
+        theme.text_muted
+    };
+    let mut input = editor(state, suggestions, theme, placeholder).transition(Transition::none());
     if horizontal {
         let slot = address_slot()
             .instant_changes()
@@ -265,7 +268,7 @@ pub(in crate::ui) fn address_bar(
         input = slot.child(input);
     }
     bar = bar
-        .fill(if horizontal && !hangs && !state.compact_tabs() {
+        .fill(if use_field {
             field
         } else {
             theme.overlay_panel
@@ -363,8 +366,10 @@ fn launcher(
         .font(type_::BODY)
         .color(if address.is_some() {
             theme.text
-        } else {
+        } else if state.connected_tabs() {
             theme.text_muted
+        } else {
+            theme.control_muted()
         })
         .single_line()
         .truncate();

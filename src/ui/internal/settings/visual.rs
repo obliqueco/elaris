@@ -127,7 +127,7 @@ fn mini_address(theme: &Theme) -> El {
         .center_y()
         .px(space::S1)
         .radius(radius::SM)
-        .fill(theme.tab_active.alpha(1.0))
+        .fill(theme.opaque_tab())
         .child(icon(&icons::SEARCH, space::S2).color(theme.icon))
 }
 

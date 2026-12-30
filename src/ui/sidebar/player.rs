@@ -199,7 +199,7 @@ fn card(
             col().grow(1.0).min_w(0.0).child(name).child(
                 text(artist)
                     .font(theme::PLAYER_ARTIST)
-                    .color(theme.text_muted)
+                    .color(theme.control_muted())
                     .single_line()
                     .truncate(),
             ),

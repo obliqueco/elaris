@@ -525,7 +525,7 @@ impl<'a> TabLook<'a> {
     pub(super) fn row(&self, theme: &Theme) -> El {
         let row = self.frame(
             self.leading(theme),
-            self.name(theme),
+            self.name(theme, self.selected),
             self.end(theme),
             theme,
         );
@@ -545,13 +545,8 @@ impl<'a> TabLook<'a> {
         with_audio(mark, self.speaker, self.id, self.active, theme)
     }
 
-    pub(super) fn name(&self, theme: &Theme) -> El {
-        let color = if self.active {
-            theme.text
-        } else {
-            theme.text_muted
-        };
-        current_row_title(self.title, self.active, color)
+    pub(super) fn name(&self, theme: &Theme, filled: bool) -> El {
+        current_row_title(self.title, self.active, theme.tab_text(self.active, filled))
     }
 
     pub(super) fn end(&self, theme: &Theme) -> Option<El> {
