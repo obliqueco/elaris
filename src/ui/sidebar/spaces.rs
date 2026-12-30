@@ -198,64 +198,69 @@ pub(crate) fn edge(state: &AppState, theme: &Theme) -> Option<El> {
 #[derive(Clone, Copy)]
 struct PagePosition {
     space: SpaceId,
-    swipe: u64,
-    drag: f32,
+    home: f32,
+    swipe: Option<u64>,
 }
 
 pub(super) struct Pager {
     slide: Live<[f32; 2]>,
+    pub(super) viewport: Live<[f32; 4]>,
+    drawn: Live<[f32; 4]>,
     last: Cell<Option<PagePosition>>,
-    settled: Cell<bool>,
+    origin: Cell<f32>,
 }
 
 impl Default for Pager {
     fn default() -> Self {
         Self {
             slide: Live::new([0.0; 2]),
+            viewport: Live::new([0.0; 4]),
+            drawn: Live::new([0.0; 4]),
             last: Cell::new(None),
-            settled: Cell::new(true),
+            origin: Cell::new(0.0),
         }
     }
 }
 
 impl Pager {
-    fn shift(&self, state: &AppState, distance: impl Fn(SpaceId) -> f32) -> f32 {
-        let current = PagePosition {
-            space: state.browser.active_space(),
-            swipe: state.spaces_ui.swipe_revision,
-            drag: state.spaces_ui.position * state.sidebar.width,
-        };
-        let last = self.last.replace(Some(current)).unwrap_or(current);
-        let switched = last.space != current.space;
-        let released = switched || last.swipe != current.swipe;
-        let without_trail = switched && state.spaces_ui.trail != Some(last.space);
-        if state.reduced_motion() || without_trail || (!released && self.settled.get()) {
-            self.slide.snap([0.0; 2]);
-            self.settled.set(true);
-            return current.drag;
-        } else if released {
-            let remaining = distance(last.space) + last.drag;
-            if self.slide.set([self.slide.get()[0] + remaining, 0.0]) {
-                self.settled.set(false);
+    fn strip(&self, state: &AppState, home: f32) -> El {
+        let ui = &state.spaces_ui;
+        let space = state.browser.active_space();
+        let swipe = (ui.swiping() || ui.position != 0.0).then_some(ui.swipe_revision);
+        let current = PagePosition { space, home, swipe };
+        let previous = self.last.replace(Some(current));
+        let last = previous.unwrap_or(current);
+        let switched = space != last.space;
+        let reset = previous.is_none()
+            || state.reduced_motion()
+            || (switched && ui.trail != Some(last.space))
+            || (!switched && home != last.home);
+        let drag = ui.position * state.sidebar.width;
+        if reset {
+            self.origin.set(home);
+            self.slide.snap([home - drag, 0.0]);
+        } else if swipe.is_some() {
+            if last.swipe != swipe || switched {
+                // Catch the strip where it was drawn, even if the previous release is
+                // still moving. Both rects include the sidebar's own translation.
+                let [x, _, width, _] = self.drawn.get();
+                self.origin.set(if width > 0.0 {
+                    x - self.viewport.get()[0]
+                } else {
+                    home
+                });
             }
+            self.slide.snap([self.origin.get() - drag, 0.0]);
+        } else {
+            self.slide.set([home, 0.0]);
         }
-        self.slide.get()[0] + current.drag
-    }
-
-    fn strip(&self) -> El {
-        let mut strip = col()
+        col()
             .key("space-pages")
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .live_offset(self.slide.smooth(theme::SPACE_SETTLE));
-        if !self.settled.get() {
-            strip = strip.on_drawn_layout_tx(|state: &mut AppState, _, tx| {
-                state.sidebar.pager.settled.set(true);
-                tx.live_only();
-            });
-        }
-        strip
+            .drawn_rect_into(&self.drawn)
+            .live_offset(self.slide.smooth(theme::SPACE_SETTLE))
     }
 }
 
@@ -270,23 +275,24 @@ pub(super) fn pager(state: &AppState, theme: &Theme, content: El) -> El {
     let width = state.sidebar.width;
     let spaces = state.browser.spaces();
     let active = state.browser.active_space();
-    let at = spaces.index_of(active).unwrap_or(0);
-    let distance = |id| (spaces.index_of(id).unwrap_or(at) as f32 - at as f32) * width;
-    let pager = &state.sidebar.pager;
-    let shift = pager.shift(state, distance);
+    let place = |id| spaces.index_of(id).unwrap_or(0) as f32 * width;
     let page = |id: SpaceId, body: El| {
         col()
             .key(format!("space-page-{}", id.raw()))
             // Layout callbacks anchor previews and drop targets in window coordinates.
             // Offset pages in paint, like the strip, so their offsets cancel at rest.
             .absolute(0.0, 0.0)
-            .offset(distance(id) - shift, 0.0)
+            .offset(place(id), 0.0)
             .offset_motion(Anim::INSTANT)
             .w_full()
             .h_full()
             .child(body)
     };
-    let mut strip = pager.strip().child(page(active, content));
+    let mut strip = state
+        .sidebar
+        .pager
+        .strip(state, -place(active))
+        .child(page(active, content));
     let pulled = state.neighbour_space(ui.ghost).filter(|id| *id != active);
     let left = ui.trail.filter(|id| *id != active && Some(*id) != pulled);
     // Two keys, so a space pulled back in starts from the top as its own list will.

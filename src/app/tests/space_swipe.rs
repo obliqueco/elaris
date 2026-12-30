@@ -414,6 +414,36 @@ fn a_second_swipe_moves_the_pages_without_cutting_the_first_slide_short() {
 }
 
 #[test]
+fn a_reverse_swipe_catches_the_moving_strip_and_releases_from_there() {
+    let (mut window, first, second) = swipe_window();
+    let home = page_x(&window, first).unwrap();
+    let width = window.state.sidebar.width;
+    drag(&mut window, &[(-width * 1.2, 0.0)]);
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Began).momentum(true));
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended).momentum(true));
+    window.frame(0.016);
+    let moving = page_x(&window, second).unwrap();
+    drag(&mut window, &[(24.0, 0.0)]);
+    let caught = page_x(&window, second).unwrap();
+    assert!((caught - moving - 12.0).abs() < 0.5, "{moving} -> {caught}");
+    window.frame(0.032);
+    assert!((page_x(&window, second).unwrap() - caught).abs() < 0.5);
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+    let mut previous = caught;
+    for _ in 0..60 {
+        window.frame(1.0 / 120.0);
+        let x = page_x(&window, second).unwrap();
+        assert!(
+            x <= previous + 0.5 && previous - x < 20.0,
+            "{previous} -> {x}"
+        );
+        previous = x;
+    }
+    assert!((previous - home).abs() < 0.5);
+}
+
+#[test]
 fn an_instant_update_on_lift_does_not_land_the_space_strip() {
     let (mut window, first, second) = swipe_window();
     let home = page_x(&window, first).unwrap();
