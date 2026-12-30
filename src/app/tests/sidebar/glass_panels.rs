@@ -71,7 +71,7 @@ fn address_glass_respects_system_accessibility_preferences() {
         collapsed_sidebar: bool,
         reveal_peek: bool,
         toolbar_address_bar: bool,
-    ) -> elaris_ui::Runtime<AppState> {
+    ) -> Box<elaris_ui::Runtime<AppState>> {
         let mut state = AppState::new(Some("one.example"));
         state.settings.glass_enabled = true;
         state.settings.collapsed_toolbar = false;
@@ -92,7 +92,7 @@ fn address_glass_respects_system_accessibility_preferences() {
         }
         runtime.frame(1.0);
         runtime.frame(1.0);
-        runtime
+        Box::new(runtime)
     }
 
     let glass = runtime(false, false, false, false);

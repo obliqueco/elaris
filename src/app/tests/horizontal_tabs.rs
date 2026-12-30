@@ -302,6 +302,13 @@ fn crowded_window(mut state: AppState) -> Runtime<AppState> {
         .filter(|key| window.presented(key).is_none())
         .count();
     let mut space = (missing + 1) as f32 * (theme::ICON_BUTTON + theme::NAV_GAP);
+    #[cfg(elaris_ui = "macos")]
+    {
+        let inset = theme::traffic_lights_origin().0 + theme::TrafficLights::current().width();
+        window.set_titlebar_inset(inset);
+        let gap = theme::HEADER_GROUP_GAP;
+        space = ((space - inset) / gap).round() * gap;
+    }
     window.update(|state, _| {
         state.edit_toolbar(|toolbar| {
             for area in [&mut toolbar.start, &mut toolbar.end] {
