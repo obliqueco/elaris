@@ -42,8 +42,6 @@ pub(crate) use linux_frame::{LinuxDecorations, LinuxTitlebar};
 pub(crate) use mini::{is_mini_window, open_external_url, open_in_browser};
 use registry::WINDOW_REGISTRY;
 pub(crate) use registry::native_window;
-#[cfg(target_os = "linux")]
-pub(crate) use registry::{open_window_count, open_windows_of};
 pub(crate) use registry::{
     PerformanceSource, performance_sources, register_app_handle, with_performance_recorder,
 };
@@ -51,6 +49,8 @@ pub(crate) use registry::{
     is_private_window, open_ordinary_windows, private_windows_of, register_window,
     reopen_or_create_window, unregister_window,
 };
+#[cfg(target_os = "linux")]
+pub(crate) use registry::{open_window_count, open_windows_of};
 
 #[cfg(target_os = "macos")]
 pub(crate) fn quit_confirmation_enabled() -> bool {
