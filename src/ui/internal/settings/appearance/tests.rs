@@ -367,8 +367,15 @@ fn cancelling_a_grain_drag_keeps_the_strength_to_turn_back_on_at() {
 
 #[test]
 fn the_space_theme_button_sits_level_with_its_heading_and_caption() {
-    for width in [1280.0, 420.0] {
+    use crate::ui::theme;
+
+    for width in [1280.0, 420.0, theme::WINDOW_MIN_SIZE.0] {
         let mut ui = appearance(width, true);
+        if width == theme::WINDOW_MIN_SIZE.0 {
+            ui.update(|state, _| state.sidebar.width = theme::SIDEBAR_MAX_WIDTH);
+            ui.frame(1.0);
+            ui.frame(0.0);
+        }
         let names = |e: &elaris_ui::ElementInfo, name| {
             e.label.as_deref().or(e.text.as_deref()) == Some(name)
         };

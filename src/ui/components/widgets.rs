@@ -121,12 +121,13 @@ pub(crate) fn section_frame(theme: &Theme) -> El {
 }
 
 pub(crate) fn heading_row() -> El {
+    let height = theme::FIELD_HEIGHT + space::S1 / 2.0;
     row()
         .key("section-heading")
         .w_full()
-        .min_h(theme::FIELD_HEIGHT + space::S1 / 2.0)
+        .min_h(height)
         .px(theme::PAGE_GROUP_PADDING)
-        .py(space::S1)
+        .py((height - theme::PAGE_SECTION_TITLE.line_height) / 2.0)
         .gap(space::S2)
         .center_y()
 }
