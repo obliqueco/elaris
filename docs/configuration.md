@@ -305,6 +305,22 @@ folder show as icons under it. Hover an icon to see its page. The default is **L
 pinned_tabs_grid = true
 ```
 
+## New tabs in the sidebar
+
+With vertical tabs, **Settings → Tabs & sidebar → Tabs → New tab opens** controls the New Tab
+button and `mod+t`. **Command bar** (the default) keeps the current page visible until you
+submit a search or address. **New Tab page** immediately selects a new tab with the search
+field focused. Typing an address and pressing Enter uses that tab. Press `mod+w` to close
+the new tab or Escape to dismiss just the search field.
+
+```toml
+[appearance]
+new_tab_opens = "command-bar" # or "new-tab-page"
+```
+
+This does not change startup, horizontal tabs, the container menu or a New Tab page supplied
+by an extension.
+
 ## Horizontal tabs
 
 In **Settings → Tabs & sidebar → Layout**, set **Tab position** to **Top**.
@@ -600,7 +616,7 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `open_clear_data` | Unassigned |
 | `new_window` | `mod+n` |
 | `new_private_window` | `mod+shift+n` |
-| `new_tab` | `mod+t` (opens a tab immediately in horizontal layouts; toggles the new-tab omnibox in vertical layouts) |
+| `new_tab` | `mod+t` (opens a tab immediately in horizontal layouts; follows [New tab opens](#new-tabs-in-the-sidebar) in vertical layouts, toggling the command bar by default) |
 | `reopen_closed_tab` | `mod+shift+t` |
 | `open_file` | `mod+o` |
 | `close_tab` | `mod+w` |

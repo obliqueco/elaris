@@ -469,6 +469,24 @@ impl SidebarSide {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NewTabTarget {
+    #[default]
+    CommandBar,
+    Page,
+}
+
+impl NewTabTarget {
+    pub const ALL: [Self; 2] = [Self::CommandBar, Self::Page];
+
+    pub fn config_key(self) -> &'static str {
+        match self {
+            Self::CommandBar => "command-bar",
+            Self::Page => "new-tab-page",
+        }
+    }
+}
+
 /// Where the New Tab button sits in the vertical sidebar's tab list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NewTabPosition {
@@ -890,6 +908,7 @@ pub struct Settings {
     pub close_window_with_last_tab: bool,
     pub sidebar_side: SidebarSide,
     pub new_tab_position: NewTabPosition,
+    pub new_tab_opens: NewTabTarget,
     pub page_style: PageStyle,
     pub compact_toolbar_style: CompactToolbarStyle,
     /// What closing a pinned or favourite tab does.
@@ -991,6 +1010,7 @@ impl Default for Settings {
             close_window_with_last_tab: true,
             sidebar_side: SidebarSide::default(),
             new_tab_position: NewTabPosition::default(),
+            new_tab_opens: NewTabTarget::default(),
             page_style: PageStyle::default(),
             compact_toolbar_style: CompactToolbarStyle::default(),
             pinned_close: PinnedClose::default(),
@@ -1322,6 +1342,7 @@ pub enum SettingsChange {
     CloseWindowWithLastTab(bool),
     SidebarSide(SidebarSide),
     NewTabPosition(NewTabPosition),
+    NewTabOpens(NewTabTarget),
     PageStyle(PageStyle),
     CompactToolbarStyle(CompactToolbarStyle),
     PinnedClose(PinnedClose),

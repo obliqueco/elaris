@@ -198,7 +198,7 @@ pub(crate) fn open_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
     let foreign_blank = state.browser.active_tab().is_some_and(|tab| {
         tab.url == InternalPage::NewTab.address() && state.browser.differs_from_space(tab)
     });
-    if state.horizontal_tabs() || foreign_blank || state.browser.extension_new_tab().is_some() {
+    if foreign_blank || !state.defers_new_tab() {
         new_tab(state, tx);
         return;
     }

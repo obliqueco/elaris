@@ -16,9 +16,9 @@ use crate::permissions::{AutoplayPolicy, PermissionKind, PermissionState, Permis
 use crate::pinned_extensions::{PinnedExtension, PinnedExtensions};
 use crate::settings::{
     AddressBarPosition, BookmarksBar, BrowsingDataKind, CompactToolbarStyle, ContentBlockList,
-    DownloadDirectory, MAX_CUSTOM_CONTENT_BLOCKER_FILTERS_BYTES, NewTabPosition, PageStyle,
-    PeekClick, PinnedClose, Settings, SidebarSide, SiteForceDark, StartupMode, TabLayout, Toolbar,
-    ToolbarArea, ToolbarItem, WindowDecorations,
+    DownloadDirectory, MAX_CUSTOM_CONTENT_BLOCKER_FILTERS_BYTES, NewTabPosition, NewTabTarget,
+    PageStyle, PeekClick, PinnedClose, Settings, SidebarSide, SiteForceDark, StartupMode,
+    TabLayout, Toolbar, ToolbarArea, ToolbarItem, WindowDecorations,
 };
 use crate::shared_settings::{SettingsGroup, SharedSettings};
 use elaris_memory_saver::MemorySaver;
@@ -236,6 +236,18 @@ fn read(document: &DocumentMut) -> ConfigLoad {
         } else {
             issues.push(format!(
                 "Invalid value for [appearance].new_tab_position: {value:?}; expected top, bottom, or none"
+            ));
+        }
+    }
+    if let Some(value) = string_value(document, "appearance", "new_tab_opens", &mut issues) {
+        if let Some(target) = NewTabTarget::ALL
+            .into_iter()
+            .find(|target| target.config_key() == value)
+        {
+            settings.new_tab_opens = target;
+        } else {
+            issues.push(format!(
+                "Invalid value for [appearance].new_tab_opens: {value:?}; expected command-bar or new-tab-page"
             ));
         }
     }

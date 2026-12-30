@@ -132,6 +132,7 @@ groups! {
         SidebarSide => sidebar_side,
         SidebarCollapsed => sidebar_collapsed,
         NewTabPosition => new_tab_position,
+        NewTabOpens => new_tab_opens,
         CompactToolbarStyle => compact_toolbar_style,
         PinnedClose => pinned_close,
         PinnedRestoreHome => pinned_restore_home,

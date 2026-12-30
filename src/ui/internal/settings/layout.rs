@@ -3,8 +3,8 @@
 //! Tabs & sidebar. Each row names the part of the sample window it affects.
 
 use elaris_core::settings::{
-    AddressBarPosition, BookmarksBar, CompactToolbarStyle, NewTabPosition, PeekClick, PinnedClose,
-    SidebarSide, TabLayout,
+    AddressBarPosition, BookmarksBar, CompactToolbarStyle, NewTabPosition, NewTabTarget, PeekClick,
+    PinnedClose, SidebarSide, TabLayout,
 };
 use elaris_ui::tok::space;
 use elaris_ui::{El, text};
@@ -100,6 +100,13 @@ const AUTO_ARCHIVE: Entry = Entry::new(
 const LAST_TAB: Entry = Entry::new("close-last-tab", "When closing the last tab", "")
     .keywords(&["quit", "window", "new tab", "keep open", "horizontal"])
     .when(AppState::horizontal_tabs);
+const NEW_TAB_OPENS: Entry = Entry::new(
+    "new-tab-opens",
+    "New tab opens",
+    "Show the command bar on the current page or in a new tab.",
+)
+.keywords(&["command bar", "new tab page", "blank", "omnibox"])
+.when(vertical);
 const FOLDER_DELETE: Entry = Entry::new(
     "confirm-folder-delete",
     "Ask before deleting a folder with tabs",
@@ -233,6 +240,7 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &EMPTY_STRIP,
     &AUTO_ARCHIVE,
     &LAST_TAB,
+    &NEW_TAB_OPENS,
     &FOLDER_DELETE,
     &SPLIT_LIMIT,
     &SPLIT_ALL_TITLES,
@@ -451,6 +459,20 @@ fn tabs(cx: &mut PageContext) -> El {
             .on_choose(AppState::set_close_window_with_last_tab)
             .build(state, cx.theme, cx.overlays);
         rows.push((Part::Tabs, setting(cx, &LAST_TAB, last_tab)));
+    } else {
+        rows.push((
+            Part::NewTab,
+            choice(
+                cx,
+                &NEW_TAB_OPENS,
+                [
+                    (NewTabTarget::CommandBar, "Command bar"),
+                    (NewTabTarget::Page, "New Tab page"),
+                ],
+                state.settings.new_tab_opens,
+                AppState::set_new_tab_opens,
+            ),
+        ));
     }
     rows.push((
         Part::Tabs,

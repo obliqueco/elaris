@@ -474,7 +474,9 @@ pub(crate) fn dispatch_with_repeat(
             }
         }
         Shortcut::Close | Shortcut::ClosePinnedTab => {
-            if state.omnibox.open && !state.horizontal_tabs() {
+            let tab_owns_search = state.horizontal_tabs()
+                || (shortcut == Shortcut::Close && new_tab_owns_search(state));
+            if state.omnibox.open && !tab_owns_search {
                 state.omnibox.close();
                 tx.focus(ui::viewport::focus_key(&state.browser), false);
             } else if let Some(tab) = state.browser.active_tab().map(Tab::id) {
@@ -484,10 +486,10 @@ pub(crate) fn dispatch_with_repeat(
                 } else if state.confirm_close(tab, key_repeat, tx) {
                     state.close(tab);
                 }
-                if state.horizontal_tabs() {
+                if tab_owns_search {
                     state.sync_omnibox_tab();
                 }
-                if state.horizontal_tabs() && state.omnibox.open {
+                if tab_owns_search && state.omnibox.open {
                     tx.focus("omnibox-input", false);
                 } else if state.browser.active_tab().is_some() {
                     tx.focus(ui::viewport::focus_key(&state.browser), false);
@@ -669,12 +671,25 @@ fn target(browser: &Browser, shortcut: Shortcut) -> Option<TabId> {
     }
 }
 
-/// Cmd+T toggles only the vertical layout's native omnibox.
+fn new_tab_owns_search(state: &AppState) -> bool {
+    state.settings.new_tab_opens == elaris_core::settings::NewTabTarget::Page
+        && state.omnibox.open
+        && state.omnibox.mode == crate::omnibox::Mode::New
+        && state.omnibox.scope == crate::omnibox::Scope::All
+        && state.browser.active_tab().is_some_and(|tab| {
+            tab.section() == TabSection::Regular
+                && tab
+                    .internal
+                    .as_ref()
+                    .is_some_and(|route| route.is_new_tab())
+        })
+}
+
+/// Cmd+T toggles the omnibox only when it stands in for a new tab.
 fn toggle_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
     // A menu command isn't input to the window, and would otherwise apply without motion.
     tx.animated();
-    if !state.horizontal_tabs() && state.omnibox.open && state.browser.extension_new_tab().is_none()
-    {
+    if state.omnibox.open && state.defers_new_tab() {
         state.omnibox.close();
         tx.focus(ui::viewport::focus_key(&state.browser), false);
     } else {

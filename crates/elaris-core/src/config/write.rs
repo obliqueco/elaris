@@ -566,6 +566,9 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
             "new_tab_position",
             value.config_key().to_owned(),
         ),
+        SettingsChange::NewTabOpens(value) => {
+            ("appearance", "new_tab_opens", value.config_key().to_owned())
+        }
         SettingsChange::PinnedClose(value) => {
             ("pinned_tabs", "close", value.config_key().to_owned())
         }

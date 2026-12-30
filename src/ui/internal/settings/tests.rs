@@ -770,6 +770,51 @@ fn each_layout_keeps_pinned_tab_appearance_with_its_behaviour() {
 }
 
 #[test]
+fn the_vertical_new_tab_choice_survives_layout_changes_and_a_restart() {
+    use elaris_core::context::ProfileId;
+    use elaris_core::settings::NewTabTarget;
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(dir.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let mut ui = runtime(settings_state("settings-layout"));
+    let field = "setting-new-tab-opens";
+    assert_eq!(ui.state.settings.new_tab_opens, NewTabTarget::CommandBar);
+    assert_eq!(
+        search("new tab page", &ui.state, CATEGORIES)[0].target,
+        field
+    );
+    choose_segment(&mut ui, "new-tab-opens", 1);
+    assert_eq!(ui.state.settings.new_tab_opens, NewTabTarget::Page);
+    press_key(&mut ui, elaris_ui::Key::Left);
+    assert_eq!(ui.state.settings.new_tab_opens, NewTabTarget::CommandBar);
+    press_key(&mut ui, elaris_ui::Key::Right);
+    assert_eq!(ui.state.settings.new_tab_opens, NewTabTarget::Page);
+    choose_segment(&mut ui, "browser-layout", 1);
+    assert!(rect(&ui, field).is_none());
+    assert!(
+        search("new tab page", &ui.state, CATEGORIES)
+            .iter()
+            .all(|hit| hit.target != field)
+    );
+    choose_segment(&mut ui, "browser-layout", 0);
+    assert!(rect(&ui, field).is_some());
+    assert_eq!(ui.state.settings.new_tab_opens, NewTabTarget::Page);
+    host.services(ProfileId::DEFAULT)
+        .unwrap()
+        .storage()
+        .flush_on_close()
+        .unwrap();
+    crate::app::unregister_window(ui.state.window_id);
+    drop((ui, host));
+
+    let _host = crate::profiles::host(paths).unwrap();
+    let restored = AppState::new(None);
+    assert_eq!(restored.settings.new_tab_opens, NewTabTarget::Page);
+    crate::app::unregister_window(restored.window_id);
+}
+
+#[test]
 fn changing_tab_position_preserves_each_layout_preference() {
     let mut ui = runtime_sized(settings_state("settings-layout"), (1500.0, 1400.0));
     choose_segment(&mut ui, "address-bar", 2);

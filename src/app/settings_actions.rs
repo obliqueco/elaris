@@ -17,8 +17,9 @@ use elaris_core::permissions::{AutoplayPolicy, PermissionKind, PermissionState, 
 use elaris_core::settings::WindowDecorations;
 use elaris_core::settings::{
     AddressBarPosition, BookmarksBar, CompactToolbarStyle, ContentBlockList, DownloadDirectory,
-    LAYOUT_PRESETS, LayoutPresetId, NewTabPosition, PageStyle, PeekClick, PinnedClose, Settings,
-    SettingsChange, SidebarSide, SiteForceDark, StartupMode, TabLayout, Toolbar,
+    LAYOUT_PRESETS, LayoutPresetId, NewTabPosition, NewTabTarget, PageStyle, PeekClick,
+    PinnedClose, Settings, SettingsChange, SidebarSide, SiteForceDark, StartupMode, TabLayout,
+    Toolbar,
 };
 use elaris_core::shared_settings::SettingsGroup;
 use elaris_session::internal::{InternalPage, InternalRoute};
@@ -476,6 +477,19 @@ impl super::AppState {
             self.settings.new_tab_position = position;
             self.save_setting(SettingsChange::NewTabPosition(position));
         }
+    }
+
+    pub(crate) fn set_new_tab_opens(&mut self, target: NewTabTarget) {
+        if self.settings.new_tab_opens != target {
+            self.settings.new_tab_opens = target;
+            self.save_setting(SettingsChange::NewTabOpens(target));
+        }
+    }
+
+    pub(crate) fn defers_new_tab(&self) -> bool {
+        !self.horizontal_tabs()
+            && self.settings.new_tab_opens == NewTabTarget::CommandBar
+            && self.browser.extension_new_tab().is_none()
     }
 
     /// Opens Customize Toolbar, showing a hidden sidebar so its bottom row can take buttons. The

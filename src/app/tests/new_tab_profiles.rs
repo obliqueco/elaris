@@ -147,6 +147,29 @@ fn every_new_tab_button_offers_containers() {
 }
 
 #[test]
+fn new_tab_page_respects_container_choices_and_extension_overrides() {
+    use crate::shortcuts::{Shortcut, dispatch};
+    use elaris_core::settings::NewTabTarget;
+
+    let (mut runtime, work) = window();
+    let (engine, fake) = crate::engine::Engine::fake();
+    runtime.state.browser.connect(engine);
+    fake.updates.send(new_tab_bindings()).unwrap();
+    runtime.state.browser.poll();
+    runtime.state.set_new_tab_opens(NewTabTarget::Page);
+    let home = runtime.state.browser.active_space();
+    runtime.update(|state, tx| {
+        state.open_in_container(work, ContainerId::DEFAULT, "elaris://newtab", tx);
+    });
+    assert_eq!(active_owner(&runtime.state), (home, work));
+    assert_eq!(active_url(&runtime.state), "elaris://newtab");
+    runtime.update(|state, tx| dispatch(state, Shortcut::NewTab, tx));
+    assert_eq!(active_owner(&runtime.state), (home, ProfileId::DEFAULT));
+    assert_eq!(active_url(&runtime.state), EXTENSION_PAGE);
+    assert!(!runtime.state.omnibox.open);
+}
+
+#[test]
 fn new_tab_in_lists_each_container_once_and_keeps_the_current_space() {
     let (mut runtime, work) = window();
     let home = runtime.state.browser.active_space();

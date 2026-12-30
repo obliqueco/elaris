@@ -751,6 +751,29 @@ find = "mod+j"
 }
 
 #[test]
+fn new_tab_opens_defaults_to_the_command_bar_and_round_trips() {
+    use crate::settings::NewTabTarget;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    assert_eq!(
+        parse("").unwrap().settings.new_tab_opens,
+        NewTabTarget::CommandBar
+    );
+    for target in [NewTabTarget::Page, NewTabTarget::CommandBar] {
+        let change = SettingsChange::NewTabOpens(target);
+        assert_eq!(change.group(), Some(SettingsGroup::Tabs));
+        write_change(&path, &change).unwrap();
+        let loaded = load_or_create(&path).unwrap();
+        assert!(loaded.issues.is_empty());
+        assert_eq!(loaded.settings.new_tab_opens, target);
+    }
+    let invalid = parse("[appearance]\nnew_tab_opens = 'other'").unwrap();
+    assert_eq!(invalid.settings.new_tab_opens, NewTabTarget::CommandBar);
+    assert_eq!(invalid.issues.len(), 1);
+}
+
+#[test]
 fn new_tab_position_defaults_to_top_and_round_trips() {
     let directory = std::env::temp_dir().join(format!(
         "elaris-config-new-tab-{}-{}",
