@@ -14,16 +14,24 @@ runs:
           python3 -c 'from pathlib import Path; from tools.elaris_cli.packaging import macos_app_bundle; macos_app_bundle(Path("target/debug/elaris"))'
           tar -czf "$archive" -C build ElarisDev.app
           executable=ElarisDev.app/Contents/MacOS/elaris
+        elif [[ "$RUNNER_OS" == Windows ]]; then
+          tar -czf "$archive" -C target/debug elaris.exe
+          executable=elaris.exe
         else
           tar -czf "$archive" -C target/debug elaris
           executable=elaris
         fi
         smoke=$(mktemp -d)
         tar -xzf "$archive" -C "$smoke"
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          python tools/check_windows_executable.py "$smoke/$executable" packaging/windows/honey.ico
+        fi
         cd "$smoke"
         export ELARIS_DATA_DIR="$smoke/profile" ELARIS_GALLERY=1
         if [[ "$RUNNER_OS" == macOS ]]; then
           codesign --verify --strict ElarisDev.app
+          "./$executable" --snap smoke.png --scale 1
+        elif [[ "$RUNNER_OS" == Windows ]]; then
           "./$executable" --snap smoke.png --scale 1
         else
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run --auto-servernum "./$executable" --snap smoke.png --scale 1

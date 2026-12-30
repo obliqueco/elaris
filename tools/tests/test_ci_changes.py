@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class WorkspaceLockfileTests(unittest.TestCase):
     def test_workflows_only_update_cargo_for_a_version_mismatch(self):
-        for workflow in ("ci", "ladybird-bridge-linux", "ladybird-bridge-macos", "release"):
+        for workflow in ("ci", "ladybird-bridge-linux", "ladybird-bridge-macos", "ladybird-bridge-windows", "release"):
             source = (ROOT / f".github/workflows/{workflow}.yml").read_text()
             self.assertIn("sync_workspace_lockfile()", source)
             self.assertNotIn("update --workspace", source)
@@ -51,30 +51,35 @@ class ChangedPathsTests(unittest.TestCase):
 
             git("init", "-q")
             output = Path(folder) / "outputs"
-            for path, skip, mac, native in (
-                (".agents/skills/elaris-ui/SKILL.md", True, False, False),
-                (".agents/skills/elaris-ui/agents/openai.yaml", True, False, False),
-                (".agents/skills/elaris-ui/scripts/check.py", False, False, False),
-                (".agents/skills/elaris-ui/action.yaml", False, False, False),
-                (".github/workflows/codeql.yml", False, False, False),
-                ("SETUP.md", True, False, False),
-                ("docs/how/to.md", True, False, False),
-                ("services/feedback/a.js", True, False, False),
-                ("src/lib.rs", False, True, False),
-                ("unknown", False, False, False),
-                ("src/browser/history.rs", False, True, False),
-                ("src/ui/internal/settings/shell.rs", False, True, False),
-                ("src/app/profile_actions.rs", False, True, False),
-                ("src/platform/linux/menu.rs", False, False, False),
-                ("src/platform/macos/menu.rs", False, True, False),
-                ("crates/elaris-ui-gpu/src/lib.rs", False, True, False),
-                ("vendor/winit/src/lib.rs", False, True, False),
-                ("bridge/README.md", False, False, False),
-                ("bridge/patches/native-dependencies.patch", False, True, True),
-                ("Cargo.lock", False, True, True),
-                ("vendor/ladybird", False, True, True),
-                ("src/engine/runtime.rs", False, True, True),
-                ("src/app/window.rs", False, True, False),
+            for path, skip, mac, native, windows, windows_native in (
+                (".agents/skills/elaris-ui/SKILL.md", True, False, False, False, False),
+                (".agents/skills/elaris-ui/agents/openai.yaml", True, False, False, False, False),
+                (".agents/skills/elaris-ui/scripts/check.py", False, False, False, False, False),
+                (".agents/skills/elaris-ui/action.yaml", False, False, False, False, False),
+                (".github/workflows/codeql.yml", False, False, False, False, False),
+                ("SETUP.md", True, False, False, False, False),
+                ("docs/how/to.md", True, False, False, False, False),
+                ("services/feedback/a.js", True, False, False, False, False),
+                ("src/platform/windows/mod.rs", False, False, False, True, True),
+                ("crates/elaris-ui/src/platform/win32/taskbar.rs", False, False, False, True, False),
+                ("packaging/windows/honey.ico", False, False, False, True, False),
+                ("tools/check_windows_executable.py", False, False, False, True, False),
+                (".github/workflows/ladybird-bridge-windows.yml", False, False, False, True, True),
+                ("src/lib.rs", False, True, False, True, False),
+                ("unknown", False, False, False, False, False),
+                ("src/browser/history.rs", False, True, False, True, False),
+                ("src/ui/internal/settings/shell.rs", False, True, False, True, False),
+                ("src/app/profile_actions.rs", False, True, False, True, False),
+                ("src/platform/linux/menu.rs", False, False, False, False, False),
+                ("src/platform/macos/menu.rs", False, True, False, False, False),
+                ("crates/elaris-ui-gpu/src/lib.rs", False, True, False, True, False),
+                ("vendor/winit/src/lib.rs", False, True, False, True, False),
+                ("bridge/README.md", False, False, False, False, False),
+                ("bridge/patches/native-dependencies.patch", False, True, True, True, True),
+                ("Cargo.lock", False, True, True, True, True),
+                ("vendor/ladybird", False, True, True, True, True),
+                ("src/engine/runtime.rs", False, True, True, True, True),
+                ("src/app/window.rs", False, True, False, True, False),
             ):
                 file = Path(folder) / path
                 file.parent.mkdir(parents=True, exist_ok=True)
@@ -87,6 +92,8 @@ class ChangedPathsTests(unittest.TestCase):
                 self.assertEqual("skip-codeql=true" in output.read_text(), skip and not path.startswith("services/"), path)
                 self.assertEqual("skip-macos=true" not in output.read_text(), mac, path)
                 self.assertEqual("skip-native=true" not in output.read_text(), native, path)
+                self.assertEqual("skip-windows=true" not in output.read_text(), windows, path)
+                self.assertEqual("skip-windows-native=true" not in output.read_text(), windows_native, path)
                 git("rm", "--cached", path)
 
     def test_skill_only_and_mixed_changes(self):
@@ -120,7 +127,7 @@ class ChangedPathsTests(unittest.TestCase):
             git("commit", "-qm", "fixture")
             for event in ("push", "pull_request"):
                 self.assertEqual(skips(event), {f"skip-{job}=true" for job in
-                                                ("codeql", "browser", "updater", "macos", "native", "bridge", "framework")})
+                                                ("codeql", "browser", "updater", "macos", "native", "windows", "windows-native", "bridge", "framework")})
             git("mv", "src/lib.rs", "docs/old.md")
             git("commit", "-qm", "fixture")
             for event in ("push", "pull_request"):
@@ -128,14 +135,16 @@ class ChangedPathsTests(unittest.TestCase):
                 self.assertNotIn("skip-codeql=true", outputs)
                 self.assertNotIn("skip-browser=true", outputs)
 
-    def test_mac_gate_only_accepts_an_intentional_skip(self):
+    def test_platform_gate_only_accepts_an_intentional_skip(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         gate = textwrap.dedent(workflow.split("  gate:\n")[1].split("        run: |\n")[1])
         for result, skip, passed in (("success", "", True), ("skipped", "true", True),
                                      ("skipped", "", False), ("failure", "true", False), ("cancelled", "", False)):
             env = dict.fromkeys(("CHANGES", "SOURCE", "PLATFORMS", "TESTS", "UPDATER"), "success")
-            check = subprocess.run([shutil.which("bash") or "bash", "-ec", gate], env={**os.environ, **env, "MACOS": result, "SKIP_MACOS": skip})
-            self.assertEqual(check.returncode == 0, passed, result)
+            for platform in ("MACOS", "WINDOWS"):
+                results = {"MACOS": "success", "WINDOWS": "success", platform: result, f"SKIP_{platform}": skip}
+                check = subprocess.run([shutil.which("bash") or "bash", "-ec", gate], env={**os.environ, **env, **results})
+                self.assertEqual(check.returncode == 0, passed, (platform, result))
 
     def test_shallow_comparison_and_unavailable_base(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -164,8 +173,8 @@ class ChangedPathsTests(unittest.TestCase):
                 return set(output.read_text().splitlines())
 
             self.assertEqual(changes(base, "."), {"skip-bridge=true", "skip-updater=true", "skip-framework=true",
-                                                  "skip-macos=true", "skip-native=true"})
-            self.assertEqual(changes(base, ".", "push"), {"skip-macos=true", "skip-native=true"})
+                                                  "skip-macos=true", "skip-native=true", "skip-windows=true", "skip-windows-native=true"})
+            self.assertEqual(changes(base, ".", "push"), {"skip-macos=true", "skip-native=true", "skip-windows=true", "skip-windows-native=true"})
             self.assertEqual(changes(base, "bridge", "push"), set())
             for item in ("src/platform/macos/Gallery.swift", "elaris"):
                 self.assertNotIn("skip-framework=true", changes(base, item))
