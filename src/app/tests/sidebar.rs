@@ -4,6 +4,7 @@ use super::*;
 use elaris_core::settings::SidebarSide;
 use elaris_ui::Mods;
 
+mod background;
 mod clear_button;
 mod close_motion;
 mod download_panel;

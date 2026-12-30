@@ -234,6 +234,41 @@ pub(crate) fn flip(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
+fn space_gradient(state: &AppState) -> Option<elaris_session::spaces::SpaceTheme> {
+    state
+        .own_space_theme()
+        .filter(|mix| !mix.noise_only && mix.count > 1)
+}
+
+/// Match the window-sized paint separately so the docking spring moves only its clip.
+fn space_backdrop(state: &AppState, theme: &Theme, scale: f32, inset: f32, top: f32) -> Option<El> {
+    if state.settings.webpage_themes || !super::window::has_space_tint(state) {
+        return None;
+    }
+    let [width, height] = super::window::size(state);
+    let right = state.sidebar_on_right();
+    let space = state.browser.active_space().raw();
+    let noise = space_gradient(state).map_or(0, |mix| mix.noise);
+    let grain = super::components::grain::layer(true, noise, scale)
+        .key("sidebar-grain")
+        .animate_paint_on(space);
+    Some(
+        super::window::space_tint(state, theme, "sidebar-tint")
+            .animate_paint_on(space)
+            .pin(
+                (!right).then_some(-inset),
+                Some(-top),
+                right.then_some(-inset),
+                None,
+            )
+            .size(width, height)
+            .matched("sidebar-tint")
+            .matched_in_place()
+            .matched_motion(theme::SIDEBAR_TOGGLE)
+            .child(grain),
+    )
+}
+
 /// The sidebar below the header's room. Collapsing springs its width to zero; its contents
 /// keep their width meanwhile, clipped, so they slide away rather than reflow.
 pub(crate) fn view(
@@ -246,29 +281,34 @@ pub(crate) fn view(
     let collapsed = state.sidebar.collapsed;
     let native_controls_glass =
         !collapsed && cfg!(elaris_ui = "macos") && !cx.system_reduced_transparency();
+    let top = if header::yields_to_sidebar(state) {
+        theme::SIDEBAR_PAGE_PADDING
+    } else {
+        theme::HEADER_HEIGHT
+    };
     let docked = !collapsed || state.sidebar.collapsing;
     let surface = docked.then(|| {
         let mut surface = col()
             .key("sidebar-surface")
             .w_full()
             .grow(1.0)
-            .clip_soft(0.0)
-            .child(body(
-                state,
-                cx,
-                theme,
-                overlays,
-                reduced_motion,
-                native_controls_glass,
-            ));
+            .clip_soft(0.0);
         if state.sidebar.promoting_peek {
             // A live fill skips interpolation from the translucent native glass tint.
             surface = surface
                 .live_fill(&elaris_ui::Live::new(theme.window.alpha(1.0)))
+                .children(space_backdrop(state, theme, cx.env().scale, 0.0, top))
                 .matched("sidebar-surface")
                 .matched_motion(theme::SIDEBAR_TOGGLE);
         }
-        surface
+        surface.child(body(
+            state,
+            cx,
+            theme,
+            overlays,
+            reduced_motion,
+            native_controls_glass,
+        ))
     });
     let sidebar = col()
         .key("sidebar")
@@ -280,11 +320,7 @@ pub(crate) fn view(
         .clip_soft(0.0)
         // Shows what the sidebar keeps back until the pointer is on it.
         .hover_group_pointer()
-        .pt(if header::yields_to_sidebar(state) {
-            theme::SIDEBAR_PAGE_PADDING
-        } else {
-            theme::HEADER_HEIGHT
-        })
+        .pt(top)
         .on_hover_change(|state: &mut AppState, inside, tx| {
             if state.sidebar.pointer_inside != inside {
                 state.sidebar.pointer_inside = inside;
@@ -336,12 +372,6 @@ pub(crate) fn peek(
         && cfg!(elaris_ui = "macos")
         && !cx.system_increased_contrast()
         && !cx.system_reduced_transparency();
-    // The peek panel is in front of its native material views, so let its backdrop show through.
-    let peek_tint_alpha = if native_peek_glass {
-        theme::SIDEBAR_PEEK_TINT_ALPHA
-    } else {
-        1.0
-    };
     let right = state.sidebar_on_right();
     let show_peek_header = state.toolbar_hidden();
     let top = if show_peek_header {
@@ -349,7 +379,7 @@ pub(crate) fn peek(
     } else {
         header::height(state)
     };
-    // Pinned to the window's edges, so a window resize carries them along without a view run.
+    // Pin the hot zone to its edge so resizing a collapsed window doesn't need a view run.
     let along_edge = |el: El| {
         el.pin(
             (!right).then_some(0.0),
@@ -392,6 +422,22 @@ pub(crate) fn peek(
     let width = state.sidebar.width;
     let area_width = width + 2.0 * inset;
     let slide = if right { area_width } else { -area_width };
+    let motion = if reduced_motion {
+        elaris_ui::Spring::NONE
+    } else {
+        theme::SIDEBAR_PEEK_MOTION
+    };
+    let sliding = |layer: El, distance| {
+        layer
+            .offset(if closing { distance } else { 0.0 }, 0.0)
+            .offset_motion(motion)
+            .transition(if reduced_motion || closing {
+                Transition::none()
+            } else {
+                Transition::offset(distance, 0.0)
+                    .springs(elaris_ui::SpringPair::new(motion, motion))
+            })
+    };
     // Tighter than the page's corners at the window's edge, so antialiasing can't let the page
     // show around them.
     let outer = (state.page_radius() - inset).max(0.0);
@@ -400,7 +446,19 @@ pub(crate) fn peek(
     } else {
         [outer, radius, radius, outer]
     };
-    let peek_color = theme.window.alpha(peek_tint_alpha);
+    let backdrop = space_backdrop(
+        state,
+        theme,
+        cx.env().scale,
+        inset,
+        if show_peek_header { inset } else { top },
+    );
+    let glass_tint = native_peek_glass && space_gradient(state).is_none();
+    let peek_color = theme.window.alpha(if glass_tint {
+        theme::SIDEBAR_PEEK_TINT_ALPHA
+    } else {
+        1.0
+    });
     let mut panel = col()
         .key("sidebar-peek")
         .on_layout_tx(|state: &mut AppState, rect, tx| {
@@ -434,6 +492,10 @@ pub(crate) fn peek(
     if state.settings.webpage_themes {
         panel = state.webpage_tint.peek(panel, peek_color, reduced_motion);
     }
+    let fixed = super::window::backdrop_layer("sidebar-peek-backdrop")
+        .opacity(if glass_tint { 0.0 } else { 1.0 })
+        .children(backdrop);
+    panel = panel.child(sliding(fixed, -slide));
     if show_peek_header && !header::peek_row_empty(state) {
         // The native controls move in with the panel, so their placeholders start at its edge.
         let controls = (titlebar_inset - peek_controls_inset(state)).max(0.0);
@@ -441,7 +503,7 @@ pub(crate) fn peek(
     } else {
         panel = panel.pt(theme::SIDEBAR_PAGE_PADDING);
     }
-    if native_peek_glass {
+    if glass_tint {
         panel = panel.child(
             el().key("sidebar-peek-glass-tint")
                 .absolute(0.0, 0.0)
@@ -454,29 +516,17 @@ pub(crate) fn peek(
                 )
                 .a11y_hidden(),
         );
+    }
+    if native_peek_glass {
         panel = theme.native_glass_panel(cx, true, "sidebar-peek", radius, panel);
     }
     // The padded area around the panel, from the window's edge, holds it while the pointer is on
     // any of it, so the gap that brought it in doesn't count as leaving.
-    let mut area = along_edge(col().key("sidebar-peek-area"))
+    let mut area = sliding(along_edge(col().key("sidebar-peek-area")), slide)
         .w(area_width)
         .padding(inset)
         .hover_group_pointer()
         .pt(if show_peek_header { inset } else { 0.0 })
-        .offset(if closing { slide } else { 0.0 }, 0.0)
-        .offset_motion(if reduced_motion {
-            elaris_ui::Spring::NONE
-        } else {
-            theme::SIDEBAR_PEEK_MOTION
-        })
-        .transition(if reduced_motion || closing {
-            Transition::none()
-        } else {
-            Transition::offset(slide, 0.0).springs(elaris_ui::SpringPair::new(
-                theme::SIDEBAR_PEEK_MOTION,
-                theme::SIDEBAR_PEEK_MOTION,
-            ))
-        })
         .drawn_rect_into(&state.sidebar.peek_area_drawn)
         .on_layout_tx(|state: &mut AppState, rect, tx| {
             let near = peek_near(state);

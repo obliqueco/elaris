@@ -353,13 +353,7 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
         return window.fill(theme.web_page());
     }
 
-    let variable_tint = look.webpage_themes
-        || state
-            .browser
-            .spaces()
-            .all()
-            .iter()
-            .any(|space| space.theme.is_some_and(|mix| !mix.noise_only));
+    let variable_tint = look.webpage_themes || has_space_tint(state);
     let base = theme.window.alpha(1.0);
     let space = state.browser.active_space().raw();
     // macOS glass replaces the fill, while compositor blur keeps it as a tint. The tint layers
@@ -415,16 +409,7 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
         let layer = tint_layer("window-tint", base, true).opacity(theme.window.a);
         state.webpage_tint.window(layer)
     } else if variable_tint {
-        let angle = if state.horizontal_tabs() {
-            98.0_f32
-        } else {
-            175.0
-        };
-        let [start, middle, end] = theme.wash.map_or([theme.window; 3], |wash| wash.colors);
-        tint_layer("window-tint", elaris_ui::Color::TRANSPARENT, true).linear_gradient(
-            angle.to_radians(),
-            [(0.0, start), (0.5, middle), (1.0, end)],
-        )
+        space_tint(state, theme, "window-tint")
     } else {
         tint_layer("window-tint", theme.window, glass_enabled)
     };
@@ -443,16 +428,42 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
         .child(grain.animate_paint_on(space))
 }
 
-fn tint_layer(key: impl Into<String>, color: elaris_ui::Color, shown: bool) -> El {
-    let layer = elaris_ui::el()
-        .key(key.into())
+pub(super) fn has_space_tint(state: &AppState) -> bool {
+    state
+        .browser
+        .spaces()
+        .all()
+        .iter()
+        .any(|space| space.theme.is_some_and(|mix| !mix.noise_only))
+}
+
+pub(super) fn space_tint(state: &AppState, theme: &theme::Theme, key: &'static str) -> El {
+    let angle = if state.horizontal_tabs() {
+        98.0_f32
+    } else {
+        175.0
+    };
+    let [start, middle, end] = theme.wash.map_or([theme.window; 3], |wash| wash.colors);
+    backdrop_layer(key).linear_gradient(
+        angle.to_radians(),
+        [(0.0, start), (0.5, middle), (1.0, end)],
+    )
+}
+
+pub(super) fn backdrop_layer(key: &'static str) -> El {
+    elaris_ui::el()
+        .key(key)
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
-        .opacity(if shown { 1.0 } else { 0.0 })
         .inert()
-        .a11y_hidden();
-    layer.fill(color)
+        .a11y_hidden()
+}
+
+fn tint_layer(key: &'static str, color: elaris_ui::Color, shown: bool) -> El {
+    backdrop_layer(key)
+        .opacity(if shown { 1.0 } else { 0.0 })
+        .fill(color)
 }
 
 fn glass_material(style: GlassStyle) -> SystemMaterial {
