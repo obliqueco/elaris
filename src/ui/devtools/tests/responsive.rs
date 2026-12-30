@@ -414,6 +414,62 @@ fn a_scrolled_preview_anchors_highlights_and_form_suggestions_to_the_page() {
     }
 }
 
+#[test]
+fn accessibility_bounds_follow_preview_zoom_and_fit_at_either_density() {
+    use crate::engine::TabUpdate;
+    use elaris::engine_api::{AccessibilityEvent, AccessibilityNode};
+
+    let (mut ui, fake, id) = window(2.0);
+    ui.update(|s, _| s.browser.set_accessibility(true));
+    for (zoom, density) in [(Some(50), None), (Some(100), Some(1)), (None, Some(2))] {
+        ui.update(|s, _| {
+            let r = &mut tools(s, id).responsive;
+            r.zoom = zoom;
+            r.density = density;
+        });
+        settle(&mut ui);
+        let event = AccessibilityEvent::Tree {
+            seq: 1,
+            nodes: vec![AccessibilityNode {
+                id: 1,
+                role: "button".into(),
+                bounds: [100, 100, 100, 40],
+                ..Default::default()
+            }],
+        };
+        fake.updates
+            .send(Update::Tab(id, TabUpdate::Accessibility(event)))
+            .unwrap();
+        ui.state.browser.poll();
+        let changes = ui.state.browser.take_accessibility_changes();
+        let page = &changes.updates[0];
+        let tree = ui.accessibility_tree();
+        let (_, host) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.tree_id() == Some(page.tree_id))
+            .unwrap();
+        let transform = host.transform().unwrap();
+        let button = transform.transform_rect_bbox(page.nodes[0].1.bounds().unwrap());
+        let frame = transform.transform_rect_bbox(host.bounds().unwrap());
+        let [x, y, width, height] = ui.presented("responsive-frame").unwrap().0.map(f64::from);
+        let scale = width / 400.0;
+        for (actual, expected) in [
+            (frame.width(), width),
+            (frame.height(), height),
+            (button.x0, x + 100.0 * scale),
+            (button.y0, y + 100.0 * scale),
+            (button.width(), 100.0 * scale),
+            (button.height(), 40.0 * scale),
+        ] {
+            assert!(
+                (actual - expected).abs() < 0.5,
+                "{actual} vs {expected} at {zoom:?}"
+            );
+        }
+    }
+}
+
 #[cfg(feature = "ladybird-bridge")]
 #[test]
 #[ignore = "requires a built Ladybird bridge, helpers and resources"]

@@ -91,10 +91,11 @@ impl RuntimeCore {
     pub(super) fn a11y_graft_node(&self, i: usize, node: &mut AkNode) -> bool {
         let Some(tree) = self.a11y_graft_tree(i) else { return false };
         let r = node.bounds().unwrap_or_else(|| rect(self.paint.drawn[i], [0.0; 2]));
+        let scale = f64::from(self.paint.drawn_scale.get(i).copied().unwrap_or(1.0).max(1e-4));
         node.set_tree_id(tree);
         node.set_children(Vec::<AkId>::new());
-        node.set_transform(Affine::translate((r.x0, r.y0)));
-        node.set_bounds(AkRect { x0: 0.0, y0: 0.0, x1: r.width(), y1: r.height() });
+        node.set_transform(Affine::translate((r.x0, r.y0)) * Affine::scale(scale));
+        node.set_bounds(AkRect { x0: 0.0, y0: 0.0, x1: r.width() / scale, y1: r.height() / scale });
         true
     }
 
