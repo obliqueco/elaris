@@ -1041,11 +1041,15 @@ fn plain_edit_clears_pristine_and_max_len_caps_newline_and_multi_caret() {
     assert_eq!(plain.text, "hello!");
     assert!(!plain.is_pristine());
 
-    let mut capped = TextEdit::new("abcd");
+    let shift_enter = KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } };
+    let mut capped = TextEdit::new("abc");
+    capped.set_single_line(false);
     capped.set_max_len(Some(4));
-    capped.set_caret(4);
-    capped.key(&k(Key::Enter), None);
-    assert_eq!(capped.text, "abcd");
+    capped.set_caret(3);
+    capped.key(&shift_enter, None);
+    assert_eq!(capped.text, "abc\n");
+    capped.key(&shift_enter, None);
+    assert_eq!(capped.text, "abc\n");
 
     let mut multi = TextEdit::new("ab");
     multi.set_max_len(Some(4));
@@ -1056,6 +1060,14 @@ fn plain_edit_clears_pristine_and_max_len_caps_newline_and_multi_caret() {
     assert_eq!(multi.text.chars().count(), 4);
     multi.key(&k(Key::Text("z".into())), None);
     assert_eq!(multi.text, "xyab");
+
+    // A selected replacement whose insertion fits to empty must not delete its selection.
+    let mut sel_multi = TextEdit::new("abcd");
+    sel_multi.set_max_len(Some(4));
+    sel_multi.set_caret(0);
+    sel_multi.add_selection(2, 3);
+    sel_multi.key(&k(Key::Text("xy".into())), None);
+    assert_eq!(sel_multi.text, "abcd");
 }
 
 #[test]
@@ -1064,4 +1076,8 @@ fn self_closing_html_tags_do_not_leak_marks_or_blocks() {
     assert_eq!(parsed.text, "plain\n\nafter");
     assert!(parsed.marks().is_empty());
     assert_eq!(parsed.blocks(), &[Block::Paragraph, Block::Rule, Block::Paragraph]);
+
+    let broken = TextEdit::from_html("Hello<p/>World");
+    assert_eq!(broken.text, "Hello\nWorld");
+    assert_eq!(broken.blocks(), &[Block::Paragraph, Block::Paragraph]);
 }

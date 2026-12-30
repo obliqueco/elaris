@@ -504,10 +504,13 @@ impl TextEdit {
             let kept = self.text.chars().count().saturating_sub(deleted);
             let mut room = max.saturating_sub(kept);
             let mut had_insert = false;
-            for &mut (_, _, ref mut s) in &mut merged {
+            for &mut (_, (a, b), ref mut s) in &mut merged {
                 if !s.is_empty() {
                     had_insert = true;
                     let fitted = Self::fit_to_budget(s, room);
+                    if fitted.is_empty() && a != b {
+                        return;
+                    }
                     room = room.saturating_sub(fitted.chars().count());
                     let new_len = fitted.len();
                     s.truncate(new_len);

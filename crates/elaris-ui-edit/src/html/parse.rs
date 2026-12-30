@@ -228,22 +228,30 @@ pub(crate) fn parse_html(html: &str) -> TextEdit {
 
             if !is_closing {
                 if self_closing {
-                    if tag == "hr" && in_pre == 0 {
-                        deferred_br = None;
-                        start_new_paragraph(
-                            &mut text,
-                            &mut blocks,
-                            &mut active_marks,
-                            &mut marks,
-                            &mut line_has_block,
-                            &mut line_open,
-                            &mut line_has_content,
-                            Block::Rule,
-                            in_pre,
-                        );
-                        line_has_block = true;
-                        line_open = false;
-                        line_has_content = true;
+                    match tag.as_str() {
+                        "hr" if in_pre == 0 => {
+                            deferred_br = None;
+                            start_new_paragraph(
+                                &mut text,
+                                &mut blocks,
+                                &mut active_marks,
+                                &mut marks,
+                                &mut line_has_block,
+                                &mut line_open,
+                                &mut line_has_content,
+                                Block::Rule,
+                                in_pre,
+                            );
+                            line_has_block = true;
+                            line_open = false;
+                            line_has_content = true;
+                        }
+                        "p" | "div" | "li" | "blockquote" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                            if line_has_content =>
+                        {
+                            line_open = false;
+                        }
+                        _ => {}
                     }
                     continue;
                 }
