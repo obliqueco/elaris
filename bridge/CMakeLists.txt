@@ -79,7 +79,7 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/WebUI/ExtensionsUI.cpp)
     # A frame of an extension stays transparent over a page of another color scheme, as its prompts and icons expect.
     elaris_patch_ladybird(extension-frame-canvas Libraries/LibWeb/Painting/PaintingRustBridge.cpp)
-    elaris_patch_ladybird(file-picker-document Libraries/LibWeb/Page/Page.cpp)
+    elaris_patch_ladybird(file-picker-document Libraries/LibWeb/Page/Page.cpp THEN viewport-screenshot)
     elaris_patch_ladybird(shields-player Libraries/LibWeb/DOM/Document.cpp)
     elaris_patch_ladybird(shields-repaint Services/WebContent/PageHost.cpp)
     configure_file("${ELARIS_BRIDGE_DIR}/src/shields/YouTubeFilter.h"

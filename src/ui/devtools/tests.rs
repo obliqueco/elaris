@@ -5,6 +5,8 @@ use crate::engine::{Command as Request, Engine, Update, ViewCommand};
 use elaris::engine_api::devtools::Event;
 use elaris_ui::{Env, Runtime};
 
+mod responsive;
+
 #[test]
 fn background_traffic_is_recorded_without_invalidating_the_window() {
     use elaris::engine_api::devtools::Message;

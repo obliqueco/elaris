@@ -19,6 +19,11 @@ pub(in crate::ui) fn floating(state: &AppState) -> bool {
     state.compact_toolbar()
         && state.browser.fullscreen_tab().is_none()
         && state.browser.displayed_split().is_none()
+        && state
+            .browser
+            .active_tab()
+            .and_then(Tab::responsive)
+            .is_none()
         && (state.settings.compact_toolbar_style == CompactToolbarStyle::Floating
             || state.browser.active_tab().is_some_and(Tab::is_internal))
 }

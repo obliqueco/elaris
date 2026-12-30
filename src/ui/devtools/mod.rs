@@ -6,6 +6,7 @@ mod elements;
 mod navigator;
 mod network;
 mod picker;
+pub(super) mod responsive;
 mod sources;
 mod styles;
 #[cfg(test)]
@@ -153,7 +154,11 @@ pub(super) fn view(
         state.sidebar.width
     };
     let available = super::window::size(state)[0] - sidebar;
-    let limit = (available * 0.72).max(304.0);
+    let mut limit = available * 0.72;
+    if tab.responsive().is_some() {
+        limit = limit.min(available - 320.0 - 2.0 * state.page_inset());
+    }
+    let limit = limit.max(304.0);
     let width = t.width.clamp(304.0, limit);
     let handle = el()
         .key("devtools-resize")

@@ -155,6 +155,9 @@ fn reply(state: &mut AppState, tab: TabId, request_id: u64, response: Option<Vec
 }
 
 fn page_point(state: &AppState, x: i32, y: i32, reduced_motion: bool) -> [f32; 2] {
+    if let Some(([left, top], scale)) = super::devtools::responsive::page_transform(state) {
+        return [left + x as f32 * scale, top + y as f32 * scale];
+    }
     let point = [x, y].map(|v| v as f32 / state.browser.scale());
     if let Some(panel) = &state.browser.extension_sidebar
         && state.browser.input_page() == Some(panel.page.id())
@@ -211,10 +214,12 @@ pub(super) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El>, redu
     } = &active.picker
     {
         let [anchor_x, anchor_y] = page_point(state, *x, *y, reduced_motion);
+        let scale = super::devtools::responsive::page_transform(state)
+            .map_or_else(|| state.browser.scale().recip(), |(_, scale)| scale);
         let key = format!("page-select-{}-{request_id}", tab.raw());
         let mut menu = context_menu(key, el(), None, window_height)
             .at(anchor_x, anchor_y)
-            .min_width((*minimum_width as f32 / state.browser.scale()).clamp(120.0, 480.0))
+            .min_width((*minimum_width as f32 * scale).clamp(120.0, 480.0))
             .open(true)
             .on_close(cancel);
         for item in rows {

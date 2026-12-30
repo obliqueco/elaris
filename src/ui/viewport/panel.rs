@@ -57,14 +57,14 @@ impl<'a> Panel<'a> {
                 ),
             );
         }
-        self.wrap(id, side, child)
+        self.wrap(id, side, child, overlays)
     }
 
-    pub(super) fn preview(&self) -> El {
-        self.wrap(None, 1, indicator(self.theme, self.radius))
+    pub(super) fn preview(&self, overlays: &mut Vec<El>) -> El {
+        self.wrap(None, 1, indicator(self.theme, self.radius), overlays)
     }
 
-    fn wrap(&self, id: Option<TabId>, side: usize, child: El) -> El {
+    fn wrap(&self, id: Option<TabId>, side: usize, child: El, overlays: &mut Vec<El>) -> El {
         let state = self.state;
         let theme = self.theme;
         let tab = id.and_then(|id| state.browser.tab(id));
@@ -97,8 +97,30 @@ impl<'a> Panel<'a> {
             );
         }
         let corners = self.corners;
-        let (mut pane, continuous) =
-            pane_content(pane.corners(corners), child, surface, corners, theme);
+        let pane = pane.corners(corners);
+        let (mut pane, continuous) = if let Some(tab) = tab
+            && id == state.browser.selection.active()
+            && tab.responsive().is_some()
+            && !tab.web_fullscreen
+        {
+            let preview = crate::ui::devtools::responsive::view(
+                state,
+                tab.id(),
+                theme,
+                overlays,
+                surface,
+                child,
+            );
+            (
+                pane.fill(theme.overlay_panel)
+                    .continuous_corners()
+                    .clip_corners(corners)
+                    .child(preview),
+                true,
+            )
+        } else {
+            pane_content(pane, child, surface, corners, theme)
+        };
         if let Some(tab) = tab {
             let key = wrapper_key(id, side);
             let mut prompt = crate::ui::permission_prompt::passkey_pane(state, tab, theme, &key);

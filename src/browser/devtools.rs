@@ -2,13 +2,14 @@
 
 use super::Browser;
 use crate::engine::ViewCommand;
-use crate::tab::TabId;
+use crate::tab::{Tab, TabId};
 use elaris::engine_api::devtools::{Command, Event, Message, Node, Overlay, ScriptText, Source};
 use elaris_ui::TextEdit;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 pub(crate) mod network;
+pub(crate) mod responsive;
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub(crate) enum Panel {
@@ -89,6 +90,8 @@ pub(crate) struct State {
     pub width: f32,
     pub panel: Panel,
     watching: bool,
+    pub responsive: responsive::Responsive,
+    inspected_viewport: Option<(i32, i32, f64)>,
     pub detail: usize,
     pub tree: Tree,
     pub selected: i64,
@@ -147,6 +150,19 @@ impl State {
         self.watching = visible;
         self.hover = 0;
         Some(Command::Elements { visible })
+    }
+
+    pub fn inspect_viewport(&mut self, viewport: Option<(i32, i32, f64)>) -> Option<Command> {
+        if self.responsive.dragging() || self.inspected_viewport == viewport {
+            return None;
+        }
+        self.inspected_viewport = viewport;
+        self.hover = 0;
+        (self.watching && self.tree.get(self.selected)?.r#type == "element").then_some(
+            Command::Inspect {
+                node: self.selected,
+            },
+        )
     }
 
     pub fn affects_view(&self, document: u64, event: &Event) -> bool {
@@ -374,6 +390,8 @@ impl State {
                     document,
                     panel: self.panel,
                     watching: self.watching,
+                    responsive: std::mem::take(&mut self.responsive),
+                    inspected_viewport: self.inspected_viewport,
                     width: self.width,
                     detail: self.detail,
                     network: std::mem::take(&mut self.network),
@@ -461,6 +479,14 @@ fn properties(value: Value) -> Vec<(String, String)> {
             )
         })
         .collect()
+}
+
+impl Tab {
+    pub(crate) fn responsive(&self) -> Option<&responsive::Responsive> {
+        let r = &self.devtools.as_ref()?.responsive;
+        (r.enabled && !self.wants_fullscreen() && !self.reading() && !self.is_internal())
+            .then_some(r)
+    }
 }
 
 impl Browser {

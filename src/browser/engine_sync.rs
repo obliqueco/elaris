@@ -699,12 +699,12 @@ impl Polled {
 
 fn should_host_layer(
     hosted_pages_allowed: bool,
-    is_peek: bool,
+    embedded: bool,
     surface_can_host: bool,
     window_suspended: bool,
 ) -> bool {
     hosted_pages_allowed
-        && !is_peek
+        && !embedded
         && surface_can_host
         // A macOS CALayerHost holds the page's only visible frame. Keep it attached while a
         // native popup temporarily makes the window resign key; visibility still pauses painting.

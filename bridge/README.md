@@ -152,6 +152,19 @@ the live document. The Console and Sources → Snippet run JavaScript in that
 page; only run code you trust. In the Console, Up and Down recall expressions
 from the current log and return to your unfinished draft.
 
+The phone button next to the crosshair toggles **Responsive mode**. It resizes
+the live page in CSS pixels without reloading it. Start at 400 × 800, choose a
+preset, drag an edge or the corner, or enter dimensions from 100 to 2048. Use
+Up or Down in a dimension field for one-pixel steps, Shift for ten, and Escape
+to cancel an edit or drag. Rotate swaps width and height.
+
+The percentage menu sets preview zoom (Fit or a fixed scale) and device pixel
+ratio (automatic, 1× or 2×). Preview zoom alone doesn't change media queries.
+Responsive mode does not change the site's saved zoom, user agent or input
+devices. The camera captures the viewport; the presets menu also offers a
+full-page capture. Both appear in Downloads. Closing the dock restores the
+normal viewport.
+
 Network records while the dock is open, including while another panel is
 selected. Reload to capture the page load. Filter by URL, method, initiator
 or status. **Failed** limits results to network failures and HTTP errors
@@ -184,6 +197,15 @@ the inspected node on hover. This replaces the built-in debug label and highligh
 for top-level elements. Remove it when Ladybird exposes an equivalent read-only query.
 After `./elaris engine build --tests`, use the Rust boundary environment below with
 `cargo test --locked --features ladybird-bridge --test ladybird_devtools`.
+Run `cargo test --locked --features ladybird-bridge --bin elaris live_responsive_viewport -- --ignored`
+to verify CSS layout, media queries, pixel density and PNG dimensions against a live local page.
+
+After a resize, Ladybird can still display an old frame or reuse a larger backing
+store. The [save-session patch](patches/save-session.patch) only saves a bitmap
+directly when both its frame and allocation match the viewport. Otherwise
+WebContent paints the capture. The [viewport-screenshot patch](patches/viewport-screenshot.patch)
+uses the viewport's device-pixel bounds for that paint, not the whole document.
+Drop these bounds checks when upstream handles both capture paths.
 
 ## Reader View
 

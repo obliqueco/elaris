@@ -55,6 +55,10 @@ impl Browser {
         let scale = window.scale.get();
         let split = self.displayed_split();
         let selected = self.selection.active();
+        let responsive = self.active_tab().and_then(|tab| {
+            tab.responsive()
+                .map(|r| r.viewport(scale, self.page_zoom(tab)))
+        });
         // Live background views still need global settings and asynchronous hosting changes.
         // A dormant page joins them as soon as it is selected or shown in any pane.
         let mut slots = self.view_slots.take().unwrap_or_else(|| {
@@ -145,6 +149,7 @@ impl Browser {
             let engine = pass.through(&handle);
             let id = tab.id();
             let active = input_page == Some(id);
+            let responsive = responsive.filter(|_| selected == Some(id));
             let side = match &split {
                 Some(split) => split.panes().iter().position(|pane| *pane == Some(id)),
                 None => (selected == Some(id)).then_some(0),
@@ -194,11 +199,10 @@ impl Browser {
                 applied.hidden = !on_screen;
                 send(ViewCommand::Visible(on_screen));
             }
-            // A Peek card scales its page, which a layer of its own can't follow; once promoted
-            // to a tab, the page moves to one.
+            // A separately hosted layer can't follow a scaled page.
             let hosted = should_host_layer(
                 hosted_pages_allowed,
-                is_peek || panel_size.is_some(),
+                is_peek || panel_size.is_some() || responsive.is_some(),
                 tab.surface.hosts_layer(),
                 window.suspended,
             );
@@ -230,8 +234,8 @@ impl Browser {
                     })
                 };
                 let [width, height] = size.map(|points| input::device(points, scale));
-                let scale = f64::from(scale);
-                let wanted = (width, height, scale);
+                let wanted = responsive.unwrap_or((width, height, f64::from(scale)));
+                let (width, height, scale) = wanted;
                 if width > 0
                     && height > 0
                     && (applied.viewport != Some(wanted) || applied.fullscreen_resize_pending)
@@ -255,6 +259,12 @@ impl Browser {
                     });
                     applied.fullscreen_resize_pending = false;
                     applied.viewport = Some(wanted);
+                }
+                if applied.viewport == Some(wanted)
+                    && let Some(tools) = &mut tab.devtools
+                    && let Some(command) = tools.inspect_viewport(responsive)
+                {
+                    send(ViewCommand::DevTools(tools.document, command));
                 }
             }
             // The first load waits for a viewport and the colour scheme, so the page lays out

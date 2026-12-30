@@ -64,6 +64,7 @@ impl Browser {
         let mut live = HashSet::new();
         let mut reload = Vec::new();
         if self.accessibility {
+            let display_scale = self.scale();
             for tab in self
                 .tabs
                 .iter_mut()
@@ -73,13 +74,17 @@ impl Browser {
                 let tree = tree_id(id.raw());
                 live.insert(tree);
                 let profile = tab.profile();
+                let responsive = tab
+                    .responsive()
+                    .filter(|_| self.selection.active() == Some(id))
+                    .map(|r| r.local_scale(display_scale));
                 let Some(accessibility) = &mut tab.accessibility else {
                     continue;
                 };
                 let zoom = tab
                     .zoom_override
                     .unwrap_or_else(|| self.zoom.get(&profile).map_or(100, |zoom| zoom.default));
-                let scale = f32::from(zoom) / 100.0;
+                let scale = responsive.unwrap_or(f32::from(zoom) / 100.0);
                 let page = &mut accessibility.page;
                 for event in accessibility.pending.drain(..) {
                     if page.apply(tree, event, scale) == Applied::NeedsWholeTree {

@@ -102,8 +102,10 @@ pub(super) fn header(
     overlays: &mut Vec<El>,
 ) -> El {
     let state = inspector(app, id);
+    let roomy = width >= tab_width(2) + ACTIONS;
+    let gap = if roomy { space::S1 } else { 2.0 };
     let action = |key, label, icon| {
-        icon_button_style(key, label, icon, 26.0, theme)
+        icon_button_style(key, label, icon, if roomy { 26.0 } else { 24.0 }, theme)
             .press_scale(1.0)
             .press_motion(Anim::INSTANT, Anim::INSTANT)
     };
@@ -125,6 +127,23 @@ pub(super) fn header(
         s.browser.inspect(id, Command::Clear);
         tx.focus(viewport::page_focus_key(&s.browser), false);
     });
+    let responsive = action("devtools-responsive", "Responsive mode", &icons::PHONE)
+        .role("switch")
+        .checked(state.responsive.enabled)
+        .fill(if state.responsive.enabled {
+            theme.selection
+        } else {
+            theme.overlay_panel
+        })
+        .on_press_tx(move |s: &mut AppState, tx| {
+            let t = tools(s, id);
+            t.responsive.enabled = !t.responsive.enabled;
+            t.hover = 0;
+            s.browser.inspect(id, Command::Clear);
+            tx.focus(viewport::page_focus_key(&s.browser), false);
+            tx.instant();
+            tx.wake_after(std::time::Duration::ZERO);
+        });
     let refresh = action("devtools-refresh", "Refresh inspector", &icons::RELOAD).on_press(
         move |s: &mut AppState| {
             let t = tools(s, id);
@@ -144,15 +163,14 @@ pub(super) fn header(
             tx.focus(viewport::page_focus_key(&s.browser), false);
         },
     );
-    let roomy = width >= tab_width(2) + ACTIONS;
-    let actions = || row().w(0.0).grow(1.0).center_y().gap(space::S1);
+    let actions = || row().w(0.0).grow(1.0).center_y().gap(gap);
     row()
         .w_full()
         .h(40.0)
         .center_y()
-        .px(space::S2)
-        .gap(space::S1)
-        .child(actions().child(toggle))
+        .px(if roomy { space::S2 } else { space::S1 })
+        .gap(gap)
+        .child(actions().child(toggle).child(responsive))
         .child(tabs(cx, id, app, theme, width, overlays).animated_changes())
         .child(
             actions()

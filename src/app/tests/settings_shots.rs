@@ -312,6 +312,7 @@ pub(super) fn cases(
                 "clear-data",
                 "quit",
                 "peek",
+                "devtools",
                 "extension-popup",
                 "extension-opening",
                 "extension-install",
@@ -821,7 +822,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         "horizontal-browser-menu" | "sidebar-browser-menu" => "https://example.com/",
         "site-shields-summary" | "site-shields" | "site-shields-off" => "https://news.example.com/",
         "http-authentication" => "https://accounts.example.com/",
-        "form-suggestions" | "extension-sidebar" => "example.com",
+        "form-suggestions" | "extension-sidebar" | "devtools" => "example.com",
         "peek" | "extension-popup" | "extension-opening" | "extension-install" | "address-idle"
         | "address-loading" => "example.com",
         "private"
@@ -981,6 +982,45 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             state.settings_reset_confirm = true;
         }
         "clear-data" => state.open_clear_data(),
+        "devtools" => {
+            use elaris::engine_api::devtools::Event;
+            state.sidebar.collapsed = true;
+            let id = state.browser.active_tab().unwrap().id();
+            state.browser.toggle_devtools(id, false);
+            let tab = state.browser.tab_mut(id).unwrap();
+            tab.title = "Viewport test".into();
+            let grid = (0..400 * 800)
+                .flat_map(|i| match (i % 400, i / 400) {
+                    (x, y) if x % 100 == 0 || y % 100 == 0 => [145, 181, 201, 255],
+                    (x, y) if x % 20 == 0 || y % 20 == 0 => [210, 226, 235, 255],
+                    _ => [239, 246, 249, 255],
+                })
+                .collect();
+            tab.surface.gpu = None;
+            tab.surface.pixels.set(400, 800, grid);
+            let t = tab.devtools.as_mut().unwrap();
+            t.responsive.enabled = true;
+            t.receive(1, Event::Reset);
+            t.receive(
+                1,
+                serde_json::from_str(
+                    r##"{"kind":"tree","nodes":[
+                {"id":1,"name":"#document","type":"document"},
+                {"id":2,"parent":1,"name":"HTML","type":"element","attributes":{"lang":"en"}},
+                {"id":3,"parent":2,"name":"HEAD","type":"element"},
+                {"id":4,"parent":2,"name":"BODY","type":"element","attributes":{"class":"grid"}},
+                {"id":5,"parent":4,"name":"MAIN","type":"element"}
+            ]}"##,
+                )
+                .unwrap(),
+            );
+            t.receive(1, Event::Styles { node: 4, value: serde_json::json!([
+                {"rule":{"selectors":["body.grid"],"declarations":[
+                    {"name":"margin","value":"0"}, {"name":"background-size","value":"20px 20px"},
+                    {"name":"min-height","value":"100vh"}
+                ]}}
+            ]) });
+        }
         "peek" => {
             state.browser.peek = Some(crate::browser::peek::PeekState {
                 extension: None,

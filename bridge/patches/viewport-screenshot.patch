@@ -1,0 +1,11 @@
+--- a/Libraries/LibWeb/Page/Page.cpp
++++ b/Libraries/LibWeb/Page/Page.cpp
+@@ -387,7 +387,7 @@
+             auto const* layout_node = navigable->active_document()->layout_node(read);
+             VERIFY(layout_node && Painting::has_committed_box(*layout_node));
+             auto scrollable_overflow_rect = Painting::scrollable_overflow_rect(*layout_node);
+-            auto rect = enclosing_device_rect(scrollable_overflow_rect.value());
++            auto rect = task.origin == ScreenshotOrigin::Viewport ? navigable->present_viewport_rect().to_type<DevicePixels>() : enclosing_device_rect(scrollable_overflow_rect.value());
+             auto origin = task.origin == ScreenshotOrigin::Viewport ? Gfx::IntPoint {} : screenshot_origin(rect);
+             HTML::PaintConfig paint_config { .paint_overlay = true, .canvas_fill_rect = rect.to_type<int>() };
+             navigable->render_screenshot(task.request_id, screenshot_size(rect), paint_config, ignore_screenshot_result, origin);

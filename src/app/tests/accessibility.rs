@@ -96,6 +96,26 @@ fn window(address: &str, size: (f32, f32)) -> Runtime<AppState> {
 }
 
 #[test]
+fn responsive_devtools_names_the_controls_and_reports_the_active_mode() {
+    for size in [(1280.0, 860.0), crate::ui::WINDOW_MIN_SIZE] {
+        let runtime = scene(super::settings_shots::fixture("devtools"), size);
+        assert_named("Developer tools", &runtime);
+        let tree = runtime.accessibility_json();
+        let toggle = key_of(&tree, "devtools-responsive");
+        assert_eq!(toggle["role"], "switch");
+        assert!(has_state(toggle, "checked"), "{toggle}");
+        for label in ["Viewport width", "Viewport height"] {
+            assert!(
+                nodes(&tree, "text-input")
+                    .iter()
+                    .any(|node| node["name"] == label),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[test]
 fn authentication_suggestions_and_extension_sidebars_name_their_controls() {
     for (key, name) in [
         ("http-authentication", "Sign in"),
