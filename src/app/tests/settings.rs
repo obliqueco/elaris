@@ -314,7 +314,7 @@ fn settings_updates_drive_search_download_and_startup_preferences() {
     let mut state = AppState::new(Some("example.com"));
     state.set_search_engine(SearchEngine::Brave);
     state.set_startup(StartupMode::BlankWindow);
-    let download_path = PathBuf::from("/tmp/elaris-test-downloads");
+    let download_path = std::env::temp_dir().join("elaris-test-downloads");
     state.set_download_directory(DownloadDirectory::Custom(download_path.clone()));
 
     assert_eq!(state.settings.search_engine, SearchEngine::Brave);
@@ -357,7 +357,7 @@ fn page_downloads_ask_one_at_a_time_and_keep_the_profile_folder() {
 
     let (mut ui, fake) = page_undo::window();
     ui.poll = Some(crate::app::poll);
-    let folder = PathBuf::from("/tmp/profile-downloads");
+    let folder = std::env::temp_dir().join("profile-downloads");
     ui.update(|state, _| {
         state.set_download_directory(DownloadDirectory::Custom(folder.clone()));
         state.set_ask_download_location(true);
