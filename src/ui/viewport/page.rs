@@ -500,7 +500,7 @@ pub(super) fn page(
                     mouse_kind(drag.phase, drag.cancelled()),
                     [drag.x, drag.y],
                     tx.button(),
-                    tx.mods(),
+                    drag.mods,
                     drag.clicks,
                 );
             }

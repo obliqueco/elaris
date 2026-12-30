@@ -4,8 +4,9 @@
 
 use super::*;
 use crate::engine::{Command, Engine, FakeEngine, Update, ViewCommand};
-use elaris::engine_api::{FormPicker, MouseKind};
+use elaris::engine_api::{FormPicker, LinkClick, MouseKind, modifier};
 use elaris_core::settings::{AddressBarPosition, CompactToolbarStyle};
+use elaris_ui::PhysicalInput::Modifiers;
 use elaris_ui::{Cx, El, Env, GesturePhase, MagnifyEvent, Mods, Runtime};
 use std::cell::Cell;
 
@@ -38,6 +39,85 @@ fn window(state: AppState) -> (Runtime<AppState>, FakeEngine) {
 
 fn page_window() -> (Runtime<AppState>, FakeEngine) {
     window(AppState::new(Some("example.com")))
+}
+
+fn release_with_shift(
+    window: &mut Runtime<AppState>,
+    fake: &FakeEngine,
+    (x, y): (f32, f32),
+    remaining: Mods,
+    shift_at_up: bool,
+) -> Vec<(TabId, MouseKind, i32, LinkClick)> {
+    if !shift_at_up {
+        window.physical_input(Modifiers(remaining));
+    }
+    window.pointer_up(x, y);
+    if shift_at_up {
+        window.physical_input(Modifiers(remaining));
+    }
+    window.frame(0.016);
+    fake.commands
+        .try_iter()
+        .filter_map(|command| match command {
+            Command::View(id, ViewCommand::Mouse(event))
+                if matches!(event.kind, MouseKind::Up | MouseKind::Cancel) =>
+            {
+                Some((id, event.kind, event.modifiers, event.link_click))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn page_click_uses_the_modifiers_held_at_mouse_up() {
+    use super::page_undo::primary;
+
+    let command = if cfg!(target_os = "macos") {
+        modifier::SUPER
+    } else {
+        modifier::CTRL
+    };
+    for (shift_at_up, expected) in [(false, command), (true, command | modifier::SHIFT)] {
+        for open in [page_window, peek_window] {
+            let (mut window, fake) = open();
+            let page = window.state.browser.input_page().unwrap();
+            window.set_modifier_keys(true);
+            window.physical_input(Modifiers(primary(true)));
+            window.pointer_down(AT.0, AT.1);
+            window.frame(0.016);
+            assert_eq!(
+                release_with_shift(&mut window, &fake, AT, primary(false), shift_at_up),
+                [(page, MouseKind::Up, expected, LinkClick::Engine)],
+                "shift_at_up: {shift_at_up}"
+            );
+        }
+    }
+}
+
+#[test]
+fn peek_backdrop_uses_the_modifiers_held_at_mouse_up() {
+    for (shift_at_up, kind, mods, click) in [
+        (false, MouseKind::Cancel, 0, LinkClick::Engine),
+        (true, MouseKind::Up, modifier::SHIFT, LinkClick::Peek),
+    ] {
+        let (mut window, fake) = peek_window();
+        let source = window.state.browser.active_tab().unwrap().id();
+        let [left, top, _, height] = window.state.split_rect;
+        let (x, y) = (left + 12.0, top + height / 2.0);
+        window.set_modifier_keys(true);
+        window.physical_input(Modifiers(Mods {
+            shift: true,
+            ..Mods::default()
+        }));
+        window.pointer_down(x, y);
+        assert_eq!(
+            release_with_shift(&mut window, &fake, (x, y), Mods::default(), shift_at_up),
+            [(source, kind, mods, click)],
+            "shift_at_up: {shift_at_up}"
+        );
+        assert!(window.state.browser.peek.is_none());
+    }
 }
 
 #[test]
