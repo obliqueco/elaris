@@ -7,7 +7,7 @@
 pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
-#[cfg(all(windows, feature = "ladybird-bridge"))]
+#[cfg(windows)]
 pub(crate) mod windows;
 
 pub(crate) mod app_icon;

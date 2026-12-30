@@ -456,6 +456,12 @@ impl Storage {
                     return Ok(());
                 }
             }
+            #[cfg(windows)]
+            if std::fs::symlink_metadata(&kept)?.is_file()
+                && same_file::is_same_file(&self.session_file, &kept)?
+            {
+                return Ok(());
+            }
             name = format!("session-unmerged-{written}-{copy}.json");
         }
         Err(io::ErrorKind::AlreadyExists.into())

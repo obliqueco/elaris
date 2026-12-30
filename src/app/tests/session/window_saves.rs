@@ -393,6 +393,7 @@ fn closing_the_final_window_then_quitting_restores_it() {
     assert!(urls.contains(&"https://restore-a-b.example/".to_owned()));
 
     forget_registered(a.window_id);
+    drop(a);
     std::fs::remove_dir_all(root).expect("remove profile");
 }
 
@@ -466,6 +467,7 @@ fn reopening_the_final_window_keeps_pins_beside_the_new_tab() {
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].pinned, [0]);
     assert_eq!(sessions[0].tabs[0].url, "https://reopen-a.example/");
+    drop((state, reopened, storage));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -543,5 +545,6 @@ fn a_private_window_does_not_stop_the_last_normal_window_from_restoring() {
 
     forget_registered(normal.window_id);
     drop(storage);
+    drop((normal, private));
     std::fs::remove_dir_all(root).expect("remove profile");
 }
