@@ -81,7 +81,7 @@ class ChangedPathsTests(unittest.TestCase):
                 file.write_text("fixture")
                 git("add", path)
                 output.write_text("")
-                subprocess.run(["bash", "-euc", script], cwd=folder, check=True,
+                subprocess.run([shutil.which("bash") or "bash", "-euc", script], cwd=folder, check=True,
                                env={**os.environ, "GITHUB_EVENT_NAME": "pull_request", "GITHUB_OUTPUT": str(output)})
                 self.assertEqual("skip-browser=true" in output.read_text(), skip, path)
                 self.assertEqual("skip-codeql=true" in output.read_text(), skip and not path.startswith("services/"), path)
@@ -105,7 +105,7 @@ class ChangedPathsTests(unittest.TestCase):
             def skips(event):
                 output = Path(folder) / "outputs"
                 output.write_text("")
-                subprocess.run(["bash", "-euc", script], cwd=folder, check=True,
+                subprocess.run([shutil.which("bash") or "bash", "-euc", script], cwd=folder, check=True,
                                env={**os.environ, "BASE": base, "GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/heads/main", "GITHUB_OUTPUT": str(output)})
                 return set(output.read_text().splitlines())
 
@@ -134,7 +134,7 @@ class ChangedPathsTests(unittest.TestCase):
         for result, skip, passed in (("success", "", True), ("skipped", "true", True),
                                      ("skipped", "", False), ("failure", "true", False), ("cancelled", "", False)):
             env = dict.fromkeys(("CHANGES", "SOURCE", "PLATFORMS", "TESTS", "UPDATER"), "success")
-            check = subprocess.run(["bash", "-ec", gate], env={**os.environ, **env, "MACOS": result, "SKIP_MACOS": skip})
+            check = subprocess.run([shutil.which("bash") or "bash", "-ec", gate], env={**os.environ, **env, "MACOS": result, "SKIP_MACOS": skip})
             self.assertEqual(check.returncode == 0, passed, result)
 
     def test_shallow_comparison_and_unavailable_base(self):
@@ -158,7 +158,7 @@ class ChangedPathsTests(unittest.TestCase):
             def changes(commit, touched, event="pull_request"):
                 output = Path(folder) / "output"
                 output.write_text("")
-                subprocess.run(["bash", "-euc", git + script], cwd=folder, check=True, capture_output=True,
+                subprocess.run([shutil.which("bash") or "bash", "-euc", git + script], cwd=folder, check=True, capture_output=True,
                                env={**os.environ, "BASE": commit, "AVAILABLE": base, "TOUCHED": touched,
                                     "GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/heads/main", "GITHUB_OUTPUT": str(output)})
                 return set(output.read_text().splitlines())

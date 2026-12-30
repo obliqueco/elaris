@@ -8,6 +8,7 @@ import importlib.util
 import io
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -583,7 +584,7 @@ class ReleaseRouteTests(unittest.TestCase):
                     output = Path(directory) / "github-output"
                     env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REF=ref, RELEASE_CHANNEL=channel,
                                SIGNING_MODE=mode, ALLOW_PUBLIC_SIGNED_ARTIFACT=allow, GITHUB_OUTPUT=str(output))
-                    result = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True)
+                    result = subprocess.run([shutil.which("bash") or "bash", "-e", "-c", script], env=env, capture_output=True)
                     if expected is None:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertFalse(output.exists())

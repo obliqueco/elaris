@@ -37,17 +37,20 @@ if(IS_SYMLINK "${ELARIS_RUST_DIR}/compiled/Libraries/LibWeb")
     file(REMOVE "${ELARIS_RUST_DIR}/compiled/Libraries/LibWeb")
 endif()
 set(compositor_root "${CMAKE_SOURCE_DIR}/Services/Compositor")
-file(GLOB_RECURSE compositor_entries LIST_DIRECTORIES true "${compositor_root}/Rust/*")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${compositor_root}" "${compositor_root}/Rust")
-foreach(entry IN LISTS compositor_entries)
+# Watch directory timestamps. GLOB CONFIGURE_DEPENDS always schedules CMake during Ninja dry runs.
+set(webview_root "${CMAKE_SOURCE_DIR}/Libraries/LibWebView/Rust")
+set(bindings_root "${CMAKE_SOURCE_DIR}/Libraries/LibWeb/Bindings/Rust")
+file(GLOB_RECURSE rust_entries LIST_DIRECTORIES true
+    "${compositor_root}/Rust/*" "${webview_root}/*" "${bindings_root}/*")
+list(APPEND rust_entries "${compositor_root}" "${compositor_root}/Rust" "${webview_root}" "${bindings_root}")
+foreach(entry IN LISTS rust_entries)
     if(IS_DIRECTORY "${entry}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${entry}")
     endif()
 endforeach()
 file(GLOB_RECURSE compositor_sources RELATIVE "${CMAKE_SOURCE_DIR}"
     "${compositor_root}/Rust/*.rs" "${compositor_root}/Rust/*.toml" "${compositor_root}/*.ipc")
-file(GLOB_RECURSE webview_sources RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS
-    "${CMAKE_SOURCE_DIR}/Libraries/LibWebView/Rust/*" "${CMAKE_SOURCE_DIR}/Libraries/LibWeb/Bindings/Rust/*")
+file(GLOB_RECURSE webview_sources RELATIVE "${CMAKE_SOURCE_DIR}" "${webview_root}/*" "${bindings_root}/*")
 list(APPEND webview_sources Libraries/RustPanic.rs Libraries/RustDemangle.rs
     Meta/static-fly-string-sources.txt Libraries/LibWeb/Namespace.h Libraries/LibWeb/idl_files.cmake)
 elaris_stage_ladybird("${ELARIS_RUST_DIR}"

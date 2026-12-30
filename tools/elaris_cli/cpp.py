@@ -224,7 +224,7 @@ def tidy_sources(sources: list[Path]) -> None:
     failed = []
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
         for source, done in pool.map(tidy, sources):
-            print(f"== {source.relative_to(ROOT)}", flush=True)
+            print(f"== {source.relative_to(ROOT).as_posix()}", flush=True)
             print(done.stdout, end="")
             print(done.stderr, end="")
             if done.returncode != 0:
@@ -232,7 +232,7 @@ def tidy_sources(sources: list[Path]) -> None:
     if failed:
         raise SystemExit(
             f"elaris: clang-tidy failed for {len(failed)} file(s): "
-            + ", ".join(str(path.relative_to(ROOT)) for path in failed)
+            + ", ".join(path.relative_to(ROOT).as_posix() for path in failed)
         )
 
 

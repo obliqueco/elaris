@@ -21,12 +21,13 @@ class BridgeCacheTests(unittest.TestCase):
         discovery = source[source.index("set(compositor_root"):source.index("elaris_stage_ladybird(")]
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            nested = root / "Services/Compositor/Rust/src"
-            nested.mkdir(parents=True)
-            (nested.parents[1] / "Server.ipc").touch()
+            roots = ["Services/Compositor/Rust", "Libraries/LibWebView/Rust", "Libraries/LibWeb/Bindings/Rust"]
+            for source in roots:
+                (root / source / "src").mkdir(parents=True)
+            (root / "Services/Compositor/Server.ipc").touch()
             (root / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.22)\nproject(probe NONE)\n" + discovery
-                + 'file(WRITE "${CMAKE_BINARY_DIR}/sources" "${compositor_sources}")\n'
+                + 'file(WRITE "${CMAKE_BINARY_DIR}/sources" "${compositor_sources};${webview_sources}")\n'
             )
             subprocess.run(["cmake", "-S", ".", "-B", "build", "-G", "Ninja"], cwd=root, check=True, capture_output=True)
             self.assertIn("Services/Compositor/Server.ipc", (root / "build/sources").read_text())
@@ -35,12 +36,17 @@ class BridgeCacheTests(unittest.TestCase):
                 return subprocess.check_output(["ninja", "-C", "build", "-n"], cwd=root, text=True)
 
             self.assertIn("no work to do", probe())
-            file = nested / "new.rs"
-            file.touch()
-            self.assertIn("Re-running CMake", probe())
-            subprocess.run(["ninja", "-C", "build"], cwd=root, check=True, capture_output=True)
-            file.unlink()
-            self.assertIn("Re-running CMake", probe())
+            for source in roots:
+                with self.subTest(source=source):
+                    file = root / source / "src/new.rs"
+                    file.touch()
+                    self.assertIn("Re-running CMake", probe())
+                    subprocess.run(["ninja", "-C", "build"], cwd=root, check=True, capture_output=True)
+                    self.assertIn(f"{source}/src/new.rs", (root / "build/sources").read_text())
+                    file.unlink()
+                    self.assertIn("Re-running CMake", probe())
+                    subprocess.run(["ninja", "-C", "build"], cwd=root, check=True, capture_output=True)
+                    self.assertIn("no work to do", probe())
 
     def test_only_an_implementation_edit_reuses_the_sdk(self):
         sources = {name: [0o644, "old"] for name in (
@@ -117,7 +123,7 @@ class BridgeCacheTests(unittest.TestCase):
                     (cpp / "build.ninja").touch()
                 output = root / "outputs"
                 output.touch()
-                subprocess.run(["bash", "-euc", script], cwd=root, check=True,
+                subprocess.run([shutil.which("bash") or "bash", "-euc", script], cwd=root, check=True,
                                env={**os.environ, "MATCH": match, "GITHUB_OUTPUT": str(output)})
                 self.assertEqual(output.read_text().splitlines(), outputs)
                 for lib in libs:
