@@ -747,13 +747,15 @@ fn info(record: &Record) -> ProfileInfo {
 }
 
 fn private_options() -> OpenOptions {
-    let mut options = OpenOptions::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
+        let mut options = OpenOptions::new();
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        options
     }
-    options
+    #[cfg(not(unix))]
+    OpenOptions::new()
 }
 
 fn create_private_directory(path: &Path) -> io::Result<()> {
@@ -762,6 +764,10 @@ fn create_private_directory(path: &Path) -> io::Result<()> {
 }
 
 fn restrict(path: &Path) -> io::Result<()> {
+    #[cfg(not(unix))]
+    if !path.symlink_metadata()?.is_dir() {
+        return Err(invalid("the saved data path is not a folder"));
+    }
     #[cfg(unix)]
     {
         // One open directory is inspected and changed, so a path swapped for a symlink in

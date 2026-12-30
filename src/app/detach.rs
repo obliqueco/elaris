@@ -175,6 +175,12 @@ fn discard(state: &AppState, detach: Detach) {
     detach.window.close();
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(super) fn detach_target(_: &AppState, _: &elaris_ui::Drag) -> Option<DetachTarget> {
+    None
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn detach_target(source: &AppState, _drag: &elaris_ui::Drag) -> Option<DetachTarget> {
     let windows = super::WINDOW_REGISTRY.get()?.lock().ok()?;
     let window = windows.get(&source.window_id)?;
@@ -191,8 +197,6 @@ pub(super) fn detach_target(source: &AppState, _drag: &elaris_ui::Drag) -> Optio
             placement: Some(placement),
         }
     });
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    None
 }
 
 #[cfg(test)]
