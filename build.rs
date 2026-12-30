@@ -108,6 +108,10 @@ fn build_channel() {
             }
         });
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // The unoptimized gallery exceeds the Windows main thread's default stack.
+        if std::env::var("PROFILE").as_deref() == Ok("debug") {
+            println!("cargo:rustc-link-arg-bin=elaris=/STACK:8388608");
+        }
         let icon = match channel.as_str() {
             "dev" | "canary" => "packaging/windows/honey.ico",
             _ => "packaging/windows/eclipse.ico",
