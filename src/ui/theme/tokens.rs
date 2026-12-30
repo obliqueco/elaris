@@ -330,7 +330,7 @@ pub(in crate::ui) fn omnibox_dim_reveal(reduced_motion: bool) -> Transition {
 
 pub(crate) const PAGE_TITLE: elaris_ui::TextStyle = elaris_ui::TextStyle::new(26.0, 600.0).lh(32.0);
 pub(crate) const PAGE_SECTION_TITLE: elaris_ui::TextStyle =
-    elaris_ui::TextStyle::new(14.0, 600.0).lh(19.0);
+    elaris_ui::TextStyle::new(14.0, 600.0).lh(MENU_TITLE_LINE);
 pub(crate) const PAGE_SECTION_TITLE_GAP: f32 = space::S2;
 pub(crate) const PAGE_CATEGORY_TITLE: elaris_ui::TextStyle =
     elaris_ui::TextStyle::new(20.0, 600.0).lh(26.0);
@@ -605,9 +605,15 @@ pub(crate) const MENU_BACKDROP_BLUR: f32 = OMNIBOX_BACKDROP_BLUR;
 pub(crate) const MENU_SCALE_FROM: f32 = 0.985;
 pub(crate) const MENU_HEADER_TILE: f32 = 28.0;
 pub(crate) const MENU_HEADER_ICON: f32 = 16.0;
+const MENU_TITLE_LINE: f32 = 19.0;
+pub(crate) const MENU_ADDRESS_LINE: f32 = 15.0;
 pub(crate) const MENU_HEADER_TITLE: elaris_ui::TextStyle =
     elaris_ui::TextStyle::new(14.0, 600.0).lh(19.0);
 pub(crate) const MENU_HEADER_PADDING: f32 = 5.0;
+// Reserve both text lines even when the page icon is smaller.
+pub(crate) const MENU_IDENTITY_HEIGHT: f32 =
+    MENU_TITLE_LINE + MENU_ADDRESS_LINE + 2.0 * MENU_HEADER_PADDING;
+pub(crate) const MENU_BODY_BOTTOM_GAP: f32 = 2.0;
 pub(crate) const MENU_NAV_WIDTH: f32 = 80.0;
 pub(crate) const MENU_NAV_HEIGHT: f32 = 26.0;
 pub(crate) const MENU_NAV_GAP: f32 = space::S1;

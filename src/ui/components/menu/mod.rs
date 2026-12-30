@@ -407,8 +407,8 @@ impl Menu {
             })
             .sum();
         let header_height = if self.header.is_some() {
-            theme::MENU_HEADER_TILE
-                + 2.0 * theme::MENU_HEADER_PADDING
+            theme::MENU_IDENTITY_HEIGHT
+                + theme::MENU_BODY_BOTTOM_GAP
                 + theme::MENU_NAV_HEIGHT
                 + theme::MENU_NAV_GAP
                 + 2.0 * style.inset
@@ -548,6 +548,7 @@ pub(crate) fn panel(
                     .shrink()
                     .min_h(0.0)
                     .padding(style.inset)
+                    .pb(style.inset + theme::MENU_BODY_BOTTOM_GAP)
                     .radius((radius - style.inset).max(0.0))
                     .continuous_corners()
                     .fill(body_fill)

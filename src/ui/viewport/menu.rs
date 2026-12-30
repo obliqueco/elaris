@@ -279,7 +279,7 @@ fn identity(tab: &Tab, theme: &Theme) -> El {
     if !address.is_empty() && address != title {
         labels = labels.child(
             text(address)
-                .font(type_::LABEL)
+                .font(type_::LABEL.lh(theme::MENU_ADDRESS_LINE))
                 .color(theme.text_muted)
                 .single_line()
                 .truncate(),
@@ -287,6 +287,7 @@ fn identity(tab: &Tab, theme: &Theme) -> El {
     }
     row()
         .key(format!("{KEY}-identity"))
+        .h(theme::MENU_IDENTITY_HEIGHT)
         .padding(theme::MENU_HEADER_PADDING)
         .gap(theme::MENU_ROW_PADDING)
         .center_y()
