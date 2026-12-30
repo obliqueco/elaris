@@ -10,9 +10,8 @@
 
      return {};
  }
-@@ -2191,4 +2192,4 @@
+@@ -2190,3 +2191,3 @@
+         send_content_blockers(*client);
 -    if (auto observed_urls = ExtensionWebRequests::urls_that_extensions_observe(client->is_private()); !observed_urls.is_empty())
 +    if (auto observed_urls = ExtensionWebRequests::urls_that_extensions_observe(client->session()); client->session().extensions_enabled() && !observed_urls.is_empty())
          client->async_set_urls_that_extensions_observe(Vector<String> { observed_urls });
-
-     m_web_content_clients.set(client);
