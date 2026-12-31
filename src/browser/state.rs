@@ -216,8 +216,10 @@ pub(super) struct SidebarResizeHold {
 /// Display state and the available area for all visible panes.
 pub(super) struct Window {
     pub(super) id: Option<u64>,
-    /// The display scale, as the view last saw it.
-    pub(super) scale: Cell<f32>,
+    /// Interface size relative to the desktop.
+    pub(super) ui_zoom: Cell<f32>,
+    /// Device pixels per window point, before interface scaling.
+    pub(super) display_scale: Cell<f32>,
     /// Whether the interface is dark, as the view last drew it, and what the engine was told.
     /// Unknown until the view first builds, and nothing is sent until then.
     pub(super) dark: Cell<Option<bool>>,
@@ -300,7 +302,8 @@ impl Default for Browser {
             download_prompts_pending: false,
             window: Window {
                 id: None,
-                scale: Cell::new(1.0),
+                display_scale: Cell::new(1.0),
+                ui_zoom: Cell::new(1.0),
                 dark: Cell::new(None),
                 applied_dark: Cell::new(None),
                 selection_colors: Cell::new(None),

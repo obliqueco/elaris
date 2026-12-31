@@ -709,3 +709,61 @@ fn the_space_theme_button_sits_level_with_its_heading_and_caption() {
         }
     }
 }
+
+#[test]
+fn ui_scale_resizes_the_interface_and_resets_on_a_fractional_display() {
+    let shared = crate::profiles::ProfileShared::detached();
+    let state = AppState::new_in(&shared, Some("elaris://settings/appearance"));
+    let mut other = AppState::new_in(&shared, Some("https://example.com"));
+    let mut ui = Runtime::new(
+        state,
+        crate::ui::view,
+        (1536.0, 864.0),
+        Env::new(false, 1.25),
+    );
+    ui.set_system_reduced_motion(true);
+    for _ in 0..5 {
+        ui.frame(0.016);
+    }
+    let sidebar = |ui: &Runtime<AppState>| rect(ui, "sidebar")[2] * ui.input_scale();
+    let original = sidebar(&ui);
+    for percent in [85, 125, 100] {
+        click(&mut ui, "ui-scale-field");
+        let label = format!("{percent}%");
+        let option = ui
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.label.as_deref() == Some(&label))
+            .unwrap();
+        click_rect(&mut ui, option.rect);
+        assert_eq!(ui.state.settings.ui_scale, percent);
+        assert_eq!(ui.window_scale(), 1.25);
+        assert_eq!(ui.state.browser.display_scale(), 1.25);
+        assert!((sidebar(&ui) - original * f32::from(percent) / 100.0).abs() < 1.0);
+        assert!(other.sync_shared_settings());
+        assert_eq!(other.settings.ui_scale, percent);
+        assert_eq!(other.settings.page_zoom, 100);
+    }
+}
+
+#[test]
+fn ui_scale_can_be_reset_at_the_minimum_window_size_in_both_tab_layouts() {
+    for layout in elaris_core::settings::TabLayout::ALL {
+        let mut ui = appearance(1280.0, false);
+        ui.set_viewport(crate::ui::theme::WINDOW_MIN_SIZE, 1.0);
+        ui.update(|state, _| {
+            state.set_tab_layout(layout);
+            state.set_ui_scale(125);
+        });
+        for _ in 0..5 {
+            ui.frame(0.016);
+        }
+        ui.update(|_, tx| tx.scroll_into_view("ui-scale-field"));
+        for _ in 0..5 {
+            ui.frame(0.016);
+        }
+        click(&mut ui, "ui-scale-field");
+        click(&mut ui, "ui-scale-item5");
+        assert_eq!(ui.state.settings.ui_scale, 100, "{layout:?}");
+    }
+}

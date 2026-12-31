@@ -22,7 +22,7 @@ fn pane_screen_origin_tracks_window_moves_scale_and_tab_switches() {
         sent(&fake),
         [view(first, ViewCommand::ScreenOrigin([10, 40]))]
     );
-    browser.note_scale(2.0);
+    browser.note_scale(2.0, 1.0);
     browser.sync_engine();
     assert!(sent(&fake).contains(&view(first, ViewCommand::ScreenOrigin([20, 80]))));
     let second = browser.open_tab("second.example").unwrap();

@@ -64,7 +64,8 @@ impl Browser {
         let mut live = HashSet::new();
         let mut reload = Vec::new();
         if self.accessibility {
-            let display_scale = self.scale();
+            let display_scale = self.display_scale();
+            let ui_zoom = self.ui_zoom();
             for tab in self
                 .tabs
                 .iter_mut()
@@ -84,7 +85,7 @@ impl Browser {
                 let zoom = tab
                     .zoom_override
                     .unwrap_or_else(|| self.zoom.get(&profile).map_or(100, |zoom| zoom.default));
-                let scale = responsive.unwrap_or(f32::from(zoom) / 100.0);
+                let scale = responsive.unwrap_or(f32::from(zoom) / 100.0) / ui_zoom;
                 let page = &mut accessibility.page;
                 for event in accessibility.pending.drain(..) {
                     if page.apply(tree, event, scale) == Applied::NeedsWholeTree {

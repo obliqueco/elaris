@@ -1135,6 +1135,13 @@ impl super::AppState {
         }
     }
 
+    pub(crate) fn set_ui_scale(&mut self, percent: u16) {
+        if self.settings.ui_scale != percent {
+            self.settings.ui_scale = percent;
+            self.save_setting(SettingsChange::UiScale(percent));
+        }
+    }
+
     pub(crate) fn set_reduce_motion(&mut self, enabled: bool) {
         if self.settings.reduce_motion == enabled {
             return;

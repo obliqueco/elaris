@@ -76,7 +76,7 @@ pub(super) fn panel(
     }
     let id = page.id();
     let [_, _, room_w, room_h] = state.split_rect;
-    let [width, height] = popup.size([room_w, room_h]);
+    let [width, height] = popup.size([room_w, room_h], state.browser.ui_zoom());
     let content = input::webpage(id)
         .label(popup.name.clone())
         .on_screen_layout_tx(move |state: &mut AppState, rect, tx| {

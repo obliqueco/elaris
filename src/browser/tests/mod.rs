@@ -33,7 +33,7 @@ fn sent(fake: &FakeEngine) -> Vec<Command> {
 
 /// What the view does as it builds and lays out.
 fn lay_out(browser: &mut Browser, size: [f32; 2], scale: f32, dark: bool) {
-    browser.note_scale(scale);
+    browser.note_scale(scale, 1.0);
     browser.note_dark(dark);
     browser.set_viewport(size);
 }

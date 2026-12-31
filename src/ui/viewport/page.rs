@@ -323,8 +323,8 @@ pub(super) fn page(
         if focused && let Some(tools) = tab.devtools.as_deref() {
             let zoom = tab.responsive().map_or_else(
                 || f32::from(state.browser.page_zoom(tab)) / 100.0,
-                |r| r.local_scale(state.browser.scale()),
-            );
+                |r| r.local_scale(state.browser.display_scale()),
+            ) / state.browser.ui_zoom();
             page = page.children(crate::ui::devtools::highlight(tools, zoom, theme));
             if tools.picking {
                 return crate::ui::devtools::picker(page, tab.id(), side, tools, zoom, theme);

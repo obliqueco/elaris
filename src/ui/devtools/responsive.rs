@@ -36,7 +36,7 @@ pub(in crate::ui) fn page_transform(state: &AppState) -> Option<([f32; 2], f32)>
     let [left, top, width, _] = memo::window_layout(FRAME)?;
     Some((
         [left, top],
-        width / (r.size[0] as f32 * r.ratio(state.browser.scale())),
+        width / (r.size[0] as f32 * r.ratio(state.browser.display_scale())),
     ))
 }
 
@@ -125,7 +125,7 @@ fn zoom_menu(state: &AppState, id: TabId, theme: &Theme, fit: f32, zoom: f32) ->
     let label = format!("{:.0}%", zoom * 100.0);
     let title = format!(
         "Preview zoom: {label}, pixel ratio: {}×",
-        r.ratio(state.browser.scale())
+        r.ratio(state.browser.display_scale())
     );
     let mut list = menu(ZOOM, &label, &title, state, theme);
     if state.open_dropdown != Some(ZOOM) {
@@ -367,7 +367,7 @@ pub(in crate::ui) fn view(
     let fit = r.fit([width - 2.0 * GUTTER, height - GUTTER]);
     let zoom = r.zoom.map_or(fit, |z| f32::from(z) / 100.0);
     let [w, h] = r.size.map(|n| n as f32 * zoom);
-    let local = r.local_scale(state.browser.scale());
+    let local = r.local_scale(state.browser.display_scale()) / state.browser.ui_zoom();
     let [lw, lh] = r.size.map(|n| n as f32 * local);
     let mut content = el()
         .absolute(0.0, 0.0)

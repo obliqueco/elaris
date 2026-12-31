@@ -54,6 +54,17 @@ glass = true
 glass_style = "frosted" # or "liquid"
 ```
 
+## Interface size
+
+In **Settings → Appearance → UI scale**, choose 75% to 125% in 5% steps.
+This resizes tabs, menus, controls and internal pages immediately. Choose 100% to
+return to the desktop scale. Website [page zoom](#page-zoom) stays independent.
+
+```toml
+[appearance]
+ui_scale = 100
+```
+
 ## Linux desktop appearance
 
 On Linux, the interface follows the desktop font family and accent colour when available, unless set explicitly.

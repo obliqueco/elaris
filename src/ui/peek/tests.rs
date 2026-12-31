@@ -491,9 +491,10 @@ fn extension_entrance_uses_the_ready_frame_and_never_resizes_the_page_for_motion
 fn extension_confirms_the_last_measured_layout_without_revealing_it() {
     use crate::engine::{Command, ViewCommand};
 
-    for (reduced, scale) in [(false, 1), (true, 2)] {
+    for (reduced, scale, percent) in [(false, 1, 100), (true, 2, 100), (true, 2, 80)] {
         let (mut window, fake, source) = window(reduced);
         window.poll = Some(crate::app::poll);
+        window.update(|state, _| state.set_ui_scale(percent));
         window.set_viewport((1080.0, 720.0), scale as f32);
         window.frame(0.016);
         fake.updates
@@ -549,7 +550,8 @@ fn extension_confirms_the_last_measured_layout_without_revealing_it() {
             element(&window, "extension-popover").opacity < 1.0,
             !reduced
         );
-        assert_eq!(element(&window, PAGE).rect[2..], [302.0, 308.0]);
+        let [_, _, w, h] = element(&window, PAGE).rect;
+        assert_eq!([w, h].map(|n| (n * window.zoom()).round()), [302.0, 308.0]);
         assert!(element(&window, PAGE).focused);
     }
 }

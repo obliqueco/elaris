@@ -67,6 +67,20 @@ fn retired_keys_leave_horizontal_layout_preferences_intact() {
 }
 
 #[test]
+fn invalid_ui_scale_keeps_desktop_size_and_page_zoom() {
+    for invalid in ["-1", "0", "81", "130", "65621", "'85%'"] {
+        let config = parse(&format!(
+            "[appearance]\nui_scale = {invalid}\n[pages]\nzoom = 120"
+        ))
+        .unwrap();
+        assert_eq!(config.settings.ui_scale, 100);
+        assert_eq!(config.settings.page_zoom, 120);
+        assert_eq!(config.issues.len(), 1);
+        assert!(config.issues[0].contains("ui_scale"));
+    }
+}
+
+#[test]
 fn address_bar_defaults_and_round_trips() {
     let directory = std::env::temp_dir().join(format!(
         "elaris-config-address-bar-{}-{}",
@@ -81,6 +95,14 @@ fn address_bar_defaults_and_round_trips() {
         write_change(&path, &SettingsChange::AddressBar(position)).unwrap();
         let settings = parse(&fs::read_to_string(&path).unwrap()).unwrap().settings;
         assert_eq!(settings.address_bar, position);
+    }
+    assert_eq!(defaults.ui_scale, 100);
+    for percent in crate::settings::UI_SCALES {
+        write_change(&path, &SettingsChange::UiScale(percent)).unwrap();
+        let config = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(config.issues.is_empty(), "{:?}", config.issues);
+        assert_eq!(config.settings.ui_scale, percent);
+        assert_eq!(config.settings.page_zoom, 100);
     }
     assert_eq!(defaults.font, "Inter");
     for font in ["IBM Plex Sans, sans-serif", "Inter"] {

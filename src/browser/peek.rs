@@ -42,12 +42,12 @@ impl ExtensionPopup {
     /// The page's size, as the card shows it and the engine lays it out: what the page asked for,
     /// within Ladybird's limits and the room in the content region (the page scrolls past that).
     /// Both read this, so the viewport never waits on a layout pass to catch up with the card.
-    pub(crate) fn size(&self, room: [f32; 2]) -> [f32; 2] {
+    pub(crate) fn size(&self, room: [f32; 2], ui_zoom: f32) -> [f32; 2] {
         std::array::from_fn(|axis| {
             let most = EXTENSION_POPUP_MAX[axis]
-                .min(room[axis] - EXTENSION_POPUP_MARGIN[axis])
+                .min((room[axis] - EXTENSION_POPUP_MARGIN[axis]) * ui_zoom)
                 .max(EXTENSION_POPUP_MIN[axis]);
-            self.preferred[axis].clamp(EXTENSION_POPUP_MIN[axis], most)
+            self.preferred[axis].clamp(EXTENSION_POPUP_MIN[axis], most) / ui_zoom
         })
     }
 }

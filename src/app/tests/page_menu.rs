@@ -674,15 +674,21 @@ fn a_key_opens_the_menu_where_the_engine_placed_it() {
         let mut menu = menu.filter(|element| element.role == "menu" && !element.exiting);
         menu.next().unwrap().rect
     };
-    for (scale, split) in [(1.0, false), (2.0, false), (1.5, true)] {
+    for (display, percent, split) in [
+        (1.0, 100, false),
+        (2.0, 100, false),
+        (1.5, 100, true),
+        (1.25, 80, true),
+    ] {
         let (mut runtime, fake, tab) = window(false);
         if split {
             let other = runtime.state.browser.open_tab("other.example").unwrap();
             runtime.state.browser.split = crate::browser::split::Split::of(&[other, tab], 0.5);
             runtime.state.activate(tab);
         }
-        runtime.env = Env::new(false, scale);
-        runtime.update(|_, _| ());
+        runtime.set_viewport(runtime.window_viewport(), display);
+        runtime.update(|state, _| state.set_ui_scale(percent));
+        let scale = display * (f32::from(percent) / 100.0);
         runtime.frame(0.2);
         runtime.frame(0.2);
         let page = focus_page(&mut runtime);

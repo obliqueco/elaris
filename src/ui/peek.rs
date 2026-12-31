@@ -72,7 +72,8 @@ pub(super) fn page_point(state: &AppState, point: [f32; 2], reduced: bool) -> Op
     let peek = state.browser.peek.as_ref()?;
     if let Some(popup) = &peek.extension {
         let [x, y, _, _] = popup.bounds?;
-        return Some([x + point[0], y + point[1]]);
+        let zoom = state.browser.ui_zoom();
+        return Some([x / zoom + point[0], y / zoom + point[1]]);
     }
     let pose = opening_pose(
         state.split_rect,

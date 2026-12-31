@@ -272,6 +272,18 @@ fn automatic_density_tracks_the_display_but_preview_zoom_does_not_resize_the_pag
 }
 
 #[test]
+fn ui_scale_keeps_the_automatic_pixel_ratio_at_a_fractional_display_boundary() {
+    let (mut ui, fake, id) = window(1.5);
+    assert_eq!(resizes(&fake, id), [(800, 1600, 2.0)]);
+    // Dividing the effective scale by 0.9 would round 1.5 down and select 1x.
+    ui.update(|state, _| state.set_ui_scale(90));
+    settle(&mut ui);
+    assert_eq!(ui.state.browser.display_scale(), 1.5);
+    assert_eq!(ui.state.browser.scale(), ui.input_scale());
+    assert!(resizes(&fake, id).is_empty());
+}
+
+#[test]
 fn the_default_window_keeps_room_for_the_preview_beside_the_sidebar() {
     let (mut ui, _fake, _) = window(1.0);
     ui.set_viewport(crate::ui::theme::WINDOW_SIZE, 1.0);
@@ -496,7 +508,7 @@ fn live_responsive_viewport_reflows_the_same_document() {
     browser.connect(
         Engine::start(|_| {}, dir.path().join("profile"), Some(downloads.clone())).unwrap(),
     );
-    browser.note_scale(1.0);
+    browser.note_scale(1.0, 1.0);
     browser.note_dark(false);
     browser.set_viewport([960.0, 640.0]);
     let id = browser.open_tab(file.to_str().unwrap()).unwrap();

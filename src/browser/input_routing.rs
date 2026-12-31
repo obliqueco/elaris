@@ -153,15 +153,7 @@ impl Browser {
             0
         };
         let buttons = if self.input.drag.is_some() { held } else { 0 };
-        let mut event = input::pointer(
-            kind,
-            point,
-            self.window.scale.get(),
-            changed,
-            buttons,
-            mods,
-            clicks,
-        );
+        let mut event = input::pointer(kind, point, self.scale(), changed, buttons, mods, clicks);
         if opens_menu {
             event.press = self.input.menu_press;
         }
@@ -177,7 +169,7 @@ impl Browser {
             ViewCommand::Mouse(input::pointer(
                 MouseKind::Cancel,
                 [0.0; 2],
-                self.window.scale.get(),
+                self.scale(),
                 0,
                 0,
                 Mods::default(),
@@ -206,15 +198,7 @@ impl Browser {
         if self.input.drag.is_none() && self.accepts_pointer(id) {
             self.send(
                 id,
-                ViewCommand::Mouse(input::pointer(
-                    kind,
-                    point,
-                    self.window.scale.get(),
-                    0,
-                    0,
-                    mods,
-                    0,
-                )),
+                ViewCommand::Mouse(input::pointer(kind, point, self.scale(), 0, 0, mods, 0)),
             );
         }
         changed
@@ -293,12 +277,8 @@ impl Browser {
         }
         let buttons = self.input.drag.map_or(0, |(_, held)| held);
         if dx != 0.0 || dy != 0.0 {
-            let event = input::locked_motion(
-                self.input.pointer_point,
-                [dx, dy],
-                self.window.scale.get(),
-                buttons,
-            );
+            let event =
+                input::locked_motion(self.input.pointer_point, [dx, dy], self.scale(), buttons);
             self.send(lock.tab, ViewCommand::Mouse(event));
         }
         let mods = tx.mods();
@@ -324,7 +304,7 @@ impl Browser {
         if !self.accepts_pointer(id) {
             return;
         }
-        let scale = self.window.scale.get();
+        let scale = self.scale();
         self.send(
             id,
             ViewCommand::FileDrag {
@@ -358,7 +338,7 @@ impl Browser {
             [wheel.dx, wheel.dy],
             wheel.precise,
             phase,
-            self.window.scale.get(),
+            self.scale(),
         );
         event.modifiers = input::modifiers(wheel.mods);
         event.buttons = self
@@ -422,7 +402,7 @@ impl Browser {
                 magnify.delta,
                 continues,
                 mods,
-                self.window.scale.get(),
+                self.scale(),
             );
             self.input.pinch = Some(id);
             self.send(id, ViewCommand::Pinch(event));

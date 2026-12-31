@@ -2530,7 +2530,7 @@ fn shields_waits_only_for_the_new_profiles_views() {
     state.browser.connect(engine);
     state.represent_profile(work.raw()).unwrap();
     state.browser.defer_profile_views(work, true);
-    state.browser.note_scale(1.0);
+    state.browser.note_scale(1.0, 1.0);
     state.browser.note_dark(false);
     state.browser.set_viewport([100.0, 50.0]);
     let tab = state
@@ -2634,7 +2634,7 @@ fn check_shields_recovery(deferred: bool) {
     wait();
     assert!(shared.shields.failure().is_some());
     let (engine, fake) = Engine::fake();
-    state.browser.note_scale(1.0);
+    state.browser.note_scale(1.0, 1.0);
     state.browser.note_dark(false);
     state.browser.set_viewport([100.0, 50.0]);
     let add_page = |state: &mut AppState| {
@@ -3150,7 +3150,7 @@ fn shields_rejected_during_restart_keeps_views_pending_until_retry() {
     let mut state = AppState::new(Some("https://home.example/"));
     let profile = state.window_profile();
     let (engine, fake) = Engine::fake();
-    state.browser.note_scale(1.0);
+    state.browser.note_scale(1.0, 1.0);
     state.browser.note_dark(false);
     state.browser.set_viewport([100.0, 50.0]);
     state
@@ -3202,7 +3202,7 @@ fn a_restarted_engine_waits_for_shields_writes_discovered_during_replay() {
     assert!(shared.shields.submit(Job::Barrier(done)));
     ready.recv_timeout(Duration::from_secs(10)).unwrap();
     let (engine, fake) = Engine::fake();
-    state.browser.note_scale(1.0);
+    state.browser.note_scale(1.0, 1.0);
     state.browser.note_dark(false);
     state.browser.set_viewport([100.0, 50.0]);
     state.browser.connect(engine.clone());
@@ -3287,7 +3287,7 @@ fn a_restarted_engine_takes_every_profiles_settings_before_its_pages_open() {
         .create_space("Office", None, None, work)
         .unwrap();
 
-    state.browser.note_scale(1.0);
+    state.browser.note_scale(1.0, 1.0);
     state.browser.note_dark(false);
     state.browser.set_viewport([100.0, 50.0]);
     let tab = state.browser.open_tab("https://home.example/").unwrap();

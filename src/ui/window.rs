@@ -33,6 +33,8 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     if gallery::requested() {
         return gallery::view(state, cx);
     }
+    let ui_zoom = f32::from(state.settings.ui_scale) / 100.0;
+    cx.zoom(ui_zoom);
     theme::follow_system(state, cx);
     let mut theme = theme::for_window(state, cx.system_dark());
     if state.settings.webpage_themes {
@@ -78,7 +80,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         );
         return root(elaris_ui::el(), overlays, reduced_motion);
     }
-    state.browser.note_scale(cx.env().scale);
+    state.browser.note_scale(cx.window_scale(), ui_zoom);
     state.browser.note_dark(cx.system_dark());
     let (light_selection, dark_selection) = theme::page_selection_colors(state.accent());
     state

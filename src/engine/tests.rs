@@ -477,7 +477,7 @@ fn a_graphics_failure_replaces_the_page_and_recovers_without_mounting_pixels() {
 fn switching_tabs_wakes_once_and_preserves_command_order() {
     let (engine, fake) = Engine::fake();
     let mut browser = crate::browser::Browser::default();
-    browser.note_scale(1.0);
+    browser.note_scale(1.0, 1.0);
     browser.note_dark(false);
     browser.set_viewport([100.0, 50.0]);
     browser.set_window_focus(true);
@@ -543,7 +543,7 @@ fn switching_between_profiles_and_containers_wakes_once() {
 
     let (engine, fake) = Engine::fake();
     let mut browser = crate::browser::Browser::default();
-    browser.note_scale(1.0);
+    browser.note_scale(1.0, 1.0);
     browser.note_dark(false);
     browser.set_viewport([100.0, 50.0]);
     browser.set_window_focus(true);

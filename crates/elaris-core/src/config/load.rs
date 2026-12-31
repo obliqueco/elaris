@@ -464,6 +464,17 @@ fn read(document: &DocumentMut) -> ConfigLoad {
             ));
         }
     }
+    if let Some(value) = integer_value(document, "appearance", "ui_scale", &mut issues) {
+        if let Ok(percent) = u16::try_from(value)
+            && crate::settings::UI_SCALES.contains(&percent)
+        {
+            settings.ui_scale = percent;
+        } else {
+            issues.push(format!(
+                "Invalid value for [appearance].ui_scale: {value}; expected 75 through 125 in steps of 5"
+            ));
+        }
+    }
     if let Some(value) = integer_value(document, "pages", "zoom", &mut issues) {
         if (30..=500).contains(&value) {
             settings.page_zoom = value as u16;

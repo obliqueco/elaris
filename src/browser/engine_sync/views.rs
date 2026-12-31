@@ -53,12 +53,14 @@ impl Browser {
         let input_page = self.input_page();
         let previous_input = std::mem::replace(&mut self.window.synced_input, input_page);
         let window = &self.window;
-        let scale = window.scale.get();
+        let scale = self.scale();
+        let display_scale = self.display_scale();
+        let ui_zoom = self.ui_zoom();
         let split = self.displayed_split();
         let selected = self.selection.active();
         let responsive = self.active_tab().and_then(|tab| {
             tab.responsive()
-                .map(|r| r.viewport(scale, self.page_zoom(tab)))
+                .map(|r| r.viewport(display_scale, self.page_zoom(tab)))
         });
         // Live background views still need global settings and asynchronous hosting changes.
         // A dormant page joins them as soon as it is selected or shown in any pane.
@@ -102,12 +104,14 @@ impl Browser {
                 (
                     p.page.id(),
                     p.bounds
-                        .map_or([p.width, window.viewport[1]], |[_, _, w, h]| [w, h]),
+                        .map_or([p.width, window.viewport[1]], |[_, _, w, h]| {
+                            [w / ui_zoom, h / ui_zoom]
+                        }),
                 )
             });
         let popup_size = self
             .extension_popup()
-            .map(|popup| popup.size(window.viewport));
+            .map(|popup| popup.size(window.viewport, ui_zoom));
         let hosted_pages_allowed = self.hosted_pages_allowed;
         // Release the old focus before granting it to a different view.
         if let Some(previous) = previous_input.filter(|id| Some(*id) != input_page) {
@@ -190,7 +194,7 @@ impl Browser {
                 side.and_then(|i| self.input.pane_origins.get(i).copied().flatten())
             };
             if on_screen && let Some(origin) = origin {
-                let pixels = origin.map(|p| input::device(p, scale));
+                let pixels = origin.map(|p| input::device(p, display_scale));
                 if applied.screen_origin != Some(pixels) {
                     applied.screen_origin = Some(pixels);
                     send(ViewCommand::ScreenOrigin(pixels));
@@ -219,7 +223,7 @@ impl Browser {
                     .windowed
                     .filter(|_| tab.fullscreen_change == Some(false));
                 let size = if let Some(size) = leaving {
-                    size
+                    size.map(|n| n / ui_zoom)
                 } else if entering {
                     window.size
                 } else if let Some(size) = panel_size {
@@ -235,7 +239,7 @@ impl Browser {
                     })
                 };
                 let [mut width, mut height] = size.map(|points| input::device(points, scale));
-                let scale = f64::from(scale);
+                let scale = f64::from(display_scale);
                 // Docking can also remove the toolbar. Keep the entire applied viewport
                 // until the slide finishes, even for a pane already at its minimum width.
                 if let Some(hold) = window.sidebar_resize_hold.as_ref()

@@ -19,6 +19,7 @@ macro_rules! default_config {
         concat!(
             "# Elaris Browser configuration\n\n[general]\nconfirm_quit = true\nconfirm_folder_delete = true\n\n[appearance]\nshow_space_name = true\n",
             "# accent = \"", $accent, "\"\nglass = ", $glass, "\nglass_style = \"frosted\"\ntint_opacity = 20\ngrain_enabled = false\ngrain = 40\naddress_bar = \"sidebar\"\ncollapsed_toolbar = true\n",
+            "ui_scale = 100\n",
             $font_prefix,
             "font = \"Inter\"\nsidebar_side = \"left\"\nnew_tab_position = \"top\"\nnew_tab_opens = \"command-bar\"\npage_style = \"card\"\n\n[pinned_tabs]\nclose = \"reset-hibernate-switch\"\nrestore_pinned_page = false\nother_sites_in_new_tab = true\nseparate_favourites = false\n\n[tabs]\nswitch_to_link_tabs = false\npeek_click = \"shift\"\n\n[linux]\nrune_compositor = false\n\n[macos]\nshow_dock_tag = true\n\n\n[split_view]\nmax_panes = 2\nall_titles = true\n\n[search]\nengine = \"google\"\n\n# Add your own search engines, then name one above:\n# [search.engines.kagi]\n# name = \"Kagi\"\n# url = \"https://kagi.com/search?q=%s\"\n# keyword = \"k\"\n\n[downloads]\ndirectory = \"default\"\nask_where_to_save = false\nhide_idle_button = false\n\n[updates]\nautomatic_checks = true\nautomatic_downloads = true\n\n[startup]\nmode = \"restore\"\n\n[pages]\nzoom = 100\nautoplay = \"allow\"\n\n[performance]\nreduce_motion = false\nmemory_saver = \"balanced\"\nkeep_spare_renderer = false\n",
             "\n[privacy]\n# Applies to all windows after Elaris restarts.\nglobal_privacy_control = true\n",

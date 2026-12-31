@@ -195,7 +195,8 @@ fn page_point(state: &AppState, x: i32, y: i32, reduced_motion: bool) -> [f32; 2
         && state.browser.input_page() == Some(panel.page.id())
         && let Some([left, top, _, _]) = panel.bounds
     {
-        return [left + point[0], top + point[1]];
+        let zoom = state.browser.ui_zoom();
+        return [left / zoom + point[0], top / zoom + point[1]];
     }
     super::peek::page_point(state, point, reduced_motion).unwrap_or_else(|| {
         let [left, top] = viewport::page_origin(state);

@@ -167,6 +167,7 @@ groups! {
         TintOpacity => tint_opacity,
         GrainEnabled => grain_enabled,
         Grain => grain,
+        UiScale => ui_scale,
         ReduceMotion => reduce_motion,
         ; apart {
             font,

@@ -358,7 +358,7 @@ fn file_drags_reach_only_the_visible_page_in_device_pixels() {
     browser.poll();
     sent(&fake);
 
-    browser.note_scale(2.0);
+    browser.note_scale(2.0, 1.0);
     let paths = vec![std::path::PathBuf::from("/tmp/a.png")];
     browser.file_drag_page(
         hidden,
@@ -391,7 +391,7 @@ fn input_goes_only_to_the_active_tab_in_device_pixels() {
     browser.poll();
     sent(&fake);
 
-    browser.note_scale(2.0);
+    browser.note_scale(2.0, 1.0);
     browser.drag_pointer(
         MouseKind::Down,
         [1.0, 2.0],
@@ -553,7 +553,7 @@ fn trackpad_pinches_zoom_the_page_and_ctrl_wheel_stays_a_wheel() {
     browser.poll();
     sent(&fake);
 
-    browser.note_scale(2.0);
+    browser.note_scale(2.0, 1.0);
     for (delta, phase) in [
         (0.0, GesturePhase::Began),
         (0.1, GesturePhase::Moved),
@@ -714,4 +714,44 @@ fn switching_tabs_leaves_page_fullscreen_before_the_engine_replies() {
     browser.activate_tab(first);
 
     assert!(browser.fullscreen_tab().is_none());
+}
+
+#[test]
+fn ui_scale_changes_viewport_and_input_pixels_but_keeps_desktop_density_and_site_zoom() {
+    let (mut browser, fake) = ready();
+    let id = browser.open_tab("example.com").unwrap();
+    fake.updates
+        .send(Update::Tab(
+            id,
+            TabUpdate::NavigationCommitted("https://example.com/".into()),
+        ))
+        .unwrap();
+    browser.poll();
+    browser.change_zoom(id, 10);
+    sent(&fake);
+
+    // A UI point is 1.0625 pixels on a 125% desktop with an 85% interface.
+    browser.note_scale(1.25, 0.85);
+    browser.set_viewport([800.0, 400.0]);
+    browser.layout_page_origin(Some(0), [80.0, 40.0, 680.0, 340.0]);
+    browser.drag_pointer(
+        MouseKind::Down,
+        [160.0, 80.0],
+        PointerButton::Primary,
+        Mods::default(),
+        1,
+    );
+    let commands = sent(&fake);
+    assert!(commands.contains(&view(id, resize(850, 425, 1.25))));
+    assert!(commands.contains(&view(id, ViewCommand::ScreenOrigin([100, 50]))));
+    assert!(commands.iter().any(|c| matches!(
+        c,
+        Command::View(_, ViewCommand::Mouse(MouseEvent { x: 170, y: 85, .. }))
+    )));
+    assert!(
+        !commands
+            .iter()
+            .any(|c| matches!(c, Command::View(_, ViewCommand::SetZoom(_))))
+    );
+    assert_eq!(browser.page_zoom(browser.active_tab().unwrap()), 110);
 }

@@ -17,7 +17,7 @@ use crate::ui::customize::{PRESETS, selected_preset, swatch};
 use crate::ui::internal::PageContext;
 use crate::ui::theme;
 use elaris_core::appearance::Accent;
-use elaris_core::settings::PageStyle;
+use elaris_core::settings::{PageStyle, UI_SCALES};
 
 use super::entry::Entry;
 use super::row::{preference, setting, toggle};
@@ -96,6 +96,12 @@ const GRAIN_INTENSITY: Entry = Entry::new(
 )
 .keywords(&["noise", "strength"])
 .when(grain_intensity_shown);
+const UI_SCALE: Entry = Entry::new(
+    "ui-scale",
+    "UI scale",
+    "Resize tabs, menus and controls without changing website zoom.",
+)
+.keywords(&["interface", "size", "scaling", "accessibility", "density"]);
 const FONT: Entry = Entry::new(
     "font",
     "Interface font",
@@ -176,6 +182,7 @@ fn grain_intensity_shown(state: &AppState) -> bool {
 
 pub(super) const ENTRIES: &[&Entry] = &[
     &SPACE_COLOURS,
+    &UI_SCALE,
     &FONT,
     &REDUCE_MOTION,
     &SPACE_THEME,
@@ -374,6 +381,11 @@ fn interface(cx: &mut PageContext) -> El {
     } else {
         vec![state.settings.font.clone()]
     };
+    let scale = Dropdown::setting(UI_SCALE.id, UI_SCALE.title)
+        .options(UI_SCALES.into_iter().map(|n| (n, format!("{n}%"))))
+        .current(state.settings.ui_scale)
+        .on_choose(AppState::set_ui_scale)
+        .build(state, cx.theme, cx.overlays);
     let font = Dropdown::setting(AppState::FONT_PICKER, FONT.title)
         .options(families.into_iter().map(|family| (family.clone(), family)))
         .current(state.settings.font.clone())
@@ -386,10 +398,11 @@ fn interface(cx: &mut PageContext) -> El {
         .build(state, cx.theme, cx.overlays);
     section(
         "Interface",
-        "Colour, font and motion",
+        "Colour, size, font and motion",
         cx.theme,
         [
             setting(cx, &SPACE_COLOURS, space_colours(cx)),
+            setting(cx, &UI_SCALE, scale),
             setting(cx, &FONT, font),
             preference(
                 cx,

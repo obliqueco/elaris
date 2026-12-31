@@ -21,9 +21,23 @@ impl Browser {
         false
     }
 
-    /// Records the display scale. The view calls it as it builds, because only the view knows it.
-    pub(crate) fn note_scale(&self, scale: f32) {
-        self.window.scale.set(scale);
+    pub(crate) fn note_scale(&self, display_scale: f32, ui_zoom: f32) {
+        self.window.display_scale.set(display_scale);
+        self.window.ui_zoom.set(ui_zoom);
+    }
+
+    pub(crate) fn ui_zoom(&self) -> f32 {
+        self.window.ui_zoom.get()
+    }
+
+    /// Web pages and global screen coordinates use the desktop's pixels per point.
+    pub(crate) fn display_scale(&self) -> f32 {
+        self.window.display_scale.get()
+    }
+
+    /// Device pixels per interface point for layout and input.
+    pub(crate) fn scale(&self) -> f32 {
+        self.display_scale() * self.ui_zoom()
     }
 
     /// Records whether the interface is dark, so pages follow it. The view calls it as it
@@ -76,10 +90,10 @@ impl Browser {
         // Geometry can arrive before layout. Only release the wait for the bounds we already have.
         let window = &self.window;
         if window.fullscreen_resize_deadline.is_some()
-            && window.scale.get() == scale as f32
+            && self.display_scale() == scale as f32
             && window
                 .size
-                .map(|n| crate::input::device(n, scale as f32) as u32)
+                .map(|n| crate::input::device(n, self.scale()) as u32)
                 == [size.0, size.1]
         {
             self.window.fullscreen_resize_deadline = None;
@@ -253,8 +267,5 @@ impl Browser {
     }
     pub(crate) fn page_focused(&self) -> bool {
         self.window.focused && self.window.viewport_focused
-    }
-    pub(crate) fn scale(&self) -> f32 {
-        self.window.scale.get()
     }
 }

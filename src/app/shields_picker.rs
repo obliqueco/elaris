@@ -418,12 +418,12 @@ impl AppState {
         pointer: Option<[f32; 2]>,
         rect: &Bounds,
     ) -> Option<[f32; 4]> {
-        let (width, height, scale) = tab.engine.viewport?;
-        let zoom = f32::from(self.browser.page_zoom(tab)) / 100.0;
+        let (width, height, _) = tab.engine.viewport?;
+        let zoom = f32::from(self.browser.page_zoom(tab)) / 100.0 / self.browser.ui_zoom();
         let x = (rect.x * zoom).max(0.0);
         let y = (rect.y * zoom).max(0.0);
-        let right = ((rect.x + rect.width) * zoom).min(width as f32 / scale as f32);
-        let bottom = ((rect.y + rect.height) * zoom).min(height as f32 / scale as f32);
+        let right = ((rect.x + rect.width) * zoom).min(width as f32 / self.browser.scale());
+        let bottom = ((rect.y + rect.height) * zoom).min(height as f32 / self.browser.scale());
         // A hit test that misses produces no callback. Never leave an earlier outline behind.
         if let Some([px, py]) = pointer
             && (px < x || px > right || py < y || py > bottom)
@@ -642,7 +642,9 @@ impl AppState {
                 .browser
                 .tab(id)
                 .and_then(|tab| tab.engine.viewport)
-                .is_some_and(|(_, height, scale)| point[1] * scale as f32 > height as f32 / 2.0);
+                .is_some_and(|(_, height, _)| {
+                    point[1] * self.browser.scale() > height as f32 / 2.0
+                });
             let point = point.map(|pos| crate::input::device(pos, self.browser.scale()));
             self.browser
                 .send(id, ViewCommand::PickElement { request_id, point });
