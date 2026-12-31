@@ -1701,6 +1701,7 @@ fn reselecting_no_container_keeps_local_and_extension_pages_in_their_profile() {
 #[test]
 fn reselecting_the_container_keeps_a_page_edited_while_another_prompts() {
     use super::pinned_tabs::{approve_close, show_leave_prompt};
+    use elaris::engine_api::devtools::{Command as DevTools, Event};
 
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
@@ -1725,18 +1726,36 @@ fn reselecting_the_container_keeps_a_page_edited_while_another_prompts() {
         state.save_space_editor(&mut tx);
         state.answer_space_reload(true, &mut tx);
     };
-    for (asking, edited) in [(second, first), (first, second)] {
+    state.browser.toggle_devtools(first, false);
+    state
+        .browser
+        .devtools_mut(first)
+        .unwrap()
+        .receive(9, Event::Reset);
+    let edit = DevTools::Text {
+        node: 5,
+        text: "edited".into(),
+    };
+    for (asking, edited, command) in [
+        (second, first, None),
+        (first, second, None),
+        (second, first, Some(edit)),
+    ] {
         reload(&mut state);
         if asking == second {
             approve_close(&mut state, &fake, first);
         }
         show_leave_prompt(&mut state, &fake, asking);
         state.activate(edited);
-        let key = KeyEvent {
-            key: Key::Text("x".into()),
-            mods: Default::default(),
-        };
-        assert!(state.browser.key(&key, true, false, None));
+        if let Some(command) = command {
+            state.browser.inspect(edited, command);
+        } else {
+            let key = KeyEvent {
+                key: Key::Text("x".into()),
+                mods: Default::default(),
+            };
+            assert!(state.browser.key(&key, true, false, None));
+        }
         state.activate(asking);
         let dialog = state
             .browser
@@ -1764,6 +1783,7 @@ fn reselecting_the_container_keeps_a_page_edited_while_another_prompts() {
     }
     reload(&mut state);
     approve_close(&mut state, &fake, first);
+    state.browser.inspect(first, DevTools::Inspect { node: 5 });
     approve_close(&mut state, &fake, second);
     assert_eq!(state.browser.active_tab().unwrap().container_id(), work);
     crate::app::unregister_window(state.window_id);

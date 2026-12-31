@@ -431,6 +431,7 @@ pub(crate) enum ViewCommand {
 impl ViewCommand {
     pub(crate) fn invalidates_move_preflight(&self, awaiting_close: bool) -> bool {
         use elaris::engine_api::MouseKind;
+        use elaris::engine_api::devtools::Command::{Attribute, Evaluate, Text};
 
         match self {
             // Answering the unload prompt itself must still let the move finish.
@@ -444,6 +445,7 @@ impl ViewCommand {
             }
             Self::Key(_)
             | Self::Edit(_)
+            | Self::DevTools(_, Evaluate { .. } | Text { .. } | Attribute { .. })
             | Self::Pinch(_)
             | Self::FileDrag { .. }
             | Self::AccessibilityAction { .. }
