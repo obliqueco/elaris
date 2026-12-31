@@ -20,7 +20,9 @@ the current Space's profile and container.
 - With Containers enabled, go to **Settings → General → Spaces** and open the
   Space’s actions menu. Choose **Container** to select which logins new tabs use.
   **No Container** uses the profile’s ordinary session. Choose **New Container…**
-  to create a separate session, then select it from the same menu.
+  to create a separate session, then select it from the same menu. Leave **Copy
+  profile extensions** on to start with the profile’s enabled extensions. Each
+  copy has separate data.
 
 [Passkeys](passkeys.md#spaces-and-shared-credential-services) and system credentials
 stay shared. Separate containers do not hide network activity. You can

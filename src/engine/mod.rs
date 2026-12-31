@@ -720,6 +720,16 @@ impl Engine {
             .clone()
     }
 
+    pub(crate) fn enabled_extensions(&self) -> Vec<String> {
+        self.updates
+            .extension_bindings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|bindings| bindings.enabled.clone())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn extension_bindings_ready(&self) -> bool {
         self.updates
             .extension_bindings

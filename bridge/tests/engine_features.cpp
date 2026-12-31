@@ -64,6 +64,7 @@ struct Events {
     bool windows_completed{};
     uint64_t window_request{};
     std::string window_json;
+    std::string extension_bindings;
     bool picker_ready{};
     bool picker_copied{};
     bool login_filled{};
@@ -89,6 +90,8 @@ struct Events {
 
 void on_event(void* context, ElarisLadybirdEvent const* event) {
     auto& events = *static_cast<Events*>(context);
+    if (event->kind == ELARIS_LADYBIRD_EXTENSION_BINDINGS)
+        events.extension_bindings = event->text;
     if (event->kind == ELARIS_LADYBIRD_LOAD_ERROR && event->view_id == 1)
         events.load_error = event->text;
     if (event->kind == ELARIS_LADYBIRD_EXTENSION_WINDOW_REQUEST) {
@@ -793,6 +796,11 @@ bool extension_runs_only_in_granted_sessions(ElarisLadybird* bridge, Events& eve
                "window of the other session"))
         return false;
 
+    elaris_ladybird_watch_extension_bindings(bridge);
+    if (events.extension_bindings.find(R"("enabled":["toolbar@example.com"])") == std::string::npos) {
+        std::cerr << "Missing enabled extension in " << events.extension_bindings << '\n';
+        return false;
+    }
     if (!stays_plain())
         return false;
     // A toolbar icon can arrive before the background script has registered its message listener.

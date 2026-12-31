@@ -362,3 +362,58 @@ fn deleting_a_container_forgets_the_extensions_turned_on_there() {
     assert_eq!(signed.host.list().unwrap().len(), 1);
     signed.close();
 }
+
+#[test]
+fn a_new_container_copies_its_profiles_extensions_once() {
+    let mut signed = containers();
+    let home = ProfileId::DEFAULT;
+    signed
+        .page
+        .fake
+        .updates
+        .send(Update::ExtensionBindings(
+            elaris::ladybird::ExtensionBindings {
+                enabled: vec![NOTES.into(), "other".into()],
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+    signed.page.frame();
+    let work = signed.work;
+    signed
+        .page
+        .runtime
+        .state
+        .represent_profile(work.raw())
+        .unwrap();
+    let state = &mut signed.page.runtime.state;
+    state.set_extension_works_in(NOTES, (work, ContainerId::DEFAULT), true);
+    let mut create = |profile, name: &str, copy| {
+        state.edit_container(profile, None);
+        let editor = state.container_editor.as_mut().unwrap();
+        assert!(editor.copy_extensions);
+        editor.copy_extensions = copy;
+        editor.name = elaris_ui::TextEdit::new(name);
+        state.save_container(&mut elaris_ui::Tx::default());
+        let lease = signed.host.services(profile).unwrap().lease();
+        lease
+            .containers()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name == name)
+            .unwrap()
+            .id
+    };
+    let school = create(work, "School", true);
+    let personal = create(home, "Personal", true);
+    let empty = create(home, "Empty", false);
+    assert!(!state.extension_works_in(NOTES, (home, empty)));
+    assert!(state.extension_works_in(NOTES, (work, school)));
+    assert!(!state.extension_works_in("other", (work, school)));
+    assert!(state.extension_works_in(NOTES, (home, personal)));
+    assert!(!state.extension_works_in(NOTES, (home, signed.office)));
+    state.set_extension_works_in(NOTES, (work, school), false);
+    assert!(state.extension_works_in(NOTES, (work, ContainerId::DEFAULT)));
+    assert!(!state.extension_works_in(NOTES, (work, school)));
+    signed.close();
+}

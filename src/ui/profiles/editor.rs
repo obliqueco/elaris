@@ -102,6 +102,37 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         .scroll(elaris_ui::ScrollSpec::default())
         .child(row().w_full().child(field))
         .child(colors)
+        .children((!editing).then(|| {
+            let key = "container-copy-extensions";
+            let label = "Copy profile extensions";
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    text(label)
+                        .font(type_::LABEL)
+                        .color(theme.text)
+                        .a11y_hidden(),
+                )
+                .child(
+                    state
+                        .switch_drag
+                        .switch(
+                            &kit,
+                            key,
+                            label,
+                            editor.copy_extensions,
+                            true,
+                            |state: &mut AppState, _| {
+                                if let Some(editor) = &mut state.container_editor {
+                                    editor.copy_extensions = !editor.copy_extensions;
+                                }
+                            },
+                        )
+                        .key(key),
+                )
+        }))
         .child(grid);
     let error = state.profile_error.as_ref().map(|error| {
         text(error.clone())

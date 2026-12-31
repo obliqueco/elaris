@@ -82,6 +82,13 @@ void ElarisApplication::publish_extension_bindings() {
         }
     };
     AK::JsonObject bindings;
+    AK::JsonArray enabled;
+    for (auto const& extension : extension_registry().installed()) {
+        if (extension.enabled && extension.is_loaded && !extension.is_folder_copy_loaded && !extension.removed &&
+            !extension.is_removal_pending)
+            enabled.must_append(extension.id);
+    }
+    bindings.set("enabled"sv, AK::move(enabled));
     bindings.set("normal"sv, as_array(keys.normal));
     bindings.set("private"sv, as_array(keys.private_windows));
     set_new_tab(bindings, default_session());

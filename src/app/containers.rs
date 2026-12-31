@@ -46,6 +46,7 @@ impl<'a> Container<'a> {
 
 /// The draft shared by New Container and Edit Container.
 pub(crate) struct ContainerEditor {
+    pub(crate) copy_extensions: bool,
     pub(crate) profile: ProfileId,
     pub(crate) id: Option<ContainerId>,
     pub(crate) icon: Option<String>,
@@ -184,6 +185,7 @@ impl AppState {
                 profile,
                 url,
                 id: None,
+                copy_extensions: true,
                 icon: Some("person".into()),
                 name: elaris_ui::TextEdit::default(),
                 color: AccentColor::Blue,
@@ -201,6 +203,7 @@ impl AppState {
         self.container_editor = Some(ContainerEditor {
             profile,
             id: Some(id),
+            copy_extensions: false,
             icon: Some(info.icon.unwrap_or("person").to_owned()),
             name: elaris_ui::TextEdit::new(info.label),
             color: info.color,
@@ -246,6 +249,9 @@ impl AppState {
                 let editor = self.container_editor.take().unwrap();
                 self.close_container_editor();
                 self.containers_changed();
+                if editor.id.is_none() && editor.copy_extensions {
+                    self.copy_profile_extensions(profile, id);
+                }
                 if let Some(url) = editor.url {
                     self.open_in_container(profile, id, &url, tx);
                 }

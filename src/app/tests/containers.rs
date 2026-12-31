@@ -350,6 +350,15 @@ fn assigning_a_new_container_reloads_only_on_request() {
     assert!(window.state.open_dropdown.is_none());
     window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-flask")));
     assert!(lease.containers().unwrap().is_empty());
+    click(&mut window, "container-copy-extensions");
+    assert!(
+        !window
+            .state
+            .container_editor
+            .as_ref()
+            .unwrap()
+            .copy_extensions
+    );
     click(&mut window, "container-save");
     assert!(window.state.container_editor.is_none());
     assert_eq!(

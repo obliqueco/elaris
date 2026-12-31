@@ -54,6 +54,9 @@ pub struct ExtensionPrompt {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct ExtensionBindings {
+    /// Enabled installed extensions, excluding temporary extensions loaded from folders.
+    #[serde(default)]
+    pub enabled: Vec<String>,
     pub normal: Vec<String>,
     pub private: Vec<String>,
     pub new_tab: Option<String>,

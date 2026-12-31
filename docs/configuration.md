@@ -153,8 +153,10 @@ about the risks. **Continue** saves `install_warning_acknowledged = true` under
 extension separately. **Cancel** discards the selection and leaves the warning on.
 
 - With **Containers** enabled, **Works in** lists your containers. Enabled extensions always
-  have access to the original container. Every other container starts with access off.
-  Spaces that share a container use the same switch.
+  have access to the original container. Separate profiles start with access off.
+  **Copy profile extensions** gives a new container the enabled extensions allowed in
+  its profile’s ordinary session at creation. Turn it off to start empty. Later changes
+  are independent. Spaces that share a container use the same switches.
 - **Allow in private windows** lets the extension see or change activity in private
   windows opened from Spaces that share the original history. Other private sessions
   do not inherit this grant.
