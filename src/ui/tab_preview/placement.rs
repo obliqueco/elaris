@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{AppState, Cx, El, GAP, LABELS, PADDING, THUMBNAIL_ASPECT, Tab};
-use crate::ui::{horizontal_tabs, sidebar};
+use crate::ui::{horizontal_tabs, sidebar, theme};
 use elaris_ui::{Align, Side, tok::space};
 
 const WIDTH: f32 = 266.0;
@@ -29,13 +29,19 @@ impl Placement {
             (Side::Bottom, GAP, max_width, bottom + GAP)
         } else {
             let [x, width] = cx.window_layout_with(&key, |[x, _, w, _]| [x, w])?;
-            let right = cx.layout_with("sidebar", |[x, _, w, _]| x + w)?;
-            let gap = (right - (x + width)).max(0.0) + GAP;
-            let space = w - EDGE - x - width - gap;
-            if space >= MIN_WIDTH {
-                (Side::Right, gap, WIDTH.min(space), EDGE)
-            } else if x - GAP - max_width >= EDGE {
-                (Side::Left, GAP, max_width, EDGE)
+            let [sidebar_left, sidebar_right] =
+                cx.layout_with("sidebar", |[x, _, w, _]| [x, x + w])?;
+            let right_gap = (sidebar_right - (x + width)).max(0.0) + GAP;
+            let right_space = w - EDGE - x - width - right_gap;
+            let left_gap = if state.sidebar_on_right() && x >= sidebar_left {
+                x - sidebar_left + GAP - theme::SIDEBAR_PAGE_PADDING
+            } else {
+                GAP
+            };
+            if right_space >= MIN_WIDTH {
+                (Side::Right, right_gap, WIDTH.min(right_space), EDGE)
+            } else if x - left_gap - max_width >= EDGE {
+                (Side::Left, left_gap, max_width, EDGE)
             } else {
                 (Side::Bottom, GAP, max_width, EDGE)
             }

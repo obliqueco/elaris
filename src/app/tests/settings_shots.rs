@@ -441,6 +441,9 @@ pub(super) fn cases(
                 "spaces-delete-original",
                 "spaces-delete-named",
                 "spaces-delete-used",
+                "spaces-delete-favourites",
+                "spaces-delete-favourites-few",
+                "spaces-delete-favourites-all",
                 "spaces-swipe",
                 "spaces-pull",
                 "spaces-pull-part",
@@ -1201,6 +1204,9 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         | "spaces-edit"
         | "spaces-delete"
         | "spaces-delete-shared"
+        | "spaces-delete-favourites"
+        | "spaces-delete-favourites-few"
+        | "spaces-delete-favourites-all"
         | "spaces-swipe"
         | "spaces-pull"
         | "spaces-pull-part" => "elaris://newtab",
@@ -1853,6 +1859,9 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         | "spaces-edit"
         | "spaces-delete"
         | "spaces-delete-shared"
+        | "spaces-delete-favourites"
+        | "spaces-delete-favourites-few"
+        | "spaces-delete-favourites-all"
         | "spaces-swipe"
         | "spaces-pull"
         | "spaces-pull-part" => {
@@ -1902,6 +1911,40 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     state.browser.focus_space(target);
                     state.open_space_editor(Some(target), tx);
                     state.ask_delete_space(tx);
+                }
+                "spaces-delete-favourites"
+                | "spaces-delete-favourites-few"
+                | "spaces-delete-favourites-all" => {
+                    state.browser.rename_space(home, "Personal");
+                    let sites = [
+                        ("https://mail.example/", "Inbox"),
+                        ("https://calendar.example/", "Calendar"),
+                        ("https://code.example/reviews", "Reviews"),
+                        ("https://code.example/issues", "Issues"),
+                        ("https://chat.example/", "Chat"),
+                        ("https://docs.example/", "Documents"),
+                        ("https://music.example/", "Music"),
+                        ("https://news.example/", "News"),
+                    ];
+                    let count = if key.ends_with("few") { 2 } else { sites.len() };
+                    for (url, title) in &sites[..count] {
+                        state
+                            .browser
+                            .restore_tab_into(
+                                url,
+                                title,
+                                true,
+                                crate::tab::TabSection::Favourite,
+                                work,
+                                owner,
+                            )
+                            .unwrap();
+                    }
+                    state.open_space_editor(Some(work), tx);
+                    state.ask_delete_space(tx);
+                    if key.ends_with("all") {
+                        state.show_all_stranded_favourites(tx);
+                    }
                 }
                 "spaces-swipe" => state.spaces_ui.set_position_for_capture(0.45),
                 "spaces-pull" | "spaces-pull-part" => {

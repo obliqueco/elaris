@@ -551,9 +551,10 @@ help with Wayland layer presentation issues; it does not disable GPU sharing.
 
 ## Keyboard shortcuts
 
-Type `>` first in the address bar to list every action below, searchable by name, with its current
-key beside it. Up and Down move, Enter runs, and
-Escape, Tab, or Backspace on an empty search leave it.
+Type `>` first in the address bar to search commands by name and see their current shortcuts.
+The command palette excludes menu-only actions such as `hibernate_tab_menu`. Use Up and Down
+to select a command and Enter to run it. Press Escape or Tab to leave the palette, or Backspace
+when the search is empty.
 
 Settings → Keyboard shortcuts lists every action with its keys. Click the keys, then press the new
 chord: Backspace removes the action's keys, Escape or a click elsewhere cancels, and the reset button
@@ -602,6 +603,15 @@ next tab in the current space. Control+Tab and Control+Shift+Tab preview recentl
 tabs until you release Control. Rebind each direction separately in **Settings → Keyboard shortcuts**.
 With a `mod` binding, release Command on macOS or Control on Linux to select the tab.
 Function keys and Linux `alt` chords without a primary modifier switch immediately.
+
+To hibernate tabs, select them with Ctrl-click (Command-click on macOS) or Shift-click for a range,
+then press `mod+alt+s`. With no selection, this hibernates the active tab. You can also right-click
+a tab and press `Z`. This affects the selection only if you right-click one of its tabs. If a page
+asks to stay open, choosing Stay cancels the whole batch.
+
+In **Settings → Keyboard shortcuts**, change **Hibernate tab or selection** and **Hibernate from
+tab menu** independently. The menu accepts one letter, written as `menu+z` in the configuration
+file. It only works while the tab menu is open.
 
 Escape remains contextual. Use `mod+k` to search commands by name, including
 ones without a default shortcut. Numbered shortcuts follow the current order of tabs and spaces.
@@ -661,6 +671,7 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `open_file` | `mod+o` |
 | `close_tab` | `mod+w` |
 | `hibernate_tab` | `mod+alt+s` |
+| `hibernate_tab_menu` | `menu+z` |
 | `back_to_pinned_page` | `mod+shift+h` |
 | `close_pinned_tab` | `mod+shift+w` |
 | `toggle_pin` | `mod+shift+p` |

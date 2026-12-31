@@ -50,9 +50,11 @@ def show(args: argparse.Namespace) -> None:
     pinned = dependencies.pinned_rust_channel()
     toolchains = f"stable and {pinned}" if pinned and pinned != "stable" else "stable"
     ui.info(f"Ensure rustup and Rust ({toolchains}) with rustfmt and Clippy.")
-    if not args.ui:
+    if args.ui:
+        ui.info("Disable automatic submodule updates in this worktree if submodules are uninitialized.")
+    else:
         ui.info("Update the pinned Ladybird submodule, check its compiler and prepare its Rust toolchain.")
-    ui.info("Enable automatic submodule updates in this checkout if submodule.recurse is unset.")
+        ui.info("Enable automatic submodule updates in this worktree if submodule.recurse is unset.")
     if args.build or args.run:
         command.append("--run" if args.run else "--build")
         if args.jobs:

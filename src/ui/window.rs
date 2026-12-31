@@ -275,13 +275,24 @@ pub(super) fn toasts(
     }
 }
 
+fn page_overlay_origin(state: &AppState) -> [f32; 2] {
+    let mut origin = viewport::page_origin(state);
+    if state.browser.peek.is_none()
+        && viewport::floating_toolbar(state)
+        && sidebar::header::shown(state)
+    {
+        origin[1] = origin[1].max(state.page_inset() + theme::COMPACT_TOOLBAR_HEIGHT);
+    }
+    origin
+}
+
 pub(super) fn page_overlays(
     state: &AppState,
     theme: &theme::Theme,
     reduced_motion: bool,
     overlays: &mut Vec<El>,
 ) {
-    let origin = viewport::page_origin(state);
+    let origin = page_overlay_origin(state);
     overlays.extend(find::view(state, reduced_motion, origin));
     sidebar::header::zoom_hud(state, theme, origin, overlays);
 }
@@ -320,7 +331,7 @@ fn collect_overlays(
     overlays.extend(permission_prompt::view(
         state,
         theme,
-        viewport::page_origin(state),
+        page_overlay_origin(state),
     ));
     form_picker::view(state, theme, overlays, reduced_motion);
     page_dialog::view(state, theme, overlays);

@@ -130,7 +130,39 @@ pub(crate) fn present(state: &AppState, tx: &mut Tx, open: bool) {
     };
     menus.waits.set(0);
     menus.showing.set(true);
-    let Request { at, menu, answer } = request;
+    let Request {
+        at,
+        mut menu,
+        mut answer,
+    } = request;
+    for (action, chord) in crate::shortcuts::native_menu_bindings(state, tx) {
+        let key = super::item::key_equivalent(chord);
+        let primary =
+            !chord.menu && !chord.control && !chord.alt_only && chord.function_number().is_none();
+        let mods = elaris_ui::Mods {
+            cmd: primary,
+            logo: primary && cfg!(target_os = "macos"),
+            ctrl: chord.control || (primary && !cfg!(target_os = "macos")),
+            alt: chord.option,
+            shift: chord.shift,
+        };
+        if menu.entries().iter().any(|entry| {
+            matches!(entry,
+                elaris_ui::PopupEntry::Item(row) if row.hidden_key() == Some((chord.key, mods))
+                    || (key.is_some() && row.key_equivalent_shortcut() == key.as_ref())
+            )
+        }) {
+            continue;
+        }
+        let id = answer.picks.len().to_string();
+        menu = menu.item(
+            PopupItem::new(id, crate::shortcuts::title(action))
+                .hidden_key_equivalent(chord.key, mods),
+        );
+        answer.picks.push(Some(std::rc::Rc::new(move |state, tx| {
+            crate::shortcuts::dispatch(state, action, tx);
+        })));
+    }
     tx.popup_menu(
         menu,
         at,

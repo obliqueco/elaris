@@ -7,6 +7,7 @@ use elaris_ui::{Env, GesturePhase, Runtime, WheelEvent};
 use elaris_session::spaces::SpaceId;
 
 use super::*;
+use crate::app::space_actions::SpaceConfirm;
 
 /// A window with two spaces, the first on screen, laid out.
 fn window() -> Runtime<AppState> {
@@ -995,7 +996,7 @@ fn the_space_editor_lists_the_search_providers_of_the_profile_picked() {
 }
 
 #[test]
-fn the_last_space_of_a_profile_can_change_it_but_not_be_deleted_with_its_favourites() {
+fn the_last_space_of_a_profile_can_change_it_and_asks_before_deleting_its_favourites() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(crate::storage::Paths::for_profile_root(root.path())).unwrap();
     let (work, play) = (host.create("Work").unwrap(), host.create("Play").unwrap());
@@ -1019,9 +1020,12 @@ fn the_last_space_of_a_profile_can_change_it_but_not_be_deleted_with_its_favouri
     let tx = &mut Tx::default();
     state.open_space_editor(Some(space), tx);
     state.ask_delete_space(tx);
+    assert!(matches!(
+        &state.spaces_ui.editor.as_ref().unwrap().confirm,
+        Some(SpaceConfirm::Favourites { delete, .. }) if delete.favourites() == [favourite]
+    ));
     state.delete_space_confirmed(tx);
-    let error = state.spaces_ui.editor.as_ref().unwrap().error.as_deref();
-    assert!(error.is_some_and(|error| error.contains("Work mail")));
+    state.cancel_delete_space();
     assert!(state.browser.spaces().get(space).is_some());
     assert_eq!(state.browser.space_profile(space), work);
 

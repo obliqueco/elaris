@@ -119,41 +119,47 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             );
         }
         menu = menu.separator();
-        if let Some(sleepable) = state
+        let bookmarkable = state
             .browser
             .tab(tab)
-            .filter(|candidate| !candidate.is_internal() && !candidate.asleep)
-        {
-            let bookmarked = state
-                .is_bookmarked(sleepable)
-                .then(|| sleepable.url.clone());
-            menu = menu
-                .item(
-                    MenuItem::new(if bookmarked.is_some() {
-                        "Remove Bookmark"
-                    } else {
-                        "Bookmark Tab"
-                    })
-                    // On a bookmarked page the shortcut edits the bookmark instead.
-                    .shortcut_if(active && bookmarked.is_none(), Shortcut::BookmarkPage)
-                    .on_select_tx(move |state: &mut AppState, tx| {
-                        state.dismiss_context_menu();
-                        match &bookmarked {
-                            Some(url) => state.remove_tab_bookmark(tab, url, tx),
-                            None => state.bookmark_tab_with_toast(tab, false, tx),
-                        }
-                    }),
+            .filter(|candidate| !candidate.is_internal() && !candidate.asleep);
+        if let Some(page) = bookmarkable {
+            let bookmarked = state.is_bookmarked(page).then(|| page.url.clone());
+            menu = menu.item(
+                MenuItem::new(if bookmarked.is_some() {
+                    "Remove Bookmark"
+                } else {
+                    "Bookmark Tab"
+                })
+                // On a bookmarked page the shortcut edits the bookmark instead.
+                .shortcut_if(active && bookmarked.is_none(), Shortcut::BookmarkPage)
+                .on_select_tx(move |state: &mut AppState, tx| {
+                    state.dismiss_context_menu();
+                    match &bookmarked {
+                        Some(url) => state.remove_tab_bookmark(tab, url, tx),
+                        None => state.bookmark_tab_with_toast(tab, false, tx),
+                    }
+                }),
+            );
+        }
+        let targets = state.hibernate_targets(Some(tab));
+        if !targets.is_empty() {
+            menu = menu.item(
+                MenuItem::new(if targets.len() > 1 {
+                    "Hibernate Selected Tabs"
+                } else {
+                    "Hibernate"
+                })
+                .shortcut_if(
+                    active && targets == state.hibernate_targets(None),
+                    Shortcut::SleepTab,
                 )
-                .item(
-                    MenuItem::new("Hibernate")
-                        .shortcut_if(active, Shortcut::SleepTab)
-                        .disabled(state.browser.private)
-                        .on_select(move |state: &mut AppState| {
-                            state.dismiss_context_menu();
-                            state.sleep_now(tab);
-                        }),
-                )
-                .separator();
+                .disabled(state.browser.private || state.is_mini())
+                .on_select(move |state: &mut AppState| state.hibernate(Some(tab))),
+            );
+        }
+        if bookmarkable.is_some() || !targets.is_empty() {
+            menu = menu.separator();
         }
         if let Some(page) = state.browser.tab(tab)
             && app::opens_in_containers(&page.url)
@@ -940,14 +946,31 @@ mod tests {
     }
 
     #[test]
+    fn hibernate_omits_the_shortcut_when_the_selection_excludes_the_active_tab() {
+        let mut state = AppState::new(Some("https://one.example/"));
+        let active = state.browser.active_tab().unwrap().id();
+        let second = state.browser.open_tab("https://two.example/").unwrap();
+        let third = state.browser.open_tab("https://three.example/").unwrap();
+        state.browser.activate_tab(active);
+        state.tab_selection = vec![second, third];
+        state.open_context_menu(Some(active), PointerPress { x: 120.0, y: 60.0 });
+        assert!(rows(state).contains(&("Hibernate".to_owned(), None)));
+    }
+
+    #[test]
     fn another_tabs_menu_and_a_folders_show_no_shortcuts() {
         let mut state = AppState::new(Some("https://one.example/"));
         let other = state.browser.active_tab().unwrap().id();
         let tab = state.browser.open_tab("https://two.example/").unwrap();
         state.browser.activate_tab(tab);
+        state.tab_selection = vec![other, tab];
         state.open_context_menu(Some(other), PointerPress { x: 120.0, y: 60.0 });
         let shown = rows(state);
-        assert!(shown.iter().any(|(label, _)| label == "Close Tab"));
+        assert!(
+            shown
+                .iter()
+                .any(|(label, _)| label == "Hibernate Selected Tabs")
+        );
         assert_eq!(hinted(&shown), []);
 
         let mut state = AppState::new(Some("https://one.example/"));

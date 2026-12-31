@@ -1440,3 +1440,351 @@ fn an_address_error_shows_until_another_page_does() {
     assert!(state.sync_page_ui());
     assert!(state.address_error.is_none());
 }
+
+fn answer_hibernate(
+    state: &mut AppState,
+    fake: &crate::engine::FakeEngine,
+    id: TabId,
+    approved: bool,
+) {
+    assert!(state.browser.tab(id).unwrap().awaiting_close);
+    fake.updates
+        .send(crate::engine::Update::CloseDecision(id, approved))
+        .unwrap();
+    let polled = state.browser.poll();
+    state.poll_tab_close(&polled, &mut Tx::default());
+}
+
+fn right_click_tab(ui: &mut elaris_ui::Runtime<AppState>, tab: TabId) {
+    let [x, y, w, h] = ui.presented(&format!("tab-{}", tab.raw())).unwrap().0;
+    ui.secondary_down(x + w / 2., y + h / 2.);
+    ui.secondary_up(x + w / 2., y + h / 2.);
+    ui.frame(0.1);
+    assert_eq!(ui.state.context_menu().unwrap().0, Some(tab));
+}
+
+#[test]
+fn hibernate_menu_key_reaches_the_focused_editor() {
+    for (key, field) in [('l', "omnibox-input"), ('f', crate::ui::HISTORY_SEARCH)] {
+        let mut state = AppState::new(Some("elaris://history"));
+        let tab = state.browser.open_tab("two.example").unwrap();
+        let (engine, _fake) = crate::engine::Engine::fake();
+        state.browser.connect(engine);
+        state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
+        let mut ui = sidebar_window(state);
+        ui.set_on_key_capture(Some(crate::shortcuts::capture));
+        ui.on_key = Some(crate::shortcuts::on_key);
+        right_click_tab(&mut ui, tab);
+        ui.key(KeyEvent {
+            key: Key::Command(key),
+            mods: command(),
+        });
+        settle(&mut ui);
+        assert!(ui.state.context_menu().is_none());
+        if key == 'f' {
+            // A pointer menu can also open while the History search field has focus.
+            right_click_tab(&mut ui, tab);
+        }
+        ui.update(|_, tx| assert_eq!(tx.focused(), Some(field)));
+        ui.key(KeyEvent {
+            key: Key::Text("z".into()),
+            mods: Mods::default(),
+        });
+        ui.frame(0.1);
+        let input = if key == 'l' {
+            &ui.state.omnibox.input
+        } else {
+            &ui.state.history_page.input
+        };
+        assert_eq!(input.text, "z");
+        assert!(ui.state.closing_tabs.is_empty());
+    }
+}
+
+#[test]
+fn hibernate_menu_key_targets_the_right_clicked_tab_or_its_selection() {
+    use elaris_ui::Key;
+    let (mut state, tabs) = six_tabs();
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    let mut ui = sidebar_window(state);
+    ui.set_on_key_capture(Some(crate::shortcuts::capture));
+    ui.on_key = Some(crate::shortcuts::on_key);
+    for &id in &tabs[1..4] {
+        ui.state.browser.tab_mut(id).unwrap().engine.pending_load = None;
+    }
+    let z = KeyEvent {
+        key: Key::Text("z".into()),
+        mods: Mods::default(),
+    };
+
+    click_tab(&mut ui, tabs[1], command());
+    click_tab(&mut ui, tabs[2], command());
+    click_tab(&mut ui, tabs[0], command());
+    assert_eq!(selected(&ui.state), tabs[1..3]);
+    right_click_tab(&mut ui, tabs[3]);
+    ui.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    ui.frame(0.1);
+    assert!(ui.state.context_menu().is_none());
+    ui.key(z.clone());
+    ui.frame(0.1);
+    assert!(ui.state.closing_tabs.is_empty());
+
+    right_click_tab(&mut ui, tabs[3]);
+    ui.key(z.clone());
+    ui.frame(0.1);
+    assert!(ui.state.context_menu().is_none());
+    answer_hibernate(&mut ui.state, &fake, tabs[3], true);
+    assert_eq!(selected(&ui.state), tabs[1..3]);
+    right_click_tab(&mut ui, tabs[1]);
+    assert!(
+        ui.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("Hibernate Selected Tabs"))
+    );
+    ui.key(z);
+    ui.frame(0.1);
+    assert!(ui.state.context_menu().is_none());
+    assert_eq!(ui.state.browser.active_tab().map(Tab::id), Some(tabs[0]));
+    for &id in &tabs[1..3] {
+        answer_hibernate(&mut ui.state, &fake, id, true);
+    }
+    let requested: Vec<_> = ui
+        .state
+        .browser
+        .space_tabs()
+        .filter(|t| t.engine.sleep_requested)
+        .map(Tab::id)
+        .collect();
+    assert_eq!(requested, tabs[1..4]);
+}
+
+#[test]
+fn hibernate_shortcut_waits_for_every_page_before_moving_to_an_unselected_tab() {
+    let (mut state, tabs) = six_tabs();
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    for &id in &tabs[..2] {
+        state.browser.tab_mut(id).unwrap().engine.pending_load = None;
+    }
+    state.tab_selection = tabs[..5].to_vec();
+    state.browser.tab_mut(tabs[4]).unwrap().asleep = true;
+
+    for approved in [false, true] {
+        let shortcut = KeyEvent {
+            key: Key::Command('s'),
+            mods: Mods {
+                alt: true,
+                ..command()
+            },
+        };
+        assert!(crate::shortcuts::on_key(
+            &mut state,
+            &shortcut,
+            &mut Tx::default()
+        ));
+        answer_hibernate(&mut state, &fake, tabs[0], true);
+        assert!(state.browser.tab(tabs[1]).unwrap().awaiting_close);
+        assert!(
+            state
+                .browser
+                .tabs()
+                .iter()
+                .all(|t| !t.engine.sleep_requested)
+        );
+        answer_hibernate(&mut state, &fake, tabs[1], approved);
+        assert_eq!(
+            state.browser.active_tab().map(Tab::id),
+            Some(if approved { tabs[5] } else { tabs[0] })
+        );
+        for &id in &tabs {
+            assert_eq!(
+                state.browser.tab(id).unwrap().engine.sleep_requested,
+                approved && tabs[..4].contains(&id)
+            );
+        }
+    }
+}
+
+#[test]
+fn hibernate_shortcut_ignores_an_unselected_tabs_menu() {
+    let (mut state, tabs) = six_tabs();
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    state.tab_selection = tabs[1..3].to_vec();
+    let mut ui = sidebar_window(state);
+    ui.set_on_key_capture(Some(crate::shortcuts::capture));
+    ui.on_key = Some(crate::shortcuts::on_key);
+    for &id in &tabs[1..4] {
+        ui.state.browser.tab_mut(id).unwrap().engine.pending_load = None;
+    }
+    right_click_tab(&mut ui, tabs[3]);
+    ui.key(KeyEvent {
+        key: Key::Command('s'),
+        mods: Mods {
+            alt: true,
+            ..command()
+        },
+    });
+    ui.frame(0.1);
+    for &id in &tabs[1..3] {
+        answer_hibernate(&mut ui.state, &fake, id, true);
+    }
+    assert!(ui.state.closing_tabs.is_empty());
+    assert!(ui.state.context_menu().is_none());
+}
+
+#[test]
+fn hibernate_menu_key_reaches_a_focused_web_form() {
+    use crate::engine::{Command, TabUpdate, ViewCommand};
+
+    let (mut ui, fake) = super::page_undo::window();
+    ui.set_on_key_capture(Some(crate::shortcuts::capture));
+    let id = ui.state.browser.input_page().unwrap();
+    ui.state
+        .browser
+        .tab_mut(id)
+        .unwrap()
+        .update(TabUpdate::ImeCaret(Some([1, 1, 1, 1])));
+    right_click_tab(&mut ui, id);
+    ui.key(KeyEvent {
+        key: Key::Text("z".into()),
+        mods: Mods::default(),
+    });
+    ui.frame(0.1);
+    assert!(fake.commands.try_iter().any(|command| matches!(command,
+        Command::View(tab, ViewCommand::Key(key)) if tab == id && key.pressed
+    )));
+    assert!(ui.state.closing_tabs.is_empty());
+}
+
+#[test]
+fn escape_dismisses_the_tab_menu_while_a_web_page_has_focus() {
+    let (mut ui, _fake) = super::page_undo::window();
+    ui.set_on_key_capture(Some(crate::shortcuts::capture));
+    let id = ui.state.browser.input_page().unwrap();
+    right_click_tab(&mut ui, id);
+    ui.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    ui.frame(0.1);
+    assert!(ui.state.context_menu().is_none());
+}
+
+#[test]
+fn switching_spaces_retires_the_previous_tab_menu_and_its_targets() {
+    let (mut state, tabs) = six_tabs();
+    let work = state
+        .browser
+        .create_space("Work", None, None, state.browser.active_profile())
+        .unwrap();
+    state.tab_selection = tabs[..2].to_vec();
+    let mut ui = sidebar_window(state);
+    right_click_tab(&mut ui, tabs[0]);
+    ui.update(|state, tx| state.switch_space(work, tx));
+    settle(&mut ui);
+    assert!(ui.state.context_menu().is_none());
+    assert!(ui.state.hibernate_targets(Some(tabs[0])).is_empty());
+}
+
+fn native_tab_menu(ui: &mut elaris_ui::Runtime<AppState>, tab: TabId) {
+    use crate::ui::components::menu::{present_native, with_native};
+    with_native(|| {
+        right_click_tab(ui, tab);
+        ui.poll = Some(|state, _, tx| {
+            present_native(state, tx, true);
+            false
+        });
+        ui.frame(0.1);
+    });
+}
+
+fn hidden_binding(ui: &elaris_ui::Runtime<AppState>, key: char, mods: Mods) -> Option<&str> {
+    use elaris_ui::PopupEntry;
+    ui.popup_menu()
+        .unwrap()
+        .entries()
+        .iter()
+        .find_map(|entry| match entry {
+            PopupEntry::Item(item) if item.hidden_key() == Some((key, mods)) => Some(item.id()),
+            _ => None,
+        })
+}
+
+#[test]
+fn native_hibernate_keys_target_the_selection_and_the_menu_tab_separately() {
+    use elaris_core::keybindings::Chord;
+    let option = Mods {
+        alt: true,
+        ..command()
+    };
+    for (key, mods) in [
+        ('s', option),
+        ('j', option),
+        ('ü', command()),
+        ('z', Mods::default()),
+    ] {
+        let (mut state, tabs) = six_tabs();
+        let (engine, fake) = crate::engine::Engine::fake();
+        state.browser.connect(engine);
+        state.settings.keybindings.insert(
+            "hibernate_tab".into(),
+            vec![
+                Chord::new('s', false, true),
+                Chord::new('j', false, true),
+                Chord::new('ü', false, false),
+            ],
+        );
+        state.claim_keybindings();
+        state.tab_selection = tabs[1..3].to_vec();
+        for &id in &tabs[1..4] {
+            state.browser.tab_mut(id).unwrap().engine.pending_load = None;
+        }
+        let mut ui = sidebar_window(state);
+        native_tab_menu(&mut ui, tabs[3]);
+        let id = hidden_binding(&ui, key, mods)
+            .unwrap_or_else(|| panic!("missing native binding for {key}"))
+            .to_owned();
+        ui.resolve_popup(Some(&id)).unwrap();
+        for &tab in if mods.cmd { &tabs[1..3] } else { &tabs[3..4] } {
+            answer_hibernate(&mut ui.state, &fake, tab, true);
+        }
+        assert!(ui.state.closing_tabs.is_empty());
+    }
+}
+
+#[test]
+fn native_hibernate_menu_letter_leaves_focused_forms_alone() {
+    use crate::ui::components::menu::native_row;
+    let (mut ui, _fake) = super::page_undo::window();
+    let id = ui.state.browser.input_page().unwrap();
+    ui.state
+        .browser
+        .tab_mut(id)
+        .unwrap()
+        .update(crate::engine::TabUpdate::ImeCaret(Some([1, 1, 1, 1])));
+    native_tab_menu(&mut ui, id);
+    let menu = ui.popup_menu().unwrap();
+    let row = menu.find(native_row(menu, "Hibernate").unwrap()).unwrap();
+    assert_eq!(
+        row.key_equivalent_shortcut(),
+        Some(&"mod+alt+s".parse().unwrap())
+    );
+    assert!(hidden_binding(&ui, 'z', Mods::default()).is_none());
+}
+
+#[test]
+fn native_hibernate_menu_letter_leaves_history_search_alone() {
+    let mut state = AppState::new(Some("elaris://history"));
+    let tab = state.browser.open_tab("two.example").unwrap();
+    let mut ui = sidebar_window(state);
+    ui.update(|_, tx| tx.focus(crate::ui::HISTORY_SEARCH, false));
+    settle(&mut ui);
+    ui.update(|_, tx| assert_eq!(tx.focused(), Some(crate::ui::HISTORY_SEARCH)));
+    native_tab_menu(&mut ui, tab);
+    assert!(hidden_binding(&ui, 'z', Mods::default()).is_none());
+}

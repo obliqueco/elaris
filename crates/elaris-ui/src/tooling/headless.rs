@@ -228,6 +228,7 @@ fn publish_run(args: &Args, script: &[Ev], timeline: &Timeline, scale: f32, size
         events: script.iter().map(Ev::public).collect(),
         scale,
         fps: timeline.fps,
+        realtime: args.realtime,
         size,
         start: timeline.start_frame as f64 * timeline.dt,
         frames: timeline.frames,

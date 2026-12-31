@@ -3,6 +3,7 @@
 mod editor;
 mod fields;
 pub(crate) mod icon_picker;
+mod stranded;
 mod switcher;
 
 use super::{icons, theme};

@@ -93,18 +93,10 @@ class ElarisWebView final : public WebView::HeadlessWebView {
                 on_remote_layer(0);
             return;
         }
-        WebView::PageHost::create(
-            view_id(),
-            {
-                .on_remote_layer_change =
-                    [this](auto handle) {
-                        if (on_remote_layer)
-                            on_remote_layer(
-                                handle.kind == Compositing::RemoteLayerHostKind::CoreAnimationContext ? handle.id : 0);
-                    },
-                .on_synchronized_resize_frame_held = Elaris::resize_frame_held,
-                .on_synchronized_resize_committed = Elaris::resize_committed,
-            });
+        WebView::PageHost::create(view_id(), [this](auto handle) {
+            if (on_remote_layer)
+                on_remote_layer(handle.kind == Compositing::RemoteLayerHostKind::CoreAnimationContext ? handle.id : 0);
+        });
         auto* host = WebView::PageHost::find(view_id());
         host->add_view(*this);
         host->show_view(this);
@@ -114,7 +106,7 @@ class ElarisWebView final : public WebView::HeadlessWebView {
         auto token = Elaris::claim_resize(id, width, height, [link = m_resize_link, this](uint64_t token) {
             post_to_owner(link, [this, token] {
                 if (auto* host = page_host())
-                    host->commit_synchronized_resize(token);
+                    host->commit_synchronized_resize(token, [token](auto) { Elaris::resize_committed(token); });
                 else
                     Elaris::resize_committed(token);
             });
@@ -125,7 +117,8 @@ class ElarisWebView final : public WebView::HeadlessWebView {
         if (!token)
             return;
         if (auto* host = page_host())
-            host->await_synchronized_resize_frame(token, {width, height});
+            host->await_synchronized_resize_frame(token, {width, height},
+                                                  [token](auto) { Elaris::resize_frame_held(token); });
         else
             Elaris::resize_frame_held(token);
     }

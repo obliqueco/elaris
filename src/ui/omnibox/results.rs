@@ -348,7 +348,7 @@ pub(super) fn glyph_for(state: &AppState, suggestion: &Suggestion, theme: &Theme
                     NewWindow | ReopenClosedTab => &icons::OPEN_TAB,
                     OpenFile => &icons::FOLDER,
                     Close | ClosePinnedTab => &icons::CLOSE,
-                    SleepTab => &icons::BED,
+                    SleepTab | SleepTabMenu => &icons::BED,
                     BackToPinnedPage => &icons::RETURN,
                     Back => &icons::BACK,
                     Forward => &icons::FORWARD,

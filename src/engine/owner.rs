@@ -226,7 +226,9 @@ impl Ownership {
                         Some(key) => owner.runs_granted_extensions() && key == owner.key(),
                     }
             }
-            Command::WindowRequestDone(..) => application && owner.is_engine_default(),
+            Command::ExtensionWindowsReady | Command::WindowRequestDone(..) => {
+                application && owner.is_engine_default()
+            }
             Command::Open(tab, _, context, ..) => {
                 // The lease must be of the profile the context is in, or it protects another's.
                 let leased = context.lease.as_ref().map_or(

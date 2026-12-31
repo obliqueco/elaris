@@ -1,3 +1,130 @@
+static bool remounted_private_cleanup(std::filesystem::path const& root) {
+    namespace fs = std::filesystem;
+    using Elaris::PrivateDownloads;
+    auto generations = root / "private-remount";
+    auto mounted = root / "removable";
+    auto offline = root / "disconnected";
+    auto stage = [&](fs::path const& generation, int id, bool change_device = false) {
+        auto name = "." + generation.filename().string() + "." + std::to_string(id) +
+                    ".16eeedab-e9ec-4850-9b99-55ce7ba6b8f7.download";
+        struct stat info{};
+        if (::stat(mounted.c_str(), &info) ||
+            !(std::ofstream(generation / "destinations", std::ios::app)
+              << static_cast<uint64_t>(info.st_dev) + change_device << ':' << info.st_ino << '\t' << name << '\t'
+              << mounted.string() << '\n') ||
+            !(std::ofstream(mounted / name) << "private"))
+            return fs::path{};
+        return mounted / name;
+    };
+
+    // A remount can change both device and inode. An empty directory or a different copy
+    // from this generation is not proof that the journalled copy was removed.
+    PrivateDownloads remount;
+    if (!remount.create(generations) || !fs::create_directory(mounted))
+        return false;
+    auto copy = stage(remount.path(), 42, true);
+    auto decoy =
+        mounted / ("." + remount.path().filename().string() + ".42.16eeedab-e9ec-4850-9b99-55ce7ba6b8f8.download");
+    if (copy.empty() || !std::ofstream(remount.path() / "cleanup.pending") || !remount.remove(generations))
+        return false;
+    fs::rename(mounted, offline);
+    if (!fs::create_directory(mounted) || PrivateDownloads::recover(generations) || !(std::ofstream(decoy) << "keep") ||
+        PrivateDownloads::recover(generations) || !fs::exists(decoy))
+        return false;
+    fs::create_hard_link(offline / copy.filename(), copy);
+    if (PrivateDownloads::recover(generations) || !fs::exists(copy) || !fs::remove(offline / copy.filename()) ||
+        !PrivateDownloads::recover(generations) || fs::exists(remount.path()) || fs::exists(copy) ||
+        !fs::remove(decoy) || !fs::remove(offline))
+        return false;
+
+    // Only one of the two directories can be available at a time.
+    PrivateDownloads alternating;
+    if (!alternating.create(generations))
+        return false;
+    auto journal = alternating.path() / "destinations";
+    auto first = stage(alternating.path(), 44, true);
+    if (first.empty())
+        return false;
+    auto first_size = fs::file_size(journal);
+    fs::rename(mounted, offline);
+    if (!fs::create_directory(mounted))
+        return false;
+#ifdef __linux__
+    // Staging and removing an exact basename need no permission to list the directory.
+    if (::chmod(mounted.c_str(), 0300))
+        return false;
+#endif
+    auto second = stage(alternating.path(), 45);
+    if (second.empty() || !std::ofstream(alternating.path() / "cleanup.pending") || !alternating.remove(generations) ||
+        PrivateDownloads::recover(generations) || fs::exists(second) || fs::file_size(journal) != first_size ||
+        !fs::exists(offline / first.filename()) || !fs::remove(mounted))
+        return false;
+    fs::rename(offline, mounted);
+    // Persist the last removal even if the marker blocks teardown, then simulate a crash after marker deletion.
+    auto marker = alternating.path() / "cleanup.pending";
+    auto link = root / "held-marker";
+    fs::create_hard_link(marker, link);
+    if (PrivateDownloads::recover(generations) || fs::exists(first) || !fs::exists(journal) ||
+        fs::file_size(journal) != 0 || !fs::remove(link) || !fs::remove(marker))
+        return false;
+    return PrivateDownloads::recover(generations) && !fs::exists(alternating.path()) && !fs::exists(first) &&
+           fs::remove(generations) && fs::remove(mounted);
+}
+
+// A failed staged deletion must survive reset, an unavailable mount and a different directory at the same path.
+static bool deferred_private_cleanup(std::filesystem::path const& root) {
+    namespace fs = std::filesystem;
+    auto generations = root / "private-retry";
+    auto destination = root / "private\tdestination";
+    auto offline = root / "unmounted";
+    Elaris::PrivateDownloads live, next;
+    if (!live.create(generations) || !fs::create_directory(destination))
+        return false;
+    auto directory = live.path();
+    auto journal = directory / "destinations";
+    auto partial = directory / "partial";
+    auto staged =
+        destination / ("." + directory.filename().string() + ".42.16eeedab-e9ec-4850-9b99-55ce7ba6b8f7.download");
+    struct stat info{};
+    if (::stat(destination.c_str(), &info) ||
+        !(std::ofstream(journal) << static_cast<uint64_t>(info.st_dev) << ':' << info.st_ino << '\t'
+                                 << destination.string() << '\n') ||
+        !std::ofstream(directory / "cleanup.pending") || !(std::ofstream(partial) << "private") ||
+        !(std::ofstream(staged) << "private"))
+        return false;
+    fs::rename(destination, offline);
+    if (!live.remove(generations) || fs::exists(partial) || !fs::exists(journal) || !next.create(generations) ||
+        Elaris::PrivateDownloads::recover(generations) || !fs::exists(journal))
+        return false;
+    // After a crash there may also be local partials to clear while the drive is unavailable.
+    if (!(std::ofstream(partial) << "private") || !fs::create_directory(destination) ||
+        !(std::ofstream(staged) << "keep") || Elaris::PrivateDownloads::recover(generations) || fs::exists(partial) ||
+        !fs::exists(journal) || !fs::remove(staged) || !fs::remove(destination))
+        return false;
+    fs::rename(offline, destination);
+    // Two legacy records share a mountpoint and inode. The offline device is listed first.
+    auto device = static_cast<uint64_t>(info.st_dev);
+    auto record = [&](uint64_t dev) {
+        return std::to_string(dev) + ':' + std::to_string(info.st_ino) + '\t' + destination.string() + '\n';
+    };
+    auto missing = record(device ^ 1);
+    fs::rename(staged, offline);
+    if (!(std::ofstream(journal) << missing << record(device)) || !(std::ofstream(staged) << "second"))
+        return false;
+    if (Elaris::PrivateDownloads::recover(generations) || fs::exists(staged))
+        return false;
+    std::ifstream remaining(journal);
+    if (std::string(std::istreambuf_iterator<char>(remaining), {}) != missing)
+        return false;
+    // A renumbered device still needs its own staged copy before the remaining record can retire.
+    if (Elaris::PrivateDownloads::recover(generations) || !fs::exists(journal))
+        return false;
+    fs::rename(offline, staged);
+    return Elaris::PrivateDownloads::recover(generations) && !fs::exists(staged) && !fs::exists(directory) &&
+           next.remove(generations) && fs::remove(generations) && fs::remove(destination) &&
+           remounted_private_cleanup(root);
+}
+
 // Runs in a child that the test ends with SIGKILL, so nothing it owns is released in an orderly way.
 static bool kill_child(ElarisLadybird* bridge, std::string const& origin, std::string_view phase,
                        std::filesystem::path const& profile, std::filesystem::path const& destination) {

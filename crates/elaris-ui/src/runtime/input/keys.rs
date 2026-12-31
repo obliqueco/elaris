@@ -25,7 +25,7 @@ impl RuntimeCore {
         if matches!(ev.key, crate::Key::Enter | crate::Key::Escape) && composing { return Handled; }
         // The window's keymap, before anything that has focus (`App::on_key_capture`).
         if app.has_on_key_capture() && !composing && !app.playground_typing() {
-            one.text_focused = self.focused_input().is_some() && !self.focused_input_read_only() && !self.focused_input_disabled();
+            one.text_focused = self.editable_input_focused();
             one.window_modal = self.has_window_modal();
             let took = Tx::took(app.on_key_capture(ev, one), one);
             one.text_focused = false;
@@ -236,15 +236,19 @@ impl RuntimeCore {
         }, one)
     }
 
-    /// Offer `ev` to the focused text field's `El::on_input_key` handler. If it consumes the key
-    /// and changes the field's text or caret, keep the caret in view after the commit, as an
-    /// editor-handled edit does.
+    pub(in crate::runtime) fn editable_input_focused(&self) -> bool {
+        self.focused_input().is_some() && !self.focused_input_read_only() && !self.focused_input_disabled()
+    }
+
     /// Whether the currently focused element (if mounted) is marked disabled (`El::disabled`
     /// or `El::aria_disabled`) on itself or any ancestor.
     pub(in crate::runtime) fn focused_input_disabled(&self) -> bool {
         self.focused_index().is_some_and(|i| self.node_disabled(i))
     }
 
+    /// Offer `ev` to the focused text field's `El::on_input_key` handler. If it consumes the key
+    /// and changes the field's text or caret, keep the caret in view after the commit, as an
+    /// editor-handled edit does.
     pub(in crate::runtime) fn run_input_key(&mut self, app: &mut dyn AppDriver, ev: &KeyEvent, one: &mut Tx) -> bool {
         if self.focused_input_disabled() { return false; }
         let Some((f, access)) = self.focused_input().and_then(|input| Some((input.key.clone()?, input.access.clone()))) else {

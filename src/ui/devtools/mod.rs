@@ -17,7 +17,7 @@ pub(in crate::ui) use picker::{highlight, picker};
 
 use crate::app::AppState;
 use crate::browser::devtools::{Panel, State};
-use crate::tab::TabId;
+use crate::tab::{Tab, TabId};
 use crate::ui::components::controls::keyboard_reachable;
 use crate::ui::components::rule::hairline;
 use crate::ui::theme::Theme;
@@ -139,6 +139,47 @@ fn switch(state: &mut AppState, id: TabId, index: usize) {
     }
 }
 
+pub(super) const MIN_WIDTH: f32 = 304.0;
+
+/// The width beside the tab strip and the part the docks can share. Reserve space
+/// even with Find closed so opening it never resizes the page.
+pub(super) fn panel_space(state: &AppState) -> (f32, f32) {
+    let sidebar = if state.horizontal_tabs() || state.sidebar.collapsed {
+        0.0
+    } else {
+        state.sidebar.width
+    };
+    let available = super::window::size(state)[0] - sidebar;
+    let insets = if sidebar == 0.0 { 2.0 } else { 1.0 } * state.page_inset();
+    let page = if state.browser.displayed_split().is_some() {
+        2.0 * super::find::MIN_WIDTH + crate::browser::split::DIVIDER
+    } else {
+        super::find::MIN_WIDTH
+    };
+    (available, (available - insets - page).max(0.0))
+}
+
+fn width(state: &AppState, tab: &Tab) -> (f32, f32) {
+    let Some(tools) = tab.devtools.as_deref() else {
+        return (0.0, MIN_WIDTH);
+    };
+    let (available, budget) = panel_space(state);
+    let extension = super::extension_sidebar::panel_width(state);
+    let mut limit = available * 0.72;
+    if tab.responsive().is_some() {
+        limit = limit.min(available - 320.0 - 2.0 * state.page_inset());
+    }
+    let limit = limit.max(MIN_WIDTH).min((budget - extension).max(0.0));
+    (tools.width.max(MIN_WIDTH).min(limit), limit)
+}
+
+pub(in crate::ui) fn panel_width(state: &AppState) -> f32 {
+    state
+        .browser
+        .active_tab()
+        .map_or(0.0, |tab| width(state, tab).0)
+}
+
 pub(super) fn view(
     state: &AppState,
     cx: &mut Cx<AppState>,
@@ -148,18 +189,7 @@ pub(super) fn view(
     let tab = state.browser.active_tab()?;
     let t = tab.devtools.as_deref()?;
     let id = tab.id();
-    let sidebar = if state.horizontal_tabs() || state.sidebar.collapsed {
-        0.0
-    } else {
-        state.sidebar.width
-    };
-    let available = super::window::size(state)[0] - sidebar;
-    let mut limit = available * 0.72;
-    if tab.responsive().is_some() {
-        limit = limit.min(available - 320.0 - 2.0 * state.page_inset());
-    }
-    let limit = limit.max(304.0);
-    let width = t.width.clamp(304.0, limit);
+    let (width, limit) = width(state, tab);
     let handle = el()
         .key("devtools-resize")
         .absolute(-5.0, 0.0)
@@ -177,7 +207,9 @@ pub(super) fn view(
                     } else {
                         drag.data - drag.dx
                     };
-                    tools(s, id).width = target.clamp(304.0, limit);
+                    if limit > MIN_WIDTH {
+                        tools(s, id).width = target.clamp(MIN_WIDTH, limit);
+                    }
                 }
             }
         });

@@ -1090,3 +1090,75 @@ fn a_page_tooltip_shows_by_the_pointer_in_each_pane() {
         assert!((0.0..=24.0).contains(&gap), "{title} is {gap} from {at:?}");
     }
 }
+
+fn date_picker(input_type: &str, value: &str, maximum: &str) -> (Runtime<AppState>, FakeEngine) {
+    let (mut window, fake) = page_window();
+    let tab = window.state.browser.active_tab().unwrap().id();
+    let picker = FormPicker::Date {
+        input_type: input_type.into(),
+        value: value.into(),
+        minimum: String::new(),
+        maximum: maximum.into(),
+    };
+    fake.updates
+        .send(Update::FormPicker(tab, Some((11, picker))))
+        .unwrap();
+    window.update_if(|state, tx| crate::app::poll(state, 1.0, tx));
+    settle(&mut window);
+    window.update(|_, tx| tx.focus("page-picker-value", false));
+    window.frame(0.016);
+    assert_eq!(window.presented_focus_key(), Some("page-picker-value"));
+    fake.commands.try_iter().for_each(drop);
+    (window, fake)
+}
+
+fn picker_replies(fake: &FakeEngine) -> Vec<Option<Vec<u8>>> {
+    fake.commands
+        .try_iter()
+        .filter_map(|command| match command {
+            Command::View(
+                _,
+                ViewCommand::ReplyToPicker {
+                    request_id: 11,
+                    response,
+                },
+            ) => Some(response),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn enter_in_a_time_picker_submits_a_valid_value_once() {
+    let (mut window, fake) = date_picker("time", "09:30:00", "09:30");
+    press(&mut window, Key::Enter);
+    settle(&mut window);
+    assert_eq!(picker_replies(&fake), [Some(b"09:30:00".to_vec())]);
+
+    let (mut window, fake) = date_picker("time", "09:30:01", "09:30");
+    press(&mut window, Key::Enter);
+    settle(&mut window);
+    assert!(picker_replies(&fake).is_empty(), "past the maximum");
+    assert!(window.state.form_picker.is_some());
+}
+
+#[test]
+fn a_date_picker_keeps_clear_after_its_initial_value_is_emptied() {
+    let (mut window, fake) = date_picker("date", "2026-06-01", "");
+    for _ in 0.."2026-06-01".len() {
+        press(&mut window, Key::Backspace);
+    }
+    settle(&mut window);
+    let [x, y, w, h] = window
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.role == "button" && e.label.as_deref() == Some("Clear"))
+        .expect("Clear stays while the page still holds a value")
+        .rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    window.pointer_move(x, y);
+    window.pointer_down(x, y);
+    window.pointer_up(x, y);
+    settle(&mut window);
+    assert_eq!(picker_replies(&fake), [Some(Vec::new())]);
+}

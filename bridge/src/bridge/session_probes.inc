@@ -72,16 +72,28 @@ extern "C" int32_t elaris_ladybird_test_pause_transfer(ElarisLadybirdView* handl
     return fail("no matching resumable transfer");
 }
 
-// Only inspect closed stores. A query error or a surviving row leaves the identity fenced.
-static bool empty_store(std::filesystem::path const& path, char const* query) {
+// Only inspect closed stores.
+static bool store_query_returns(std::filesystem::path const& path, char const* query, int expected) {
     sqlite3* db{};
     int rc = sqlite3_open_v2(path.string().c_str(), &db, SQLITE_OPEN_READONLY, nullptr);
     sqlite3_stmt* statement{};
-    bool empty = rc == SQLITE_OK && sqlite3_prepare_v2(db, query, -1, &statement, nullptr) == SQLITE_OK &&
-                 sqlite3_step(statement) == SQLITE_DONE;
+    bool matches = rc == SQLITE_OK && sqlite3_prepare_v2(db, query, -1, &statement, nullptr) == SQLITE_OK &&
+                   sqlite3_step(statement) == expected;
     sqlite3_finalize(statement);
     sqlite3_close(db);
-    return empty;
+    return matches;
+}
+
+// A query error or a surviving row leaves the identity fenced.
+static bool empty_store(std::filesystem::path const& path, char const* query) {
+    return store_query_returns(path, query, SQLITE_DONE);
+}
+
+extern "C" bool elaris_ladybird_test_only_saved_download(char const* database, uint64_t id) {
+    auto sql = "SELECT 1 FROM Downloads JOIN DownloadRequestContexts USING (id, url, temporary_destination) "
+               "WHERE (SELECT count(*) FROM Downloads) = 1 AND id = " +
+               std::to_string(id);
+    return store_query_returns(database, sql.c_str(), SQLITE_ROW);
 }
 
 // Where the session's own data lives: the root it was opened in, which belongs to its profile and is not the
@@ -124,6 +136,23 @@ extern "C" int32_t elaris_ladybird_test_crash_in_session_write(ElarisLadybird* b
     ::_exit(exit_code);
 }
 
+// Fail the second upsert so the transaction must also roll back the download row.
+extern "C" int32_t elaris_ladybird_test_block_download_writes(ElarisLadybird* bridge, uint64_t id, bool block,
+                                                              uint64_t only) {
+    if (!bridge || !on_owner_thread(bridge) || !bridge->sessions.contains(id))
+        return fail("unknown session");
+    auto path = session_data_root(bridge, id) / "Ladybird.db";
+    auto filter = only == UINT64_MAX ? "" : "WHEN NEW.id = " + std::to_string(only) + " ";
+    auto sql = block ? "CREATE TRIGGER reject_download BEFORE INSERT ON DownloadRequestContexts " + filter +
+                           "BEGIN SELECT RAISE(ABORT, 'blocked download write'); END"
+                     : "DROP TRIGGER reject_download";
+    sqlite3* db{};
+    bool ok = sqlite3_open_v2(path.string().c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK &&
+              sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
+    sqlite3_close(db);
+    return ok ? succeed() : fail("cannot change the download write probe");
+}
+
 // Whether the session's database opens, passes SQLite's integrity check and shows nothing of an interrupted write.
 extern "C" int32_t elaris_ladybird_test_session_database_intact(ElarisLadybird* bridge, uint64_t id) {
     if (!bridge || !on_owner_thread(bridge) || !bridge->sessions.contains(id))
@@ -159,7 +188,7 @@ extern "C" int32_t elaris_ladybird_test_clear_session(ElarisLadybird* bridge, ui
     auto& session = *bridge->sessions.at(id);
     if (category != ClearCategory::HttpCache && category != ClearCategory::SiteData)
         return fail("unknown clear category");
-    if (session.file_downloader().has_active_downloads())
+    if (session.file_downloader().blocks_session_operation(WebView::FileDownloader::SessionOperation::Clear))
         return fail("clear blocked by downloads");
     auto& roots = *bridge->roots.at(id);
     if (!bridge->clearing.contains(id)) {
@@ -249,7 +278,7 @@ extern "C" int32_t elaris_ladybird_test_view_permission(ElarisLadybirdView* hand
         return fail("invalid permission probe");
     auto& session = handle->view->session();
     *blocked = blocked_by_policy(*handle->bridge, session, *name);
-    auto found = session.permission_manager->decision(*name, url->origin());
+    auto found = session.permission_manager->site_permission(*name, url->origin()).decision;
     *decision = found == WebView::PermissionDecision::Allow ? 1 : found == WebView::PermissionDecision::Block ? 2 : 0;
     return succeed();
 }

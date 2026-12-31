@@ -16,6 +16,8 @@ pub struct Chord {
     /// Option on macOS, Alt elsewhere.
     pub option: bool,
     pub control: bool,
+    /// An unmodified letter that only a menu may handle.
+    pub menu: bool,
     /// Alt with neither `mod` nor `ctrl`. Stored but inactive on macOS.
     pub alt_only: bool,
 }
@@ -27,7 +29,16 @@ impl Chord {
             shift,
             option,
             control: false,
+            menu: false,
             alt_only: false,
+        }
+    }
+
+    pub const fn menu_letter(key: char) -> Self {
+        assert!(key.is_ascii_alphabetic());
+        Self {
+            menu: true,
+            ..Self::new(key.to_ascii_lowercase(), false, false)
         }
     }
 
@@ -81,6 +92,13 @@ impl Chord {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut parts: Vec<&str> = text.split('+').map(str::trim).collect();
         let key = parts.pop().unwrap_or_default().to_ascii_lowercase();
+        if let [scope] = parts.as_slice()
+            && scope.eq_ignore_ascii_case("menu")
+            && let [letter] = key.as_bytes()
+            && letter.is_ascii_alphabetic()
+        {
+            return Ok(Self::menu_letter(char::from(*letter)));
+        }
         let (mut primary, mut shift, mut option) = (false, false, false);
         let mut control = false;
         for part in parts {
@@ -146,6 +164,9 @@ impl fmt::Display for Chord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(n) = self.function_number() {
             return write!(f, "{}f{n}", if self.shift { "shift+" } else { "" });
+        }
+        if self.menu {
+            return write!(f, "menu+{}", self.key);
         }
         if self.alt_only {
             let shift = if self.shift { "+shift" } else { "" };
@@ -260,6 +281,7 @@ mod tests {
     #[test]
     fn displays_as_it_parses() {
         for text in [
+            "menu+z",
             "mod+tab",
             "f6",
             "shift+f6",

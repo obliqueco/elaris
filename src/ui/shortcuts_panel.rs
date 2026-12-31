@@ -35,7 +35,7 @@ pub(crate) fn view(
     if !state.shortcut_cheatsheet_open {
         return None;
     }
-    let list = shortcuts::settings_list();
+    let list = shortcuts::command_list();
     let anchor = AnchoredPanel::new(state, cx, "shortcuts-panel", frontmost);
     let panel = anchor
         .surface(theme)
@@ -139,7 +139,7 @@ fn on_key(state: &mut AppState, event: &elaris_ui::KeyEvent, tx: &mut elaris_ui:
     if tx.key_repeat() && matches!(event.key, Key::Enter | Key::Escape) {
         return true;
     }
-    let rows = shortcuts::settings_list();
+    let rows = shortcuts::command_list();
     if let Some(next) = move_selection(event, Some(state.shortcut_cheatsheet_selected), rows.len())
     {
         state.shortcut_cheatsheet_selected = next;

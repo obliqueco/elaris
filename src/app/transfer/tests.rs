@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::app::space_actions::SpaceConfirm;
 use crate::browser::{folders::Node, split::Split};
 use crate::tab::Tab;
 use elaris_core::context::ProfileId;
@@ -1619,9 +1620,13 @@ fn a_space_keeps_its_profile_while_its_favourite_moves() {
         TabSection::Favourite
     );
     source.ask_delete_space(tx);
-    source.delete_space_confirmed(tx);
     let editor = source.spaces_ui.editor.as_ref().unwrap();
-    assert!(editor.error.as_ref().unwrap().contains("No other Space"));
+    assert!(editor.error.is_none());
+    assert!(matches!(
+        editor.confirm,
+        Some(SpaceConfirm::Favourites { .. })
+    ));
+    source.delete_space_confirmed(tx);
     assert!(source.browser.spaces().contains(home) && source.browser.spaces().contains(space));
 }
 

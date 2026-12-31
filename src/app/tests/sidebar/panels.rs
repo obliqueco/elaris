@@ -379,7 +379,7 @@ fn home_and_end_move_the_highlight_in_both_panels() {
     }
     window.update(crate::ui::toggle_shortcut_cheatsheet);
     settle(&mut window);
-    let last = crate::shortcuts::settings_list().len() - 1;
+    let last = crate::shortcuts::command_list().len() - 1;
     for (button, index) in [(Key::End, last), (Key::Home, 0)] {
         window.key(key(button));
         settle(&mut window);

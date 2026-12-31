@@ -342,6 +342,13 @@ fn area_items(state: &AppState, area: ToolbarArea, bar: Bar) -> &[ToolbarItem] {
     }
 }
 
+pub(in crate::ui) fn bookmarks_in_sidebar(state: &AppState) -> bool {
+    let item = ToolbarItem::Bookmarks;
+    (header::start_in_sidebar(state) && state.toolbar().start.contains(&item))
+        || (state.toolbar().end.contains(&item)
+            && !shown_elsewhere(state, ToolbarArea::End, Bar::Vertical, item))
+}
+
 /// Whether a hidden sidebar's toolbar already shows `item`, so that `area` leaves it out: its end
 /// skips what its start has, and the floating sidebar's bottom row skips what its end has.
 fn shown_elsewhere(state: &AppState, area: ToolbarArea, bar: Bar, item: ToolbarItem) -> bool {

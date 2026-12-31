@@ -211,3 +211,62 @@ fn zoom_hud_in_a_collapsed_sidebar_window_does_not_hold_the_sidebar_open() {
     assert!(element_rect(&runtime, "sidebar-peek").is_none());
     assert!(element_rect(&runtime, "page-zoom-in").is_some());
 }
+
+#[test]
+fn the_bookmarks_menu_holds_the_peeking_sidebar_open() {
+    use elaris_core::settings::ToolbarArea::{End, Start};
+    use elaris_core::settings::ToolbarItem::Bookmarks;
+
+    for (kept_toolbar, area) in [(false, End), (false, Start), (true, End)] {
+        let mut state = AppState::new(Some("https://one.example/"));
+        state.settings.collapsed_toolbar = kept_toolbar;
+        state.settings.reduce_motion = true;
+        state.settings.toolbar.place(Bookmarks, None, (area, 1));
+        state.sidebar.collapsed = true;
+        let mut runtime = peeking_runtime(state);
+        runtime.on_key = Some(crate::shortcuts::on_key);
+        press_center(&mut runtime, "bookmarks-button");
+        assert!(runtime.state.bookmarks.sidebar_menu);
+        runtime.pointer_move(800.0, 320.0);
+        settle_peek(&mut runtime, 0.05);
+        settle_peek(&mut runtime, 1.0);
+        assert!(
+            element_rect(&runtime, "sidebar-peek").is_some(),
+            "peeking sidebar closed while its bookmarks menu was open"
+        );
+
+        runtime.key(elaris_ui::KeyEvent {
+            key: elaris_ui::Key::Escape,
+            mods: Mods::default(),
+        });
+        settle_peek(&mut runtime, 0.0);
+        assert!(!runtime.state.bookmarks.sidebar_menu);
+        settle_peek(&mut runtime, 0.2);
+        assert!(element_rect(&runtime, "sidebar-peek").is_none());
+    }
+}
+
+#[test]
+fn the_fixed_toolbars_bookmarks_menu_lets_the_peeking_sidebar_close() {
+    use elaris_core::settings::ToolbarArea::{End, Start};
+    use elaris_core::settings::ToolbarItem::Bookmarks;
+
+    for area in [Start, End] {
+        let mut state = AppState::new(Some("https://one.example/"));
+        state.settings.collapsed_toolbar = true;
+        state.settings.reduce_motion = true;
+        state.settings.toolbar.place(Bookmarks, None, (area, 1));
+        state.settings.horizontal_toolbar.end.push(Bookmarks);
+        state.sidebar.collapsed = true;
+        let mut runtime = peeking_runtime(state);
+        runtime.poll = Some(crate::ui::settle_sidebar_peek);
+        runtime.pointer_move(800.0, 320.0);
+        runtime.frame(0.05);
+        assert!(runtime.state.sidebar.peeking);
+
+        press_center(&mut runtime, "bookmarks-button");
+        settle(&mut runtime);
+        assert!(element_rect(&runtime, "sidebar-peek").is_none());
+        assert!(runtime.presented("bookmarks-sidebar-menu-menu").is_some());
+    }
+}

@@ -49,6 +49,30 @@ fn inside(inner: [f32; 4], outer: [f32; 4]) {
 }
 
 #[test]
+fn mini_find_ignores_an_unrendered_extension_sidebar() {
+    use crate::engine::{Engine, Update};
+
+    let mut state = AppState::new(Some("https://example.org"));
+    state.mini = true;
+    state.sidebar.collapsed = true;
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let id = state.browser.active_tab().unwrap().id();
+    fake.updates
+        .send(Update::ExtensionSidebarOpen(id, 1, "Notes".into()))
+        .unwrap();
+    state.browser.poll();
+    assert!(state.browser.shown_sidebar().is_some());
+    state.open_find(&mut Tx::default());
+    let ui = scene(state, (480.0, 360.0));
+    assert!(ui.presented("extension-sidebar").is_none());
+    let [x, _, w, _] = ui.presented("find-bar").unwrap().0;
+    let [left, _, width, _] = ui.presented("page-layout").unwrap().0;
+    assert_eq!(w, theme::FIND_WIDTH);
+    assert!((left + width - (x + w) - theme::FIND_INSET).abs() <= 1.0);
+}
+
+#[test]
 fn mini_find_explains_why_the_page_cannot_be_searched_without_truncation() {
     let check = |url: &str| {
         let mut state = AppState::new(Some(url));

@@ -40,8 +40,10 @@ pub enum Shortcut {
     OpenFile,
     ReopenClosedTab,
     Close,
-    /// Puts the active tab to sleep, showing another awake tab or the blank page.
+    /// Hibernates the current selection or the active tab.
     SleepTab,
+    /// A letter scoped to the open tab context menu.
+    SleepTabMenu,
     /// Puts the active pinned tab or favourite back on its pinned page, as its back arrow does.
     BackToPinnedPage,
     /// Closes the active tab for good in one press, whatever the pinned close setting says.
@@ -172,6 +174,7 @@ pub(super) const DEFAULTS: &[Binding] = &[
     bind(OpenFile, Chord::new('o', false, false)),
     bind(Close, Chord::new('w', false, false)),
     bind(SleepTab, Chord::new('s', false, true)),
+    bind(SleepTabMenu, Chord::menu_letter('z')),
     bind(BackToPinnedPage, Chord::new('h', true, false)),
     bind(ClosePinnedTab, Chord::new('w', true, false)),
     bind(TogglePin, Chord::new('p', true, false)),
@@ -271,7 +274,12 @@ const GROUPS: &[(&str, &[Action])] = &[
             (NewTab, "new_tab", "New tab"),
             (ReopenClosedTab, "reopen_closed_tab", "Reopen closed tab"),
             (Close, "close_tab", "Close tab"),
-            (SleepTab, "hibernate_tab", "Hibernate tab"),
+            (SleepTab, "hibernate_tab", "Hibernate tab or selection"),
+            (
+                SleepTabMenu,
+                "hibernate_tab_menu",
+                "Hibernate from tab menu",
+            ),
             (
                 BackToPinnedPage,
                 "back_to_pinned_page",
@@ -514,6 +522,10 @@ pub(super) fn names() -> impl Iterator<Item = (Shortcut, &'static str)> {
 }
 
 impl Shortcut {
+    pub fn menu_only(self) -> bool {
+        self == Self::SleepTabMenu
+    }
+
     /// The action's name in `[keybindings]`.
     pub fn name(self) -> Option<&'static str> {
         names()

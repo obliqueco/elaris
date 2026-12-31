@@ -192,6 +192,10 @@ impl Runtime {
                 }
                 None
             }
+            Command::ExtensionWindowsReady => {
+                self.ladybird.extension_windows_ready();
+                None
+            }
             Command::WindowRequestDone(id, result) => {
                 self.ladybird.window_request_done(id, result);
                 None
@@ -495,6 +499,7 @@ impl Runtime {
             | Command::Processes(_)
             | Command::MeasureMemory(_)
             | Command::ReportWindow(_)
+            | Command::ExtensionWindowsReady
             | Command::WindowRequestDone(..)
             | Command::SetExtensionAccess(_)
             | Command::Extensions(..)

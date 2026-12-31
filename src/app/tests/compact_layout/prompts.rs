@@ -307,3 +307,232 @@ fn extension_prompt_hides_the_permission_prompt_until_it_closes() {
         "permission prompt did not return after the extension prompt closed"
     );
 }
+
+#[test]
+fn short_prompts_below_find_show_the_requester_and_scroll_to_the_last_choice() {
+    use crate::browser::split::PaneDrop;
+    use elaris_core::settings::AddressBarPosition;
+
+    for mini in [false, true] {
+        let mut state = AppState::new(Some("https://one.example/"));
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        let first = state.browser.active_tab().unwrap().id();
+        let size = if mini {
+            state.mini = true;
+            state.sidebar.collapsed = true;
+            theme::MINI_WINDOW_MIN_SIZE
+        } else {
+            state.set_address_bar(AddressBarPosition::CompactToolbar);
+            let lower = state.browser.open_tab("https://two.example/").unwrap();
+            state.activate(first);
+            state.place_split_tab(lower, 1);
+            assert!(state.browser.move_pane(1, 0, PaneDrop::Below));
+            theme::WINDOW_MIN_SIZE
+        };
+        let id = state.browser.active_tab().unwrap().id();
+        state.browser.tab_mut(id).unwrap().permission_prompt =
+            Some(std::sync::Arc::new(elaris::engine_api::PermissionPrompt {
+                request_id: 1,
+                origin: "https://host.example".into(),
+                requesting_origin: "https://camera.example".into(),
+                key: "camera".into(),
+                os_denied: false,
+            }));
+        let mut ui = scene(state, size);
+        ui.poll = Some(crate::app::poll);
+        ui.set_system_reduced_motion(true);
+        ui.update(|state, tx| state.open_find(tx));
+        settle(&mut ui);
+        let [_, fy, _, fh] = ui.presented("find-bar").unwrap().0;
+        let [x, y, w, h] = ui.presented("website-permission").unwrap().0;
+        assert!(mini || fy > size.1 / 2.0);
+        assert!(y >= fy + fh && y + h <= size.1);
+        let title = ui
+            .elements()
+            .into_iter()
+            .find(|e| {
+                e.text
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("https://camera.example embedded"))
+            })
+            .unwrap();
+        let [left, top, width, _] = title.rect;
+        inside(
+            [left, top, width, elaris_ui::tok::type_::TITLE.line_px()],
+            title.visible,
+        );
+
+        ui.wheel(x + w / 2.0, y + h / 2.0, -1000.0);
+        settle(&mut ui);
+        let block = ui
+            .elements()
+            .into_iter()
+            .find(|e| e.role == "button" && e.label.as_deref() == Some("Never allow"))
+            .unwrap();
+        inside(block.rect, block.visible);
+        let [x, y, w, h] = block.rect;
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.0);
+        assert!(fake.commands.try_iter().any(|command| matches!(command,
+            Command::View(tab, ViewCommand::ReplyToPermission { request_id: 1, choice: Some(false), .. }) if tab == id
+        )));
+    }
+}
+
+#[test]
+fn permission_prompt_keeps_the_requester_and_choices_visible_beside_both_docks() {
+    let mut state = AppState::new(Some("https://host.example/"));
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let id = state.browser.active_tab().unwrap().id();
+    state.browser.toggle_devtools(id, false);
+    fake.updates
+        .send(crate::engine::Update::ExtensionSidebarOpen(
+            id,
+            1,
+            "Notes".into(),
+        ))
+        .unwrap();
+    state.browser.poll();
+    state.browser.tab_mut(id).unwrap().permission_prompt =
+        Some(std::sync::Arc::new(elaris::engine_api::PermissionPrompt {
+            request_id: 1,
+            origin: "https://host.example".into(),
+            requesting_origin: "https://camera.example".into(),
+            key: "camera".into(),
+            os_denied: false,
+        }));
+
+    let ui = scene(state, (1088.0, 640.0));
+    assert!(ui.presented("page-layout").unwrap().0[2] <= 64.0);
+    let card = ui.presented("website-permission").unwrap().0;
+    for dock in ["devtools", "extension-sidebar"] {
+        let [x, ..] = ui.presented(dock).unwrap().0;
+        inside(card, [0.0, 0.0, x, 640.0]);
+    }
+    let title = ui
+        .elements()
+        .into_iter()
+        .find(|e| {
+            e.text
+                .as_deref()
+                .is_some_and(|s| s.starts_with("https://camera.example embedded"))
+        })
+        .unwrap();
+    assert!(title.visible[2] >= 160.0);
+    inside(title.rect, title.visible);
+    inside(title.rect, card);
+    for name in ["Always allow", "Allow while visiting", "Never allow"] {
+        inside(button(&ui, name), card);
+    }
+}
+
+#[test]
+fn moving_a_live_permission_prompt_restarts_the_delay_until_the_dock_settles() {
+    use crate::engine::Update;
+
+    let mut state = AppState::new(Some("https://one.example/"));
+    state.sidebar.width = theme::SIDEBAR_MAX_WIDTH;
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let id = state.browser.active_tab().unwrap().id();
+    state.browser.tab_mut(id).unwrap().permission_prompt =
+        Some(std::sync::Arc::new(elaris::engine_api::PermissionPrompt {
+            request_id: 1,
+            origin: "https://one.example".into(),
+            requesting_origin: "https://one.example".into(),
+            key: "camera".into(),
+            os_denied: false,
+        }));
+    let size = (theme::SIDEBAR_MAX_WIDTH + 580.0, 640.0);
+    let mut ui = Runtime::new(state, crate::ui::view, size, Env::default());
+    ui.poll = Some(crate::app::poll);
+    ui.set_system_reduced_motion(true);
+    let armed = |ui: &Runtime<AppState>| {
+        ui.elements()
+            .into_iter()
+            .find(|e| {
+                e.role == "button" && e.label.as_deref() == Some("Always allow") && !e.exiting
+            })
+            .unwrap()
+            .focusable
+    };
+    let delay = theme::PERMISSION_PROMPT_ARM_SECONDS;
+    ui.frame(0.0);
+    assert!(!armed(&ui));
+    ui.frame(delay);
+    assert!(armed(&ui));
+    let original = ui.presented("website-permission").unwrap().0;
+
+    fake.updates
+        .send(Update::ExtensionSidebarOpen(id, 1, "Notes".into()))
+        .unwrap();
+    ui.frame(0.0);
+    let narrow = ui.presented("website-permission").unwrap().0;
+    assert!(narrow[2] < original[2]);
+    assert!(!armed(&ui));
+    let [x, y, w, h] = button(&ui, "Always allow");
+    ui.pointer_down(x + w / 2.0, y + h / 2.0);
+    ui.pointer_up(x + w / 2.0, y + h / 2.0);
+    ui.frame(delay * 0.75);
+    assert!(!fake.commands.try_iter().any(|command| matches!(
+        command,
+        Command::View(_, ViewCommand::ReplyToPermission { .. })
+    )));
+
+    // At the minimum card width, widening the dock only moves the card left.
+    ui.update(|state, _| state.browser.resize_extension_sidebar(340.0));
+    ui.frame(0.0);
+    let shifted = ui.presented("website-permission").unwrap().0;
+    assert!(shifted[0] < narrow[0] && shifted[2] == narrow[2]);
+    ui.frame(delay * 0.5);
+    assert!(!armed(&ui));
+    ui.frame(delay);
+    assert!(armed(&ui));
+
+    ui.update(|state, _| assert!(state.browser.close_extension_sidebar()));
+    ui.frame(0.0);
+    assert_eq!(ui.presented("website-permission").unwrap().0, original);
+    assert!(!armed(&ui));
+    ui.frame(delay);
+    assert!(armed(&ui));
+}
+
+#[test]
+fn external_link_actions_fit_when_the_left_split_is_too_narrow() {
+    let mut state = AppState::new(Some("https://one.example/"));
+    state.settings.sidebar_side = elaris_core::settings::SidebarSide::Right;
+    state.sidebar.width = theme::SIDEBAR_MAX_WIDTH;
+    let first = state.browser.active_tab().unwrap().id();
+    let second = state.browser.open_tab("https://two.example/").unwrap();
+    state.activate(first);
+    state.place_split_tab(second, 1);
+    state.activate(first);
+    state.browser.tab_mut(first).unwrap().external_url =
+        Some(std::sync::Arc::new(elaris::engine_api::ExternalUrl {
+            request_id: 1,
+            origin: "https://one.example".into(),
+            application: "Mail".into(),
+            url: "mailto:a@example.org".into(),
+            unavailable: false,
+        }));
+
+    let size = theme::WINDOW_MIN_SIZE;
+    let ui = scene(state, size);
+    let card = ui.presented("external-link").unwrap().0;
+    let pane = ui
+        .presented(&format!("web-pane-{}", first.raw()))
+        .unwrap()
+        .0;
+    assert!(card[2] > pane[2]);
+    inside(card, [0.0, 0.0, size.0, size.1]);
+    let cancel = button(&ui, "Cancel");
+    let open = button(&ui, "Open");
+    inside(cancel, card);
+    inside(open, card);
+    assert!(cancel[0] + cancel[2] <= open[0]);
+}

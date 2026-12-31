@@ -501,6 +501,44 @@ fn bookmarks_being_read_stay_in_place_as_another_becomes_the_first() {
 }
 
 #[test]
+fn bookmarks_can_be_dragged_after_the_open_folder_is_deleted() {
+    let bar = elaris_core::bookmarks::BookmarkId::BAR;
+    let (mut runtime, ids) = forty_bookmarks();
+    runtime.set_system_reduced_motion(true);
+    runtime.update(|state, _| {
+        let folder = state
+            .change_bookmarks(|bookmarks| bookmarks.add_folder(bar, "Deleted", 40))
+            .unwrap();
+        state.bookmarks.page.open_folder(folder);
+        state
+            .change_bookmarks(|bookmarks| bookmarks.remove(folder))
+            .unwrap();
+    });
+    page_settles(&mut runtime);
+    let row = |id: elaris_core::bookmarks::BookmarkId| {
+        let key = format!("bookmarks-row-{}", id.get());
+        runtime.presented(&key).expect("the row is on screen").0
+    };
+    let ([x, y, w, h], [_, below, _, height]) = (row(ids[0]), row(ids[1]));
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    let end = below + height - 4.0;
+    runtime.pointer_move(x, y);
+    runtime.pointer_down(x, y);
+    runtime.frame(0.016);
+    runtime.pointer_move(x, end);
+    settle(&mut runtime);
+    assert!(
+        runtime.state.bookmarks.page.drop_mark.is_some(),
+        "the drop line shows between bookmarks"
+    );
+    runtime.pointer_up(x, end);
+    settle(&mut runtime);
+    let bookmarks = runtime.state.bookmarks();
+    let order: Vec<_> = bookmarks.bar().iter().take(2).map(|item| item.id).collect();
+    assert_eq!(order, [ids[1], ids[0]]);
+}
+
+#[test]
 fn thousands_of_bookmarks_mount_a_window_of_rows_and_the_open_menu_stays_anchored() {
     let mut state = AppState::new(Some("elaris://bookmarks"));
     state

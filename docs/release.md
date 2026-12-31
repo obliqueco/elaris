@@ -135,7 +135,7 @@ with training. Ordinary local builds retain `RelWithDebInfo`.
 
 When updating Ladybird, download the three `pgo-profile-*` ZIP artifacts from
 the matching upstream release run before they expire (currently
-[2026.52.1](https://github.com/LadybirdBrowser/ladybird/actions/runs/52178388909)).
+[2026.53.0](https://github.com/LadybirdBrowser/ladybird/actions/runs/52770505739)).
 Check the run's head SHA against the submodule pin. Save the original archives
 under `tools/pgo/<full-pin>/` as `macos-arm64.zip`, `linux-x86_64.zip` and
 `linux-aarch64.zip` (upstream Linux arm64). Verify `shasum -a 256 *.zip` against

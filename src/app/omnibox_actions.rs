@@ -235,6 +235,7 @@ impl super::AppState {
             return;
         }
         self.dismiss_find();
+        self.dismiss_context_menu();
         self.dismiss_page_menu();
         self.downloads_open = false;
         self.shortcut_cheatsheet_open = false;

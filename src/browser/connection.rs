@@ -204,6 +204,9 @@ impl Browser {
         self.invalidate_tab_views();
         // Whether its views are private is the browser's own, whichever handle it was given.
         let engine = engine.in_mode(self.private).for_browser();
+        if let Some(id) = self.window.id {
+            engine.register_extension_window(id);
+        }
         self.engine_error = None;
         self.engine_failure_revision = 0;
         let active = self.active_profile();

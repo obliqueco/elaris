@@ -1,0 +1,17 @@
+--- a/Libraries/LibWebView/HelperProcess.cpp
++++ b/Libraries/LibWebView/HelperProcess.cpp
+@@ -618,7 +618,13 @@
+     auto server = TRY(launch_video_decoder_server_process({}, IsPrivate::No, gpu_device_identity, gpu_render_node, VideoDecoderServerPurpose::CapabilitiesQuery));
+     IPC::RequestTerms terms;
+     terms.time_limit = helper_response_timeout;
+-    auto end_server_on_reply = [server, on_reply = move(on_reply)](IPC::ReplyOr<ByteBuffer> reply) {
++    auto session = Application::default_session().make_weak_ptr();
++    auto end_server_on_reply = [server, session, on_reply = move(on_reply)](IPC::ReplyOr<ByteBuffer> reply) {
++        // A restart can reuse both the Application address and the decoder's child ID.
++        if (!session || !Application::is_initialized() || session.ptr() != &Application::default_session()) {
++            server->shutdown();
++            return;
++        }
+         if (reply.is_error() && reply.error() == IPC::ReplyError::TimedOut) {
+             end_unresponsive_helper(*server);
+         } else {

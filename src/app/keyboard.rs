@@ -68,9 +68,18 @@ impl AppState {
             }
             _ => {}
         }
-        let Some(chord) = shortcuts::chord_of(event, base) else {
+        let chord = if shortcut.menu_only() {
+            shortcuts::menu_letter(event)
+        } else {
+            shortcuts::chord_of(event, base)
+        };
+        let Some(chord) = chord else {
             self.shortcut_recorder.pending = None;
-            self.refuse(unusable_key(event));
+            self.refuse(if shortcut.menu_only() {
+                "Press a single letter without modifiers.".to_owned()
+            } else {
+                unusable_key(event)
+            });
             return true;
         };
         let label = shortcuts::chord_label(chord);

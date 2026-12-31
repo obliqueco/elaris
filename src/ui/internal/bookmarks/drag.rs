@@ -20,7 +20,8 @@ struct Dragged {
 #[derive(Clone, Copy)]
 pub(super) enum Site {
     Tree(usize),
-    Row,
+    /// A row in the list of the folder shown.
+    Row(BookmarkId),
     Search,
     End,
 }
@@ -34,7 +35,7 @@ impl Site {
         ratio: f32,
     ) -> Option<DropPosition> {
         let beside = match self {
-            Site::Row => true,
+            Site::Row(_) => true,
             Site::Tree(depth) => depth > 0 && folders_only,
             Site::Search | Site::End => false,
         };
@@ -93,7 +94,6 @@ pub(super) fn attach(
     let id = item.id;
     let tree = matches!(site, Site::Tree(_));
     let folder = item.is_folder();
-    let parent = state.bookmarks.page.folder;
     let nested = tree && item.children().iter().any(Bookmark::is_folder);
     if !id.is_root() && !matches!(site, Site::End) {
         element = element
@@ -160,7 +160,7 @@ pub(super) fn attach(
     }
     let at = move |drag: &Dragged, ratio: f32| {
         if (folder && !drag.destinations.contains(&id))
-            || (matches!(site, Site::Row) && !drag.destinations.contains(&parent))
+            || matches!(site, Site::Row(parent) if !drag.destinations.contains(&parent))
         {
             return None;
         }

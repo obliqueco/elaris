@@ -644,6 +644,8 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                 !load(one, 308, "read", "normal:normal:empty") || !load(one, 308, "idb/read", "owner:alpha"))
                 return false;
             uint64_t paused{};
+            if (!check(elaris_ladybird_test_block_download_writes(bridge, b, true), "block download writes in B"))
+                return false;
             if (!check(elaris_ladybird_load(two.get(), (origin + "/resumable").c_str()), "start resumable B") ||
                 !pump_until(bridge,
                             [&] {
@@ -657,6 +659,15 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                     return events.session_downloads[b][paused].status == ELARIS_LADYBIRD_DOWNLOAD_PAUSED;
                 }))
                 return fail("pause resumable download of B");
+            if (elaris_ladybird_test_clear_session(bridge, b, ClearCategory::SiteData) >= 0)
+                return fail("paused transfer must block clearing B");
+            other.reset();
+            two.reset();
+            if (elaris_ladybird_close_session(bridge, b) >= 0 ||
+                std::string_view(elaris_ladybird_last_error()) != "session still owns downloads")
+                return fail("refuse to close B without a saved transfer");
+            if (!check(elaris_ladybird_test_block_download_writes(bridge, b, false), "allow download writes in B"))
+                return false;
         } else {
             if (!load(one, 301, "permission", "allowed") || !load(two, 302, "permission", "error:1"))
                 return false;

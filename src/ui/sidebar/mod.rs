@@ -776,6 +776,7 @@ fn peek_held(state: &AppState) -> bool {
         || (state.toolbar_hidden() && address_popover_open(state))
         || state.navigation_menu.is_some()
         || state.reload_menu.is_some()
+        || (state.bookmarks.sidebar_menu && super::toolbar::bookmarks_in_sidebar(state))
         || state.renaming_tab.is_some()
 }
 

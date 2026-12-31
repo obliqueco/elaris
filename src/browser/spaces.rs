@@ -12,10 +12,11 @@
 use std::collections::HashMap;
 
 use elaris_core::context::{ContainerId, ProfileId};
-use elaris_session::internal::InternalPage;
+use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_session::spaces::{SpaceId, SpaceTheme, Spaces};
 
 use super::folders::Node;
+use super::lifecycle::RestoreTarget;
 use super::{Browser, Error};
 use crate::tab::{Site, Tab, TabId, TabSection};
 
@@ -382,7 +383,7 @@ impl Browser {
     }
 
     /// The favourites on screen with `space` that no other space would show once it is deleted.
-    pub(crate) fn favourites_stranded_by(&self, space: SpaceId) -> Vec<String> {
+    pub(crate) fn favourites_stranded_by(&self, space: SpaceId) -> Vec<TabId> {
         let current = self.space_profile(space);
         if self
             .spaces
@@ -395,8 +396,83 @@ impl Browser {
         self.tabs
             .iter()
             .filter(|tab| tab.section() == TabSection::Favourite && tab.profile() == current)
-            .map(|tab| tab.label().to_owned())
+            .map(Tab::id)
             .collect()
+    }
+
+    /// A shared favourite will appear alongside the tabs of every Space using this profile.
+    pub(crate) fn shares_favourite(&self, tab: &Tab, to: SpaceId, profile: ProfileId) -> bool {
+        if self.separate_favourites || tab.section() == TabSection::Favourite {
+            self.tab_in_space(tab, to, profile)
+        } else {
+            self.space_has_profile(tab.space(), profile)
+        }
+    }
+
+    /// Check the whole batch before changing focus or releasing any views. The caller also
+    /// checks saved Settings pages against their profiles' restore preferences.
+    pub(crate) fn check_favourite_move(
+        &self,
+        to: SpaceId,
+        favourites: &[TabId],
+    ) -> Result<(Site, bool), &'static str> {
+        let site = self
+            .space_site(to)
+            .ok_or("This container is unavailable.")?;
+        let target = SpaceTarget::Existing(site.clone());
+        let mut settings = false;
+        for &id in favourites {
+            let tab = self.tab(id).ok_or("The favourites changed. Try again.")?;
+            if !target.replaces(tab) {
+                return Err("Some favourites can’t open in this container.");
+            }
+            let pin = tab
+                .pinned_page()
+                .ok_or("This favourite has no pinned page.")?;
+            match self.restore_target(&pin.url, to, site.profile)? {
+                RestoreTarget::Web(url) if url != pin.url => {
+                    return Err("This favourite can’t reopen at its pinned address.");
+                }
+                RestoreTarget::Internal(route) if route.page() == Some(InternalPage::Settings) => {
+                    if settings
+                        || self.tabs.iter().any(|tab| {
+                            tab.internal.as_ref().and_then(InternalRoute::page)
+                                == Some(InternalPage::Settings)
+                                && self.shares_favourite(tab, to, site.profile)
+                        })
+                    {
+                        return Err("Only one Settings tab can open in a Space.");
+                    }
+                    settings = true;
+                }
+                _ => {}
+            }
+        }
+        Ok((site, settings))
+    }
+
+    /// Reopen the favourites only `space` shows on their pinned pages in its successor.
+    pub(crate) fn move_stranded_favourites(
+        &mut self,
+        space: SpaceId,
+    ) -> Option<HashMap<TabId, TabId>> {
+        let to = self.space_successor(space)?;
+        let favourites = self.favourites_stranded_by(space);
+        if favourites.is_empty() {
+            return Some(HashMap::new());
+        }
+        let (site, _) = self.check_favourite_move(to, &favourites).ok()?;
+        if self.active_space == space {
+            self.focus_space(to);
+        }
+        // Switching Spaces reorders the tabs.
+        let targets = favourites
+            .into_iter()
+            .map(|id| (self.tab_slot(id).expect("checked favourite"), id))
+            .collect();
+        let copies = self.replace_tab_sites(to, site, targets);
+        self.favourites_moved();
+        Some(copies)
     }
 
     /// Adds a space whose pages live in `profile`, which must be one this window registered.
@@ -749,7 +825,7 @@ impl Browser {
         }
         let mut copies = HashMap::with_capacity(targets.len());
         for (index, old) in targets {
-            copies.insert(old, self.reopen_in_site(index, site.clone()));
+            copies.insert(old, self.reopen_in_site(index, space, site.clone()));
         }
         let rebind = |id: &mut TabId| {
             if let Some(&copy) = copies.get(id) {

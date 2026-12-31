@@ -14,6 +14,7 @@ pub struct HeadlessRun {
     pub(crate) events: Vec<TimedEvent>,
     pub(crate) scale: f32,
     pub(crate) fps: f64,
+    pub(crate) realtime: bool,
     pub(crate) size: (f32, f32),
     pub(crate) start: f64,
     pub(crate) frames: usize,
@@ -79,6 +80,9 @@ impl HeadlessRun {
 
     /// Frames per virtual second (`--fps`, default 60).
     pub fn fps(&self) -> f64 { self.fps }
+
+    /// Whether the initial window runs `App::on_ready` after its first frame.
+    pub fn runs_on_ready(&self) -> bool { self.realtime && self.end > 0.0 }
 
     /// The rendered window's viewport in points (`--size`, or the window's own size); the whole
     /// output with `--desktop`.
@@ -339,6 +343,7 @@ mod tests {
             events: Vec::new(),
             scale,
             fps,
+            realtime: false,
             size,
             start: 0.0,
             frames: 0,

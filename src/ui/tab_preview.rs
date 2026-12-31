@@ -263,6 +263,55 @@ mod tests {
     }
 
     #[test]
+    fn right_sidebar_favourite_preview_stays_clear_of_the_sidebar() {
+        use elaris_core::settings::SidebarSide;
+
+        let mut state = AppState::new(Some("one.example"));
+        state.settings.sidebar_side = SidebarSide::Right;
+        let mut favourites = Vec::new();
+        for url in [
+            "elaris://settings",
+            "https://recipes.example/",
+            "https://travel.example/",
+            "https://garden.example/",
+        ] {
+            let id = state.browser.open_tab(url).unwrap();
+            state
+                .browser
+                .move_tab_to(id, TabSection::Favourite, 0)
+                .unwrap();
+            favourites.push(id);
+        }
+        let mut runtime = Runtime::new(state, super::super::view, (1000.0, 640.0), Env::default());
+        runtime.poll = Some(crate::app::poll);
+        runtime.set_system_reduced_motion(true);
+        runtime.frame(0.0);
+        let mut hovered = favourites[0];
+        let mut rightmost = f32::MIN;
+        for id in favourites {
+            if let Some(([x, ..], _)) = runtime.presented(&format!("favourite-{}", id.raw()))
+                && x > rightmost
+            {
+                rightmost = x;
+                hovered = id;
+            }
+        }
+        hover(&mut runtime, hovered, "favourite", 0.01);
+        runtime.frame(0.42);
+        let ([px, _, pw, _], _) = preview(&runtime).expect("preview opens");
+        let ([sx, ..], _) = runtime.presented("sidebar").expect("sidebar rendered");
+        let edge_gap = sx - (px + pw);
+        assert!(
+            edge_gap >= 2.0 - 0.5,
+            "preview overlapped the right sidebar: gap {edge_gap}"
+        );
+        assert!(
+            (edge_gap - 2.0).abs() < 0.5,
+            "preview drifted from the right sidebar: gap {edge_gap}, expected 2"
+        );
+    }
+
+    #[test]
     fn hover_waits_cancels_and_switches_between_sections() {
         let (mut runtime, [regular, second, favourite]) = runtime(false);
         hover(&mut runtime, second, "tab", 0.0);

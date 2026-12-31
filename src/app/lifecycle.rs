@@ -132,6 +132,7 @@ fn start_engine(state: &mut AppState) {
         Ok(engine) if state._profile.is_some() => {
             // Initialize Ladybird alongside the profile workers. No views can open until
             // poll_shields has the first policy for every profile represented here.
+            engine.register_extension_window(state.window_id);
             state.shields.starting = Some(engine);
             crate::engine::wake_all_windows();
         }

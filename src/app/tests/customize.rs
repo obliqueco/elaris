@@ -70,7 +70,7 @@ fn chords_recorded_with_non_english_keys_survive_a_restart() {
         AppState::launch(services, None).remove(0)
     };
     // One action for each letter, with Shift for the capitals.
-    let presses: Vec<_> = crate::shortcuts::settings_list()
+    let presses: Vec<_> = crate::shortcuts::command_list()
         .iter()
         .zip(['ü', 'Ü', 'é', 'É', 'ñ', 'Ñ', 'ß', 'ẞ', 'д', 'Д'])
         .map(|((_, action, _), letter)| (*action, chord(letter, letter.is_uppercase())))
@@ -80,11 +80,17 @@ fn chords_recorded_with_non_english_keys_survive_a_restart() {
         state.toggle_recording(*action);
         assert!(state.record_key(press, None));
     }
+    state.toggle_recording(Shortcut::SleepTabMenu);
+    assert!(state.record_key(&plain(Key::Text("k".into())), None));
     shut_down(&mut state, &mut Tx::default());
     drop(state);
 
     let restarted = launch();
     assert_eq!(restarted.configuration_issue, None);
+    assert_eq!(
+        restarted.settings.keybindings["hibernate_tab_menu"],
+        [Chord::menu_letter('k')]
+    );
     for (action, press) in &presses {
         assert_eq!(
             restarted.settings.keybindings[action.name().unwrap()],
@@ -680,4 +686,41 @@ fn conflicting_config_keys_are_reported_on_their_rows() {
     runtime.frame(0.0);
     assert!(find(&runtime, "shortcut-keys-find").is_some());
     assert!(find(&runtime, "shortcut-reset-find").is_some());
+}
+
+#[test]
+fn the_hibernate_menu_letter_can_be_changed_and_cleared_independently() {
+    let mut state = AppState::new(Some("example.com"));
+    let (engine, _fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    let active = state.browser.active_tab().unwrap().id();
+    let other = state.browser.open_tab("https://other.example/").unwrap();
+    let letter = |s: &str| plain(Key::Text(s.to_owned()));
+    let press = |state: &mut AppState, s: &str| {
+        crate::shortcuts::capture(state, &letter(s), &mut Tx::default())
+    };
+    state.toggle_recording(Shortcut::SleepTabMenu);
+    state.record_key(&chord('s', false), None);
+    assert!(state.shortcut_recorder.problem);
+    state.record_key(&letter("j"), None);
+    assert_eq!(
+        state.settings.keybindings["hibernate_tab_menu"],
+        [Chord::menu_letter('j')]
+    );
+    assert!(!press(&mut state, "j"));
+    state.open_context_menu(Some(other), elaris_ui::PointerPress { x: 20., y: 20. });
+    assert!(!press(&mut state, "z"));
+    state.open_menu_submenu = Some(("sidebar-context-menu".to_owned(), 0));
+    assert!(!press(&mut state, "j"));
+    state.open_menu_submenu = None;
+    assert!(press(&mut state, "j"));
+    assert!(state.browser.tab(other).unwrap().engine.sleep_requested);
+    assert_eq!(state.browser.active_tab().unwrap().id(), active);
+
+    state.clear_shortcut(Shortcut::SleepTabMenu);
+    state.open_context_menu(Some(active), elaris_ui::PointerPress { x: 20., y: 20. });
+    assert!(!press(&mut state, "j"));
+    assert!(!press(&mut state, "z"));
+    state.reset_shortcut(Shortcut::SleepTabMenu);
+    assert!(press(&mut state, "z"));
 }

@@ -234,11 +234,18 @@ impl Browser {
             let container =
                 elaris_core::context::ContainerId::from_raw(session.tab_container(index)?)?;
             let kept = kept_favourites.get(&index).copied();
-            let space = kept.filter(|space| self.spaces.contains(*space));
-            let owner = (
-                space.unwrap_or(spaces[index]),
-                self.site(profile, container)?,
-            );
+            // Shared favourites aren't listed under a Space. Check singleton pages in a
+            // Space that shows this favourite, even when the first has another profile.
+            let saved_space = spaces[index];
+            let space = if let Some(space) = kept.filter(|space| self.spaces.contains(*space)) {
+                space
+            } else if section == TabSection::Favourite && self.space_profile(saved_space) != profile
+            {
+                self.last_space_of(profile).unwrap_or(saved_space)
+            } else {
+                saved_space
+            };
+            let owner = (space, self.site(profile, container)?);
             let home = restore_home.contains(&profile);
             let mut tab = self.saved_page(saved, deferred, section, owner, home)?;
             tab.set_favourite_space(kept);
@@ -564,12 +571,21 @@ impl Browser {
         self.release_view(&tab);
     }
 
-    /// A view's identity belongs to one engine session for life. Reopen the address
-    /// under a fresh identity, leaving the old page's history, title, icon and storage behind.
-    pub(super) fn reopen_in_site(&mut self, index: usize, site: Site) -> TabId {
+    /// A view's identity belongs to one engine session for life. Reopen under a fresh identity.
+    pub(super) fn reopen_in_site(&mut self, index: usize, space: SpaceId, site: Site) -> TabId {
         let old = &self.tabs[index];
         self.decline_pending_install(old);
-        let mut page = if let Some(route) = &old.internal {
+        let moving = old.section() == TabSection::Favourite && old.profile() != site.profile;
+        let mut page = if moving {
+            // Navigation changes the URL before the previous page's title and icon are replaced.
+            let pin = old.pinned_page().expect("checked favourite");
+            let mut page = self
+                .prepare_page(&pin.url, &pin.title, true, (space, site))
+                .expect("checked favourite destination");
+            page.set_favicon(pin.favicon.clone());
+            self.keep_favourite_in(&mut page, space);
+            page
+        } else if let Some(route) = &old.internal {
             let mut page = Tab::new_internal(TabId::next_in(self.window.id), route.clone());
             page.set_space(old.space());
             page.set_site(site);
@@ -586,14 +602,16 @@ impl Browser {
             page.asleep = old.asleep;
             page
         };
-        page.set_pinned_page(old.pinned_page().map(|pinned| PinnedPage {
-            url: pinned.url.clone(),
-            title: String::new(),
-            favicon: None,
-            landing: pinned.landing.clone(),
-        }));
+        if !moving {
+            page.set_favourite_space(old.favourite_space());
+            page.set_pinned_page(old.pinned_page().map(|pinned| PinnedPage {
+                url: pinned.url.clone(),
+                title: String::new(),
+                favicon: None,
+                landing: pinned.landing.clone(),
+            }));
+        }
         page.set_section(old.section());
-        page.set_favourite_space(old.favourite_space());
         page.set_folder(old.folder());
         page.set_custom_title(old.custom_title());
         page.muted = old.muted;

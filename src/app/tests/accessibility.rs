@@ -214,6 +214,71 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
 }
 
 #[test]
+fn deleting_a_space_names_its_favourites_and_every_choice() {
+    for (key, count, listed, extra) in [
+        ("spaces-delete-favourites-few", 2, 2, None),
+        (
+            "spaces-delete-favourites",
+            8,
+            3,
+            Some("Show 5 more favourites"),
+        ),
+        ("spaces-delete-favourites-all", 8, 8, None),
+    ] {
+        let runtime = scene(super::settings_shots::fixture(key), (1080.0, 720.0));
+        assert_named(key, &runtime);
+        let tree = runtime.accessibility_json();
+        let dialog = key_of(&tree, "space-editor-layer");
+        assert_eq!(dialog["name"], "Keep your favourites?");
+        let mut names: Vec<String> = nodes(dialog, "button")
+            .iter()
+            .filter_map(|node| node["name"].as_str().map(str::to_owned))
+            .collect();
+        names.retain(|name| !name.is_empty());
+        for name in [
+            format!("Move {count} favourites"),
+            format!("Remove {count} favourites"),
+            "Cancel".to_owned(),
+        ]
+        .into_iter()
+        .chain(extra.map(str::to_owned))
+        {
+            assert!(names.contains(&name), "{key} has no {name}: {names:?}");
+        }
+        let shown = runtime
+            .elements()
+            .iter()
+            .filter(|element| {
+                element.key.as_deref().is_some_and(|key| {
+                    key.strip_prefix("space-favourite-")
+                        .is_some_and(|id| id.parse::<u64>().is_ok())
+                })
+            })
+            .count();
+        assert_eq!(shown, listed, "{key}");
+    }
+}
+
+#[test]
+fn stranded_favourites_name_an_untitled_internal_pin_by_its_route() {
+    let mut state = super::settings_shots::fixture("spaces-delete-favourites-few");
+    let id = state
+        .browser
+        .favourites_stranded_by(state.browser.active_space())[0];
+    let tab = state.browser.tab_mut(id).unwrap();
+    tab.set_pinned_page(Some(elaris_session::PinnedPage {
+        url: InternalPage::Settings.address().into(),
+        title: String::new(),
+        favicon: None,
+        landing: None,
+    }));
+    let runtime = scene(state, (1080.0, 720.0));
+    let tree = runtime.accessibility_json();
+    let row = key_of(&tree, &format!("space-favourite-{}", id.raw()));
+    assert_eq!(row["name"], InternalPage::Settings.title());
+}
+
+#[test]
 fn new_tab_button_offers_containers_without_space_destinations() {
     let mut state = super::settings_shots::fixture("containers-new-tab-menu");
     state.open_new_tab_menu(elaris_ui::PointerPress { x: 100.0, y: 120.0 });

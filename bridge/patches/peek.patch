@@ -89,11 +89,12 @@
  #include <LibWeb/Page/Page.h>
  #include <LibWeb/Page/PageState.h>
  #include <LibWeb/Painting/BoxViews.h>
-@@ -51,6 +52,11 @@
+@@ -51,6 +52,12 @@
  #include <LibWebCommon/UIEvents/MouseButton.h>
 
  namespace Web {
 +
++extern "C" bool elaris_click_crosses_svg_anchor(DOM::Node const* target, DOM::Node const* link);
 +extern "C" bool elaris_click_crosses_svg_anchor(DOM::Node const* target, DOM::Node const* link)
 +{
 +    return Elaris::crosses_svg_anchor(*target, as<DOM::Element>(*link));
@@ -101,7 +102,7 @@
 
  static EventResult from_rust(DOM::RustFFI::EventResult result)
  {
-@@ -659,7 +665,8 @@
+@@ -659,7 +666,8 @@
              auto navigation = [&] {
                  return HTML::prepare_navigation_from_document(*document, url.release_value(), element.hyperlink_referrer_policy());
              };

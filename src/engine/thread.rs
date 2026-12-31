@@ -216,7 +216,7 @@ fn run<B: Backend>(
                 }
                 startup.options.restore_session_cookies = true;
                 // Read here, as a lock taken among the arguments would be held while it serves.
-                let generation = *shared.restarts();
+                let generation = shared.restarts().count;
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
                     serve(
                         &mut runtime,
@@ -358,8 +358,7 @@ fn begin_generation(
         if !drain(commands, |command| failed.extend(refusal(&command))) {
             return false;
         }
-        *restarts += 1;
-        *restarts
+        restarts.begin()
     };
     shared.tab_memory.reset();
     failed.into_iter().for_each(report);

@@ -84,24 +84,8 @@ fn name(url: &str) -> &str {
 }
 
 fn columns(entry: Option<&Entry>, theme: &Theme, width: f32) -> El {
-    let response = entry.and_then(|e| e.response.as_ref());
-    let transfer = entry.and_then(|e| e.transfer.as_ref());
     let ink = if entry.is_some() {
         theme.text
-    } else {
-        theme.text_muted
-    };
-    let status = match (entry, response) {
-        (None, _) => "Status".into(),
-        _ if transfer.is_some_and(|t| t.error.is_some()) => "Failed".into(),
-        (_, Some(r)) => r.status.to_string(),
-        _ if transfer.is_some() => "—".into(),
-        _ => "Pending".into(),
-    };
-    let status_color = if entry.is_some_and(Entry::failed) {
-        theme.danger
-    } else if response.is_some() {
-        theme.syntax()[2]
     } else {
         theme.text_muted
     };
@@ -121,15 +105,39 @@ fn columns(entry: Option<&Entry>, theme: &Theme, width: f32) -> El {
             cell(entry.map_or("Name", |e| name(&e.request.url)), ink)
                 .grow(1.0)
                 .min_w(0.0),
-        )
-        .child(
+        );
+    if width < 160.0 {
+        return cells;
+    }
+    if width >= 220.0 {
+        cells = cells.child(
             cell(
                 entry.map_or("Method", |e| &e.request.method),
                 theme.text_muted,
             )
             .w(54.0),
-        )
-        .child(cell(&status, status_color).w(52.0));
+        );
+    }
+    let response = entry.and_then(|e| e.response.as_ref());
+    let transfer = entry.and_then(|e| e.transfer.as_ref());
+    let status = match (entry, response) {
+        (None, _) => "Status".into(),
+        _ if transfer.is_some_and(|t| t.error.is_some()) => "Failed".into(),
+        (_, Some(r)) => r.status.to_string(),
+        _ if transfer.is_some() => "—".into(),
+        _ => "Pending".into(),
+    };
+    let status_color = if entry.is_some_and(Entry::failed) {
+        theme.danger
+    } else if response.is_some() {
+        theme.syntax()[2]
+    } else {
+        theme.text_muted
+    };
+    cells = cells.child(cell(&status, status_color).w(52.0));
+    if width < 290.0 {
+        return cells;
+    }
     if width >= 520.0 {
         cells = cells.child(
             cell(

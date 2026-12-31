@@ -61,6 +61,27 @@ impl AppState {
         send_policy(engine, &shared.shields, config)
     }
 
+    pub(super) fn startup_waits_for_shields(&self, profile: ProfileId) -> bool {
+        if self
+            .browser
+            .profile_engine(profile)
+            .is_none_or(|engine| !engine.waiting_for_shields)
+        {
+            return false;
+        }
+        let Ok(services) = self.other_services(profile) else {
+            return false;
+        };
+        let shared = services.as_ref().map_or(&self.shared, |s| s.shared());
+        // A failed load with blocking enabled needs user intervention. Otherwise
+        // poll_shields can still open the views, even with blocking disabled.
+        !shared.shields.can_open(false)
+            || shared.shields.failure().is_none()
+            || !shared
+                .read_settings(|settings| settings.content_blocking.enabled)
+                .unwrap_or(self.settings.content_blocking.enabled)
+    }
+
     pub(super) fn poll_shields(&mut self, tx: &mut Tx) -> bool {
         if self.site_permissions_open
             && let Some(tab) = self.browser.active_tab()
@@ -123,11 +144,14 @@ impl AppState {
             }
             let engine = self.shields.starting.take().unwrap();
             super::lifecycle::connect_engine(self, engine);
+            tx.request_poll();
             return true;
         }
         for &profile in &changed {
-            if self.send_shields_policy_of(profile) {
+            if self.send_shields_policy_of(profile) && !self.browser.can_open_views(profile) {
                 self.browser.defer_profile_views(profile, false);
+                // Window reports ran before Shields and an idle view may never wake the UI.
+                tx.request_poll();
             }
         }
         !changed.is_empty()

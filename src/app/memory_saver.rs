@@ -63,42 +63,85 @@ pub(super) fn note_tab_memory(polled: &Polled) {
 }
 
 impl AppState {
-    /// Puts a tab to sleep now, as the user asked, the way Firefox and Zen unload a tab: a page
-    /// with unsaved work may ask first, then the tab sleeps even if it is busy, say playing audio.
-    pub(crate) fn sleep_now(&mut self, id: TabId) {
-        if self
-            .browser
-            .tab(id)
-            .is_none_or(|tab| tab.is_internal() || tab.asleep)
+    /// The menu acts on its own tab unless it belongs to the selection. The global
+    /// shortcut uses the selection even when another tab's menu is open.
+    pub(crate) fn hibernate_targets(&self, menu_tab: Option<TabId>) -> Vec<TabId> {
+        if let Some(id) = menu_tab
+            && self
+                .browser
+                .tab(id)
+                .is_none_or(|tab| !self.browser.shows(tab))
         {
-            return;
+            return Vec::new();
         }
-        if !self.browser.engine_ready() || self.browser.private || self.is_mini() {
-            return;
-        }
-        self.begin_close(vec![id], CloseAction::Sleep { switch: false });
-    }
-
-    /// Sleeps a tab the user asked to sleep once its page agreed, moving off it first.
-    pub(super) fn force_sleep_off_screen(&mut self, id: TabId) {
-        self.move_off_screen(id);
-        self.browser.force_sleep_tab(id);
-    }
-
-    /// Moves off a tab that is on screen onto the nearest awake tab, else onto the blank page. A
-    /// split it is in is put away whole, to come back when one of its tabs is shown again.
-    pub(super) fn move_off_screen(&mut self, id: TabId) {
-        if !self.browser.visible_tabs().contains(&Some(id)) {
-            return;
-        }
-        let neighbour = self.browser.awake_neighbour(id);
-        self.browser.park_split();
-        if let Some(neighbour) = neighbour {
-            self.activate(neighbour);
+        let mut targets = if menu_tab.is_none_or(|id| self.tab_selected(id)) {
+            self.selected_tabs()
         } else {
-            self.browser.show_no_tab();
-            self.sync_find_tab();
-            self.refresh_active_page();
+            Vec::new()
+        };
+        if targets.is_empty() {
+            targets.extend(menu_tab.or_else(|| self.browser.active_tab().map(Tab::id)));
+        }
+        targets.retain(|&id| self.browser.tab(id).is_some_and(Tab::can_hibernate));
+        targets
+    }
+
+    pub(crate) fn hibernate(&mut self, menu_tab: Option<TabId>) {
+        let targets = self.hibernate_targets(menu_tab);
+        if targets.is_empty() || self.browser.private || self.is_mini() {
+            return;
+        }
+        if self.context_menu().is_some() {
+            self.dismiss_context_menu();
+        }
+        if self.browser.engine_ready() {
+            self.begin_close(targets, CloseAction::Sleep);
+        }
+    }
+
+    /// The task manager always acts on its row, regardless of the tab bar selection.
+    pub(crate) fn sleep_now(&mut self, id: TabId) {
+        if self.browser.engine_ready()
+            && !self.browser.private
+            && !self.is_mini()
+            && self.browser.tab(id).is_some_and(Tab::can_hibernate)
+        {
+            self.begin_close(vec![id], CloseAction::Sleep);
+        }
+    }
+
+    /// Move away once, skipping any split that would put a target back on screen.
+    pub(super) fn finish_sleep(&mut self, targets: &[TabId]) {
+        let visible = self.browser.visible_tabs();
+        if targets.iter().any(|tab| visible.contains(&Some(*tab))) {
+            let next = self
+                .browser
+                .active_tab()
+                .map(|tab| tab.id())
+                .and_then(|active| {
+                    self.browser.neighbour_outside_split(active, |tab| {
+                        !tab.asleep
+                            && !tab.engine.sleep_requested
+                            && self.browser.can_follow_close(tab)
+                            && !self
+                                .browser
+                                .split_members(tab.id())
+                                .iter()
+                                .any(|member| targets.contains(member))
+                    })
+                });
+            self.browser.park_split();
+            match next {
+                Some(next) => self.activate(next),
+                None => {
+                    self.browser.show_no_tab();
+                    self.sync_find_tab();
+                    self.refresh_active_page();
+                }
+            }
+        }
+        for &tab in targets {
+            self.browser.force_sleep_tab(tab);
         }
     }
 

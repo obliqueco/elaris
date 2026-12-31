@@ -204,12 +204,10 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
                 },
                 move |state: &AppState, index| {
                     let bookmarks = state.bookmarks();
-                    items
-                        .item(&bookmarks, index)
-                        .map_or_else(el, |(item, path)| {
-                            bookmark_row(state, &bookmarks, item, path, &palette, &row_kit, stacked)
-                                .h(height)
-                        })
+                    items.item(&bookmarks, index).map_or_else(el, |item| {
+                        bookmark_row(state, &bookmarks, item, open, &palette, &row_kit, stacked)
+                            .h(height)
+                    })
                 },
             )
             .virtual_rows_version((rows.key_version, stacked))
@@ -320,8 +318,8 @@ fn search(cx: &PageContext) -> El {
 fn bookmark_row(
     state: &AppState,
     bookmarks: &Bookmarks,
-    bookmark: &Bookmark,
-    path: Option<String>,
+    (bookmark, path): (&Bookmark, Option<String>),
+    open: BookmarkId,
     theme: &Theme,
     kit: &Kit,
     stacked: bool,
@@ -430,7 +428,7 @@ fn bookmark_row(
     let site = if searching {
         drag::Site::Search
     } else {
-        drag::Site::Row
+        drag::Site::Row(open)
     };
     drag::attach(row, state, bookmark, site, theme)
 }

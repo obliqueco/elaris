@@ -39,7 +39,7 @@ can supply that page later. Installing an extension leaves existing tabs alone.
 
 Spaces that share history show the same favourites by default. If no Space can
 show a favourite, it stays saved but hidden until a suitable Space exists again.
-Elaris refuses to delete the last Space that can show a favourite.
+Deleting the last Space that can show a favourite asks whether to move or remove it.
 
 With **Separate favourites by space** on, each favourite appears only in its own
 Space. If that Space disappears or switches to separate data, Elaris chooses

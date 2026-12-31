@@ -2151,7 +2151,8 @@
  }
 
  static RefPtr<CanonicalDocument> hosted_document(int client_id, Optional<u64> page_id, Optional<u64> document_namespace_id, Optional<u64> document_local_id)
-@@ -725,9 +761,9 @@
+@@ -724,10 +760,10 @@
+     //     pages of extensions, and of the frames in background pages, do not wait, as the background page may need
      //     them to start.
      bool is_of_extension_page = request.document_url.has_value() && URL::is_extension_scheme(request.document_url->scheme());
 -    auto is_private = request.is_private ? IsPrivate::Yes : IsPrivate::No;

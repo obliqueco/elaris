@@ -619,7 +619,7 @@ fn a_profile_is_let_go_once_no_space_or_tab_uses_it() {
 fn the_last_space_of_a_profile_names_the_favourites_it_alone_shows() {
     let (mut browser, work, other) = space_of_other_profile();
     let home = browser.spaces().first();
-    browser
+    let mail = browser
         .restore_tab_into(
             "https://work.example/",
             "Work mail",
@@ -629,7 +629,7 @@ fn the_last_space_of_a_profile_names_the_favourites_it_alone_shows() {
             other,
         )
         .unwrap();
-    assert_eq!(browser.favourites_stranded_by(work), ["Work mail"]);
+    assert_eq!(browser.favourites_stranded_by(work), [mail]);
     assert!(browser.favourites_stranded_by(home).is_empty());
 
     let second = browser.create_space("Work 2", None, None, other).unwrap();

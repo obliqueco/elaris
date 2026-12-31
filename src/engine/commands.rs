@@ -26,6 +26,7 @@ pub(crate) enum ExtensionTarget {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Command {
     ReportWindow(Box<elaris::ladybird::WindowReport>),
+    ExtensionWindowsReady,
     WindowRequestDone(u64, Result<Option<u64>, &'static str>),
     /// Every container that extensions may run in, replacing what was sent before.
     SetExtensionAccess(ExtensionAccess),

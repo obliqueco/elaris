@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -41,11 +42,32 @@ class MacBundleIcons(unittest.TestCase):
 
 
 class LadybirdPin(unittest.TestCase):
+    def _pin(self) -> str:
+        return native._output("git", "rev-parse", "HEAD:vendor/ladybird", cwd=native.ROOT)
+
     def test_pinned_engine_has_been_audited(self):
-        pin = subprocess.check_output(
-            ["git", "rev-parse", "HEAD:vendor/ladybird"], cwd=native.ROOT, text=True,
-        ).strip()
-        self.assertEqual(pin, native.AUDITED_PIN, "Audit mutable Ladybird inputs as described in docs/release.md")
+        self.assertEqual(self._pin(), native.AUDITED_PIN, "Audit mutable Ladybird inputs as described in docs/release.md")
+
+    def test_pinned_engine_has_verified_pgo_profiles(self):
+        pin = self._pin()
+        archives = ("linux-aarch64.zip", "linux-x86_64.zip", "macos-arm64.zip")
+        tracked = native._output("git", "ls-files", "--", "tools/pgo", cwd=native.ROOT)
+        self.assertCountEqual(
+            tracked.splitlines(),
+            [f"tools/pgo/{pin}/{name}" for name in (*archives, "SHA256SUMS")],
+            "Update tools/pgo/<pin>/ to match vendor/ladybird as described in docs/release.md",
+        )
+
+        pin_dir = native.ROOT / "tools" / "pgo" / pin
+        self.assertCountEqual(
+            (pin_dir / "SHA256SUMS").read_text(encoding="utf-8").splitlines(),
+            [f"{native._hash(pin_dir / name)}  {name}" for name in archives],
+        )
+        for name in archives:
+            with self.subTest(archive=name), zipfile.ZipFile(pin_dir / name) as bundle:
+                self.assertEqual(bundle.namelist().count("ladybird.profdata"), 1)
+                self.assertGreater(bundle.getinfo("ladybird.profdata").file_size, 0)
+                self.assertIsNone(bundle.testzip())
 
 
 class ExactReleaseEngine(unittest.TestCase):

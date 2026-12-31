@@ -1,0 +1,19 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "worktreeSubmodules": "none",
+  "scripts": [
+    {
+      "name": "UI setup",
+      "command": "./elaris setup --ui --skip-system-deps",
+      "icon": "configure",
+      "runOnWorktreeCreate": true,
+      "async": false
+    },
+    {
+      "name": "Check",
+      "command": "./elaris check",
+      "icon": "test",
+      "runOnWorktreeCreate": false
+    }
+  ]
+}

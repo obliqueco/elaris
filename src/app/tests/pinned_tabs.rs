@@ -1668,3 +1668,14 @@ fn inactive_web_and_internal_tabs_pinned_from_the_menu_return_after_a_restart() 
         .map(|url| (url, url))
     );
 }
+
+#[test]
+fn hibernating_a_tab_skips_a_split_with_a_sleeping_pin() {
+    let (mut state, _fake, pin, _, new) = parked_split_with_sleeping_pin();
+    state.close(new);
+    let active = state.open_tab_in_front("https://active.example/").unwrap();
+    state.sleep_now(active);
+    assert!(state.browser.tab(active).unwrap().engine.sleep_requested);
+    assert!(state.browser.active_tab().is_none());
+    assert!(state.browser.tab(pin).unwrap().asleep);
+}

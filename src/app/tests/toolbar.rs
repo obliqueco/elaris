@@ -2163,6 +2163,68 @@ fn hovering_the_pill_scales_it_up_instead_of_snapping() {
 }
 
 #[test]
+fn find_and_permissions_clear_the_floating_toolbar_with_docked_devtools() {
+    use elaris_core::settings::{AddressBarPosition, CompactToolbarStyle};
+
+    let mut state = AppState::new(Some("https://example.org"));
+    state.set_address_bar(AddressBarPosition::CompactToolbar);
+    state.set_compact_toolbar_style(CompactToolbarStyle::Floating);
+    let id = state.browser.active_tab().unwrap().id();
+    state.browser.toggle_devtools(id, false);
+    state.browser.devtools_mut(id).unwrap().width = 464.0;
+    state.browser.tab_mut(id).unwrap().permission_prompt =
+        Some(std::sync::Arc::new(elaris::engine_api::PermissionPrompt {
+            request_id: 1,
+            origin: "https://example.org".into(),
+            requesting_origin: "https://example.org".into(),
+            key: "camera".into(),
+            os_denied: false,
+        }));
+    let mut window = Runtime::new(state, crate::ui::view, (1600.0, 900.0), Env::default());
+    window.poll = Some(crate::app::poll);
+    window.set_system_reduced_motion(true);
+    settle(&mut window);
+    let [_, y, _, h] = window.presented("toolbar-address-bar").unwrap().0;
+    let [_, prompt_top, ..] = window.presented("website-permission").unwrap().0;
+    assert!(prompt_top >= y + h);
+
+    window.update(|state, tx| state.open_find(tx));
+    settle(&mut window);
+    let [x, top, w, height] = window.presented("find-bar").unwrap().0;
+    let [tools, ..] = window.presented("devtools").unwrap().0;
+    let [_, prompt_top, ..] = window.presented("website-permission").unwrap().0;
+    assert!(top >= y + h && x + w <= tools);
+    assert!(prompt_top >= top + height);
+}
+
+#[test]
+fn docked_devtools_keep_zoom_below_the_compact_address_bar() {
+    use elaris_core::settings::CompactToolbarStyle::{Docked, Floating};
+
+    for style in [Docked, Floating] {
+        let mut state = AppState::new(Some("https://example.org"));
+        state.set_address_bar(elaris_core::settings::AddressBarPosition::CompactToolbar);
+        state.set_compact_toolbar_style(style);
+        let id = state.browser.active_tab().unwrap().id();
+        state.browser.toggle_devtools(id, false);
+        state.browser.devtools_mut(id).unwrap().width = 464.0;
+        let mut window = Runtime::new(state, crate::ui::view, (1440.0, 900.0), Env::default());
+        settle(&mut window);
+        window.update(|state, tx| {
+            state.change_page_zoom(id, 10);
+            crate::app::poll(state, 1.0, tx);
+        });
+        settle(&mut window);
+        let [_, y, _, h] = window.presented("toolbar-address-bar").unwrap().0;
+        let [x, top, w, _] = window.presented("zoom-hud").unwrap().0;
+        let [tools, ..] = window.presented("devtools").unwrap().0;
+        let gap = window.state.page_inset() + crate::ui::theme::FIND_INSET;
+        assert!(top >= y + h);
+        assert!((tools - (x + w) - gap).abs() <= 1.0);
+    }
+}
+
+#[test]
 fn zoom_hud_survives_a_shrunk_compact_toolbar() {
     let mut window = floating_runtime();
     scroll(
