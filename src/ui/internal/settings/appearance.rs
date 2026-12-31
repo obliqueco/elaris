@@ -184,12 +184,7 @@ pub(super) const ENTRIES: &[&Entry] = &[
 ];
 
 pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
-    vec![
-        interface(cx),
-        material(cx),
-        page(cx),
-        super::row::related(cx, &["settings-layout", "settings-sites"]),
-    ]
+    vec![interface(cx), material(cx), page(cx)]
 }
 
 /// How the page sits in the window, drawn as miniature windows.

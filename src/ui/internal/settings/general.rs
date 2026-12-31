@@ -96,7 +96,7 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
         cx.theme,
         [
             default_browser(cx),
-            page_link(cx, "settings-bookmarks", Some("Import or export data")),
+            page_link(cx, "settings-bookmarks", "Import or export data"),
         ],
     );
     let launch = section(
@@ -119,17 +119,14 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     }
     sections.push(section(
         "Help & feedback",
-        "Updates and support",
+        "Sidebar button",
         cx.theme,
-        [
-            page_link(cx, super::ABOUT_CATEGORY, Some("About Elaris")),
-            preference(
-                cx,
-                &FEEDBACK_BAR,
-                |s| s.settings.show_feedback_bar,
-                AppState::set_show_feedback_bar,
-            ),
-        ],
+        [preference(
+            cx,
+            &FEEDBACK_BAR,
+            |s| s.settings.show_feedback_bar,
+            AppState::set_show_feedback_bar,
+        )],
     ));
     sections
 }

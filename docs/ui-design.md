@@ -280,16 +280,18 @@ Native pages share the components in `src/ui/components/widgets.rs`.
 
 Each category in `src/ui/internal/settings/` registers its navigation item, summary, entries
 and section builder in `CATEGORIES`. Search and the screenshot suite both read this registry.
-Use the category summary for both the heading’s accessible description and links to that
-page from related settings. `row::page_link` opens another category in the same tab, so
-Back returns to the original page. Give a section a short hint about what its controls
-affect, or pass an empty hint if a caption or the controls already explain it.
+Use the category summary for both the heading’s accessible description and any row that
+opens that page. `row::page_link` opens another category in the same tab, so Back returns
+to the original page. Use it only for a task people look for on this page, such as
+importing data from General, not to repeat the navigation. Give a section a short hint
+about what its controls affect, or pass an empty hint if a caption or the controls already
+explain it.
 
 Put common choices first, followed by their dependent options and exceptions. Keep
-related links and resets at the end. Use sentence case for rows and short verb-led
-button labels such as **Choose Folder…**. Describe what happens when a switch is on,
-including its scope or any restart it needs. Keep `ENTRIES` in reading order and retain
-familiar search terms in `keywords` when a label changes.
+resets at the end. Use sentence case for rows and short verb-led button labels such as
+**Choose Folder…**. Describe what happens when a switch is on, including its scope or any
+restart it needs. Keep `ENTRIES` in reading order and retain familiar search terms in
+`keywords` when a label changes.
 
 On wide screens the selected primary category lists its visible `settings-section-` groups
 directly beneath it. A section link scrolls only as far as needed to reveal the group.

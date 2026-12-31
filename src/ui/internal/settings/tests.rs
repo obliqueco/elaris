@@ -1191,7 +1191,7 @@ fn current_sidebar_section_follows_clicks_and_scrolling() {
     assert!(rect(&ui, "setting-highlight").is_none());
     let [x, y, w, h] = rect(&ui, SCROLL).unwrap();
     for (delta, title) in [
-        (-200.0, "Downloads"),
+        (-150.0, "Downloads"),
         (-2000.0, "Help & feedback"),
         (2000.0, "Browser"),
     ] {
@@ -1457,6 +1457,61 @@ fn main_page_links_open_the_destination_and_keep_browser_history() {
         ui.update(|state, _| state.browser.go_back(id));
         ui.frame(0.016);
         assert_eq!(ui.state.settings_category(), "settings-general");
+    }
+}
+
+#[test]
+fn pages_do_not_repeat_navigation_as_rows() {
+    for category in super::settings_categories() {
+        let mut links = keys(&runtime(settings_state(category)));
+        links.retain(|key| key.starts_with("related-"));
+        // Importing is a task people look for in General, so it keeps its row.
+        let expected: &[&str] = match category {
+            "settings-general" => &["related-settings-bookmarks"],
+            _ => &[],
+        };
+        assert_eq!(links, expected, "{category}");
+    }
+}
+
+#[test]
+fn navigation_and_search_reach_other_pages_at_every_width() {
+    let (min_width, min_height) = crate::ui::WINDOW_MIN_SIZE;
+    for size in [(1280.0, 860.0), (640.0, 860.0), (min_width, min_height)] {
+        for (category, query) in [
+            ("settings-layout", "tabs & sidebar"),
+            ("settings-sites", "site settings"),
+            ("settings-about", "about"),
+        ] {
+            let link = format!("{category}-nav");
+            for by_keys in [false, true] {
+                let mut ui = runtime_sized(settings_state("settings-general"), size);
+                ui.update(|_, tx| {
+                    if by_keys {
+                        tx.focus(&link, true);
+                    } else {
+                        tx.scroll_into_view(link.clone());
+                    }
+                });
+                for _ in 0..60 {
+                    ui.frame(0.016);
+                }
+                if by_keys {
+                    press_key(&mut ui, elaris_ui::Key::Enter);
+                } else {
+                    click(&mut ui, &link);
+                }
+                assert_eq!(ui.state.settings_category(), category, "{size:?}");
+            }
+
+            let mut ui = runtime_sized(settings_state("settings-general"), size);
+            ui.update(|_, tx| tx.focus(super::shell::SEARCH_FIELD, false));
+            ui.frame(0.016);
+            ui.ime(elaris_ui::Ime::Commit(query.into()));
+            ui.frame(0.016);
+            press_key(&mut ui, elaris_ui::Key::Enter);
+            assert_eq!(ui.state.settings_category(), category, "{size:?} {query}");
+        }
     }
 }
 

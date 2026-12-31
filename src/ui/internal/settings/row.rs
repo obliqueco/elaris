@@ -15,7 +15,7 @@ use crate::ui::theme;
 
 use super::entry::Entry;
 
-pub(super) fn page_link(cx: &PageContext, key: &str, title: Option<&str>) -> El {
+pub(super) fn page_link(cx: &PageContext, key: &str, title: &str) -> El {
     let page = super::CATEGORIES
         .iter()
         .find(|cat| cat.nav.key == key)
@@ -23,17 +23,6 @@ pub(super) fn page_link(cx: &PageContext, key: &str, title: Option<&str>) -> El 
     let key = page.nav.key;
     let theme = cx.theme;
     let chevron = icon(&icons::CHEVRON_RIGHT, theme::ICON).color(theme.icon);
-    let tile = title.is_none().then(|| {
-        row()
-            .size(theme::ICON_TILE, theme::ICON_TILE)
-            .center()
-            .radius(theme::FIELD_RADIUS)
-            .continuous_corners()
-            .fill(theme.overlay_control)
-            .child(icon(page.nav.icon, theme::ICON + space::S1).color(theme.icon))
-            .a11y_hidden()
-    });
-    let title = title.unwrap_or(page.nav.title);
     row()
         .key(format!("related-{key}"))
         .w_full()
@@ -48,17 +37,12 @@ pub(super) fn page_link(cx: &PageContext, key: &str, title: Option<&str>) -> El 
         .hover(theme.hover)
         .press(theme.press)
         .on_press_tx(move |state: &mut AppState, tx| super::nav::open_category(state, key, tx))
-        .children(tile)
         .child(
             widgets::inline_preference(cx, title, page.summary, chevron)
                 .w(0.0)
                 .grow(1.0)
                 .a11y_hidden(),
         )
-}
-
-pub(super) fn related(cx: &PageContext, keys: &[&str]) -> El {
-    super::settings_rows(cx.theme, keys.iter().map(|key| page_link(cx, key, None)))
 }
 
 /// `entry`'s row with `control` trailing.

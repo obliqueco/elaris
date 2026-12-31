@@ -97,7 +97,6 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     sections.extend(blocking::filter_lists(cx));
     sections.extend(blocking::custom_filters(cx));
     sections.push(notice(cx));
-    sections.push(super::row::related(cx, &["settings-sites"]));
     sections
 }
 
