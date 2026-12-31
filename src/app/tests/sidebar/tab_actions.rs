@@ -128,6 +128,24 @@ fn sidebar_player_controls_only_the_background_tab() {
         );
         assert_eq!(runtime.state.browser.active_tab().unwrap().id(), active);
     }
+    for (muted, label) in [(true, "Unmute tab"), (false, "Mute tab")] {
+        click(&mut runtime, "player-mute");
+        settle(&mut runtime);
+        let sent: Vec<_> = fake.commands.try_iter().collect();
+        assert!(sent.contains(&Command::View(source, ViewCommand::SetMuted(muted))));
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, Command::View(_, ViewCommand::Playback(_))))
+        );
+        let button = runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("player-mute"));
+        assert_eq!(button.unwrap().label.as_deref(), Some(label));
+        assert!(element_rect(&runtime, "player-pause").is_some());
+        assert_eq!(runtime.state.browser.active_tab().unwrap().id(), active);
+    }
     runtime.update(|state, _| {
         state
             .browser

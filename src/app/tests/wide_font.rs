@@ -105,7 +105,7 @@ fn check(shard: usize) {
 
 /// Whether the element shows a name, address or sample that may shorten in any font.
 fn named_elsewhere(path: &str, text: &str) -> bool {
-    const NAMES: [&str; 9] = [
+    const NAMES: [&str; 10] = [
         "tab-line-/",
         "split-tab-group-/",
         "history-open:",
@@ -114,6 +114,8 @@ fn named_elsewhere(path: &str, text: &str) -> bool {
         "omnibox-launcher/",
         "pane-drop-preview/",
         "gallery-row-/",
+        // A song and its artist.
+        "/player-source",
         // Two page titles in a picture of a window about as wide as a button.
         "sketch-title-",
     ];
