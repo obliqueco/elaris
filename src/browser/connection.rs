@@ -481,6 +481,11 @@ impl Browser {
         if let Some(tab) = self.page(id)
             && let Some(engine) = tab.handle(&self.engines)
         {
+            if tab.move_preflight_intact.get()
+                && command.invalidates_move_preflight(tab.awaiting_close)
+            {
+                tab.move_preflight_intact.set(false);
+            }
             if command.invalidates_preview()
                 && let Some(surface) = tab.surface.current()
             {

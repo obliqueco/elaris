@@ -291,6 +291,8 @@ pub(crate) struct Tab {
     pub(crate) navigated_at: std::time::Instant,
     pub(crate) permissions_in_use: [bool; PermissionKind::ALL.len()],
     pub(crate) awaiting_close: bool,
+    /// A Space reload can leave this page interactive while another page decides.
+    pub(crate) move_preflight_intact: Cell<bool>,
     pub(crate) favicon: Option<Pixels>,
     pub(crate) colors: WebpageColors,
     pub(crate) extensions: Option<Vec<std::sync::Arc<TabExtensionButton>>>,
@@ -591,6 +593,7 @@ impl Tab {
             last_seen: std::time::Instant::now(),
             permissions_in_use: [false; PermissionKind::ALL.len()],
             awaiting_close: false,
+            move_preflight_intact: Cell::new(false),
             favicon: None,
             colors: WebpageColors::default(),
             extensions: None,

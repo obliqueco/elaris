@@ -102,6 +102,9 @@ impl ClosingTabs {
         }
         self.targets.iter().all(|&id| {
             browser.tab(id).is_some_and(|tab| {
+                if matches!(self.action, CloseAction::SpaceProfile { .. }) {
+                    return tab.move_preflight_intact.get();
+                }
                 self.regular_space.is_none_or(|space| {
                     tab.section() == TabSection::Regular && tab.space() == space
                 })

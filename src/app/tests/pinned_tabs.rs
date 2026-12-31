@@ -39,7 +39,7 @@ fn window(engine: bool) -> (AppState, Option<FakeEngine>, TabId, TabId) {
 }
 
 /// Lets the page unload, as Ladybird's beforeunload check answers.
-fn approve_close(state: &mut AppState, fake: &FakeEngine, tab: TabId) {
+pub(super) fn approve_close(state: &mut AppState, fake: &FakeEngine, tab: TabId) {
     assert!(
         fake.commands
             .try_iter()
@@ -1263,7 +1263,7 @@ fn close_others_on_a_tab_already_asleep_still_shows_it() {
 }
 
 /// The page in `tab` answers its unload check with a "Leave site?" prompt.
-fn show_leave_prompt(state: &mut AppState, fake: &FakeEngine, tab: TabId) {
+pub(super) fn show_leave_prompt(state: &mut AppState, fake: &FakeEngine, tab: TabId) {
     fake.updates
         .send(Update::Tab(
             tab,

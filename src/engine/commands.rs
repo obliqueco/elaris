@@ -429,6 +429,32 @@ pub(crate) enum ViewCommand {
 }
 
 impl ViewCommand {
+    pub(crate) fn invalidates_move_preflight(&self, awaiting_close: bool) -> bool {
+        use elaris::engine_api::MouseKind;
+
+        match self {
+            // Answering the unload prompt itself must still let the move finish.
+            Self::ReplyToDialog { .. } => !awaiting_close,
+            Self::Mouse(event) => {
+                event.buttons != 0
+                    || matches!(
+                        event.kind,
+                        MouseKind::Down | MouseKind::Up | MouseKind::Wheel
+                    )
+            }
+            Self::Key(_)
+            | Self::Edit(_)
+            | Self::Pinch(_)
+            | Self::FileDrag { .. }
+            | Self::AccessibilityAction { .. }
+            | Self::AccessibilitySetValue { .. }
+            | Self::AccessibilitySetText { .. }
+            | Self::AccessibilitySelect { .. }
+            | Self::ReplyToPicker { .. } => true,
+            _ => false,
+        }
+    }
+
     pub(crate) fn invalidates_preview(&self) -> bool {
         matches!(
             self,
