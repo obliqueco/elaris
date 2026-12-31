@@ -341,6 +341,7 @@ impl Measurement<'_> {
             env: this.env,
             titlebar_inset: this.titlebar_inset,
             chrome: this.chrome,
+            caption_active: this.caption.is_some_and(|c| !c.hidden && !matches!(c.state, crate::titlebar::CaptionState::Idle)),
             maximized: this.maximized,
             full_screen: this.full_screen,
             keep_awake: this.keep_awake,

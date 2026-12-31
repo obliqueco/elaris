@@ -1,6 +1,9 @@
 --- a/Libraries/LibWebCommon/Page/InputEvent.h
 +++ b/Libraries/LibWebCommon/Page/InputEvent.h
-@@ -104,6 +104,5 @@
+@@ -101,11 +101,10 @@
+     return pixel_delta * (tick_120ths_per_tick / pixels_per_notch);
+ }
+
 -// A step of a mouse wheel with the platform's control key held zooms the browser instead of scrolling, once the page
 -// has not canceled its wheel event. A touchpad's precise scrolling scrolls, with that key held or not.
  constexpr bool wheel_step_zooms_the_browser(u32 modifiers, WheelDeltaPrecision precision)
@@ -9,3 +12,5 @@
 +    return (modifiers & Web::UIEvents::Mod_Ctrl) != 0
 +        || ((modifiers & Web::UIEvents::Mod_PlatformCtrl) != 0 && precision == WheelDeltaPrecision::Discrete);
  }
+
+ // Input that scrolls with a gesture, such as a touchpad, reports whether the user is still making that gesture,

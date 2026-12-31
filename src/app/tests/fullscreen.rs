@@ -43,8 +43,8 @@ fn unfocused_windows_follow_desktop_blur_and_colour_changes_without_changing_gla
             assert_eq!(state.compositor.srgb(), next == on);
             let blur = matches!(next, Backdrop::On { .. });
             assert_eq!(
-                state.requested_backdrop == Some(WindowBackdrop::Blur),
-                blur,
+                state.requested_backdrop,
+                Some(WindowBackdrop::None),
                 "{mix:?} {next:?}"
             );
             assert_eq!(
@@ -53,6 +53,76 @@ fn unfocused_windows_follow_desktop_blur_and_colour_changes_without_changing_gla
             );
         }
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[test]
+fn inactive_windows_fade_to_solid_and_release_the_backdrop() {
+    use elaris_ui::WindowBackdrop;
+    let material = if cfg!(target_os = "windows") {
+        WindowBackdrop::Acrylic
+    } else {
+        WindowBackdrop::Blur
+    };
+    let (mut runtime, _fake) = super::page_undo::window();
+    runtime.set_window_backdrop_supported(material, true);
+    runtime.set_window_backdrop(material);
+    runtime.poll = Some(crate::app::poll);
+    runtime.update(|state, _| state.set_glass_enabled(true));
+    let solid = |ui: &elaris_ui::Runtime<crate::app::AppState>| {
+        ui.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("window-solid"))
+            .unwrap()
+            .opacity
+    };
+    runtime.frame(0.016);
+    runtime.frame(1.0);
+    assert_eq!(solid(&runtime), 0.0);
+    assert_eq!(runtime.state.requested_backdrop, Some(material));
+    for focused in [false, true, false] {
+        runtime.update(move |state, tx| crate::app::on_window_focus(state, focused, tx));
+        runtime.frame(0.016);
+        runtime.frame(0.06);
+        let opacity = solid(&runtime);
+        assert!(
+            opacity > 0.0 && opacity < 1.0,
+            "focused={focused} opacity={opacity}"
+        );
+        assert_eq!(runtime.state.requested_backdrop, Some(material));
+        runtime.frame(0.3);
+        runtime.frame(0.016);
+        assert_eq!(solid(&runtime), if focused { 0.0 } else { 1.0 });
+        assert_eq!(
+            runtime.state.requested_backdrop,
+            Some(if focused {
+                material
+            } else {
+                WindowBackdrop::None
+            })
+        );
+        assert!(runtime.state.settings.glass_enabled);
+        assert!(runtime.state.backdrop_release_at.is_none());
+    }
+    runtime.update(|state, tx| crate::app::on_window_focus(state, true, tx));
+    runtime.frame(0.016);
+    runtime.frame(0.05);
+    let partial = solid(&runtime);
+    assert!(partial > 0.0 && partial < 1.0);
+    runtime.update(|state, tx| crate::app::on_window_focus(state, false, tx));
+    runtime.frame(0.016);
+    runtime.update(|state, tx| crate::app::on_window_focus(state, true, tx));
+    runtime.frame(0.016);
+    runtime.frame(0.35);
+    assert_eq!(solid(&runtime), 0.0);
+    assert!(runtime.state.backdrop_release_at.is_none());
+    assert_eq!(runtime.state.requested_backdrop, Some(material));
+    runtime.set_system_reduced_motion(true);
+    runtime.frame(0.016);
+    runtime.update(|state, tx| crate::app::on_window_focus(state, false, tx));
+    runtime.frame(0.016);
+    assert_eq!(solid(&runtime), 1.0);
+    assert_eq!(runtime.state.requested_backdrop, Some(WindowBackdrop::None));
 }
 
 #[cfg(target_os = "linux")]

@@ -299,7 +299,7 @@ extern "C" int32_t elaris_ladybird_reply_to_picker(ElarisLadybirdView* handle, u
             if (!file.is_error())
                 files.append(file.release_value());
         }
-        handle->view->file_picker_closed(handle->engine_picker_id, AK::move(files));
+        handle->view->file_picker_closed(AK::move(files));
         break;
     }
     case FormPicker::Color:
@@ -309,7 +309,7 @@ extern "C" int32_t elaris_ladybird_reply_to_picker(ElarisLadybirdView* handle, u
     case FormPicker::Date:
         if (!Utf8View(value).validate())
             return fail("invalid date picker text");
-        handle->view->date_picker_closed(handle->engine_picker_id, Utf16String::from_utf8(value));
+        handle->view->date_picker_closed(Utf16String::from_utf8(value));
         break;
     case FormPicker::Select:
     case FormPicker::Datalist: {
@@ -317,7 +317,7 @@ extern "C" int32_t elaris_ladybird_reply_to_picker(ElarisLadybirdView* handle, u
         if (option.has_value() && std::find(handle->picker_options.begin(), handle->picker_options.end(), *option) ==
                                       handle->picker_options.end())
             return fail("invalid select option");
-        handle->view->select_dropdown_closed(handle->engine_picker_id, option);
+        handle->view->select_dropdown_closed(option);
         break;
     }
     }

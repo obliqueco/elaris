@@ -26,6 +26,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       skip-macos: ${{ steps.changes.outputs.skip-macos }}
+      skip-windows: ${{ steps.changes.outputs.skip-windows }}
+      skip-windows-native: ${{ steps.changes.outputs.skip-windows-native }}
       skip-native: ${{ steps.changes.outputs.skip-native }}
       skip-codeql: ${{ steps.changes.outputs.skip-codeql }}
       skip-browser: ${{ steps.changes.outputs.skip-browser }}
@@ -71,17 +73,25 @@ jobs:
                 ':(exclude,glob).agents/skills/*/agents/openai.yaml' ':(exclude).github/pull_request_template.md'
                 ':(exclude,glob).github/ISSUE_TEMPLATE/**/*.md' ':(exclude).github/PULL_REQUEST_TEMPLATE.md')
           if git diff --quiet --no-renames "$BASE" HEAD -- . "${docs[@]}"; then
-            for job in codeql browser updater macos native bridge framework; do
+            for job in codeql browser updater macos native windows windows-native bridge framework; do
               echo "skip-$job=true" >> "$GITHUB_OUTPUT"
             done
             exit 0
           fi
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != refs/heads/main ]]; then exit 0; fi
-          native=(bridge vendor/ladybird .gitmodules .clang-tidy .cargo Cargo.toml Cargo.lock rust-toolchain.toml \
+          shared_native=(bridge vendor/ladybird .gitmodules .clang-tidy .cargo Cargo.toml Cargo.lock rust-toolchain.toml \
             build.rs elaris tools/cli.py tools/elaris_cli tools/pgo src/ladybird src/engine examples 'tests/ladybird_*' \
-            .github/fetch-engine.sh .github/actions/bridge-runtime .github/actions/release-engine .github/actions/release-setup-macos \
-            .github/workflows/ladybird-bridge-macos.yml .github/workflows/release-engine.yml \
-            ':(exclude,glob)bridge/**/*.md')
+            .github/fetch-engine.sh ':(exclude,glob)bridge/**/*.md')
+          native=("${shared_native[@]}" .github/actions/bridge-runtime .github/actions/release-engine \
+            .github/actions/release-setup-macos .github/workflows/ladybird-bridge-macos.yml .github/workflows/release-engine.yml)
+          windows_native=("${shared_native[@]}" src/platform/windows .github/workflows/ladybird-bridge-windows.yml)
+          unchanged skip-windows-native "${windows_native[@]}"
+          unchanged skip-windows "${windows_native[@]}" src crates vendor packaging/windows packaging/linux/icons \
+            packaging/linux/icons-dev 'assets/brand-kit/apple/Icon Exports/Graphite.png' .clippy.toml clippy.toml \
+            .github/workflows/ci.yml .github/actions/ui-package tools/check_windows_executable.py \
+            ':(exclude)src/platform/macos' ':(exclude)src/platform/linux' \
+            ':(exclude,glob)crates/**/platform/macos/**' ':(exclude,glob)crates/**/platform/linux/**' \
+            ':(exclude,glob)crates/**/platform/wayland/**' ':(exclude,glob)crates/**/platform/x11/**'
           unchanged skip-native "${native[@]}"
           # Shared Rust can break the Mac build without changing a platform guard.
           unchanged skip-macos "${native[@]}" src crates vendor packaging/macos \
@@ -89,7 +99,8 @@ jobs:
             ':(glob)**/*.swift' ':(glob)**/*.metal' ':(glob)**/build.rs' ':(glob)**/Cargo.toml' \
             tools/check_swiftui_release_link.py tools/ci_rust_cache.py .github/actions/ui-package \
             .github/actions/rust-path-cache .github/workflows/ci.yml .github/workflows/release.yml \
-            ':(exclude)src/platform/linux' ':(exclude,glob)crates/**/platform/linux/**' \
+            ':(exclude)src/platform/linux' ':(exclude)src/platform/windows' ':(exclude,glob)crates/**/platform/linux/**' \
+            ':(exclude,glob)crates/**/platform/win32/**' \
             ':(exclude,glob)crates/**/platform/wayland/**' ':(exclude,glob)crates/**/platform/x11/**'
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then exit 0; fi
           unchanged skip-browser . "${docs[@]}" \
@@ -132,6 +143,13 @@ jobs:
     uses: ./.github/workflows/ladybird-bridge-macos.yml
     with:
       native: ${{ needs.changes.outputs.skip-native != 'true' }}
+
+  windows:
+    needs: changes
+    if: needs.changes.outputs.skip-windows != 'true'
+    uses: ./.github/workflows/ladybird-bridge-windows.yml
+    with:
+      native: ${{ needs.changes.outputs.skip-windows-native != 'true' }}
 
   check:
     name: Check (${{ matrix.os }})
@@ -280,7 +298,7 @@ jobs:
   gate:
     name: PR gate
     if: always()
-    needs: [changes, ui-source, macos, check, browser-tests, linux-updater]
+    needs: [changes, ui-source, macos, windows, check, browser-tests, linux-updater]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -290,6 +308,8 @@ jobs:
           SOURCE: ${{ needs.ui-source.result }}
           MACOS: ${{ needs.macos.result }}
           SKIP_MACOS: ${{ needs.changes.outputs.skip-macos }}
+          WINDOWS: ${{ needs.windows.result }}
+          SKIP_WINDOWS: ${{ needs.changes.outputs.skip-windows }}
           PLATFORMS: ${{ needs.check.result }}
           TESTS: ${{ needs.browser-tests.result }}
           SKIP_BROWSER: ${{ needs.changes.outputs.skip-browser }}
@@ -302,6 +322,7 @@ jobs:
             [[ "$1" == success || ( "$2" == true && "$1" == skipped ) ]] || exit 1
           }
           require_check "$MACOS" "$SKIP_MACOS"
+          require_check "$WINDOWS" "$SKIP_WINDOWS"
           require_check "$PLATFORMS" "$SKIP_BROWSER"
           require_check "$TESTS" "$SKIP_BROWSER"
           require_check "$UPDATER" "$SKIP_UPDATER"

@@ -67,7 +67,11 @@ fn titlebar_row(key: &'static str, inset: f32, theme: &Theme) -> El {
         .key(key)
         .w_full()
         .h(theme::HORIZONTAL_STRIP_HEIGHT)
-        .pr(theme::HORIZONTAL_VIEWPORT_INSET)
+        .pr(if cfg!(target_os = "windows") {
+            inset
+        } else {
+            theme::HORIZONTAL_STRIP_INSET
+        })
         .gap(theme::NAV_GAP)
         .center_y()
         .window_drag()
@@ -80,7 +84,7 @@ fn titlebar_row(key: &'static str, inset: f32, theme: &Theme) -> El {
         return bar.child(header::window_controls(inset, theme));
     }
     let _ = (inset, theme);
-    bar.pl(theme::HORIZONTAL_VIEWPORT_INSET)
+    bar.pl(theme::HORIZONTAL_STRIP_INSET)
 }
 
 /// The toolbar a hidden vertical sidebar leaves above the page: this layout's toolbar in the title
@@ -126,10 +130,10 @@ pub(super) fn view(
     let inset = cx.titlebar_inset();
     #[cfg(not(any(elaris_ui = "macos", elaris_ui = "linux")))]
     let inset = 0.0;
-    #[cfg(elaris_ui = "linux")]
+    #[cfg(all(elaris_ui = "linux", not(target_os = "windows")))]
     let window_controls = header::linux_window_controls(state, theme, cx);
     #[cfg(elaris_ui = "linux")]
-    let inset = (theme::ICON_BUTTON + theme::NAV_GAP) * window_controls.len() as f32;
+    let inset = header::controls_width(state, theme::NAV_GAP);
     let mut strip = titlebar_row("horizontal-tab-strip", inset, theme)
         .on_layout_tx(|state: &mut AppState, rect, tx| {
             state.tab_drag.set_strip_rect(rect);
@@ -181,16 +185,16 @@ pub(super) fn view(
             overlays,
         ));
         #[cfg(elaris_ui = "linux")]
-        let trailing_buttons = trailing_buttons + window_controls.len() as f32 * button;
+        let trailing_buttons = trailing_buttons + inset;
         #[cfg(not(elaris_ui = "linux"))]
         let leading_width = if inset > 0.0 {
             inset
         } else {
-            theme::HORIZONTAL_VIEWPORT_INSET
+            theme::HORIZONTAL_STRIP_INSET
         };
         #[cfg(elaris_ui = "linux")]
-        let leading_width = theme::HORIZONTAL_VIEWPORT_INSET;
-        let trailing_width = trailing_buttons + theme::HORIZONTAL_VIEWPORT_INSET;
+        let leading_width = theme::HORIZONTAL_STRIP_INSET;
+        let trailing_width = trailing_buttons + theme::HORIZONTAL_STRIP_INSET;
         let window_width = cx.window_size().0;
         let minimum_left = leading_width + navigation_width + theme::NAV_GAP;
         let right = window_width - trailing_width - theme::NAV_GAP;
@@ -203,7 +207,7 @@ pub(super) fn view(
             .children(navigation)
             .child(address.grow(1.0))
             .children(trailing);
-        #[cfg(elaris_ui = "linux")]
+        #[cfg(all(elaris_ui = "linux", not(target_os = "windows")))]
         let top_row = top_row.children(window_controls);
         return col()
             .key("horizontal-chrome")
@@ -243,11 +247,11 @@ pub(super) fn view(
     let leading = if inset > 0.0 {
         inset + theme::NAV_GAP
     } else {
-        theme::HORIZONTAL_VIEWPORT_INSET
+        theme::HORIZONTAL_STRIP_INSET
     };
     #[cfg(elaris_ui = "linux")]
-    let leading = theme::HORIZONTAL_VIEWPORT_INSET;
-    let right = theme::HORIZONTAL_VIEWPORT_INSET + trailing_buttons;
+    let leading = theme::HORIZONTAL_STRIP_INSET;
+    let right = theme::HORIZONTAL_STRIP_INSET + trailing_buttons;
     #[cfg(elaris_ui = "linux")]
     let right = right + inset;
     let available = strip_width
@@ -493,7 +497,7 @@ pub(super) fn view(
             }),
     );
     strip = strip.children(trailing);
-    #[cfg(elaris_ui = "linux")]
+    #[cfg(all(elaris_ui = "linux", not(target_os = "windows")))]
     {
         strip = strip.children(window_controls);
     }

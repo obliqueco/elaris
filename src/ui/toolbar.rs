@@ -936,12 +936,7 @@ fn horizontal_pin_width(state: &AppState, pins: usize) -> f32 {
             })
             .sum();
         #[cfg(elaris_ui = "linux")]
-        let controls =
-            if crate::app::LinuxDecorations::current() == crate::app::LinuxDecorations::System {
-                0.0
-            } else {
-                (2 + usize::from(state.titlebar.can_minimize())) as f32 * step
-            };
+        let controls = super::sidebar::header::controls_width(state, theme::NAV_GAP);
         #[cfg(not(elaris_ui = "linux"))]
         // Allow room for the native titlebar inset even when the titlebar has not been measured.
         let controls = 3.0 * step;
@@ -949,7 +944,7 @@ fn horizontal_pin_width(state: &AppState, pins: usize) -> f32 {
         let switcher = crate::ui::spaces::titlebar_width(state, 0.0);
         let reserve = controls
             + if switcher > 0.0 { step } else { 0.0 }
-            + 2.0 * theme::HORIZONTAL_VIEWPORT_INSET
+            + 2.0 * theme::HORIZONTAL_STRIP_INSET
             + theme::TOOLBAR_ADDRESS_MIN
             + 2.0 * step
             + theme::ROW_HEIGHT

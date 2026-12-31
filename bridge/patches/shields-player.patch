@@ -1,23 +1,22 @@
 --- a/Libraries/LibWeb/DOM/Document.cpp
 +++ b/Libraries/LibWeb/DOM/Document.cpp
-@@ -230,6 +230,7 @@
- #include <LibWebCommon/UIEvents/MouseButton.h>
+@@ -197,6 +197,8 @@
  #include <LibWebCommon/WebDriver/UserPrompt.h>
  #include <LibWebCommon/WebView/AccessibilityNodeData.h>
-+#include "YouTubeFilter.h"
 
++#include "YouTubeFilter.h"
++
  namespace Web::DOM {
 
-@@ -7246,6 +7247,12 @@
-         if (!scrolling_blocked_in_new_document)
-             try_to_scroll_to_the_fragment(allow_text_directive_scroll);
-
-+        if (is_html_document() && Elaris::Shields::is_youtube_site(url()) && content_blocking_enabled() && ContentBlocker::the().has_rules()) {
-+            auto script = HTML::ClassicScript::create("elaris-youtube.js", Utf16String::from_utf8(Elaris::Shields::youtube_player_filter),
-+                relevant_settings_object(), url());
-+            (void)script->run();
-+        }
+ // What dispatching the events of the pending animation event queue of a document asks of the document.
+@@ -5217,4 +5219,10 @@
+     if (WebDriver::BiDi::is_active() && document->navigable())
+         WebDriver::BiDi::document_is_ready_for_scripts(*document);
 +
-         // AD-HOC: The content scripts of extensions that run at document_start run once the document is active and its
-         //         history entry and navigation API entries are set up, before any script of the document.
-         WebExtensions::run_content_scripts_whose_time_came(*this);
++    if (document->is_html_document() && Elaris::Shields::is_youtube_site(document->url()) && document->content_blocking_enabled() && ContentBlocker::the().has_rules()) {
++        auto script = HTML::ClassicScript::create("elaris-youtube.js", Utf16String::from_utf8(Elaris::Shields::youtube_player_filter),
++            document->relevant_settings_object(), document->url());
++        (void)script->run();
++    }
+ }
+ }

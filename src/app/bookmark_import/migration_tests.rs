@@ -77,6 +77,71 @@ fn outcomes(status: &Status) -> Vec<String> {
         .collect()
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_setup_and_settings_import_the_same_edge_profile() {
+    const CHILD: &str = "ELARIS_TEST_EDGE_IMPORT";
+    if std::env::var_os(CHILD).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("Microsoft/Edge/User Data/Default");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(
+            profile.join("Bookmarks"),
+            r#"{"roots":{"bookmark_bar":{"children":[{"type":"url","name":"Docs","url":"https://docs.test/"}]}}}"#,
+        ).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env_remove("HOME")
+            .env("LOCALAPPDATA", root.path())
+            .env("APPDATA", root.path())
+            .env("ProgramFiles", root.path())
+            .env("ProgramFiles(x86)", root.path())
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let logos = crate::ui::components::browser_logo::preload_installed();
+    assert_eq!(
+        logos.iter().map(|logo| logo.source).collect::<Vec<_>>(),
+        [Source::Edge]
+    );
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(crate::storage::Paths::for_profile_root(root.path())).unwrap();
+    let mut state = AppState::new(Some("https://existing.test/"));
+    assert!(state.bookmark_import.is_available(Source::Edge));
+    state.bookmark_import.skip_tabs = true;
+    let (send, wake) = mpsc::channel();
+    state.bookmark_import.set_waker(Arc::new(move || {
+        let _ = send.send(());
+    }));
+    for _ in 0..2 {
+        state.import_bookmarks_from(Source::Edge);
+        while state.bookmark_import.running.is_some() {
+            wake.recv_timeout(Duration::from_secs(5)).unwrap();
+            state.poll_bookmark_import(&mut Tx::default());
+        }
+        let status = state.bookmark_import.status.as_ref().unwrap();
+        assert!(!status.failed && !status.partial, "{}", status.message);
+    }
+    let profiles = host.list().unwrap();
+    assert_eq!(profiles.len(), 2);
+    let imported = profiles
+        .iter()
+        .find(|p| p.id != ProfileId::DEFAULT)
+        .unwrap();
+    let services = host.services(imported.id).unwrap();
+    let list = services.shared().bookmarks(true);
+    assert_eq!(list.lock().links().count(), 1);
+    assert_eq!(list.lock().bar()[0].url(), Some("https://docs.test/"));
+    assert!(state.bookmarks().bar().is_empty());
+}
+
 #[test]
 fn migration_preserves_profiles_spaces_and_folder_paths_after_restart_and_retry() {
     let _guard = crate::app::tests::session_registry_guard();

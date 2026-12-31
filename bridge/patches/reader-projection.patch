@@ -1,6 +1,6 @@
 --- a/Services/WebContent/ConnectionFromClient.cpp
 +++ b/Services/WebContent/ConnectionFromClient.cpp
-@@ -71,6 +71,7 @@
+@@ -72,6 +72,7 @@
  #include <LibWeb/HTML/LocalNavigable.h>
  #include <LibWeb/HTML/LocalTraversableNavigable.h>
  #include <LibWeb/HTML/NavigableContainer.h>
@@ -8,8 +8,8 @@
  #include <LibWeb/HTML/RemoteNavigable.h>
  #include <LibWeb/HTML/Scripting/DevToolsConsole.h>
  #include <LibWeb/HTML/Scripting/Environments.h>
-@@ -2694,6 +2695,139 @@
-     async_did_get_debugger_object_properties(page_id, request_id, {}, properties.release_value());
+@@ -2640,6 +2641,140 @@
+     reply({}, properties.release_value());
  }
 
 +// The rendered article text of the top document for Elaris's Reader View. Never includes shadow trees, nested
@@ -51,7 +51,8 @@
 +            if (auto const* text = as_if<Web::DOM::Text>(*node)) {
 +                if (!visible)
 +                    continue;
-+                if (!set("text"sv, text->data().utf16_view()))
++                auto data = text->text_content().value_or(Utf16String {});
++                if (!set("text"sv, data.utf16_view()))
 +                    return false;
 +                output.must_append(move(row));
 +                continue;
@@ -69,7 +70,7 @@
 +                return element->get_attribute(name);
 +            };
 +            if (attribute("hidden"_utf16_fly_string).has_value() || attribute("inert"_utf16_fly_string).has_value()
-+                || element->is_content_editable())
++                || element->is_editable_or_editing_host())
 +                continue;
 +            if (auto hidden = attribute("aria-hidden"_utf16_fly_string); hidden.has_value() && hidden->equals_ignoring_ascii_case(u"true"sv))
 +                continue;
@@ -145,15 +146,15 @@
 +    return json.bytes().size() <= 4 * MiB ? move(json) : String {};
 +}
 +
- void ConnectionFromClient::resolve_dom_node_url(Web::PageId page_id, u64 request_id, Optional<Web::UniqueNodeID> node_id, String url)
+ void ConnectionFromClient::resolve_dom_node_url(Web::PageId page_id, Optional<Web::UniqueNodeID> node_id, String url, IPC::Reply<String> reply)
  {
      auto page = this->page(page_id);
-@@ -2702,6 +2836,11 @@
+@@ -2648,6 +2783,11 @@
          return;
      }
 
 +    if (!node_id.has_value() && url == "elaris:reader"sv) {
-+        async_did_resolve_dom_node_url(page_id, request_id, reader_projection(page->page()));
++        reply(reader_projection(page->page()));
 +        return;
 +    }
 +

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from elaris_cli import cpp
+from elaris_cli import common, cpp
 
 
 class ConfigureStampTests(unittest.TestCase):
@@ -91,6 +91,18 @@ class ConfigureFingerprintTests(unittest.TestCase):
             seen.add(value)
 
 
+class WindowsConfigureTests(unittest.TestCase):
+    @mock.patch("platform.system", return_value="Windows")
+    def test_windows_uses_upstream_preset_before_packages_exist(self, _system) -> None:
+        with mock.patch("platform.machine", return_value="AMD64"):
+            command = cpp.configure_command()
+        self.assertEqual(command[1:3], ["--preset", "Release"])
+        self.assertIn("-DVCPKG_TARGET_TRIPLET=x64-windows", command)
+        self.assertIn(f"-DVCPKG_MANIFEST_DIR={cpp.CPP_BUILD_DIR / 'manifest'}", command)
+        with mock.patch("platform.machine", return_value="ARM64"):
+            self.assertIsNone(common.vcpkg_triplet())
+
+
 class ConfigureCommandTests(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -116,6 +128,9 @@ class ConfigureCommandTests(unittest.TestCase):
     def test_libraries_build_into_lib_on_multilib_distros(self) -> None:
         # GNUInstallDirs picks lib64 on Fedora and openSUSE; the CLI looks for the bridge in lib.
         self.assertIn("-DCMAKE_INSTALL_LIBDIR=lib", cpp.configure_command())
+
+    def test_patched_bindings_build_with_cargo(self) -> None:
+        self.assertIn("-DLADYBIRD_CARGO_REPLAY=OFF", cpp.configure_command())
 
 
 if __name__ == "__main__":

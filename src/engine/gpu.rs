@@ -152,6 +152,7 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 /// Where the engine shows a tab's GPU frames, shared with the window that draws them.
 #[derive(Clone)]
 pub(crate) struct GpuSurface {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) tab: Option<crate::tab::TabId>,
     native: NativeSurface,
     /// Which of the current view's frames the host renderer has finished with.
@@ -475,6 +476,7 @@ impl GpuSurface {
 
     pub(super) fn new() -> Self {
         Self {
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             tab: None,
             native: NativeSurface::new(),
             #[cfg(target_os = "macos")]

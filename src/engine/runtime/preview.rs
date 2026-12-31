@@ -227,6 +227,7 @@ impl Previews {
 }
 
 impl View {
+    #[cfg(any(test, target_os = "macos", target_os = "linux"))]
     pub(super) fn request_snapshot(&mut self) -> Result<(), String> {
         self.thumbnail_capture.requested();
         self.view

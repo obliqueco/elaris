@@ -6,13 +6,16 @@ use std::time::SystemTime;
 
 use super::{Layout, Source, read_limited};
 
-impl Layout {
+impl Source {
     pub(crate) fn chromium_data(self) -> Option<PathBuf> {
-        let (mac, linux) = match self {
-            Self::Chromium(mac, linux) => (mac, linux),
-            Self::Arc => ("Arc/User Data", "arc"),
-            Self::Dia => ("Dia/User Data", "dia"),
-            Self::Firefox(..) | Self::Ardia | Self::Safari => return None,
+        if cfg!(windows) {
+            return super::windows::chromium_data(self);
+        }
+        let (mac, linux) = match self.layout() {
+            Layout::Chromium(mac, linux) => (mac, linux),
+            Layout::Arc => ("Arc/User Data", "arc"),
+            Layout::Dia => ("Dia/User Data", "dia"),
+            Layout::Firefox(..) | Layout::Ardia | Layout::Safari => return None,
         };
         let home = PathBuf::from(std::env::var_os("HOME")?);
         Some(support_dir(&home).join(if cfg!(target_os = "macos") {
@@ -21,16 +24,20 @@ impl Layout {
             linux
         }))
     }
-}
 
-impl Source {
     pub(crate) fn firefox_profile(self) -> Option<PathBuf> {
         let Layout::Firefox(mac_dir, linux_dir, config_dir) = self.layout() else {
             return None;
         };
+        let profile = |root: &Path| last_profile(root, |_| true, FIREFOX_FILES);
+        if cfg!(windows) {
+            return super::windows::firefox_roots(self)
+                .filter_map(|root| profile(&root))
+                .max()
+                .map(|(_, path)| path);
+        }
         let home = PathBuf::from(std::env::var_os("HOME")?);
         let support = support_dir(&home);
-        let profile = |root: &Path| last_profile(root, |_| true, FIREFOX_FILES);
         let legacy = home.join(linux_dir);
         let selected = if cfg!(target_os = "macos") {
             profile(&support.join(mac_dir).join("Profiles"))
@@ -168,8 +175,7 @@ fn firefox_names(root: &Path) -> Vec<(String, String)> {
 }
 
 pub(super) fn has_chromium_data(data: &Path) -> bool {
-    CHROMIUM_FILES.iter().any(|file| data.join(file).exists())
-        || last_profile(data, chromium_name, CHROMIUM_FILES).is_some()
+    !profile_dirs(data, false).is_empty()
 }
 
 /// Where Ardia keeps its data, which on Linux is under another name.
@@ -201,6 +207,7 @@ pub(crate) fn chromium_file(data: &Path, file: &str) -> Option<PathBuf> {
 
 const CHROMIUM_FILES: &[&str] = &[
     "Bookmarks",
+    "AccountBookmarks",
     "History",
     "Sessions",
     "Current Session",

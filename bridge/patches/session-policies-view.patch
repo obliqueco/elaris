@@ -1,6 +1,6 @@
 --- a/Libraries/LibWebView/ViewImplementation.cpp
 +++ b/Libraries/LibWebView/ViewImplementation.cpp
-@@ -2429,6 +2429,8 @@
+@@ -2821,6 +2821,8 @@
 
      if (web_content_options.enable_autoplay == EnableAutoplay::Yes) {
          page.async_set_autoplay_settings(Web::HTML::AutoplayPolicy::AllowAudioAndVideo, {});
@@ -9,7 +9,7 @@
      } else {
          auto const& autoplay_settings = Application::settings().autoplay_settings();
          page.async_set_autoplay_settings(autoplay_settings.policy, autoplay_settings.site_filters);
-@@ -3687,12 +3689,15 @@
+@@ -4086,12 +4088,15 @@
      if (!snapshot.site.has_value())
          return snapshot;
 

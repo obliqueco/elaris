@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::process::Command as ProcessCommand;
 
 use super::{Ladybird, Runtime};
@@ -338,6 +339,8 @@ fn validate_download_directory(path: &Path) -> Result<(), String> {
 }
 
 fn open_download(path: &std::path::Path, reveal: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    let mut command = crate::platform::windows::download_command(path, reveal)?;
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = ProcessCommand::new("open");

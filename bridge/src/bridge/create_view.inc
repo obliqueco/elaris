@@ -94,24 +94,19 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
             return;
         }
         auto origin = document->origin().serialize().to_byte_string();
-        auto generation =
-            handle->view->session().permission_manager->decision_generation(request.name, request.top_level_origin);
+        auto generation = handle->view->session()
+                              .permission_manager->site_permission(request.name, request.top_level_origin)
+                              .decision_generation;
         handle->permissions.push_back(
             {++handle->bridge->next_request, id, request, generation, AK::move(reply), origin.characters()});
         if (handle->permissions.size() == 1)
             emit_permission_prompt(*handle);
     };
-    handle->view->on_cancel_permission_prompts = [handle](auto requests) {
-        auto& permissions = handle->permissions;
-        if (permissions.empty())
+    handle->view->on_cancel_permission_prompts = [handle] {
+        if (handle->permissions.empty())
             return;
-        auto first = permissions.front().id;
-        std::erase_if(permissions, [&](auto const& pending) {
-            return std::any_of(requests.begin(), requests.end(),
-                               [&](auto const& request) { return pending.request.is_same_request_as(request); });
-        });
-        if (permissions.empty() || permissions.front().id != first)
-            emit_permission_prompt(*handle);
+        handle->permissions.clear();
+        emit_permission_prompt(*handle);
     };
     install_accessibility(*handle);
     handle->view->on_request_external_url_confirmation = [handle](auto const& url, auto const& origin,
@@ -133,6 +128,9 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
             break;
         case WebView::TabIndicator::UsingCamera:
             emit(handle, ELARIS_LADYBIRD_PERMISSION_USE, "camera", visible);
+            break;
+        case WebView::TabIndicator::SharingDisplay:
+            emit(handle, ELARIS_LADYBIRD_PERMISSION_USE, "display-capture", visible);
             break;
         case WebView::TabIndicator::PlayingAudio:
             // A change in a background session may leave Ladybird's global Now Playing state unchanged.
@@ -205,13 +203,13 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
         handle->page_covered = covered;
         emit(handle, ELARIS_LADYBIRD_PAGE_COVER, {}, covered);
     };
-    handle->view->on_request_alert = [handle](auto const& message) {
+    handle->view->on_request_alert = [handle](URL::Origin const&, auto const& message) {
         show_page_dialog(*handle, ELARIS_LADYBIRD_DIALOG_ALERT, to_utf8(message));
     };
-    handle->view->on_request_confirm = [handle](auto const& message) {
+    handle->view->on_request_confirm = [handle](URL::Origin const&, auto const& message) {
         show_page_dialog(*handle, ELARIS_LADYBIRD_DIALOG_CONFIRM, to_utf8(message));
     };
-    handle->view->on_request_prompt = [handle](auto const& message, auto const& default_text) {
+    handle->view->on_request_prompt = [handle](URL::Origin const&, auto const& message, auto const& default_text) {
         show_page_dialog(*handle, ELARIS_LADYBIRD_DIALOG_PROMPT, to_utf8(message), default_text);
     };
     handle->view->on_request_before_unload = [handle](auto const& source, auto complete) {
@@ -296,18 +294,18 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
     handle->view->on_ready_to_paint = [handle] { emit(handle, ELARIS_LADYBIRD_FRAME); };
     // A sleeping tab comes back from the session history it reports.
     handle->view->set_reports_session_history(true);
-    handle->view->on_discard_requested = [handle] {
+    handle->view->on_discard_requested = [handle](u64 generation) {
         auto& view = *handle->view;
         bool requested = std::exchange(handle->discard_requested_by_host, false);
         if (!requested || s_discarded_tabs.contains(handle->id)) {
-            view.did_decline_discard();
+            view.did_decline_discard(generation);
             if (requested)
                 emit_discard(*handle, false);
             return;
         }
         // Ladybird has the final say, as the tab may have started to do something the user would miss, unless the user
         // asked. A forced sleep keeps the tab's history but not its sessionStorage.
-        auto state_id = view.keep_state_for_discarding();
+        auto state_id = view.keep_state_for_discarding(generation);
         if (!state_id.has_value() && !handle->discard_forced) {
             emit_discard(*handle, false);
             return;
@@ -329,7 +327,7 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
     handle->view->on_top_level_navigation_commit = [handle] {
         cancel_element_pick(handle);
         end_element_preview(handle);
-        forget_dom_trees(*handle);
+        supersede_dom_trees(*handle);
         cancel_reader(handle);
         if (handle->inspector)
             inspect_document(handle);
@@ -363,13 +361,14 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
         handle->menu_target.clear();
         handle->menu_image_copyable = false;
         handle->pending_find_requests.clear();
-        forget_dom_trees(*handle);
+        supersede_dom_trees(*handle);
         handle->source_requested = false;
         cancel_permissions(*handle);
         cancel_external_url(*handle);
         emit(handle, ELARIS_LADYBIRD_PERMISSION_USE, "location", false);
         emit(handle, ELARIS_LADYBIRD_PERMISSION_USE, "microphone", false);
         emit(handle, ELARIS_LADYBIRD_PERMISSION_USE, "camera", false);
+        emit(handle, ELARIS_LADYBIRD_PERMISSION_USE, "display-capture", false);
         cancel_form_picker(*handle, false);
         handle->dialog = {};
         emit_page_dialog(*handle);
@@ -406,7 +405,7 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
     handle->view->on_open_tab = [handle](auto navigation, auto activate) {
         if (!handle->bridge->callback)
             return;
-        auto url = to_utf8(navigation.url);
+        auto url = to_utf8(navigation.descriptor.url);
         auto request = ++handle->bridge->next_request;
         handle->pending_tabs.emplace(request, AK::move(navigation));
         ElarisLadybirdEvent event{};
@@ -457,10 +456,11 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
     handle->view->on_menu = [handle](WebView::ContextMenuRequest menu, Optional<URL::URL> highlight) {
         if (!handle->bridge->callback)
             return;
-        handle->menu_target =
-            menu.kind == WebView::ContextMenuKind::Link ? AK::move(menu.link_navigation) : AK::move(menu.navigation);
+        auto target = menu.kind == WebView::ContextMenuKind::Link ? WebView::ContextMenuNavigationTarget::Link
+                                                                  : WebView::ContextMenuNavigationTarget::Resource;
+        handle->menu_target = handle->view->take_context_menu_navigation(menu.id, target);
         handle->menu_image_copyable = menu.kind == WebView::ContextMenuKind::Image && menu.image_can_be_copied;
-        auto url = handle->menu_target.has_value() ? to_utf8(handle->menu_target->url) : std::string{};
+        auto url = handle->menu_target.has_value() ? to_utf8(handle->menu_target->descriptor.url) : std::string{};
         auto selection = menu.selected_text.value_or(String{}).to_byte_string();
         auto highlight_url = highlight.has_value() ? to_utf8(*highlight) : std::string{};
         ByteString extension_menus;

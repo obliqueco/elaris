@@ -3,6 +3,7 @@
 mod installed;
 mod profiles;
 mod registry;
+mod windows;
 
 pub(crate) use profiles::profile_dirs;
 pub(crate) use profiles::{ardia_dir, chromium_file, chromium_profile};
@@ -24,10 +25,13 @@ impl Source {
     /// Whether this browser has data that can be imported.
     pub fn is_available(self) -> bool {
         let layout = self.layout();
+        if matches!(layout, Layout::Firefox(..)) {
+            return self.firefox_profile().is_some();
+        }
         if matches!(layout, Layout::Dia) && self.app().is_some() {
             return true;
         }
-        if let Some(data) = layout.chromium_data() {
+        if let Some(data) = self.chromium_data() {
             let has_sidebar = match layout {
                 Layout::Arc => self.find().is_some(),
                 Layout::Dia => data
@@ -43,33 +47,58 @@ impl Source {
     /// Reads this browser's bookmarks.
     pub fn load(self) -> Result<Import, Error> {
         let path = self.find().ok_or(Error::NotFound(self.label()))?;
-        self.read(&path).map_err(|error| match error {
-            // Reading failed on a file macOS may be hiding, not one that's broken.
-            Error::Invalid(_) if !readable(&path) => Error::Denied(self.label()),
-            other => other,
-        })
-    }
 
-    fn read(self, path: &Path) -> Result<Import, Error> {
         match self.layout() {
-            Layout::Arc => arc::parse(&read_limited(path)?),
-            Layout::Safari => safari::parse(&read_limited(path)?),
-            Layout::Ardia => ardia::parse(&read_limited(path)?),
-            Layout::Firefox(..) => firefox::read(path),
+            Layout::Arc => arc::parse(&read_limited_for(&path, Some(self))?),
+            Layout::Safari => safari::parse(&read_limited_for(&path, Some(self))?),
+            Layout::Ardia => ardia::parse(&read_limited_for(&path, Some(self))?),
+            Layout::Firefox(..) => firefox::read(&path, self),
             Layout::Dia | Layout::Chromium(..) => {
-                chromium::parse(&String::from_utf8_lossy(&read_limited(path)?))
+                let mut trees = self.profile_bookmarks(&path);
+                let mut result = trees.next().ok_or(Error::NotFound(self.label()))??;
+                for tree in trees {
+                    result.extend(tree?);
+                }
+                Ok(result)
             }
         }
     }
 
-    /// The file holding the bookmarks, when it exists.
+    pub(crate) fn profile_bookmarks(
+        self,
+        dir: &Path,
+    ) -> impl Iterator<Item = Result<Import, Error>> {
+        let gecko = matches!(self.layout(), Layout::Firefox(..));
+        let files: &[&str] = if gecko {
+            &["places.sqlite"]
+        } else {
+            &["Bookmarks", "AccountBookmarks"]
+        };
+        files
+            .iter()
+            .map(|file| dir.join(file))
+            .filter(|path| path.is_file())
+            .map(move |path| {
+                if gecko {
+                    firefox::read(&path, self)
+                } else {
+                    let bytes = read_limited_for(&path, Some(self))?;
+                    chromium::parse(&String::from_utf8_lossy(&bytes))
+                }
+            })
+    }
+
+    /// The bookmark file, or the profile directory for Chromium bookmark stores.
     pub(crate) fn find(self) -> Option<PathBuf> {
-        let home = PathBuf::from(std::env::var_os("HOME")?);
-        let support = support_dir(&home);
+        let home = || std::env::var_os("HOME").map(PathBuf::from);
         match self.layout() {
-            Layout::Arc => existing(support.join("Arc/StorableSidebar.json")),
-            Layout::Ardia => existing(ardia_dir(&home).join("bookmarks-cache.json")),
+            Layout::Arc if cfg!(windows) => {
+                existing(self.chromium_data()?.parent()?.join("StorableSidebar.json"))
+            }
+            Layout::Arc => existing(support_dir(&home()?).join("Arc/StorableSidebar.json")),
+            Layout::Ardia => existing(ardia_dir(&home()?).join("bookmarks-cache.json")),
             Layout::Safari => {
+                let home = home()?;
                 // Newer macOS keeps it in Safari's container. Both are hidden from apps without
                 // Full Disk Access, so with Safari installed, offer the import and say why it fails.
                 let plain = home.join("Library/Safari/Bookmarks.plist");
@@ -85,7 +114,7 @@ impl Source {
                     })
             }
             Layout::Firefox(..) => existing(self.firefox_profile()?.join("places.sqlite")),
-            layout => chromium_file(&layout.chromium_data()?, "Bookmarks"),
+            Layout::Dia | Layout::Chromium(..) => chromium_profile(&self.chromium_data()?),
         }
     }
 }
@@ -99,21 +128,13 @@ pub(crate) fn protected(path: PathBuf) -> Option<PathBuf> {
     }
 }
 
-fn readable(path: &Path) -> bool {
-    fs::File::open(path).is_ok()
-}
-
 /// A file's bytes, refusing one larger than any real bookmark export.
 pub(crate) fn read_limited(path: &Path) -> Result<Vec<u8>, Error> {
     read_limited_for(path, None)
 }
 
 pub(crate) fn read_limited_for(path: &Path, source: Option<Source>) -> Result<Vec<u8>, Error> {
-    let denied = |error: io::Error| match (error.kind(), source) {
-        (io::ErrorKind::PermissionDenied, Some(source)) => Error::Denied(source.label()),
-        (io::ErrorKind::PermissionDenied, None) => Error::Invalid("it can't be read".to_owned()),
-        _ => Error::invalid(error),
-    };
+    let denied = |error| Error::file(error, source);
     let mut bytes = Vec::new();
     fs::File::open(path)
         .map_err(denied)?

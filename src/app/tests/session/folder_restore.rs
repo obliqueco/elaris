@@ -197,6 +197,7 @@ fn a_final_window_holding_only_empty_folders_survives_a_restart() {
         drop(reopened);
 
         forget_registered(a.window_id);
+        drop(a);
         std::fs::remove_dir_all(root).expect("remove profile");
     }
 }

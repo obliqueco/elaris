@@ -1,6 +1,6 @@
 --- a/Libraries/LibWebView/ExtensionContentScripts.cpp
 +++ b/Libraries/LibWebView/ExtensionContentScripts.cpp
-@@ -45,7 +45,7 @@
+@@ -47,7 +47,7 @@
  // own.
  static bool may_put_content_into(Extension const& extension, WebContentPage const& page, CanonicalDocument const& document)
  {
@@ -9,7 +9,7 @@
  }
 
  static String fallback_origin(NavigationLoader const& loader, Web::HTML::DocumentInitialization const& document)
-@@ -152,7 +152,7 @@
+@@ -167,7 +167,7 @@
  static void for_each_hosted_navigable(Function<void(WebContentPage&, CanonicalNavigable const&)> const& callback)
  {
      WebContentClient::for_each_client([&](WebContentClient& client) {
@@ -20,7 +20,7 @@
              // NB: A page that is not open never answers, and one that closed has no traversable.
 --- a/Libraries/LibWebView/ExtensionTabs.cpp
 +++ b/Libraries/LibWebView/ExtensionTabs.cpp
-@@ -168,7 +168,7 @@
+@@ -183,7 +183,7 @@
 
  bool is_tab(ViewImplementation const& view)
  {

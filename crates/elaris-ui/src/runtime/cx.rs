@@ -95,6 +95,7 @@ pub(crate) struct CxCore {
     pub(super) env: Env,
     pub(super) titlebar_inset: f32,
     pub(super) chrome: crate::ChromeInsets,
+    pub(super) caption_active: bool,
     pub(super) maximized: bool,
     pub(super) full_screen: bool,
     pub(super) keep_awake: bool,
@@ -180,6 +181,7 @@ impl CxCore {
         self.wm_state = crate::WindowManagerState::default();
         self.titlebar_inset = 0.0;
         self.chrome = crate::ChromeInsets::default();
+        self.caption_active = false;
         self.maximized = false;
         self.full_screen = false;
         self.window_backdrop = crate::WindowBackdrop::None;

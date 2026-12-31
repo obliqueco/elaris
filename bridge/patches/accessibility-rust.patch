@@ -1,0 +1,31 @@
+--- a/Libraries/LibWeb/Bindings/Rust/src/selection/selection.rs
++++ b/Libraries/LibWeb/Bindings/Rust/src/selection/selection.rs
+@@ -530,6 +530,28 @@
+ }
+
+ #[unsafe(no_mangle)]
++pub extern "C" fn elaris_select_text(selection: &InterfaceCell, node: &NodeCell, start: u32, end: u32) -> bool {
++    // SAFETY: WebContent calls with a live node and its document's selection on the main thread.
++    let cx = unsafe { OnMainThreadByContract::new() };
++    selection_core::set_base_and_extent(cx, &selection_of(selection).core, (node, start), (node, end)).is_ok()
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn elaris_accessibility_info(
++    node: &NodeCell,
++    context: *mut c_void,
++    append: extern "C" fn(*mut c_void, *const u8, usize, *const u8, usize),
++) {
++    use libweb_rust::dom::bindings::{accessible_name, computed_role};
++    // SAFETY: The caller keeps the element live on the main thread for this synchronous query.
++    let role = computed_role(unsafe { OnMainThreadByContract::new() }, node).unwrap_or_default();
++    // SAFETY: Same element and main thread as above.
++    let name = accessible_name(unsafe { OnMainThreadByContract::new() }, node);
++    let name = libjs_rust::api::Utf16View::of_string(&name).to_utf8();
++    append(context, role.as_ptr(), role.len(), name.as_ptr(), name.len());
++}
++
++#[unsafe(no_mangle)]
+ pub extern "C" fn web_selection_contains_node(
+     selection: &InterfaceCell,
+     node: &NodeCell,

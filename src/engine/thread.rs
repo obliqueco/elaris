@@ -44,6 +44,7 @@ static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 
 unsafe extern "C" {
     fn atexit(callback: extern "C" fn()) -> i32;
+    fn _exit(status: i32) -> !;
 }
 
 /// How long a quit waits for the engine. Ladybird can fail to stop when a helper process is already
@@ -80,7 +81,7 @@ pub(super) fn finish(last: impl FnOnce()) {
     if !finished {
         eprintln!("Elaris: engine shutdown timed out; terminating");
         // SAFETY: `_exit` ends the process without running anything of this process's.
-        unsafe { libc::_exit(1) };
+        unsafe { _exit(1) };
     }
 }
 

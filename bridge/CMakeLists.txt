@@ -6,7 +6,7 @@ set(ELARIS_BRIDGE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 include("${ELARIS_BRIDGE_DIR}/Peek.cmake")
 
 # Keep the build directory in debug info stable across checkouts for ccache.
-if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+if(NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     get_filename_component(elaris_root "${ELARIS_BRIDGE_DIR}" DIRECTORY)
     add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fdebug-prefix-map=${elaris_root}=.>")
 endif()
@@ -33,24 +33,33 @@ set(ELARIS_RUST_DIR "${CMAKE_BINARY_DIR}/elaris-rust-dependencies")
 if(IS_SYMLINK "${ELARIS_RUST_DIR}/compiled/Libraries")
     file(REMOVE "${ELARIS_RUST_DIR}/compiled/Libraries")
 endif()
+if(IS_SYMLINK "${ELARIS_RUST_DIR}/compiled/Libraries/LibWeb")
+    file(REMOVE "${ELARIS_RUST_DIR}/compiled/Libraries/LibWeb")
+endif()
 set(compositor_root "${CMAKE_SOURCE_DIR}/Services/Compositor")
-file(GLOB_RECURSE compositor_entries LIST_DIRECTORIES true "${compositor_root}/Rust/*")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${compositor_root}" "${compositor_root}/Rust")
-foreach(entry IN LISTS compositor_entries)
+# Watch directory timestamps. GLOB CONFIGURE_DEPENDS always schedules CMake during Ninja dry runs.
+set(webview_root "${CMAKE_SOURCE_DIR}/Libraries/LibWebView/Rust")
+set(bindings_root "${CMAKE_SOURCE_DIR}/Libraries/LibWeb/Bindings/Rust")
+file(GLOB_RECURSE rust_entries LIST_DIRECTORIES true
+    "${compositor_root}/Rust/*" "${webview_root}/*" "${bindings_root}/*")
+list(APPEND rust_entries "${compositor_root}" "${compositor_root}/Rust" "${webview_root}" "${bindings_root}")
+foreach(entry IN LISTS rust_entries)
     if(IS_DIRECTORY "${entry}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${entry}")
     endif()
 endforeach()
 file(GLOB_RECURSE compositor_sources RELATIVE "${CMAKE_SOURCE_DIR}"
     "${compositor_root}/Rust/*.rs" "${compositor_root}/Rust/*.toml" "${compositor_root}/*.ipc")
-file(GLOB_RECURSE webview_sources RELATIVE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/Libraries/LibWebView/Rust/*")
-list(APPEND webview_sources Libraries/RustPanic.rs Libraries/RustDemangle.rs)
+file(GLOB_RECURSE webview_sources RELATIVE "${CMAKE_SOURCE_DIR}" "${webview_root}/*" "${bindings_root}/*")
+list(APPEND webview_sources Libraries/RustPanic.rs Libraries/RustDemangle.rs
+    Meta/static-fly-string-sources.txt Libraries/LibWeb/Namespace.h Libraries/LibWeb/idl_files.cmake)
 elaris_stage_ladybird("${ELARIS_RUST_DIR}"
     "Cargo.lock;Cargo.toml;Meta/CMake/rust_crate.cmake;Meta/CMake/licenses.cmake;${compositor_sources};${webview_sources}"
-    rust-dependencies compact-tile-surfaces live-content-frame-size ctrl-wheel-compositor peek-compositor extension-copies-rust)
+    rust-dependencies ctrl-wheel-compositor peek-compositor extension-copies-rust passkey-dismissal private-session-blocks-rust wheel-scroll-rust peek-input active-download-path accessibility-rust)
 file(GLOB rust_peers RELATIVE "${CMAKE_SOURCE_DIR}"
-    "${CMAKE_SOURCE_DIR}/Libraries/*" "${CMAKE_SOURCE_DIR}/Services/*" "${CMAKE_SOURCE_DIR}/Meta/*")
-list(REMOVE_ITEM rust_peers Libraries/LibWebView Services/Compositor Meta/CMake)
+    "${CMAKE_SOURCE_DIR}/Libraries/*" "${CMAKE_SOURCE_DIR}/Libraries/LibWeb/*"
+    "${CMAKE_SOURCE_DIR}/Services/*" "${CMAKE_SOURCE_DIR}/Meta/*")
+list(REMOVE_ITEM rust_peers Libraries/LibWeb Libraries/LibWeb/Bindings Libraries/LibWebView Services/Compositor Meta/CMake)
 foreach(peer IN ITEMS AK Tests Utilities ${rust_peers})
     if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/${peer}")
         file(CREATE_LINK "${CMAKE_SOURCE_DIR}/${peer}" "${ELARIS_RUST_DIR}/compiled/${peer}" SYMBOLIC)
@@ -73,16 +82,13 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWeb/DOM/Element.cpp
         Libraries/LibWeb/DOM/Node.cpp
         Libraries/LibWeb/Page/EventHandler.cpp
-        Libraries/LibWeb/UIEvents/MouseEvent.cpp
-        Libraries/LibWebView/NavigationLoader.cpp
-        Libraries/LibWebView/NavigationLoader.h
         Libraries/LibWebView/WebContentPage.cpp
         Libraries/LibWebView/ViewImplementation.h
-        # Tells the host that a passkey ceremony it showed succeeded, so the prompt can say so before it goes.
+        Libraries/LibWebView/Passkeys.cpp
         Libraries/LibWebView/WorkerAgentManager.cpp
         Libraries/LibWebView/WorkerAgentManager.h
         Libraries/LibWebView/WebWorkerClient.cpp
-        THEN passkey-ceremony-succeeded session-broadcast view-session-header download-session session-policies-network extension-resources shields-count-header extension-copies-page)
+        THEN passkey-ceremony-succeeded session-broadcast view-session-header download-session extension-resources shields-count-header)
     # Only the default session owns the profile's extension registry.
     elaris_patch_ladybird(extension-sessions
         Libraries/LibWebView/Extension.cpp
@@ -111,7 +117,8 @@ function(elaris_add_ladybird_bridge)
         THEN extension-copies)
     # A frame of an extension stays transparent over a page of another color scheme, as its prompts and icons expect.
     elaris_patch_ladybird(extension-frame-canvas Libraries/LibWeb/Painting/PaintingRustBridge.cpp)
-    elaris_patch_ladybird(file-picker-document Libraries/LibWeb/Page/Page.cpp THEN viewport-screenshot)
+    elaris_patch_ladybird(file-picker-document Libraries/LibWeb/HTML/HTMLInputElement.cpp)
+    elaris_patch_ladybird(viewport-screenshot Libraries/LibWeb/Page/Page.cpp)
     elaris_patch_ladybird(shields-player Libraries/LibWeb/DOM/Document.cpp)
     elaris_patch_ladybird(shields-repaint Services/WebContent/PageHost.cpp)
     configure_file("${ELARIS_BRIDGE_DIR}/src/shields/YouTubeFilter.h"
@@ -127,19 +134,14 @@ function(elaris_add_ladybird_bridge)
     # Tells the host whether a wheel event scrolled sideways, so a sideways swipe over a scroller does not go back.
     elaris_patch_ladybird(wheel-scroll-result
         Libraries/LibWebCommon/Page/EventResult.h
-        Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
-        Libraries/LibWeb/HTML/LocalNavigable.cpp
-        Libraries/LibWeb/HTML/LocalNavigable.h)
+        Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp)
     elaris_patch_ladybird(disable-reporting
         Libraries/LibWebView/ReportSubmission.cpp
         Libraries/LibWebView/Settings.h)
-    # Reports name the Elaris version that sent them.
-    file(STRINGS "${ELARIS_BRIDGE_DIR}/../Cargo.toml" elaris_version_line REGEX "^version = " LIMIT_COUNT 1)
-    string(REGEX REPLACE "^version = \"([^\"]+)\".*" "\\1" elaris_version "${elaris_version_line}")
-    set_property(SOURCE "${CMAKE_BINARY_DIR}/elaris-disable-reporting/compiled/Libraries/LibWebView/ReportSubmission.cpp"
-        TARGET_DIRECTORY LibWebView APPEND PROPERTY COMPILE_DEFINITIONS "ELARIS_APPLICATION_VERSION=\"${elaris_version}\"")
     target_include_directories(LibWebView PRIVATE "${ELARIS_BRIDGE_DIR}/src")
     target_include_directories(LibWeb PRIVATE "${ELARIS_BRIDGE_DIR}/src")
+    target_sources(LibWeb PRIVATE "${ELARIS_BRIDGE_DIR}/src/WebAccessibility.cpp")
+    target_include_directories(webcontentservice PRIVATE "${ELARIS_BRIDGE_DIR}/src")
     elaris_patch_ladybird(private-request-servers
         Libraries/LibWebView/Application.cpp
         Libraries/LibWebView/RequestServerManager.cpp
@@ -166,6 +168,7 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/ServiceWorkerStoredFiles.h
         Libraries/LibWebView/FileDownloader.cpp
         Libraries/LibWebView/FileDownloader.h
+        Libraries/LibWebView/UIRequestSession.h
         THEN renderer-session persistent-session session-permissions session-downloader session-policies session-download-path extension-registry application-restart extension-copies-session)
     elaris_patch_ladybird(session-filter-loader
         Libraries/LibFetch/Loader/ContentBlocker.h
@@ -176,7 +179,7 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/ExtensionIdentity.cpp
         Libraries/LibWebView/ServiceWorkerNavigationPreload.cpp
         Libraries/LibWebView/ServiceWorkerScriptFetch.cpp
-        THEN extension-copies-fetch)
+        THEN session-policies-network extension-copies-fetch)
     get_source_file_property(fetch_dependencies
         "${LADYBIRD_SOURCE_DIR}/Libraries/LibFetch/Fetch/Fetching/Fetching.cpp"
         TARGET_DIRECTORY LibFetch OBJECT_DEPENDS)
@@ -198,7 +201,7 @@ function(elaris_add_ladybird_bridge)
             "${ELARIS_VCPKG_PREFIX}/include/harfbuzz")
     endif()
 
-    if(ELARIS_VCPKG_PREFIX)
+    if(UNIX AND ELARIS_VCPKG_PREFIX)
         foreach(helper IN LISTS ladybird_helper_processes)
             if(TARGET ${helper})
                 target_link_options(${helper} PRIVATE
@@ -246,6 +249,12 @@ function(elaris_add_ladybird_bridge)
             target_link_libraries(${target} PRIVATE
                 "-framework AVFoundation" "-framework CoreServices" "-framework UserNotifications" "-framework Cocoa"
                 "-framework MediaPlayer" "-framework QuartzCore" "-framework Metal" "-framework IOSurface")
+        elseif(WIN32)
+            set(platform_dir "${ELARIS_BRIDGE_DIR}/../src/platform/windows")
+            target_sources(${target} PRIVATE
+                "${platform_dir}/ladybird_sessions.cpp" "${platform_dir}/external_url_handler.cpp")
+            target_link_libraries(${target} PRIVATE shell32 shlwapi)
+            target_include_directories(${target} PRIVATE "${platform_dir}" "${ELARIS_BRIDGE_DIR}/src")
         elseif(LINUX)
             find_package(PkgConfig REQUIRED)
             pkg_check_modules(ELARIS_GIO REQUIRED IMPORTED_TARGET gio-2.0)
@@ -257,11 +266,14 @@ function(elaris_add_ladybird_bridge)
             target_sources(${target} PRIVATE "${ELARIS_BRIDGE_DIR}/src/presentation_gpu_linux.cpp")
             target_link_libraries(${target} PRIVATE Vulkan::Vulkan)
         endif()
+        if(WIN32)
+            set_target_properties(${target} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+        endif()
         target_compile_features(${target} PRIVATE cxx_std_20)
         target_include_directories(${target} PUBLIC "${ELARIS_BRIDGE_DIR}/include")
         target_compile_definitions(${target} PRIVATE
             "ELARIS_LADYBIRD_HELPER_DIR=\"$<TARGET_FILE_DIR:WebContent>\"")
-        if(ELARIS_VCPKG_PREFIX)
+        if(UNIX AND ELARIS_VCPKG_PREFIX)
             set_property(TARGET ${target} APPEND PROPERTY BUILD_RPATH "${ELARIS_VCPKG_PREFIX}/lib")
             target_link_options(${target} PRIVATE "-Wl,-rpath,${ELARIS_VCPKG_PREFIX}/lib")
         endif()
@@ -276,7 +288,7 @@ function(elaris_add_ladybird_bridge)
         )
         target_link_libraries(${target} PRIVATE AK LibGamepad LibRequests LibWebView LibWebCommon LibCore LibCrypto LibFileSystem LibGfx LibHTTP LibIPC LibURL LibUnicode)
 
-        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        if(NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
             target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
         endif()
         if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -287,6 +299,14 @@ function(elaris_add_ladybird_bridge)
 
     elaris_add_bridge(elaris_ladybird)
 
+    if(WIN32)
+        add_executable(elaris_windows_sessions_test EXCLUDE_FROM_ALL
+            "${ELARIS_BRIDGE_DIR}/tests/windows_sessions.cpp"
+            "${ELARIS_BRIDGE_DIR}/../src/platform/windows/ladybird_sessions.cpp")
+        target_include_directories(elaris_windows_sessions_test PRIVATE "${ELARIS_BRIDGE_DIR}/../src/platform/windows")
+        target_compile_features(elaris_windows_sessions_test PRIVATE cxx_std_20)
+        add_test(NAME elaris_windows_sessions_test COMMAND elaris_windows_sessions_test)
+    endif()
     if(ELARIS_BUILD_SMOKE_TESTS)
         if(APPLE)
             add_executable(elaris_resize_test
@@ -324,7 +344,7 @@ function(elaris_add_ladybird_bridge)
         add_executable(elaris_ladybird_smoke "${ELARIS_BRIDGE_DIR}/tests/smoke.cpp")
         target_compile_features(elaris_ladybird_smoke PRIVATE cxx_std_20)
         target_link_libraries(elaris_ladybird_smoke PRIVATE elaris_session_probes)
-        if(ELARIS_VCPKG_PREFIX)
+        if(UNIX AND ELARIS_VCPKG_PREFIX)
             set_property(TARGET elaris_ladybird_smoke APPEND PROPERTY BUILD_RPATH "${ELARIS_VCPKG_PREFIX}/lib")
             target_link_options(elaris_ladybird_smoke PRIVATE "-Wl,-rpath,${ELARIS_VCPKG_PREFIX}/lib")
         endif()
@@ -359,7 +379,7 @@ function(elaris_add_ladybird_bridge)
         add_executable(elaris_ladybird_download_smoke "${ELARIS_BRIDGE_DIR}/tests/download_smoke.cpp")
         target_compile_features(elaris_ladybird_download_smoke PRIVATE cxx_std_20)
         target_link_libraries(elaris_ladybird_download_smoke PRIVATE elaris_session_probes)
-        if(ELARIS_VCPKG_PREFIX)
+        if(UNIX AND ELARIS_VCPKG_PREFIX)
             set_property(TARGET elaris_ladybird_download_smoke APPEND PROPERTY BUILD_RPATH "${ELARIS_VCPKG_PREFIX}/lib")
             target_link_options(elaris_ladybird_download_smoke PRIVATE "-Wl,-rpath,${ELARIS_VCPKG_PREFIX}/lib")
         endif()
@@ -387,7 +407,7 @@ function(elaris_add_ladybird_bridge)
             add_executable(elaris_ladybird_picture_in_picture "${ELARIS_BRIDGE_DIR}/tests/picture_in_picture.cpp")
             target_compile_features(elaris_ladybird_picture_in_picture PRIVATE cxx_std_20)
             target_link_libraries(elaris_ladybird_picture_in_picture PRIVATE elaris_ladybird)
-            if(ELARIS_VCPKG_PREFIX)
+            if(UNIX AND ELARIS_VCPKG_PREFIX)
                 set_property(TARGET elaris_ladybird_picture_in_picture APPEND PROPERTY BUILD_RPATH "${ELARIS_VCPKG_PREFIX}/lib")
                 target_link_options(elaris_ladybird_picture_in_picture PRIVATE "-Wl,-rpath,${ELARIS_VCPKG_PREFIX}/lib")
             endif()
@@ -411,7 +431,7 @@ function(elaris_add_ladybird_bridge)
             "${LADYBIRD_SOURCE_DIR}" "${LADYBIRD_SOURCE_DIR}/Libraries" "${LADYBIRD_SOURCE_DIR}/Services"
             "${CMAKE_BINARY_DIR}" "${CMAKE_BINARY_DIR}/Libraries" "${CMAKE_BINARY_DIR}/Services")
         target_link_libraries(elaris_ladybird_passkey_prompter PRIVATE elaris_ladybird AK LibWebView LibWebCommon LibCore LibURL)
-        if(ELARIS_VCPKG_PREFIX)
+        if(UNIX AND ELARIS_VCPKG_PREFIX)
             set_property(TARGET elaris_ladybird_passkey_prompter APPEND PROPERTY BUILD_RPATH "${ELARIS_VCPKG_PREFIX}/lib")
             target_link_options(elaris_ladybird_passkey_prompter PRIVATE "-Wl,-rpath,${ELARIS_VCPKG_PREFIX}/lib")
         endif()
@@ -431,7 +451,7 @@ function(elaris_add_ladybird_bridge)
         add_executable(elaris_ladybird_engine_features "${ELARIS_BRIDGE_DIR}/tests/engine_features.cpp")
         target_compile_features(elaris_ladybird_engine_features PRIVATE cxx_std_20)
         target_link_libraries(elaris_ladybird_engine_features PRIVATE elaris_ladybird AK LibWebView LibWebCommon LibIPC LibURL)
-        if(ELARIS_VCPKG_PREFIX)
+        if(UNIX AND ELARIS_VCPKG_PREFIX)
             set_property(TARGET elaris_ladybird_engine_features APPEND PROPERTY BUILD_RPATH "${ELARIS_VCPKG_PREFIX}/lib")
             target_link_options(elaris_ladybird_engine_features PRIVATE "-Wl,-rpath,${ELARIS_VCPKG_PREFIX}/lib")
         endif()

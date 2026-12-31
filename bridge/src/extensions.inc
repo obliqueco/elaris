@@ -107,13 +107,16 @@ extern "C" void elaris_ladybird_watch_extension_windows(ElarisLadybird* bridge) 
     if (!bridge || !on_owner_thread(bridge) || !bridge->callback || !s_application || s_application->host != bridge)
         return;
     s_application->reports_extension_windows = true;
-    WebView::ExtensionTabs::set_ui_window_request_handler([bridge](WebView::WindowRequest const& request) {
+    WebView::ExtensionTabs::set_ui_window_request_handler([bridge](WebView::WindowRequest const& request, auto done) {
         AK::JsonObject data;
         auto window = request.window_key;
+        ElarisLadybirdView* closing = nullptr;
         auto tab_id = [&](u64 view_id) -> u64 {
             for (auto* handle : bridge->views) {
                 if (!extension_eligible(handle) || handle->view->view_id() != view_id)
                     continue;
+                if (request.kind == WebView::WindowRequest::Kind::RemoveTab)
+                    closing = handle;
                 if (!window) {
                     if (auto id = WebView::ExtensionTabs::window_id_of(*handle->view); id.has_value())
                         window = WebView::ExtensionTabs::window_key_of(*id).value_or(0);
@@ -136,6 +139,21 @@ extern "C" void elaris_ladybird_watch_extension_windows(ElarisLadybird* bridge) 
         data.set("window"sv, window);
         using Kind = WebView::WindowRequest::Kind;
         switch (request.kind) {
+        case Kind::RemoveTab:
+            if (!closing || !window)
+                return done("Tab not found"_string, {});
+            // The page already agreed to unload. Confirm that it is still the same document once the host agrees.
+            done = [closing, weak = std::weak_ptr(closing->snapshot_generation),
+                    reply = AK::move(done)](Optional<String> error, Optional<u64>) {
+                if (!error.has_value() && !weak.expired() &&
+                    WebView::ExtensionTabs::confirm_tab_close(*closing->view)) {
+                    closing->popup_closed = true;
+                    emit(closing, ELARIS_LADYBIRD_POPUP_CLOSED);
+                }
+                reply(AK::move(error), {});
+            };
+            data.set("kind"sv, "RemoveTab"sv);
+            break;
         case Kind::MoveTabs:
             data.set("kind"sv, "MoveTabs"sv);
             break;
@@ -155,8 +173,8 @@ extern "C" void elaris_ladybird_watch_extension_windows(ElarisLadybird* bridge) 
             data.set("kind"sv, "RemoveWindow"sv);
             break;
         }
-        data.set("session"sv, request.realm);
-        data.set("private"sv, request.is_private);
+        data.set("session"sv, closing ? closing->view->session().extension_realm() : request.realm);
+        data.set("private"sv, closing ? closing->view->is_private() == WebView::IsPrivate::Yes : request.is_private);
         data.set("popup"sv, request.is_popup);
         data.set("pinned"sv, request.pinned);
         data.set("attention"sv, request.draw_attention);
@@ -179,7 +197,8 @@ extern "C" void elaris_ladybird_watch_extension_windows(ElarisLadybird* bridge) 
         auto json = data.serialized().to_byte_string();
         ElarisLadybirdEvent event{};
         event.kind = ELARIS_LADYBIRD_EXTENSION_WINDOW_REQUEST;
-        event.request_id = request.id;
+        event.request_id = ++bridge->next_request;
+        bridge->window_requests.emplace(event.request_id, AK::move(done));
         event.text = json.characters();
         bridge->callback(bridge->context, &event);
     });
@@ -232,8 +251,8 @@ extern "C" void elaris_ladybird_window_request_done(ElarisLadybird* bridge, uint
     Optional<String> message;
     if (error)
         message = String::from_utf8_with_replacement_character(StringView{error, strlen(error)});
-    WebView::ExtensionTabs::window_request_done(request, AK::move(message),
-                                                new_window ? Optional<u64>{new_window} : Optional<u64>{});
+    if (auto pending = bridge->window_requests.extract(request); !pending.empty())
+        pending.mapped()(AK::move(message), new_window ? Optional<u64>{new_window} : Optional<u64>{});
 }
 
 extern "C" void elaris_ladybird_watch_extension_bindings(ElarisLadybird* bridge) {

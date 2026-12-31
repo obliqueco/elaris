@@ -1,20 +1,15 @@
---- a/Libraries/LibWeb/Page/Page.cpp
-+++ b/Libraries/LibWeb/Page/Page.cpp
-@@ -1722,11 +1722,13 @@
-     if (m_pending_non_blocking_dialog == PendingNonBlockingDialog::FilePicker) {
-         m_pending_non_blocking_dialog = PendingNonBlockingDialog::None;
-
--        if (m_pending_non_blocking_dialog_target) {
--            auto& input_element = as<HTML::HTMLInputElement>(*m_pending_non_blocking_dialog_target);
--            input_element.did_select_files(selected_files);
--
-+        if (auto target = GC::Ptr { m_pending_non_blocking_dialog_target.ptr() }) {
-             m_pending_non_blocking_dialog_target = nullptr;
-+            auto& input_element = as<HTML::HTMLInputElement>(*target);
-+            if (!input_element.document().is_fully_active()
-+                || input_element.type_state() != HTML::HTMLInputElement::TypeAttributeState::FileUpload)
+--- a/Libraries/LibWeb/HTML/HTMLInputElement.cpp
++++ b/Libraries/LibWeb/HTML/HTMLInputElement.cpp
+@@ -213,6 +213,10 @@
+     auto& page = input.document().page();
+     page.client().page_did_request_file_picker(accepted_file_types(input), allow_multiple_files, GC::create_function(page.heap(), GC::captures(page.state()), [](auto& state, Vector<SelectedFile> selected_files) {
+-        if (auto* target = web_page_take_file_picker_target(state))
+-            input_did_select_files(as<HTMLInputElement>(*target), selected_files);
++        if (auto* target = web_page_take_file_picker_target(state)) {
++            auto& element = as<HTMLInputElement>(*target);
++            if (!element.document().is_fully_active() || input_type_state(element) != InputTypeState::FileUpload)
 +                return;
-+            input_element.did_select_files(selected_files);
-         }
-     }
++            input_did_select_files(element, selected_files);
++        }
+     }));
  }

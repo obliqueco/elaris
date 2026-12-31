@@ -1,0 +1,120 @@
+--- a/Libraries/LibWebView/Rust/src/permissions.rs
++++ b/Libraries/LibWebView/Rust/src/permissions.rs
+@@ -176,6 +176,7 @@
+     clock: Clock,
+     entries: Vec<Entry>,
+     views: HashMap<ViewId, ViewPresence>,
++    inherited_blocks: Option<Vec<(PermissionName, SiteOrigin)>>,
+     generations: HashMap<(PermissionName, SiteOrigin), u64>,
+     global_defaults: [EffectiveState; PermissionName::ALL.len()],
+     os_denies_geolocation: bool,
+@@ -234,6 +235,7 @@
+                 clock,
+                 entries,
+                 views: HashMap::new(),
++                inherited_blocks: None,
+                 generations: HashMap::new(),
+                 global_defaults: [EffectiveState::Prompt; PermissionName::ALL.len()],
+                 os_denies_geolocation: false,
+@@ -242,6 +244,28 @@
+             ordinary_session,
+             ordinary_session_revision: Cell::new(0),
+         })
++    }
++
++    pub fn set_inherited_blocks(&self, blocks: Vec<(PermissionName, SiteOrigin)>) {
++        assert!(self.ordinary_session.is_some());
++        let mut state = self.state.borrow_mut();
++        let previous = state.inherited_blocks.take().unwrap_or_default();
++        for (name, origin) in previous.iter().chain(&blocks) {
++            state.bump_generation(*name, origin);
++        }
++        state.inherited_blocks = Some(blocks);
++        state.revision += 1;
++    }
++
++    fn inherited_block(&self, name: PermissionName, origin: &SiteOrigin) -> (bool, u64) {
++        let state = self.state.borrow();
++        match &state.inherited_blocks {
++            Some(blocks) => (blocks.iter().any(|(n, site)| *n == name && site == origin), 0),
++            None => self.ordinary_session().map_or((false, 0), |session| {
++                let inherited = session.site_permission(name, Some(origin));
++                (inherited.decision == Some(PermissionDecision::Block), inherited.decision_generation)
++            }),
++        }
+     }
+
+     fn ordinary_session(&self) -> Option<Rc<Self>> {
+@@ -283,13 +307,8 @@
+             };
+         };
+
+-        let inherited = self
+-            .ordinary_session()
+-            .map(|ordinary_session| ordinary_session.site_permission(name, Some(origin)));
+-        let is_blocked_in_ordinary_session =
+-            inherited.is_some_and(|inherited| inherited.decision == Some(PermissionDecision::Block));
+-
+         let state = self.state.borrow();
++        let (is_blocked_in_ordinary_session, inherited_generation) = self.inherited_block(name, origin);
+         let entry = state.find_entry(name, origin);
+         let decision = if is_blocked_in_ordinary_session {
+             Some(PermissionDecision::Block)
+@@ -323,7 +342,7 @@
+         // The generation of a private session moves with that of the ordinary session for the same site too, so an
+         // answer given while the ordinary session blocked the site (and even unblocked it again) is stale.
+         let decision_generation = state.generations.get(&(name, origin.clone())).copied().unwrap_or(0)
+-            + inherited.map_or(0, |inherited| inherited.decision_generation);
++            + inherited_generation;
+
+         SitePermission {
+             effective_state,
+@@ -352,6 +371,12 @@
+         let Some(origin) = origin else {
+             return PermissionChange::Nothing;
+         };
++        // A private grant must not spring into effect when its profile lifts a block.
++        if matches!(decision, Some(PermissionDecision::Allow | PermissionDecision::AllowOnce))
++            && self.inherited_block(name, origin).0
++        {
++            return PermissionChange::Nothing;
++        }
+         let mut state = self.state.borrow_mut();
+         state.bump_generation(name, origin);
+
+--- a/Libraries/LibWebView/Rust/src/permissions_ffi.rs
++++ b/Libraries/LibWebView/Rust/src/permissions_ffi.rs
+@@ -35,6 +35,33 @@
+ unsafe fn site_origin(origin: FfiBytes) -> Option<SiteOrigin> {
+     // SAFETY: The caller says so.
+     SiteOrigin::from_serialized(&unsafe { origin.to_string_lossy() })
++}
++
++#[repr(C)]
++pub struct FfiInheritedBlock {
++    pub name: PermissionName,
++    pub origin: FfiBytes,
++}
++
++/// # Safety
++/// The caller lends the array and each serialized origin for the call.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn webview_permissions_set_inherited_blocks(
++    store: &PermissionStore,
++    blocks: *const FfiInheritedBlock,
++    count: usize,
++) {
++    abort_on_panic(|| {
++        // SAFETY: The caller lends the entries and their bytes. Only owned origins are retained.
++        let blocks = unsafe { ak::slice_from_raw_parts(blocks, count) }
++            .iter()
++            .filter_map(|block| {
++                // SAFETY: The caller lends each origin for the call.
++                unsafe { site_origin(block.origin) }.map(|origin| (block.name, origin))
++            })
++            .collect();
++        store.set_inherited_blocks(blocks);
++    })
+ }
+
+ /// Loads the permissions of the ordinary session from the file, which they are kept in from then on.

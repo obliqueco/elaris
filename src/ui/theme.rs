@@ -64,6 +64,8 @@ pub(super) fn follow_system(
 ) {
     follow_system_contrast(cx.system_increased_contrast());
     let blur = cx.window_backdrop_supported(elaris_ui::WindowBackdrop::Blur);
+    #[cfg(target_os = "windows")]
+    let blur = blur || cx.window_backdrop_supported(elaris_ui::WindowBackdrop::Acrylic);
     #[cfg(target_os = "linux")]
     let blur = blur && !_state.compositor.blur_disabled();
     #[cfg(target_os = "linux")]
@@ -534,6 +536,9 @@ pub(crate) fn window_glass(state: &crate::app::AppState) -> bool {
 
 /// The compositor request is made before the view records this frame's blur support.
 pub(crate) fn window_glass_requested(state: &crate::app::AppState) -> bool {
+    if cfg!(target_os = "windows") && INCREASED_CONTRAST.get() {
+        return false;
+    }
     match state.color_mix() {
         Some(mix) => mix::glass_requested(mix),
         None => state.settings.glass_enabled && !REDUCED_TRANSPARENCY.get(),

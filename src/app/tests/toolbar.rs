@@ -860,7 +860,13 @@ fn sidebar_content_fills_an_empty_top_row_on_linux_unless_a_spacer_keeps_it() {
             window.update(|state, _| state.settings.toolbar.start.clear());
             window.frame(2.0);
             window.frame(3.0);
-            assert_eq!(top(&window), empty_top, "{position:?} {side:?}");
+            // An empty right sidebar still needs to clear the Win32 caption buttons.
+            let top_without_buttons = if cfg!(target_os = "windows") && side == SidebarSide::Right {
+                HEADER_HEIGHT
+            } else {
+                empty_top
+            };
+            assert_eq!(top(&window), top_without_buttons, "{position:?} {side:?}");
 
             // Customizing brings the row back to drop buttons into.
             window.update(|state, tx| state.open_toolbar_customize(tx));
@@ -1007,7 +1013,12 @@ fn window_controls_stay_clear_of_sidebar_content_in_the_top_row() {
         state.settings.sidebar_side = side;
         state.settings.toolbar.start = start;
         let mut window = runtime(state);
-        assert!(rect(&window, "close-window").is_none());
+        let control = if cfg!(target_os = "windows") {
+            "windows-caption-space"
+        } else {
+            "close-window"
+        };
+        assert!(rect(&window, control).is_none());
         window.update(|state, tx| {
             state.titlebar.set_top_hovered(true);
             tx.instant();
@@ -1015,11 +1026,20 @@ fn window_controls_stay_clear_of_sidebar_content_in_the_top_row() {
         window.frame(2.0);
         window.frame(3.0);
         let sidebar = rect(&window, "sidebar").unwrap();
-        let close = rect(&window, "close-window").expect("the revealed controls");
-        assert!(
-            close[0] >= sidebar[0] + sidebar[2] || close[0] + close[2] <= sidebar[0],
-            "{side:?}: {close:?} over {sidebar:?}"
-        );
+        let close = rect(&window, control).expect("the revealed controls");
+        if cfg!(target_os = "windows") {
+            assert_eq!(close[2], 138.0);
+            let field = rect(&window, "omnibox-launcher").unwrap();
+            assert!(
+                field[1] >= close[1] + close[3] || field[0] + field[2] <= close[0],
+                "{field:?} {close:?}"
+            );
+        } else {
+            assert!(
+                close[0] >= sidebar[0] + sidebar[2] || close[0] + close[2] <= sidebar[0],
+                "{side:?}: {close:?} over {sidebar:?}"
+            );
+        }
 
         let [x, y] = center(&window, "omnibox-launcher");
         window.pointer_move(x, y);

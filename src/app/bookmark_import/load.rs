@@ -142,7 +142,7 @@ mod tests {
             data.history(Err(error));
             assert_eq!(
                 data.report.status("Safari", false).needs_disk_access,
-                denied
+                cfg!(target_os = "macos") && denied
             );
         }
     }
@@ -154,7 +154,7 @@ mod tests {
         data.report.bookmarks.added = 2;
         let status = data.report.status("Safari", false);
         assert!(status.partial);
-        assert!(status.needs_disk_access);
+        assert_eq!(status.needs_disk_access, cfg!(target_os = "macos"));
     }
 
     #[test]

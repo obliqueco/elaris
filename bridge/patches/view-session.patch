@@ -1,6 +1,6 @@
 --- a/Libraries/LibWebView/ViewImplementation.cpp
 +++ b/Libraries/LibWebView/ViewImplementation.cpp
-@@ -135,8 +135,13 @@
+@@ -169,8 +169,13 @@
  }
 
  ViewImplementation::ViewImplementation(IsPrivate is_private)
@@ -10,13 +10,13 @@
 +{
 +}
 +
-+ViewImplementation::ViewImplementation(BrowsingSession& session)
-+    : m_is_private(session.is_private())
-+    , m_session(session)
++ViewImplementation::ViewImplementation(BrowsingSession& browsing_session)
++    : m_is_private(browsing_session.is_private())
++    , m_session(browsing_session)
      , m_document_cookie_version_buffer(Core::create_shared_version_buffer())
      , m_view_id(s_view_count++)
  {
-@@ -4462,13 +4467,13 @@
+@@ -4941,13 +4946,13 @@
  ErrorOr<void> ViewImplementation::initialize_tab(Web::HTML::VisibilityState system_visibility_state, Optional<CanonicalTraversable&> traversable)
  {
      if (!traversable.has_value()) {
@@ -34,7 +34,7 @@
          m_window_handle = generate_random_uuid();
 --- a/Libraries/LibWebView/HeadlessWebView.h
 +++ b/Libraries/LibWebView/HeadlessWebView.h
-@@ -53,6 +53,7 @@
+@@ -68,6 +68,7 @@
      }
 
  protected:

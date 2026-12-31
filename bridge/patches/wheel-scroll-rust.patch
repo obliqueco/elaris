@@ -1,0 +1,30 @@
+--- a/Libraries/LibWeb/Bindings/Rust/src/html/navigable_scrolling/adopt.rs
++++ b/Libraries/LibWeb/Bindings/Rust/src/html/navigable_scrolling/adopt.rs
+@@ -20,6 +20,15 @@
+     CompositorScrollRequest, Deadline, Document, NavigableScrolling, NodeKind, ScrollTrigger, ScrollingWork,
+     SnapPositionSelection, SnapSelectionStrategyType, StableId, UserScrollGestureHold,
+ };
++
++thread_local! {
++    static HORIZONTAL_SCROLL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn elaris_take_horizontal_scroll() -> bool {
++    HORIZONTAL_SCROLL.replace(false)
++}
+
+ const HOVER_UPDATE_AFTER_ASYNC_SCROLL_DELAY: Duration = Duration::from_milliseconds(100);
+
+@@ -58,6 +67,11 @@
+     pub(super) fn adopt_async_scroll_updates(&self, updates: &PendingAsyncScrollUpdates) {
+         {
+             let mut state = self.state.borrow_mut();
++            if updates.context_user_input_scroll_count > state.compositor_context_user_input_scroll_count
++                && updates.scroll_offsets.iter().any(|offset| offset.last_relative_scroll_delta.x != 0.0)
++            {
++                HORIZONTAL_SCROLL.set(true);
++            }
+             state.compositor_context_user_input_scroll_count = state
+                 .compositor_context_user_input_scroll_count
+                 .max(updates.context_user_input_scroll_count);

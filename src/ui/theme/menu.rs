@@ -152,17 +152,17 @@ impl Theme {
     }
 
     pub(crate) fn context_menu_style(&self) -> MenuStyle<'_> {
-        let inset = 6.0;
+        let inset = 4.0;
         let panel = self.overlay_panel;
         let (hover, press) = self.menu_highlights(panel);
         let mut style = MenuStyle {
             theme: self,
             context: true,
-            radius: 15.0,
+            radius: 11.0,
             inset,
-            row_height: 26.0,
-            row_padding: 9.0,
-            separator_gap: 4.0,
+            row_height: 24.0,
+            row_padding: 7.0,
+            separator_gap: 2.0,
             submenu_gap: inset + 3.0,
             panel,
             text: self.text,

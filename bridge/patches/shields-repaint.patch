@@ -1,6 +1,6 @@
 --- a/Services/WebContent/PageHost.cpp
 +++ b/Services/WebContent/PageHost.cpp
-@@ -127,8 +127,10 @@
+@@ -126,8 +126,10 @@
 
  void PageHost::invalidate_user_style()
  {

@@ -215,8 +215,10 @@ impl AppState {
             fullscreen: Default::default(),
             #[cfg(target_os = "linux")]
             window_size: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             requested_backdrop: None,
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            backdrop_release_at: None,
             #[cfg(target_os = "linux")]
             compositor: Default::default(),
             clear_data: None,

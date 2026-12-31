@@ -27,6 +27,8 @@ _PROGRESS = re.compile(r"\[\s*(\d+)/(\d+)\]")
 
 def vcpkg_triplet() -> Optional[str]:
     """Ladybird's vcpkg triplet for this host, or None on a host the bridge does not support."""
+    if platform.system() == "Windows":
+        return "x64-windows" if platform.machine().lower() in {"amd64", "x86_64"} else None
     os_name = {"Darwin": "osx", "Linux": "linux"}.get(platform.system())
     if os_name is None:
         return None
@@ -182,9 +184,12 @@ def prepare_ladybird_paths(*, normalize_git_pointer: bool = True) -> None:
     git_dir_path = Path(git_dir.stdout.strip())
     if git_pointer.is_file():
         if not git_pointer.is_symlink():
-            expected_pointer = f"gitdir: {git_dir_path}\n"
+            expected_pointer = f"gitdir: {git_dir_path.as_posix()}\n"
             if normalize_git_pointer and git_pointer.read_text() != expected_pointer:
-                git_pointer.write_text(expected_pointer)
+                # Git hides .git on Windows, where create-or-truncate fails on hidden files.
+                with git_pointer.open("r+", newline="\n") as pointer:
+                    pointer.write(expected_pointer)
+                    pointer.truncate()
         main_source_dir = git_dir_path.parent.parent
         if main_source_dir.name == ".git":
             main_source_dir = main_source_dir.parent
@@ -241,7 +246,9 @@ def toolchain_identity() -> str:
     A tool that is missing contributes nothing; setup verifies the required ones separately.
     """
     parts = []
-    for command in (("cc", "--version"), ("c++", "--version"), ("cmake", "--version"), ("ninja", "--version")):
+    compilers = ("clang-cl",) if platform.system() == "Windows" else ("cc", "c++")
+    for name in (*compilers, "cmake", "ninja"):
+        command = (name, "--version")
         executable = shutil.which(command[0])
         if executable:
             result = subprocess.run((executable, *command[1:]), capture_output=True, text=True, check=False)

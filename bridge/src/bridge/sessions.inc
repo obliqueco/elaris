@@ -6,7 +6,7 @@ static std::set<uint64_t> network_children(WebView::BrowsingSession& session) {
             return;
         auto client = process.client<Requests::RequestControlClient>();
         WebView::Application::request_server_manager().for_each_instance([&](auto& instance) {
-            if (&instance.session() == &session && &instance.control_client() == client.ptr())
+            if (instance.session() == &session && &instance.control_client() == client.ptr())
                 children.insert(process.child_id());
             return IterationDecision::Continue;
         });
@@ -38,7 +38,7 @@ static bool open_private_downloads(ElarisLadybird& bridge) {
     auto downloads = std::make_unique<Elaris::PrivateDownloads>();
     if (!downloads->create(private_downloads_root()))
         return false;
-    s_application->file_downloader().set_private_temporary_directory(downloads->path().c_str());
+    s_application->file_downloader().set_private_temporary_directory(downloads->path().string().c_str());
     bridge.private_downloads = std::move(downloads);
     return true;
 }
@@ -125,6 +125,15 @@ static int32_t open_persistent_session(ElarisLadybird* bridge, AK::ByteString co
     std::optional<ElarisLadybird::PendingClear> pending;
     for (auto category : {ClearCategory::SiteData, ClearCategory::HttpCache}) {
         auto marker = clear_marker(data.characters(), category);
+#if defined(AK_OS_WINDOWS)
+        std::error_code error;
+        auto status = std::filesystem::symlink_status(marker, error);
+        if (status.type() == std::filesystem::file_type::not_found)
+            continue;
+        if (error || pending || !std::filesystem::is_directory(status))
+            return fail("invalid clear marker");
+        pending.emplace(marker, category);
+#else
         struct stat info{};
         if (!::fstatat(roots->data.fd(), marker.filename().c_str(), &info, AT_SYMLINK_NOFOLLOW)) {
             if (pending || !S_ISDIR(info.st_mode))
@@ -132,6 +141,7 @@ static int32_t open_persistent_session(ElarisLadybird* bridge, AK::ByteString co
             pending.emplace(marker, category);
         } else if (errno != ENOENT)
             return fail("cannot inspect clear marker");
+#endif
     }
     auto result = WebView::BrowsingSession::create_persistent(data, cache, restore_session_cookies);
     if (result.is_error() || !roots->valid())
@@ -166,7 +176,8 @@ extern "C" int32_t elaris_ladybird_open_session_at(ElarisLadybird* bridge, char 
 extern "C" int32_t elaris_ladybird_open_session_with_cookies(ElarisLadybird* bridge, char const* data,
                                                              char const* cache, int32_t restore_session_cookies,
                                                              uint64_t* id) {
-    if (!bridge || !on_owner_thread(bridge) || !id || !data || !cache || data[0] != '/' || cache[0] != '/')
+    if (!bridge || !on_owner_thread(bridge) || !id || !data || !cache || !std::filesystem::path(data).is_absolute() ||
+        !std::filesystem::path(cache).is_absolute())
         return fail("invalid session request");
     return open_persistent_session(bridge, AK::ByteString(data), AK::ByteString(cache), id,
                                    restore_session_cookies != 0);
@@ -211,7 +222,7 @@ static bool http_url(char const* input, URL::URL& out) {
 }
 
 static int32_t set_download_directory_of(WebView::BrowsingSession& session, char const* path) {
-    if (path && path[0] != '/')
+    if (path && !std::filesystem::path(path).is_absolute())
         return fail("download directory must be an absolute path");
     save_downloads_in(session, path ? AK::LexicalPath{AK::ByteString{path}}.string() : AK::ByteString{});
     return succeed();
@@ -294,7 +305,7 @@ extern "C" int32_t elaris_ladybird_close_session(ElarisLadybird* bridge, uint64_
             return fail("session still has views");
     }
     auto& session = *bridge->sessions.at(id);
-    if (session.file_downloader().has_active_downloads() || !session.pending_download_fetches.is_empty())
+    if (session.file_downloader().has_active_downloads())
         return fail("session still owns downloads");
     if (!session.retired()) {
         s_application->unload_extension_copies_of(session);
@@ -427,6 +438,7 @@ static WebView::BrowsingSession* shields_session(ElarisLadybird* bridge, uint64_
     return it == bridge->sessions.end() ? nullptr : it->second.ptr();
 }
 
+#if !defined(AK_OS_WINDOWS)
 extern "C" int32_t elaris_ladybird_prepare_shields(uint8_t const* data, size_t size, int32_t compiled) {
     if (!data || !size || size > 256 * MiB)
         return -1;
@@ -442,6 +454,7 @@ extern "C" int32_t elaris_ladybird_prepare_shields(uint8_t const* data, size_t s
     auto file = WebView::BrowsingSession::FilterSnapshot::share(bytes);
     return file.is_error() ? -1 : file.value().take_fd();
 }
+#endif
 
 static ErrorOr<bool> install_filter_snapshot(WebView::BrowsingSession& session, char const* rules, int fd = -1) {
     if (!rules)
@@ -460,6 +473,11 @@ static ErrorOr<bool> install_filter_snapshot(WebView::BrowsingSession& session, 
     }
     auto snapshot = adopt_ref(*new WebView::BrowsingSession::FilterSnapshot);
     snapshot->rules_digest = digest;
+#if defined(AK_OS_WINDOWS)
+    // Windows supplies the rules themselves, without a Unix descriptor for cached filters.
+    (void)fd;
+    TRY(snapshot->compile(bytes));
+#else
     if (fd >= 0) {
         struct stat info{};
         if (fstat(fd, &info) || info.st_size <= 0)
@@ -468,6 +486,7 @@ static ErrorOr<bool> install_filter_snapshot(WebView::BrowsingSession& session, 
     } else {
         TRY(snapshot->compile(bytes));
     }
+#endif
     s_latest = snapshot->make_weak_ptr();
     session.filter_snapshot = AK::move(snapshot);
     return true;
@@ -482,7 +501,10 @@ static int32_t set_shields(WebView::BrowsingSession* session, int32_t enabled, c
         return fail("invalid content blocking sites");
     WebView::BrowsingSession::ContentBlockingPolicy policy{enabled != 0, {}};
     for (auto const& row : rows.value().as_array().values()) {
-        auto host = row.is_string() ? Web::canonical_content_blocking_host(row.as_string()) : Optional<String>{};
+        if (!row.is_string() || !URL::Parser::parse_host(row.as_string()).has_value())
+            return fail("invalid content blocking site");
+        auto url = URL::Parser::basic_parse(ByteString::formatted("https://{}", row.as_string()));
+        auto host = url.has_value() ? Web::content_blocking_site(*url) : Optional<String>{};
         if (!host.has_value())
             return fail("invalid content blocking site");
         policy.disabled_sites.set(host.release_value());

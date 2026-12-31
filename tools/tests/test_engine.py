@@ -1,12 +1,28 @@
 """Tests for skipping Ladybird's dependency build when its inputs have not changed."""
 
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from elaris_cli import common, engine
+
+
+class LadybirdPathsTests(unittest.TestCase):
+    def test_normalize_existing_git_pointer(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ):
+            root = Path(directory)
+            pointer = root / ".git"
+            pointer.write_text("gitdir: " + "../" * 100 + "modules/vendor/ladybird\n")
+            if os.name == "nt":
+                subprocess.run(["attrib", "+h", str(pointer)], check=True)
+            git_dir = root / "modules" / "vendor" / "ladybird"
+            result = mock.Mock(returncode=0, stdout=str(git_dir))
+            with mock.patch.object(common, "ENGINE", root), mock.patch.object(subprocess, "run", return_value=result):
+                common.prepare_ladybird_paths()
+            self.assertEqual(pointer.read_bytes(), f"gitdir: {git_dir.as_posix()}\n".encode())
 
 
 class DependenciesAreCurrentTests(unittest.TestCase):

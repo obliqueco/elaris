@@ -1,6 +1,6 @@
 --- a/Libraries/LibWebView/Application.h
 +++ b/Libraries/LibWebView/Application.h
-@@ -385,7 +385,7 @@
+@@ -408,7 +408,7 @@
 
      TabProcesses tab_processes() const;
      bool tabs_may_share_processes() const;
@@ -9,7 +9,7 @@
      Optional<CanonicalTraversable&> create_traversable_for_extension_popup(ViewImplementation const& owner_view, StringView extension_id);
      struct ChildFrameWebContentProcess {
          NonnullRefPtr<WebContentClient> client;
-@@ -393,7 +393,7 @@
+@@ -416,7 +416,7 @@
      };
      // For what may share a process with no page. It ends once nothing keeps it.
      ErrorOr<NonnullRefPtr<WebContentClient>> launch_web_content_process_without_page(BrowsingSession&);
@@ -20,7 +20,7 @@
      virtual OwnPtr<MediaSessionPlatformBackend> create_media_session_platform_backend();
 --- a/Libraries/LibWebView/Application.cpp
 +++ b/Libraries/LibWebView/Application.cpp
-@@ -2812,14 +2812,14 @@
+@@ -2904,14 +2904,14 @@
          && tab_processes() != TabProcesses::PerTab;
  }
 
@@ -37,8 +37,8 @@
 +        web_content_client = TRY(create_web_content_client(session, allocate_page_id()));
      } else if (m_spare_web_content_process) {
          web_content_client = m_spare_web_content_process.release_nonnull();
-         launch_spare_web_content_process();
-@@ -2848,11 +2848,11 @@
+         send_system_time_zone_to(*web_content_client);
+@@ -2941,11 +2941,11 @@
      return create_web_content_client(session, allocate_page_id());
  }
 
@@ -54,7 +54,7 @@
          .page_id = page_id,
 --- a/Libraries/LibWebView/CanonicalNavigable.cpp
 +++ b/Libraries/LibWebView/CanonicalNavigable.cpp
-@@ -1436,7 +1436,7 @@
+@@ -1470,7 +1470,7 @@
          host->register_embedded_page(page_id, traversable);
          traversable.represent_group_in(*host);
      } else {
@@ -65,7 +65,7 @@
          host->register_embedded_page(page_id, traversable);
 --- a/Libraries/LibWebView/CanonicalTraversable.cpp
 +++ b/Libraries/LibWebView/CanonicalTraversable.cpp
-@@ -589,7 +589,7 @@
+@@ -590,7 +590,7 @@
          host->register_embedded_page(page_id, *this);
          represent_group_in(*host);
      } else {

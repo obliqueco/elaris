@@ -7,6 +7,7 @@ use elaris_core::profiles::ProfileRegistry;
 use elaris_core::settings::ContentBlocking;
 use std::fmt::Write;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 
 /// Run the two launches in fresh processes so neither can use a live session's snapshot.
@@ -18,11 +19,10 @@ fn shields_first_load() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("profile");
         let lists = root.join("Shields");
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&lists)
-            .unwrap();
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder.recursive(true).create(&lists).unwrap();
         let mut rules = String::new();
         for index in 0..200_000 {
             writeln!(rules, "||ads{index}.example^$third-party").unwrap();
@@ -52,6 +52,7 @@ fn shields_first_load() {
     let registry = ProfileRegistry::open(Paths::for_profile_root(Path::new(&root))).unwrap();
     let lease = Arc::new(registry.acquire(ProfileId::DEFAULT).unwrap());
     let cache = lease.paths().application_dir.join("Shields/compiled");
+    #[cfg(unix)]
     let previous = fs::metadata(&cache).ok().map(|meta| meta.ino());
     let service = Service::default();
     let mut config = ContentBlocking {
@@ -125,19 +126,22 @@ fn shields_first_load() {
     let launch = std::env::var("ELARIS_TEST_SHIELDS_LAUNCH").unwrap();
     eprintln!("{launch} first blocked request {:?}", start.elapsed());
     // The worker publishes before saving. Wait for that write before comparing inodes.
-    let saved = || {
+    let saved = || -> Option<u64> {
         let (tx, rx) = std::sync::mpsc::sync_channel(0);
         assert!(service.submit(crate::shields::Job::Barrier(tx)));
         rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        fs::metadata(&cache).unwrap().ino()
+        #[cfg(unix)]
+        return Some(fs::metadata(&cache).unwrap().ino());
+        #[cfg(windows)]
+        {
+            assert!(!cache.exists(), "Windows shares rules in memory");
+            None
+        }
     };
     let snapshot = saved();
     if launch == "warm" {
-        assert_eq!(
-            previous,
-            Some(snapshot),
-            "unchanged rules should reuse the file"
-        );
+        #[cfg(unix)]
+        assert_eq!(previous, snapshot, "unchanged rules should reuse the file");
         config.custom_filters = "||other.example^".into();
         let refresh = Instant::now();
         service.configure(lease, &config, false);
@@ -151,7 +155,9 @@ fn shields_first_load() {
         );
         load(&mut runtime, "This page could not be loaded.");
         let refreshed = saved();
-        assert_ne!(refreshed, snapshot);
+        if snapshot.is_some() {
+            assert_ne!(refreshed, snapshot);
+        }
         service
             .replace_private_filters("", "news.example###ad")
             .unwrap();

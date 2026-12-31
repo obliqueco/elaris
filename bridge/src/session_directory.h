@@ -59,6 +59,14 @@ class SessionDirectory {
         return valid() && walk(m_fd, Action::Remove) && valid() && walk(m_fd, Action::Empty);
     }
 
+    bool create_marker(std::filesystem::path const& marker) const {
+        return !::mkdirat(m_fd, marker.filename().c_str(), 0700);
+    }
+
+    bool remove_marker(std::filesystem::path const& marker) const {
+        return !::unlinkat(m_fd, marker.filename().c_str(), AT_REMOVEDIR);
+    }
+
     int fd() const {
         return m_fd;
     }

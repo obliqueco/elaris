@@ -1,6 +1,8 @@
 --- a/Services/Compositor/Rust/src/input_event.rs
 +++ b/Services/Compositor/Rust/src/input_event.rs
-@@ -28,3 +28,4 @@
+@@ -26,5 +26,6 @@
+ }
+
  pub fn wheel_step_zooms_the_browser(modifiers: KeyModifier, precision: WheelDeltaPrecision) -> bool {
 -    !(modifiers & KeyModifier::Mod_PlatformCtrl).is_empty() && precision == WheelDeltaPrecision::Discrete
 +    !(modifiers & KeyModifier::Mod_Ctrl).is_empty()

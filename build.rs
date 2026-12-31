@@ -65,13 +65,23 @@ fn main() {
     let library_dir = std::env::var("ELARIS_LADYBIRD_LIB_DIR")
         .expect("ELARIS_LADYBIRD_LIB_DIR is required with ladybird-bridge");
     println!("cargo:rustc-link-search=native={library_dir}");
+    println!("cargo:rerun-if-env-changed=ELARIS_LADYBIRD_LIB_DIR");
     if session_probes {
         println!("cargo:rustc-link-search=native={library_dir}/../probes");
-        println!("cargo:rustc-link-arg=-Wl,-rpath,{library_dir}/../probes");
     }
-    // Development builds load the bridge from where CMake built it.
-    println!("cargo:rustc-link-arg=-Wl,-rpath,{library_dir}");
-    println!("cargo:rerun-if-env-changed=ELARIS_LADYBIRD_LIB_DIR");
+    // Windows loads the bridge and its dependencies from PATH.
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        // Match the helpers' code page when Ladybird passes UTF-8 profile paths to the CRT.
+        let manifest = "vendor/ladybird/Meta/CMake/utf8-code-page.manifest";
+        println!("cargo:rerun-if-changed={manifest}");
+        println!("cargo:rustc-link-arg-bin=elaris=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg-bin=elaris=/MANIFESTINPUT:{manifest}");
+    } else {
+        if session_probes {
+            println!("cargo:rustc-link-arg=-Wl,-rpath,{library_dir}/../probes");
+        }
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{library_dir}");
+    }
 }
 
 /// Records which release channel the executable belongs to, for channel-specific branding.
@@ -98,6 +108,10 @@ fn build_channel() {
             }
         });
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // The unoptimized gallery exceeds the Windows main thread's default stack.
+        if std::env::var("PROFILE").as_deref() == Ok("debug") {
+            println!("cargo:rustc-link-arg-bin=elaris=/STACK:8388608");
+        }
         let icon = match channel.as_str() {
             "dev" | "canary" => "packaging/windows/honey.ico",
             _ => "packaging/windows/eclipse.ico",

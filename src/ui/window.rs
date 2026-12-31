@@ -41,6 +41,24 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     if state.settings.reduce_motion {
         cx.reduced_motion(true);
     }
+    #[cfg(target_os = "windows")]
+    if crate::app::LinuxDecorations::current() == crate::app::LinuxDecorations::Elaris {
+        state.titlebar.caption_active.set(cx.caption_active());
+        let horizontal = state.horizontal_tabs() || state.collapsed_bar();
+        let visible = state.browser.fullscreen_tab().is_none()
+            && (state.setup.is_some()
+                || state.is_mini()
+                || horizontal
+                || (sidebar::header::header_revealed(state)
+                    && (!state.compact_toolbar() || state.titlebar.is_visible())));
+        let height = if horizontal {
+            theme::HORIZONTAL_STRIP_HEIGHT
+        } else {
+            theme::HEADER_HEIGHT
+        };
+        cx.set_titlebar(elaris_ui::Titlebar::new(height).controls(visible));
+        cx.caption_color(theme.icon);
+    }
     // Return activates a focused button, as it does in every other browser's chrome.
     cx.press_on_return();
     let reduced_motion = cx.is_reduced_motion();
@@ -377,14 +395,24 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
     // between translucent and opaque colours while the material is added or removed at once,
     // which would leave the desktop showing through for the length of the ease. The floor snaps
     // opaque the moment the material goes, and fades away behind the glass as it arrives.
-    let floor = state
-        .webpage_tint
-        .base(tint_layer("window-solid", base, !glass_enabled));
-    window = window.child(floor.opacity_motion(if glass_enabled {
+    let unfocused =
+        cfg!(any(target_os = "windows", target_os = "linux")) && !state.browser.window_focused();
+    let floor = state.webpage_tint.base(tint_layer(
+        "window-solid",
+        base,
+        !glass_enabled || unfocused,
+    ));
+    let fade = if !glass_enabled || state.reduced_motion() {
+        elaris_ui::Anim::INSTANT
+    } else if cfg!(elaris_ui = "macos") {
         theme::SPACE_SETTLE.into()
     } else {
-        elaris_ui::Anim::INSTANT
-    }));
+        elaris_ui::Anim::new(elaris_ui::Curve::tween(
+            theme::WINDOW_FOCUS_FADE,
+            elaris_ui::Easing::EASE_OUT,
+        ))
+    };
+    window = window.child(floor.opacity_motion(fade));
     if cfg!(elaris_ui = "macos") {
         let frost = elaris_ui::el()
             .key("window-frost")

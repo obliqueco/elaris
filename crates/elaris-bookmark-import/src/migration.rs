@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::source::{Layout, profile_dirs, read_limited_for};
-use crate::{Error, Import, OpenTab, Source, Visit, arc, ardia, chromium, firefox, history};
+use crate::{Error, Import, OpenTab, Source, Visit, arc, ardia, history};
 
 #[cfg(test)]
 mod tests;
@@ -60,7 +60,7 @@ impl Source {
             Layout::Firefox(..) => self
                 .firefox_profile()
                 .and_then(|dir| Some(dir.parent()?.to_owned())),
-            _ => layout.chromium_data(),
+            _ => self.chromium_data(),
         };
         let mut shared_session = false;
         match layout {
@@ -168,18 +168,11 @@ impl BrowserData {
         let gecko = matches!(source.layout(), Layout::Firefox(..));
         for (key, name, dir) in profile_dirs(root, gecko) {
             self.profile(&key).name = name;
-            let file = dir.join(if gecko { "places.sqlite" } else { "Bookmarks" });
-            if options.bookmarks && file.is_file() {
-                let tree = if gecko {
-                    firefox::read(&file)
-                } else {
-                    read_limited_for(&file, Some(source))
-                        .and_then(|bytes| chromium::parse(&String::from_utf8_lossy(&bytes)))
-                };
-                if let Some(tree) = record(tree, &mut self.bookmark_error) {
-                    let bookmarks = &mut self.profile(&key).bookmarks;
-                    bookmarks.bar.extend(tree.bar);
-                    bookmarks.other.extend(tree.other);
+            if options.bookmarks {
+                for tree in source.profile_bookmarks(&dir) {
+                    if let Some(tree) = record(tree, &mut self.bookmark_error) {
+                        self.profile(&key).bookmarks.extend(tree);
+                    }
                 }
             }
             if options.history {

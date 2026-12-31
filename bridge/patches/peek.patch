@@ -1,6 +1,6 @@
 --- a/Libraries/LibWeb/DOM/Node.cpp
 +++ b/Libraries/LibWeb/DOM/Node.cpp
-@@ -148,6 +148,7 @@
+@@ -114,6 +114,7 @@
  #include <LibWebCommon/HTML/SelectTypeAhead.h>
  #include <LibWebCommon/Infra/CharacterTypes.h>
  #include <LibWebCommon/Infra/Strings.h>
@@ -8,7 +8,7 @@
 
  namespace Web::DOM {
 
-@@ -3052,8 +3053,10 @@
+@@ -1505,8 +1506,10 @@
          RustFFI::HyperlinkActivationFacts facts {};
          if (auto mouse_event = UIEvents::mouse_event_attributes(*event); mouse_event.has_value()) {
              facts.is_mouse_event = true;
@@ -21,79 +21,9 @@
              // NB: A page's own script may not open a tab that the user does not see. Script of another world may, and so
              //     may script that runs for the user's own click that opens a link in a background tab.
              facts.opens_in_background_tab = only_platform_ctrl_key && (mouse_event->created_in_isolated_world || element->document().page().is_handling_background_tab_click());
---- a/Libraries/LibWeb/Page/EventHandler.cpp
-+++ b/Libraries/LibWeb/Page/EventHandler.cpp
-@@ -76,6 +76,7 @@
- #include <LibWebCommon/Clipboard/SystemClipboard.h>
- #include <LibWebCommon/Infra/Strings.h>
- #include <LibWebCommon/UIEvents/MouseButton.h>
-+#include "host_link.h"
-
- namespace Web {
-
-@@ -931,7 +932,9 @@
-             coordinates = compute_mouse_event_coordinates(visual_viewport_position, viewport_position, *click_layout_node);
-
-         // NB: The link a click can activate is decided before its listeners run, as the click's path is.
--        GC::Ptr<DOM::Element const> const link = as_if<DOM::Element>(DOM::RustFFI::rust_html_link_reached_by_click(&*click_target));
-+        GC::Ptr<DOM::Element const> link = as_if<DOM::Element>(DOM::RustFFI::rust_html_link_reached_by_click(&*click_target));
-+        if (link && Elaris::host_opens_link(modifiers) && Elaris::crosses_svg_anchor(*click_target, *link))
-+            link = nullptr;
-
-         // https://www.w3.org/TR/pointerevents3/#event-dispatch
-         // Dispatch event to target following the [UIEVENTS] spec.
-@@ -2816,7 +2819,9 @@
-             auto navigation = [&] {
-                 return HTML::prepare_navigation_from_document(*document, url.release_value(), element.hyperlink_referrer_policy());
-             };
--            if (button == UIEvents::MouseButton::Primary && (modifiers & UIEvents::Mod_PlatformCtrl) != 0) {
-+            // Send a click that Elaris marked to the browser process, which opens its link in Peek or a window.
-+            auto const host_opens_link = Elaris::host_opens_link(modifiers) && Elaris::can_open_link(element);
-+            if (button == UIEvents::MouseButton::Primary && ((modifiers & UIEvents::Mod_PlatformCtrl) != 0 || host_opens_link)) {
-                 m_navigable->page().client().page_did_click_link(navigation(), link->get_attribute_value(HTML::AttributeNames::target).to_byte_string(), modifiers);
-             } else if (button == UIEvents::MouseButton::Middle) {
-                 m_navigable->page().client().page_did_middle_click_link(navigation(), link->get_attribute_value(HTML::AttributeNames::target).to_byte_string(), modifiers);
---- a/Libraries/LibWeb/UIEvents/MouseEvent.cpp
-+++ b/Libraries/LibWeb/UIEvents/MouseEvent.cpp
-@@ -15,6 +15,7 @@
- #include <LibWeb/UIEvents/UIEvent.h>
- #include <LibWebCommon/UIEvents/KeyCode.h>
- #include <LibWebCommon/UIEvents/MouseButton.h>
-+#include "link_click.h"
-
- namespace Web::UIEvents {
-
-@@ -148,7 +149,7 @@
-     web_ui_events_mouse_event_set_offset(&event, offset_x, offset_y);
- }
-
--static GC::Ref<DOM::Event> create_pointer_event(Utf16FlyString const& type, PointerEventOptions const& options, double page_x, double page_y, double offset_x, double offset_y, HighResolutionTime::DOMHighResTimeStamp time_stamp, bool with_coalesced_event)
-+static GC::Ref<DOM::Event> create_pointer_event(Utf16FlyString const& type, PointerEventOptions const& options, double page_x, double page_y, double offset_x, double offset_y, HighResolutionTime::DOMHighResTimeStamp time_stamp, bool with_coalesced_event, bool host_opens_link = false)
- {
-     // https://w3c.github.io/pointerevents/#coalesced-events
-     // For trusted pointermove and pointerrawupdate events, the list is a sequence of all PointerEvents that were
-@@ -158,6 +159,8 @@
-     with_coalesced_event = with_coalesced_event && type.is_one_of(EventNames::pointermove, EventNames::pointerrawupdate);
-     auto event = mouse_ui_event_data(type, options, time_stamp);
-     auto mouse_data = mouse_event_data(options, page_x, page_y, offset_x, offset_y);
-+    if (host_opens_link)
-+        mouse_data.modifiers |= Elaris::dom_host_opens_link;
-     PointerEventData data {
-         .width = options.width,
-         .height = options.height,
-@@ -199,7 +202,8 @@
-         options.pressure = type != EventNames::pointerup && buttons ? active_pressure_default_in_active_button_state : 0;
-     }
-     options.button = mouse_button_to_button_code(static_cast<MouseButton>(button));
--    return create_pointer_event(type, options, page.x().to_double(), page.y().to_double(), offset.x().to_double(), offset.y().to_double(), time_stamp, true);
-+    // The click event carries the mark of the platform's, for the link's activation behavior to see.
-+    return create_pointer_event(type, options, page.x().to_double(), page.y().to_double(), offset.x().to_double(), offset.y().to_double(), time_stamp, true, Elaris::host_opens_link(modifiers));
- }
-
- Optional<Utf16FlyString> pointer_event_pointer_type(DOM::Event const& event)
 --- a/Libraries/LibWebView/ViewImplementation.h
 +++ b/Libraries/LibWebView/ViewImplementation.h
-@@ -131,10 +131,11 @@
+@@ -134,10 +134,11 @@
      PermissionPromptKind kind { PermissionPromptKind::Question };
      // The devices the user is offered a choice of, where there is more than one and the site has not named its own.
      Vector<PermissionPromptDevice> devices {};
@@ -106,9 +36,17 @@
      }
  };
 
+@@ -985,6 +986,7 @@
+     void replace_context_menu_misspelling(Utf16String const&);
+     void ignore_misspelling(Utf16String const&);
+     void learn_misspelling(Utf16String const&);
++    Optional<WebContentPage::NavigationFromPage> take_context_menu_navigation(u64, ContextMenuNavigationTarget);
+     void do_context_menu_navigation_action(u64 context_menu_id, ContextMenuNavigationTarget, ContextMenuNavigationAction);
+     void do_context_menu_media_action(ContextMenuMediaAction);
+     void copy_context_menu_image();
 --- a/Libraries/LibWebView/WebContentPage.cpp
 +++ b/Libraries/LibWebView/WebContentPage.cpp
-@@ -77,6 +77,8 @@
+@@ -79,6 +79,8 @@
  #include <LibWebView/ViewImplementation.h>
  #include <LibWebView/WebContentClient.h>
  #include <LibWebView/WebContentPage.h>
@@ -117,22 +55,22 @@
  #include <LibWebView/WebContentTestClient.h>
  #include <LibWebView/WebDriverBiDi.h>
  #include <LibWebView/WebUI.h>
-@@ -1248,6 +1250,14 @@
-         view().handle_external_url({}, verified_navigation->url, verified_navigation->initiator_origin_snapshot, verified_navigation->source_snapshot_params.has_transient_activation && has_transient_user_activation());
-         return;
-     }
+@@ -1185,6 +1187,14 @@
+     //     the browser's UI, so the request takes the page's path, which honors only input the UI process saw.
+     if (!is_url_handled_internally(verified_navigation.url)) {
+         view().handle_external_url({}, verified_navigation.url, verified_navigation.initiator_origin_snapshot, verified_navigation.source_snapshot_params.has_transient_activation && has_transient_user_activation());
++        return;
++    }
 +    auto const mini = modifiers == (Web::UIEvents::Mod_PlatformCtrl | Web::UIEvents::Mod_Alt);
 +    if (mini || Elaris::host_opens_link(modifiers)) {
 +        auto disposition = mini ? Elaris::mini_disposition
 +            : (modifiers & Elaris::open_link_in_window) ? Elaris::window_disposition : Elaris::peek_disposition;
 +        if (view().take_input_to_open_link_in_new_tab({}, *this))
-+            view().open_navigation_in_new_tab(verified_navigation.release_value(), disposition);
-+        return;
-+    }
++            view().open_navigation_in_new_tab(from_page.release_value(), disposition);
+         return;
+     }
      auto open_in_background = modifiers == Web::UIEvents::Mod_PlatformCtrl;
-     auto open_in_foreground = modifiers == (Web::UIEvents::Mod_PlatformCtrl | Web::UIEvents::Mod_Shift);
-     if (open_in_background || open_in_foreground || target == "_blank"sv) {
-@@ -2919,7 +2929,7 @@
+@@ -2809,7 +2819,7 @@
          }
          VERIFY_NOT_REACHED();
      }();
@@ -141,3 +79,35 @@
      // A page that names no camera gets the one the user chooses, where there are several to choose from.
      if (*permission_name == Web::Permissions::PermissionName::Camera && !names_device) {
          if (auto cameras = client().camera_devices(); cameras.size() > 1) {
+--- a/Libraries/LibWeb/Page/EventHandler.cpp
++++ b/Libraries/LibWeb/Page/EventHandler.cpp
+@@ -37,6 +37,7 @@
+ #include <LibWeb/Layout/LayoutRustFFI.h>
+ #include <LibWeb/Layout/Node.h>
+ #include <LibWeb/Page/EventHandler.h>
++#include "host_link.h"
+ #include <LibWeb/Page/Page.h>
+ #include <LibWeb/Page/PageState.h>
+ #include <LibWeb/Painting/BoxViews.h>
+@@ -51,6 +52,11 @@
+ #include <LibWebCommon/UIEvents/MouseButton.h>
+
+ namespace Web {
++
++extern "C" bool elaris_click_crosses_svg_anchor(DOM::Node const* target, DOM::Node const* link)
++{
++    return Elaris::crosses_svg_anchor(*target, as<DOM::Element>(*link));
++}
+
+ static EventResult from_rust(DOM::RustFFI::EventResult result)
+ {
+@@ -659,7 +665,8 @@
+             auto navigation = [&] {
+                 return HTML::prepare_navigation_from_document(*document, url.release_value(), element.hyperlink_referrer_policy());
+             };
+-            if (button == UIEvents::MouseButton::Primary && (modifiers & UIEvents::Mod_PlatformCtrl) != 0) {
++            auto const host_opens_link = Elaris::host_opens_link(modifiers) && Elaris::can_open_link(element);
++            if (button == UIEvents::MouseButton::Primary && ((modifiers & UIEvents::Mod_PlatformCtrl) != 0 || host_opens_link)) {
+                 m_navigable->page().client().page_did_click_link(navigation(), link->get_attribute_value(HTML::AttributeNames::target).to_byte_string(), modifiers);
+             } else if (button == UIEvents::MouseButton::Middle) {
+                 m_navigable->page().client().page_did_middle_click_link(navigation(), link->get_attribute_value(HTML::AttributeNames::target).to_byte_string(), modifiers);

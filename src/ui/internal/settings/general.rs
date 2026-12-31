@@ -2,7 +2,7 @@
 
 //! General: startup, quitting, the default browser and downloads.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use elaris_ui::tok::type_;
 use elaris_ui::{El, text};
@@ -212,13 +212,13 @@ fn downloads(cx: &mut PageContext) -> El {
 
 /// Shortens paths under the home directory to `~/…`.
 fn display_path(path: &Path) -> String {
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
+    if let Some(home) = std::env::home_dir()
         && let Ok(relative) = path.strip_prefix(home)
     {
         if relative.as_os_str().is_empty() {
             "~".to_owned()
         } else {
-            format!("~/{}", relative.display())
+            Path::new("~").join(relative).display().to_string()
         }
     } else {
         path.display().to_string()

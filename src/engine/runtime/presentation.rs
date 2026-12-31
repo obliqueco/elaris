@@ -3,7 +3,9 @@
 use std::ffi::OsStr;
 use std::time::{Duration, Instant};
 
-use elaris::ladybird::{Frame, GpuFrame, GpuPoll};
+use elaris::ladybird::Frame;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use elaris::ladybird::{GpuFrame, GpuPoll};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use super::preview::request_thumbnail;

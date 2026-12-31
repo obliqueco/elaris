@@ -63,6 +63,12 @@ pub(crate) const HORIZONTAL_TAB_ROOMY: f32 = 320.0;
 pub(crate) const HORIZONTAL_DRAG_ROOM: f32 = 80.0;
 pub(crate) const HORIZONTAL_EMPTY_SECTION: f32 = space::S2;
 pub(crate) const HORIZONTAL_VIEWPORT_INSET: f32 = 4.0;
+/// Win32 reserves the full caption band flush with the window edge.
+pub(crate) const HORIZONTAL_STRIP_INSET: f32 = if cfg!(target_os = "windows") {
+    0.0
+} else {
+    HORIZONTAL_VIEWPORT_INSET
+};
 pub(crate) const HORIZONTAL_VIEWPORT_RADIUS: f32 = ICON_BUTTON_RADIUS;
 pub(crate) const COMPACT_TOOLBAR_WIDTH: f32 = 480.0;
 pub(crate) const COMPACT_FIELD_HEIGHT: f32 = 34.0;
@@ -166,7 +172,12 @@ pub(crate) const SIDEBAR_PEEK_EXIT: f32 = 10.0;
 /// Excludes the top and bottom window corners from edge-exit sidebar peeking.
 pub(crate) const SIDEBAR_PEEK_CORNER: f32 = 16.0;
 #[cfg(elaris_ui = "linux")]
-pub(crate) const TITLEBAR_HOT_ZONE: f32 = 10.0;
+pub(crate) const TITLEBAR_HOT_ZONE: f32 = 24.0;
+#[cfg(elaris_ui = "linux")]
+pub(crate) const SPLIT_TITLEBAR_HOT_ZONE: f32 = 14.0;
+pub(crate) const WINDOW_FOCUS_FADE: f32 = 0.2;
+#[cfg(elaris_ui = "linux")]
+pub(crate) const CAPTION_WIDTH: f32 = 3.0 * elaris_ui::Titlebar::CAPTION_BUTTON_WIDTH;
 #[cfg(elaris_ui = "linux")]
 pub(crate) const TITLEBAR_REVEAL: Spring = Spring::new(0.28, 0.0);
 /// The native window controls' diameter and the distance between their leading edges. macOS 26
@@ -330,7 +341,7 @@ pub(in crate::ui) fn omnibox_dim_reveal(reduced_motion: bool) -> Transition {
 
 pub(crate) const PAGE_TITLE: elaris_ui::TextStyle = elaris_ui::TextStyle::new(26.0, 600.0).lh(32.0);
 pub(crate) const PAGE_SECTION_TITLE: elaris_ui::TextStyle =
-    elaris_ui::TextStyle::new(14.0, 600.0).lh(19.0);
+    elaris_ui::TextStyle::new(14.0, 600.0).lh(MENU_TITLE_LINE);
 pub(crate) const PAGE_SECTION_TITLE_GAP: f32 = space::S2;
 pub(crate) const PAGE_CATEGORY_TITLE: elaris_ui::TextStyle =
     elaris_ui::TextStyle::new(20.0, 600.0).lh(26.0);
@@ -603,13 +614,19 @@ pub(crate) const MENU_GLASS_DARK_ALPHA: f32 = 0.96;
 pub(crate) const MENU_GLASS_LIGHT_ALPHA: f32 = 0.86;
 pub(crate) const MENU_BACKDROP_BLUR: f32 = OMNIBOX_BACKDROP_BLUR;
 pub(crate) const MENU_SCALE_FROM: f32 = 0.985;
-pub(crate) const MENU_HEADER_TILE: f32 = 32.0;
-pub(crate) const MENU_HEADER_ICON: f32 = 18.0;
+pub(crate) const MENU_HEADER_TILE: f32 = 28.0;
+pub(crate) const MENU_HEADER_ICON: f32 = 16.0;
+const MENU_TITLE_LINE: f32 = 19.0;
+pub(crate) const MENU_ADDRESS_LINE: f32 = 15.0;
 pub(crate) const MENU_HEADER_TITLE: elaris_ui::TextStyle =
     elaris_ui::TextStyle::new(14.0, 600.0).lh(19.0);
-pub(crate) const MENU_HEADER_PADDING: f32 = space::S2;
-pub(crate) const MENU_NAV_WIDTH: f32 = 92.0;
-pub(crate) const MENU_NAV_HEIGHT: f32 = 30.0;
+pub(crate) const MENU_HEADER_PADDING: f32 = 5.0;
+// Reserve both text lines even when the page icon is smaller.
+pub(crate) const MENU_IDENTITY_HEIGHT: f32 =
+    MENU_TITLE_LINE + MENU_ADDRESS_LINE + 2.0 * MENU_HEADER_PADDING;
+pub(crate) const MENU_BODY_BOTTOM_GAP: f32 = 2.0;
+pub(crate) const MENU_NAV_WIDTH: f32 = 80.0;
+pub(crate) const MENU_NAV_HEIGHT: f32 = 26.0;
 pub(crate) const MENU_NAV_GAP: f32 = space::S1;
 pub(crate) const MENU_NAV_RADIUS: f32 = MENU_ITEM_RADIUS - MENU_INSET;
 

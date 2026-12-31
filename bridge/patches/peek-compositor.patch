@@ -1,9 +1,9 @@
 --- a/Services/Compositor/Rust/src/core/messages.rs
 +++ b/Services/Compositor/Rust/src/core/messages.rs
-@@ -169,6 +169,17 @@
+@@ -191,6 +191,17 @@
      (modifiers & !KeyModifier::Mod_Mask).is_empty()
  }
- 
+
 +/// The modifiers held, without the mark Elaris adds to the release that clicks a link it opens itself. The marks are
 +/// `open_link_in_peek` and `open_link_in_window` in Elaris's link_click.h.
 +fn modifiers_without_link_mark(event: &MouseEvent) -> KeyModifier {
@@ -18,7 +18,7 @@
  fn is_valid_key_event(event: &KeyEvent) -> bool {
      is_valid_modifiers(event.modifiers) && event.code_point <= 0x10ffff && !event.async_scroll_performed_default_action
  }
-@@ -189,7 +200,7 @@
+@@ -211,7 +222,7 @@
      ]
      .contains(&event.button)
          && (event.buttons & !all_buttons).is_empty()

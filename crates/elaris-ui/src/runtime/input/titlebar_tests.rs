@@ -23,6 +23,26 @@ mod windows {
     }
 
     #[test]
+    fn caption_activity_follows_non_client_hover_and_capture() {
+        use crate::titlebar::{Caption, CaptionButton::Close, CaptionState::*};
+        let mut rt = Runtime::new(Cell::new(false), |seen, cx| {
+            seen.set(cx.caption_active());
+            el()
+        }, (400.0, 200.0), Env::new(true, 1.0));
+        let mut caption = Caption::new(36.0);
+        for (state, active) in [
+            (Hovered(Close), true),
+            (Pressed { button: Close, over: false }, true),
+            (Idle, false),
+        ] {
+            caption.state = state;
+            rt.set_caption(Some(caption));
+            rt.frame(0.016);
+            assert_eq!(rt.state.get(), active);
+        }
+    }
+
+    #[test]
     fn headless_chrome_reserves_rtl_caption_space_on_the_left() {
         let width = 400.0;
         for scale in [1.0, 1.25] {

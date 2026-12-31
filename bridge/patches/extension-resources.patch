@@ -1,33 +1,94 @@
 --- a/Libraries/LibWebView/WebContentPage.cpp
 +++ b/Libraries/LibWebView/WebContentPage.cpp
-@@ -1938,7 +1938,7 @@
+@@ -1724,7 +1724,7 @@
  {
      auto extension = Application::extension_registry().extension_for_url(url);
      // NB: A page of a private session loads only the files of extensions that run in private sessions.
--    if (!extension || !HTTP::is_method(method) || !extension->may_run_in(client().is_private())) {
-+    if (!extension || !HTTP::is_method(method) || !extension->may_run_in(client().session())) {
-         async_handle_extension_resource_return(request_id, {}, {});
+-    if (!extension || !HTTP::is_method(method) || !extension->may_run_in(client().is_private()))
++    if (!extension || !HTTP::is_method(method) || !extension->may_run_in(client().session()))
          return;
-     }
-@@ -2083,7 +2083,7 @@
+     auto access = client().hosted_extension() == extension ? ExtensionResourceAccess::All : ExtensionResourceAccess::WebAccessibleOnly;
+     // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Content_scripts#xhr_and_fetch
+@@ -1775,6 +1775,7 @@
+         client().rebind_named_blob_url_entry(*url_that_redirected);
+     if (url_that_redirected.has_value() && !extension->narrow_access_after_redirect(url.serialize_path(), *url_that_redirected, access, requester))
+         return;
++    web_request.realm = client().session().extension_realm();
+     web_request.is_private = client().is_private() == IsPrivate::Yes;
+     ExtensionWebRequests::will_load_extension_resource(move(web_request), m_resource_requester_id, [page = NonnullRefPtr { *this }, extension = extension.release_nonnull(), path = url.serialize_path(), access, requester, reply = move(reply)](bool may_load) mutable {
+         if (!page->is_open() || !may_load)
+@@ -1793,7 +1794,7 @@
+ static JsonObject extension_message_sender(Extension const& extension, WebContentPage const& page, ExtensionRequestSender const& sender, Extension::APIRequester requester)
+ {
+     JsonObject message_sender;
+-    message_sender.set("id"sv, extension.id());
++    message_sender.set("id"sv, extension.installed_id());
+     message_sender.set("url"sv, sender.url.serialize());
+     message_sender.set("origin"sv, sender.document.origin().serialize());
+     message_sender.set("documentId"sv, Web::WebExtensions::document_id_for_api(sender.document.id()));
+@@ -1875,7 +1876,7 @@
 
      // NB: The process of a page of an extension in a private session is private only for one that runs there. A page
      //     that claims otherwise speaks for no such extension.
 -    if (!extension->may_run_in(client().is_private())) {
 +    if (!extension->may_run_in(client().session())) {
-         async_deliver_extension_api_response(document_id, {}, request_id, "The extension does not run in private browsing"_string, {});
+         reply("The extension does not run in private browsing"_string, {});
          return;
      }
-@@ -4460,6 +4460,8 @@
+@@ -1887,13 +1888,25 @@
+         return;
+     }
+
++    // These APIs use the default profile's data and settings.
++    if (extension->realm() != 0) {
++        if (namespace_name.is_one_of("bookmarks"sv, "dns"sv, "history"sv, "sessions"sv)) {
++            reply(MUST(String::formatted("{} is not available in this session", namespace_name)), {});
++            return;
++        }
++        if ((namespace_name.starts_with_bytes("privacy."sv) || namespace_name.starts_with_bytes("browserSettings"sv)) && function_name.is_one_of("set"sv, "clear"sv)) {
++            reply({}, "false"_string);
++            return;
++        }
++    }
++
+     if (namespace_name == "idle"sv) {
+         ExtensionIdle::handle_request(*extension, document_id, move(reply), function_name, arguments_json);
+         return;
+     }
+
+     if (namespace_name == "commands"sv) {
+-        auto answer = Application::extension_registry().command_request(extension->id(), function_name, arguments_json);
++        auto answer = Application::extension_registry().command_request(*extension, function_name, arguments_json);
+         if (answer.is_error()) {
+             reply(answer.release_error(), {});
+             return;
+@@ -2218,7 +2231,7 @@
+ void WebContentPage::for_each_extension_document(Extension const& extension, Function<void(WebContentPage&, Web::HTML::CrossProcessId)> const& callback, IncludeDocumentsToCommit include_documents_to_commit)
+ {
+     WebContentClient::for_each_client([&](WebContentClient& client) {
+-        if (!client.is_open() || !extension.may_run_in(client.is_private()) || client.hosted_extension().ptr() != &extension)
++        if (!client.is_open() || !extension.may_run_in(client.session()) || client.hosted_extension().ptr() != &extension)
+             return IterationDecision::Continue;
+         client.for_each_page([&](WebContentPage& page) {
+             // NB: A page that is not open never answers.
+@@ -3928,6 +3941,8 @@
  {
      using Scope = ExtensionNavigationAccess::Scope;
      // NB: A navigation in a private session loads the files only of the extensions that run in private sessions.
 +    if (!requesting_client.session().extensions_enabled())
 +        return {};
      auto is_private = requesting_client.is_private();
-     if (started_in_browser_ui == StartedInBrowserUI::Yes)
+     if (initiator.has<WebContentPage::BrowserUI>())
          return { Scope::EveryExtension, {}, {}, {}, {}, is_private };
-@@ -4526,6 +4528,12 @@
+@@ -3960,6 +3975,7 @@
+         network_loader->set_site_compatibility_data_for_testing(*data);
+     auto extension_access = extension_navigation_access(client(), initiator, held_extension_uuid);
+     extension_access.tab_id = ExtensionTabs::tab_of_page(*this);
++    extension_access.realm = client().session().extension_realm();
+     extension_access.frame = move(frame);
+     network_loader->set_extension_access(move(extension_access));
+     NavigationParamsCreation::OtherProcessSteps other_process_steps;
+@@ -4001,6 +4017,12 @@
      auto* checking = ongoing_navigation ? ongoing_navigation->state.get_pointer<CanonicalNavigation::CheckingIfUnloadingIsCanceled>() : nullptr;
      if (!checking || ongoing_navigation->worker() != this)
          return;
@@ -42,13 +103,21 @@
      // 25.2. If unloadPromptCanceled is not "continue", or navigable's ongoing navigation is no longer navigationId:
 --- a/Libraries/LibWebView/WebWorkerClient.cpp
 +++ b/Libraries/LibWebView/WebWorkerClient.cpp
-@@ -297,7 +297,8 @@
+@@ -301,7 +301,8 @@
 
      auto extension = Application::extension_registry().extension_for_url(url);
      // NB: A worker of a private session loads only the files of extensions that run in private sessions.
--    if (!extension || !HTTP::is_method(method) || !extension->may_run_in(is_private())) {
+-    if (!extension || !HTTP::is_method(method) || !extension->may_run_in(is_private()))
 +    auto owner = session();
-+    if (!extension || !HTTP::is_method(method) || !owner || !extension->may_run_in(*owner)) {
-         async_handle_extension_resource_return(request_id, {}, {});
++    if (!extension || !HTTP::is_method(method) || !owner || !extension->may_run_in(*owner))
          return;
-     }
+     auto access = m_host && m_host->hosted_extension() == extension ? ExtensionResourceAccess::All : ExtensionResourceAccess::WebAccessibleOnly;
+     ExtensionResourceRequester requester { .origin = m_inside_settings->origin() };
+@@ -311,6 +312,7 @@
+     // NB: A worker has no document that the Hub knows, so it is told of as one of no document, as RequestServer tells of
+     //     its other requests.
+     ExtensionWebRequest web_request { .id = 0, .url = url, .method = move(method), .resource_type = move(web_request_type), .document_url = {}, .request_headers = {}, .status_code = {}, .response_headers = {}, .from_cache = false, .tab_id = {}, .redirect_url = {}, .error = {}, .frame_id = 0, .parent_frame_id = -1, .is_of_background_page = false };
++    web_request.realm = owner->extension_realm();
+     web_request.is_private = is_private() == IsPrivate::Yes;
+     ExtensionWebRequests::will_load_extension_resource(move(web_request), m_resource_requester_id, [client = NonnullRefPtr { *this }, extension = extension.release_nonnull(), path = url.serialize_path(), access, requester, reply = move(reply)](bool may_load) mutable {
+         if (!client->is_open() || !may_load)

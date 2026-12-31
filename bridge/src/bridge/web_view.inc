@@ -227,7 +227,7 @@ class ElarisWebView final : public WebView::HeadlessWebView {
     AK::Function<void()> on_navigation_state_change;
     AK::Function<void(WebView::ContextMenuRequest, Optional<URL::URL>)> on_menu;
     AK::Function<void(Web::Clipboard::SystemClipboardItem const&, bool)> on_copy;
-    AK::Function<void(Web::HTML::PreparedNavigationDescriptor, Web::HTML::ActivateTab)> on_open_tab;
+    AK::Function<void(WebView::WebContentPage::NavigationFromPage, Web::HTML::ActivateTab)> on_open_tab;
     // Called on the owner thread each time the view presents a frame.
     AK::Function<void()> on_presented;
     // The Compositor's CoreAnimation context showing the view's frames, or 0 for none.
@@ -293,7 +293,7 @@ class ElarisWebView final : public WebView::HeadlessWebView {
             m_menu_timeout->stop();
         m_waiting_menu.reset();
         // A native menu snapshots its rows once. Wait only if the range is still being resolved.
-        if (request.makes_link_to_highlight && m_pending_text_fragment_url_request_id.has_value()) {
+        if (request.makes_link_to_highlight && !m_early_highlight_url.has_value()) {
             m_waiting_menu_id = m_context_menu_request_id;
             m_waiting_menu = std::make_unique<WebView::ContextMenuRequest>(AK::move(request));
             if (!m_menu_timeout)
@@ -322,7 +322,7 @@ class ElarisWebView final : public WebView::HeadlessWebView {
     }
 
     // Elaris decides which tabs sleep; Ladybird saves and restores what they hold.
-    Function<void()> on_discard_requested;
+    Function<void(u64)> on_discard_requested;
 
     // Sends a press or key that can open a page menu, so that `menu_opener` can name it when its menu arrives.
     // `press` is 0 for a key or an unnamed press. A page asks for the menu of an input before it finishes handling
@@ -421,9 +421,9 @@ class ElarisWebView final : public WebView::HeadlessWebView {
         return true;
     }
 
-    void did_request_discard() override {
+    void did_request_discard(u64 generation) override {
         if (on_discard_requested)
-            on_discard_requested();
+            on_discard_requested(generation);
     }
 
     ElarisWebView(Core::AnonymousBuffer theme, Web::DevicePixelSize size, WebView::BrowsingSession& session)

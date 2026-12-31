@@ -1,6 +1,6 @@
 --- a/Libraries/LibWebView/ViewImplementation.cpp
 +++ b/Libraries/LibWebView/ViewImplementation.cpp
-@@ -1961,7 +1961,8 @@
+@@ -2314,7 +2314,8 @@
      if (action == ExternalURLAction::Block)
          return;
 
@@ -10,3 +10,22 @@
      if (!headless_mode && action == ExternalURLAction::Prompt && !on_request_external_url_confirmation)
          return;
 
+@@ -7108,6 +7109,18 @@
+         m_image_context_menu_page->async_copy_context_menu_image();
+ }
+
++Optional<WebContentPage::NavigationFromPage> ViewImplementation::take_context_menu_navigation(u64 id, ContextMenuNavigationTarget target)
++{
++    if (!m_pending_context_menu || m_pending_context_menu->id != id)
++        return {};
++    auto menu = m_pending_context_menu.release_nonnull();
++    if (target == ContextMenuNavigationTarget::Link && menu->link.has_value())
++        return move(menu->link->navigation);
++    if (target == ContextMenuNavigationTarget::Resource && menu->resource.has_value())
++        return move(menu->resource->navigation);
++    return {};
++}
++
+ void ViewImplementation::do_context_menu_navigation_action(u64 context_menu_id, ContextMenuNavigationTarget target, ContextMenuNavigationAction action)
+ {
+     // NB: A later menu may have replaced the one that offered the action.

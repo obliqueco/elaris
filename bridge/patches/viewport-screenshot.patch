@@ -1,6 +1,6 @@
 --- a/Libraries/LibWeb/Page/Page.cpp
 +++ b/Libraries/LibWeb/Page/Page.cpp
-@@ -387,7 +387,7 @@
+@@ -388,7 +388,7 @@
              auto const* layout_node = navigable->active_document()->layout_node(read);
              VERIFY(layout_node && Painting::has_committed_box(*layout_node));
              auto scrollable_overflow_rect = Painting::scrollable_overflow_rect(*layout_node);

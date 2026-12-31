@@ -1023,6 +1023,7 @@ fn history_mutation_preserves_tabs_and_query_on_success_or_failure() {
     let saved = state.session_snapshot();
     let kept: Vec<_> = saved.tabs.iter().map(|tab| tab.url.as_str()).collect();
     assert_eq!(kept, ["https://favourite.example/"]);
+    drop((db, state));
     std::fs::remove_dir_all(data).unwrap();
 }
 
