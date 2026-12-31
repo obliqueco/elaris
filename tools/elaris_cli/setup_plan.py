@@ -52,6 +52,7 @@ def show(args: argparse.Namespace) -> None:
     ui.info(f"Ensure rustup and Rust ({toolchains}) with rustfmt and Clippy.")
     if not args.ui:
         ui.info("Update the pinned Ladybird submodule, check its compiler and prepare its Rust toolchain.")
+    ui.info("Enable automatic submodule updates in this checkout if submodule.recurse is unset.")
     if args.build or args.run:
         command.append("--run" if args.run else "--build")
         if args.jobs:
