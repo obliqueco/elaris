@@ -51,6 +51,8 @@ Example: “Fix keyboard focus after closing the active tab. Include a regressio
 
 Always include before-and-after proof in the PR and final handoff. Capture the baseline before editing. For a bug, show the reported failure. Repeat the same steps on the final change. State what changed, link the evidence and report the checks that prove it. For nonvisual work, show comparable test output, measurements or concrete examples. If evidence is missing, explain the blocker and mark the affected criterion unverified.
 
+Upload screenshots and recordings directly to the PR with GitHub CLI (`gh pr create` or `gh pr edit`, repeating `--attach` for each file) or the GitHub attachment API. Never commit or push review media to any branch, including a dedicated media branch. Verify each attachment in the PR and reuse its URL in the final handoff. If an upload fails, check the existing PR and retry only missing files. Report any remaining blocker.
+
 Apply every relevant row below. See [the contributor checks](CONTRIBUTING.md#check-your-change) for commands and platform coverage.
 
 | Change | Evidence |
