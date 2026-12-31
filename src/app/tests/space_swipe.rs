@@ -2114,3 +2114,86 @@ fn interrupting_a_jump_retains_the_blend_but_can_reach_the_skipped_space() {
         }
     }
 }
+
+#[test]
+fn a_swipe_after_two_quick_switches_keeps_the_departing_grain() {
+    let (mut window, first, second) = swipe_window();
+    window.update(|state, tx| {
+        state.settings.webpage_themes = false;
+        state.settings.grain_enabled = false;
+        state.browser.set_space_theme(
+            first,
+            Some(elaris_session::spaces::SpaceTheme {
+                noise: 100,
+                ..Default::default()
+            }),
+        );
+        let third = state
+            .browser
+            .create_space("Third", None, None, state.browser.active_profile())
+            .unwrap();
+        state.browser.focus_space(third);
+        state.browser.open_tab("elaris://history").unwrap();
+        state.browser.focus_space(first);
+        tx.settle();
+    });
+    window.frame(1.0);
+    window.update(|state, tx| state.switch_space(second, tx));
+    window.frame(0.032);
+    window.update(|state, tx| state.switch_space_beside(1, tx));
+    window.frame(0.032);
+    let grain =
+        |ui: &mut Runtime<AppState>, key: &str| ui.capture_subtree_pixels(key).unwrap().rgba()[3];
+    let moving = grain(&mut window, "window-grain");
+    assert!(moving > 2);
+    drag(&mut window, &[(8.0, 0.0)]);
+    let held = grain(&mut window, "window-grain");
+    assert!(held.abs_diff(moving) <= 2, "{moving} -> {held}");
+    drag(&mut window, &[(12.0, 0.0)]);
+    assert_eq!(
+        grain(&mut window, "window-grain"),
+        grain(&mut window, "pane-grain-0")
+    );
+}
+
+#[test]
+fn a_swipe_previews_the_next_profiles_own_glass_and_grain() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles =
+        crate::profiles::Profiles::open(crate::storage::Paths::for_profile_root(dir.path()))
+            .unwrap();
+    let other = profiles.create("Work").unwrap();
+    let work = profiles.services(other).unwrap();
+    let mut state = AppState::new(Some("https://first.example"));
+    state.settings.webpage_themes = false;
+    state.settings.grain_enabled = false;
+    state.settings.glass_enabled = false;
+    let mut look = state.settings.clone();
+    look.glass_enabled = true;
+    look.grain_enabled = true;
+    look.grain = 100;
+    work.shared().sharing().choose(Default::default(), &look);
+    work.shared().publish_settings(&look);
+    state.browser.add_profile(other, None);
+    state.represented.insert(other, work);
+    let first = state.browser.active_space();
+    state
+        .browser
+        .create_space("Work", None, None, other)
+        .unwrap();
+    state.browser.focus_space(first);
+    let mut window = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::default());
+    window.set_window_backdrop_supported(elaris_ui::WindowBackdrop::Blur, true);
+    settle(&mut window);
+    let width = window.state.sidebar.width;
+    drag(&mut window, &[(-width, 0.0)]);
+    assert!(window.state.spaces_ui.swiping());
+    assert!(crate::ui::theme::window_glass_requested(&window.state));
+    assert!(
+        window
+            .capture_subtree_pixels("window-grain")
+            .unwrap()
+            .rgba()[3]
+            > 0
+    );
+}

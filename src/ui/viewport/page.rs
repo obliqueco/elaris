@@ -466,7 +466,7 @@ pub(super) fn page(
                     .any(|s| s.theme.is_some())))
     {
         page = page.child(
-            crate::ui::window::space_grain(state, cx.env().scale, 0)
+            crate::ui::window::space_grain(state, cx.env().scale, false)
                 .key(format!("pane-grain-{side}"))
                 .paint_order(-1)
                 .transition(Transition::none()),

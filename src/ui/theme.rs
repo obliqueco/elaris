@@ -481,17 +481,19 @@ pub(crate) fn for_window(state: &crate::app::AppState, system_dark: bool) -> The
         None => over_wallpaper(&state.settings, state.accent(), system_dark),
     };
     super::sidebar::spaces::preview(state).fold(current, |current, (space, progress)| {
-        let target = match space.theme.filter(|mix| !mix.noise_only) {
-            Some(mix) => for_mix(&state.settings, mix, system_dark),
-            None => {
-                let accent = space
-                    .color
-                    .as_deref()
-                    .and_then(AccentColor::from_config_key)
-                    .map_or_else(|| state.settings.accent(), Accent::Named);
-                over_wallpaper(&state.settings, accent, system_dark)
+        let target = state.space_appearance(space.id, |look| {
+            match space.theme.filter(|mix| !mix.noise_only) {
+                Some(mix) => for_mix(look, mix, system_dark),
+                None => {
+                    let accent = space
+                        .color
+                        .as_deref()
+                        .and_then(AccentColor::from_config_key)
+                        .map_or_else(|| look.accent(), Accent::Named);
+                    over_wallpaper(look, accent, system_dark)
+                }
             }
-        };
+        });
         mix::blend(current, target, progress)
     })
 }
@@ -562,12 +564,15 @@ pub(crate) fn space_glass_requested(state: &crate::app::AppState) -> bool {
     if !allows_glass() {
         return false;
     }
-    let requested = |mix: Option<elaris_session::spaces::SpaceTheme>| {
-        mix.map_or(state.settings.glass_enabled, |mix| mix.glass)
+    let requested = |look: &Settings, mix: Option<elaris_session::spaces::SpaceTheme>| {
+        mix.map_or(look.glass_enabled, |mix| mix.glass)
     };
-    requested(state.color_mix())
-        || super::sidebar::spaces::preview(state)
-            .any(|(space, _)| requested(space.theme.filter(|mix| !mix.noise_only)))
+    requested(&state.settings, state.color_mix())
+        || super::sidebar::spaces::preview(state).any(|(space, _)| {
+            state.space_appearance(space.id, |look| {
+                requested(look, space.theme.filter(|mix| !mix.noise_only))
+            })
+        })
 }
 
 pub(super) fn window_panel_glass(state: &crate::app::AppState) -> bool {

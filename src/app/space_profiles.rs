@@ -347,6 +347,28 @@ impl AppState {
         }
     }
 
+    /// A drag can show another profile before the window binds to it.
+    /// Read only appearance fields so the common path borrows the live settings.
+    pub(crate) fn space_appearance<T>(
+        &self,
+        id: elaris_session::spaces::SpaceId,
+        read: impl Fn(&Settings) -> T,
+    ) -> T {
+        let profile = self.browser.space_profile(id);
+        if let Ok(Some(owner)) = self.other_services(profile)
+            && !owner
+                .shared()
+                .sharing()
+                .shares(elaris_core::shared_settings::SettingsGroup::Appearance)
+        {
+            return owner
+                .shared()
+                .read_settings(&read)
+                .unwrap_or_else(|| read(&self.settings_of(profile)));
+        }
+        read(&self.settings)
+    }
+
     pub(super) fn settings_of(&self, profile: ProfileId) -> Cow<'_, Settings> {
         match self.other_services(profile) {
             Ok(None) => Cow::Borrowed(&self.settings),

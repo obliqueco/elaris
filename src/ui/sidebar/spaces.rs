@@ -274,7 +274,9 @@ pub(in crate::ui) fn preview(state: &AppState) -> impl Iterator<Item = (&Space, 
         let neighbour = spaces.all().get(at)?;
         let mut progress = position.abs().min(1.0);
         let mut departure = None;
-        if let Some(jump) = pager.jump.get().and_then(|j| j.dragged(caught, position))
+        if let Some(jump) = pager
+            .jump_for(ui.swipe_revision)
+            .and_then(|j| j.dragged(caught, position))
             && let Some(from) = spaces.get(jump.from)
         {
             progress = jump.neighbour;
@@ -289,6 +291,15 @@ pub(in crate::ui) fn preview(state: &AppState) -> impl Iterator<Item = (&Space, 
 }
 
 impl Pager {
+    // The window builds before the strip and the page after it. Both must
+    // see the held blend when a new touch replaces an unfinished swipe.
+    fn jump_for(&self, revision: u64) -> Option<Jump> {
+        match self.last.get()?.swipe {
+            Some(old) if old != revision => self.held.get(),
+            _ => self.jump.get(),
+        }
+    }
+
     fn drag_origin(&self, state: &AppState, home: f32) -> f32 {
         let Some(last) = self.last.get() else {
             return home;
@@ -333,14 +344,38 @@ impl Pager {
             self.slide.set([home, 0.0]);
         }
         if reset || switched {
-            let distance = (home - last.home) / state.sidebar.width;
-            self.jump
-                .set((!reset && distance.abs() > 1.5).then_some(Jump {
+            let width = state.sidebar.width;
+            let distance = (home - last.home) / width;
+            let pages = (home - self.drag_origin(state, home)) / width;
+            let remaining = pages - distance;
+            self.jump.set(if reset {
+                None
+            } else if distance.abs() > 1.5 {
+                Some(Jump {
                     from: last.space,
                     pages: distance,
                     departure: 1.0,
                     neighbour: 0.0,
-                }));
+                })
+            } else if remaining * distance > 0.0 {
+                // A second click can leave part of the first Space visible
+                // behind the one just left, even on two adjacent switches.
+                state
+                    .browser
+                    .spaces()
+                    .neighbour(last.space, remaining.signum() as isize)
+                    .map(|from| {
+                        let departure = remaining.abs().min(1.0);
+                        Jump {
+                            from,
+                            pages,
+                            departure,
+                            neighbour: 1.0 - departure,
+                        }
+                    })
+            } else {
+                None
+            });
         } else if last.swipe.is_some() && swipe != last.swipe {
             self.jump.set(self.held.take());
         }

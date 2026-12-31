@@ -5,6 +5,7 @@
 
 use crate::app::AppState;
 use elaris_core::appearance::GlassStyle;
+use elaris_core::settings::Settings;
 use elaris_session::spaces::SpaceTheme;
 use elaris_ui::{Cx, El, MotionSource, SystemMaterial, row};
 
@@ -419,7 +420,7 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
             .absolute(0.0, 0.0)
             .w_full()
             .h_full();
-        let opacity = |mix: Option<SpaceTheme>| {
+        let opacity = |look: &Settings, mix: Option<SpaceTheme>| {
             if !glass_enabled {
                 return 0.0;
             }
@@ -446,24 +447,35 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
     } else {
         tint_layer("window-tint", theme.window, glass_enabled)
     };
-    let (enabled, grain) = state
-        .customize
-        .and_then(|open| open.mixer.grain_preview)
-        .unwrap_or((look.grain_enabled, look.grain));
-    let grain = space_grain(state, scale, if enabled { grain } else { 0 });
+    let grain = space_grain(state, scale, true);
     window.child(space_paint(state, tint)).child(grain)
 }
 
-pub(super) fn space_effect(state: &AppState, value: impl Fn(Option<SpaceTheme>) -> f32) -> f32 {
-    let start = value(state.space_theme());
+pub(super) fn space_effect(
+    state: &AppState,
+    value: impl Fn(&Settings, Option<SpaceTheme>) -> f32,
+) -> f32 {
+    let start = value(&state.settings, state.space_theme());
     sidebar::spaces::preview(state).fold(start, |start, (space, t)| {
-        start + (value(space.theme) - start) * t
+        let target = state.space_appearance(space.id, |look| value(look, space.theme));
+        start + (target - start) * t
     })
 }
 
-pub(super) fn space_grain(state: &AppState, scale: f32, fallback: u8) -> El {
-    let strength = space_effect(state, |mix| {
-        f32::from(mix.map_or(fallback, |mix| mix.noise))
+pub(super) fn space_grain(state: &AppState, scale: f32, window: bool) -> El {
+    let strength = space_effect(state, |look, mix| {
+        if let Some(mix) = mix {
+            return f32::from(mix.noise);
+        }
+        let (enabled, grain) = state
+            .customize
+            .and_then(|open| open.mixer.grain_preview)
+            .unwrap_or((look.grain_enabled, look.grain));
+        if window && enabled {
+            f32::from(grain)
+        } else {
+            0.0
+        }
     });
     let grain = components::grain::layer(true, strength.round() as u8, scale);
     space_paint(state, grain)

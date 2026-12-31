@@ -241,7 +241,7 @@ fn space_backdrop(state: &AppState, theme: &Theme, scale: f32, inset: f32, top: 
     }
     let [width, height] = super::window::size(state);
     let right = state.sidebar_on_right();
-    let grain = super::window::space_grain(state, scale, 0).key("sidebar-grain");
+    let grain = super::window::space_grain(state, scale, false).key("sidebar-grain");
     let tint = super::window::space_tint(state, theme, "sidebar-tint");
     Some(
         super::window::space_paint(state, tint)
@@ -444,7 +444,7 @@ pub(crate) fn peek(
         if show_peek_header { inset } else { top },
     );
     let glass_tint = if native_peek_glass {
-        super::window::space_effect(state, |mix| {
+        super::window::space_effect(state, |_, mix| {
             f32::from(
                 state.settings.webpage_themes
                     || mix.is_none_or(|mix| mix.noise_only || mix.count == 1),

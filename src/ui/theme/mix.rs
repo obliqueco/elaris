@@ -181,8 +181,22 @@ pub(super) fn blend(mut from: Theme, to: Theme, progress: f32) -> Theme {
     if from.dark != to.dark {
         // Switch ink with the background's lightness. Blending opposite text
         // colours would make the labels disappear halfway through.
-        if (window.to_oklab()[0] < super::DARK_BELOW_LIGHTNESS) == to.dark {
+        let stops = wash.map_or([window; 3], |wash| wash.colors);
+        let surfaces = stops.map(|stop| stop.alpha(1.0));
+        let worst = |ink| {
+            surfaces
+                .iter()
+                .map(|&stop| super::contrast(ink, stop))
+                .fold(f32::MAX, f32::min)
+        };
+        if (worst(Color::WHITE) > worst(Color::BLACK)) == to.dark {
             from = to;
+        }
+        from.text = ink_on(from.text, &surfaces, 4.5);
+        from.text_muted = ink_on(from.text_muted, &surfaces, 4.5);
+        from.icon = from.text_muted;
+        if INCREASED_CONTRAST.get() {
+            from = from.with_increased_contrast();
         }
     } else {
         from.accent = blend(from.accent, to.accent);

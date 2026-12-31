@@ -1163,3 +1163,37 @@ fn dark_glass_drag_titles_stay_readable_over_white() {
         }
     }
 }
+
+#[test]
+fn swipe_ink_stays_legible_between_opposite_space_modes() {
+    let _guard = SystemPrefsGuard;
+    for increased in [false, true] {
+        follow_system_contrast(increased);
+        let theme = |mode| {
+            for_mix(
+                &Settings::default(),
+                SpaceTheme {
+                    mode,
+                    intensity: 0,
+                    glass: false,
+                    ..Default::default()
+                },
+                false,
+            )
+        };
+        let dark = theme(ThemeMode::Dark);
+        let light = theme(ThemeMode::Light);
+        for step in 1..20 {
+            let blended = mix::blend(dark.clone(), light.clone(), step as f32 / 20.0);
+            for stop in blended.wash.unwrap().colors {
+                for ink in [blended.text, blended.text_muted] {
+                    let ratio = contrast(ink, stop);
+                    assert!(
+                        ratio >= 4.5,
+                        "step={step} increased={increased} ratio={ratio}"
+                    );
+                }
+            }
+        }
+    }
+}
