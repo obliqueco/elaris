@@ -102,6 +102,8 @@ pub(crate) fn destination(state: &AppState, drag: &Drag) -> Destination {
         Destination::Window(id, point)
     } else if let Some(target) = super::detach::detach_target(state, drag) {
         Destination::Desktop(target)
+    } else if state.horizontal_tabs() && !state.browser.contains_window_point(drag.window_point()) {
+        Destination::Cancel
     } else {
         Destination::Local
     }
@@ -354,8 +356,12 @@ pub(super) fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
         .filter(|drag| drag.destination == state.window_id)
         .map(|drag| (drag.visual, eligible));
     let was_over = state.tab_drag.drag_over();
-    let layout_changed = state.tab_drag.set_incoming(preview)
-        | state.tab_drag.set_outside(shows_elsewhere(state.window_id));
+    // Only a pointer or compositor event can distinguish a return to the source
+    // from a drag over the desktop. Neither has a destination window.
+    let elsewhere = shows_elsewhere(state.window_id);
+    let outside_changed = (elsewhere || !state.tab_drag.is_dragging() || !state.horizontal_tabs())
+        && state.tab_drag.set_outside(elsewhere);
+    let layout_changed = state.tab_drag.set_incoming(preview) | outside_changed;
     let visual_changed = state.tab_drag.set_incoming_visual(visual);
     #[cfg(target_os = "linux")]
     if (layout_changed || visual_changed)

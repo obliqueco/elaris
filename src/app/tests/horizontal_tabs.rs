@@ -906,6 +906,95 @@ fn titled_window(titles: &[&str], width: f32) -> (Runtime<AppState>, Vec<TabId>)
     (window, ids)
 }
 
+#[test]
+fn a_tab_dragged_out_of_the_window_leaves_no_gap_until_it_returns() {
+    check_horizontal_drag_return(None);
+    check_horizontal_drag_return(Some(AppState::new(None).window_id));
+}
+
+fn check_horizontal_drag_return(destination: Option<u64>) {
+    let (mut window, tabs) = titled_window(&["Same width"; 3], 960.0);
+    let shown = |window: &Runtime<AppState>, id| {
+        window
+            .presented(&horizontal_tabs::key(id))
+            .map(|(rect, _)| rect)
+    };
+    let settle = |window: &mut Runtime<AppState>| {
+        for _ in 0..90 {
+            window.frame(1.0 / 60.0);
+        }
+    };
+    settle(&mut window);
+    let [middle, last] = [1, 2].map(|index| shown(&window, tabs[index]).unwrap());
+    let new_tab = rect(&window, "new-tab")[0];
+    let [x, y] = center(middle);
+    window.pointer_move(x, y);
+    window.pointer_down(x, y);
+    window.frame(0.0);
+    window.pointer_move(x + 20.0, y);
+    window.frame(1.0 / 60.0);
+    assert!(window.state.tab_drag.is_dragging());
+
+    if let Some(id) = destination {
+        // A headless pointer has no desktop coordinates. Supply the hit and poll once
+        // so the native button state cannot expire the simulated hover on macOS.
+        window.poll = None;
+        assert!(cross_window_drag::track(
+            &window.state,
+            tabs[1],
+            false,
+            Some((id, [x, y])),
+            false
+        ));
+        window.update_if(cross_window_drag::poll);
+    } else {
+        window.pointer_move(x + 20.0, -1.0);
+    }
+    settle(&mut window);
+    assert!(window.state.tab_drag.is_dragging());
+    assert!((shown(&window, tabs[2]).unwrap()[0] - middle[0]).abs() < 0.5);
+    let closed = new_tab - rect(&window, "new-tab")[0];
+    assert!(
+        (closed - middle[2] - theme::TAB_GAP).abs() < 0.5,
+        "the strip closed by {closed}px for a {}px tab",
+        middle[2]
+    );
+
+    // The last tab now occupies the middle slot. Return before its midpoint.
+    window.pointer_move(x - 20.0, y);
+    window.frame(1.0 / 60.0);
+    assert!(!cross_window_drag::shows_elsewhere(window.state.window_id));
+    window.poll = Some(crate::app::poll);
+    settle(&mut window);
+    assert!(window.state.tab_drag.is_dragging());
+    assert!((shown(&window, tabs[2]).unwrap()[0] - last[0]).abs() < 0.5);
+    window.pointer_up(x - 20.0, y);
+    settle(&mut window);
+    assert!(!window.state.tab_drag.is_dragging());
+    let order: Vec<_> = window.state.browser.tabs().iter().map(Tab::id).collect();
+    assert_eq!(order, tabs);
+    assert!((shown(&window, tabs[1]).unwrap()[2] - middle[2]).abs() < 0.5);
+}
+
+#[test]
+fn releasing_a_horizontal_tab_just_past_the_right_window_edge_keeps_its_place() {
+    let width = 960.0;
+    let (mut window, tabs) = titled_window(&["Same width"; 3], width);
+    let [x, y] = center(rect(&window, &horizontal_tabs::key(tabs[1])));
+    window.pointer_move(x, y);
+    window.pointer_down(x, y);
+    window.frame(0.0);
+    window.pointer_move(width + 1.0, y);
+    window.frame(1.0 / 60.0);
+    assert!(window.state.tab_drag.is_dragging());
+
+    window.pointer_up(width + 1.0, y);
+    settle(&mut window);
+    assert!(!window.state.tab_drag.is_dragging());
+    let order: Vec<_> = window.state.browser.tabs().iter().map(Tab::id).collect();
+    assert_eq!(order, tabs);
+}
+
 fn tab_widths(window: &Runtime<AppState>) -> Vec<f32> {
     let tabs = window.state.browser.tabs();
     tabs.iter()

@@ -136,7 +136,7 @@ pub(super) fn section_view(
         .children(
             state
                 .tab_drag
-                .gathered_away(section)
+                .outgoing_tab(section)
                 .map(|tab| outgoing_slot(state, tab, section)),
         );
     for (index, unit) in units.iter().enumerate() {
