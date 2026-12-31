@@ -930,6 +930,11 @@ fn accent_values(accent: AccentColor) -> (f32, f32, f32) {
     }
 }
 pub(super) fn ink_on(color: Color, surfaces: &[Color], minimum: f32) -> Color {
+    let darken = surfaces.iter().all(|surface| surface.luminance() > 0.18);
+    adjust_ink(color, surfaces, minimum, darken)
+}
+
+fn adjust_ink(color: Color, surfaces: &[Color], minimum: f32, darken: bool) -> Color {
     if surfaces
         .iter()
         .all(|&surface| contrast(color, surface) >= minimum)
@@ -938,7 +943,6 @@ pub(super) fn ink_on(color: Color, surfaces: &[Color], minimum: f32) -> Color {
     }
     let [start, a, b, _] = color.to_oklab();
     let (chroma, hue) = (a.hypot(b), b.atan2(a).to_degrees());
-    let darken = surfaces.iter().all(|surface| surface.luminance() > 0.18);
     let mut lightness = start;
     loop {
         let ink = oklch(lightness, chroma, hue);

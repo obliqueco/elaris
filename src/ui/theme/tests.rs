@@ -1210,25 +1210,27 @@ fn dark_glass_drag_titles_stay_readable_over_white() {
     }
 }
 
+fn swipe_themes(intensity: u8) -> [Theme; 2] {
+    [ThemeMode::Dark, ThemeMode::Light].map(|mode| {
+        for_mix(
+            &Settings::default(),
+            SpaceTheme {
+                mode,
+                intensity,
+                glass: false,
+                ..Default::default()
+            },
+            false,
+        )
+    })
+}
+
 #[test]
 fn swipe_ink_stays_legible_between_opposite_space_modes() {
     let _guard = SystemPrefsGuard;
     for increased in [false, true] {
         follow_system_contrast(increased);
-        let theme = |mode| {
-            for_mix(
-                &Settings::default(),
-                SpaceTheme {
-                    mode,
-                    intensity: 0,
-                    glass: false,
-                    ..Default::default()
-                },
-                false,
-            )
-        };
-        let dark = theme(ThemeMode::Dark);
-        let light = theme(ThemeMode::Light);
+        let [dark, light] = swipe_themes(0);
         for step in 1..20 {
             let blended = mix::blend(dark.clone(), light.clone(), step as f32 / 20.0);
             for stop in blended.wash.unwrap().colors {
@@ -1267,5 +1269,77 @@ fn floating_sidebar_glass_follows_the_space_colour_during_a_swipe() {
     for endpoint in [start, end] {
         assert_ne!(middle.overlay_panel, endpoint.overlay_panel);
         assert_ne!(middle.overlay_glass, endpoint.overlay_glass);
+    }
+}
+
+#[test]
+fn swipe_controls_keep_readable_ink_when_the_gradient_crosses_mid_grey() {
+    let _guard = SystemPrefsGuard;
+    for increased in [false, true] {
+        follow_system_contrast(increased);
+        let [dark, light] = swipe_themes(68);
+        for (start, end) in [(&dark, &light), (&light, &dark)] {
+            for step in 1..100 {
+                let t = mix::blend(start.clone(), end.clone(), step as f32 / 100.0);
+                for ink in [t.text, t.text_muted] {
+                    for surface in [
+                        t.internal_page,
+                        paint(t.tab_active, t.window),
+                        paint(t.address_field, t.window),
+                    ] {
+                        let ratio = contrast(ink, surface);
+                        assert!(
+                            ratio >= 4.5,
+                            "step {step}, {} on {}: {ratio}",
+                            ink.hex(),
+                            surface.hex()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn floating_sidebar_surfaces_blend_across_the_ink_switch() {
+    use elaris_ui::Animatable;
+    let [dark, light] = swipe_themes(0);
+    for (start, end) in [(&dark, &light), (&light, &dark)] {
+        for progress in [0.45, 0.5, 0.55] {
+            let t = mix::blend(start.clone(), end.clone(), progress);
+            assert_eq!(
+                t.overlay_panel,
+                start.overlay_panel.lerp(end.overlay_panel, progress)
+            );
+            assert_eq!(
+                t.overlay_glass,
+                start.overlay_glass.lerp(end.overlay_glass, progress)
+            );
+        }
+    }
+}
+
+#[test]
+fn swipe_to_transparent_glass_keeps_panel_labels_readable() {
+    let _guard = SystemPrefsGuard;
+    follow_compositor_blur(true);
+    let [dark, _] = swipe_themes(0);
+    let light = for_mix(
+        &Settings::default(),
+        SpaceTheme {
+            mode: ThemeMode::Light,
+            intensity: 0,
+            glass: true,
+            ..Default::default()
+        },
+        false,
+    );
+    for (start, end, progress) in [(&dark, &light, 0.75), (&light, &dark, 0.25)] {
+        let t = mix::blend(start.clone(), end.clone(), progress);
+        for ink in [t.text, t.text_muted] {
+            let ratio = contrast(ink, t.overlay_panel);
+            assert!(ratio >= 4.5, "progress {progress}: {ratio}");
+        }
     }
 }

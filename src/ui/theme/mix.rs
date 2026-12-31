@@ -168,7 +168,8 @@ pub(super) fn blend(mut from: Theme, to: Theme, progress: f32) -> Theme {
     if progress >= 1.0 {
         return to;
     }
-    let blend = |a: Color, b| if a == b { a } else { a.lerp(b, progress) };
+    let blend_at = |a: Color, b, t| if a == b { a } else { a.lerp(b, t) };
+    let blend = |a, b| blend_at(a, b, progress);
     let window = blend(from.window, to.window);
     let wash = (from.wash.is_some() || to.wash.is_some()).then(|| {
         let stops = |theme: &Theme| theme.wash.map_or([theme.window; 3], |wash| wash.colors);
@@ -179,6 +180,15 @@ pub(super) fn blend(mut from: Theme, to: Theme, progress: f32) -> Theme {
             web_page: from.web_page(),
         }
     });
+    // A translucent endpoint contributes less colour to the premultiplied
+    // wash. Keep the panels in step with it while they share the same ink.
+    let panel_progress = if from.dark != to.dark && window.a > 0.0 {
+        progress * to.window.a / window.a
+    } else {
+        progress
+    };
+    let panel = blend_at(from.overlay_panel, to.overlay_panel, panel_progress);
+    let glass = blend_at(from.overlay_glass, to.overlay_glass, panel_progress);
     if from.dark != to.dark {
         // Switch ink with the background's lightness. Blending opposite text
         // colours would make the labels disappear halfway through.
@@ -193,8 +203,19 @@ pub(super) fn blend(mut from: Theme, to: Theme, progress: f32) -> Theme {
         if (worst(Color::WHITE) > worst(Color::BLACK)) == to.dark {
             from = to;
         }
-        from.text = ink_on(from.text, &surfaces, 4.5);
-        from.text_muted = ink_on(from.text_muted, &surfaces, 4.5);
+        // Stops can straddle mid-grey. Keep the direction chosen above so
+        // adjusting the ink never reverses its contrast on the selected controls.
+        let backgrounds = [
+            surfaces[0],
+            surfaces[1],
+            surfaces[2],
+            panel,
+            from.internal_page,
+            paint(from.tab_active, window),
+            paint(from.address_field, window),
+        ];
+        from.text = super::adjust_ink(from.text, &backgrounds, 4.5, !from.dark);
+        from.text_muted = super::adjust_ink(from.text_muted, &backgrounds, 4.5, !from.dark);
         from.icon = from.text_muted;
         if INCREASED_CONTRAST.get() {
             from = from.with_increased_contrast();
@@ -208,12 +229,12 @@ pub(super) fn blend(mut from: Theme, to: Theme, progress: f32) -> Theme {
         from.control_border = blend(from.control_border, to.control_border);
         from.address_field = blend(from.address_field, to.address_field);
         from.tab_active = blend(from.tab_active, to.tab_active);
-        from.overlay_panel = blend(from.overlay_panel, to.overlay_panel);
-        from.overlay_glass = blend(from.overlay_glass, to.overlay_glass);
         from.internal_page = blend(from.internal_page, to.internal_page);
         from.settings_surface = blend(from.settings_surface, to.settings_surface);
         from.settings_panel = blend(from.settings_panel, to.settings_panel);
     }
+    from.overlay_panel = panel;
+    from.overlay_glass = glass;
     from.window = window;
     from.wash = wash;
     from
