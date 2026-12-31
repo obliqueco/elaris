@@ -2306,6 +2306,7 @@ fn seed_extensions(state: &mut AppState, key: &str) {
         name: name.into(),
         version: version.into(),
         enabled: true,
+        copyable: true,
         loaded: true,
         update_pending: false,
         removal_pending: false,
@@ -2327,6 +2328,7 @@ fn seed_extensions(state: &mut AppState, key: &str) {
     };
     let mut disabled = extension("notes@example.com", "Page Notes", "0.9.2");
     disabled.enabled = false;
+    disabled.copyable = false;
     disabled.loaded = false;
     let mut stuck = extension(
         "theme@example.com",

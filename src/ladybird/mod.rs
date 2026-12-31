@@ -183,6 +183,9 @@ pub struct InstalledExtension {
     pub name: String,
     pub version: String,
     pub enabled: bool,
+    /// The registry would include this installation in the enabled bindings snapshot.
+    #[serde(default)]
+    pub copyable: bool,
     /// Running now, which an enabled extension may not be yet, or any longer if it failed to start.
     pub loaded: bool,
     #[serde(default)]

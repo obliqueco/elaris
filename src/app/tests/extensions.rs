@@ -18,6 +18,7 @@ fn extension(id: &str, enabled: bool) -> InstalledExtension {
         name: format!("Extension {id}"),
         version: "1.0".into(),
         enabled,
+        copyable: enabled,
         loaded: enabled,
         load_error: None,
         can_review: false,

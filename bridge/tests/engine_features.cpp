@@ -878,6 +878,15 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
         elaris_ladybird_free_string(text);
         return json;
     };
+    if (manage(ELARIS_EXTENSION_DISABLE, "missing@example.com", 0).empty() ||
+        events.extension_bindings.find(R"("enabled":[])") == std::string::npos ||
+        manage(ELARIS_EXTENSION_ENABLE, "missing@example.com", 0).empty() ||
+        events.extension_bindings.find(R"("enabled":["missing@example.com"])") == std::string::npos ||
+        manage(ELARIS_EXTENSION_UNINSTALL, "missing@example.com", 0).empty() ||
+        events.extension_bindings.find(R"("enabled":[])") == std::string::npos) {
+        std::cerr << "stale bindings after changing an unloaded extension: " << events.extension_bindings << '\n';
+        return false;
+    }
     auto request_of = [](std::string const& json) -> uint64_t {
         auto prompt = json.find("\"kind\":\"install\"");
         auto request = json.find("\"request\":", prompt);
@@ -1261,12 +1270,13 @@ int main(int argc, char** argv) {
     Events events;
     ElarisLadybird* bridge = nullptr;
     auto profile_dir = std::filesystem::absolute(argv[2]).string();
-    // Restore disabled metadata without trying to execute a missing package.
+    // Neither package can load, but only one was disabled by the user.
     auto extension_dir = std::filesystem::path(profile_dir) / "data" / "Extensions";
     std::filesystem::create_directories(extension_dir);
     std::ofstream metadata(extension_dir / "InstalledExtensions.json");
     metadata << R"({"extensions":[{"id":"fixture@example.com","enabled":false,)"
-                R"("uuid":"c4ccfc3f-bc74-45d1-94b8-37410ef506c3"}]})";
+                R"("uuid":"c4ccfc3f-bc74-45d1-94b8-37410ef506c3"},)"
+                R"({"id":"missing@example.com","enabled":true,"uuid":"aeaaee14-52c7-48e0-a738-7250ee173c15"}]})";
     metadata.close();
     if (!metadata)
         return 1;
@@ -1284,9 +1294,12 @@ int main(int argc, char** argv) {
     WebView::Application::settings().set_config_variable(unsigned_extensions, 1);
 
     auto installed = WebView::Application::extension_registry().installed();
-    bool restored = installed.size() == 1 && !installed.first().enabled && !installed.first().is_loaded;
+    elaris_ladybird_watch_extension_bindings(bridge);
+    bool restored = installed.size() == 2 && !installed.first().enabled && !installed.first().is_loaded &&
+                    installed.last().enabled && !installed.last().is_loaded &&
+                    events.extension_bindings.find(R"("enabled":["missing@example.com"])") != std::string::npos;
     if (!restored)
-        std::cerr << "the disabled extension was not restored safely\n";
+        std::cerr << "unexpected enabled extensions after restore: " << events.extension_bindings << '\n';
     bool passed = restored && site_compatibility_loads() && pdf_opens_and_saves(bridge, events, argv[3], downloads) &&
                   content_blocker_settings_apply(bridge) && custom_content_blocker_filters_apply(bridge) &&
                   shared_filters_match_rules(bridge, events, profile_dir) &&

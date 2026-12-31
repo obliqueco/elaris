@@ -898,6 +898,7 @@ fn installed(name: &str, enabled: bool) -> elaris::ladybird::InstalledExtension 
         name: name.into(),
         version: "1".into(),
         enabled,
+        copyable: enabled,
         loaded: enabled,
         update_pending: false,
         removal_pending: false,

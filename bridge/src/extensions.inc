@@ -60,6 +60,11 @@ void ElarisApplication::publish_extension_icons() {
     }
 }
 
+static bool can_copy_extension(WebView::InstalledExtension const& extension) {
+    return extension.enabled && !extension.is_blocked && !extension.is_folder_copy_loaded && !extension.removed &&
+           !extension.is_removal_pending;
+}
+
 void ElarisApplication::publish_extension_bindings() {
     if (!reports_extension_bindings || !host->callback || !has_extension_registry())
         return;
@@ -84,8 +89,7 @@ void ElarisApplication::publish_extension_bindings() {
     AK::JsonObject bindings;
     AK::JsonArray enabled;
     for (auto const& extension : extension_registry().installed()) {
-        if (extension.enabled && extension.is_loaded && !extension.is_folder_copy_loaded && !extension.removed &&
-            !extension.is_removal_pending)
+        if (can_copy_extension(extension))
             enabled.must_append(extension.id);
     }
     bindings.set("enabled"sv, AK::move(enabled));
@@ -296,7 +300,8 @@ extern "C" int32_t elaris_ladybird_extension_command(ElarisLadybirdView* handle,
 void ElarisApplication::extensions_did_change() {
     if (!host)
         return;
-    publish_extension_bindings();
+    if (!manager_prompt)
+        publish_extension_bindings();
     Vector<u64> loads;
     for (auto const& extension : extension_registry().extensions())
         if (extension->is_loaded())
@@ -513,7 +518,11 @@ extern "C" int32_t elaris_ladybird_extension(ElarisLadybirdView* handle, int32_t
             auto id = extension->id();
             if (action == ELARIS_EXTENSION_REMOVE) {
                 auto installed_id = extension->installed_id();
-                app.remove_installed_extension(installed_id);
+                {
+                    AK::TemporaryChange defer_bindings(app.reports_extension_bindings, false);
+                    app.remove_installed_extension(installed_id);
+                }
+                app.publish_extension_bindings();
                 return succeed();
             }
             if (extension_eligible(handle))
@@ -559,6 +568,7 @@ AK::JsonArray ElarisApplication::installed_extensions_json() {
         object.set("name"sv, extension.name);
         object.set("version"sv, extension.version);
         object.set("enabled"sv, extension.enabled);
+        object.set("copyable"sv, can_copy_extension(extension));
         object.set("private_browsing_allowed"sv, extension.private_browsing_allowed);
         object.set("private_browsing_refused"sv, extension.private_browsing_refused);
         object.set("loaded"sv, extension.is_loaded);
@@ -654,6 +664,11 @@ extern "C" int32_t elaris_ladybird_manage_extensions(ElarisLadybird* bridge, int
         return fail("unknown extension action");
     }
     app.manager_prompt = nullptr;
+    // Unloading can precede removal, and a registry edit need not load or unload anything.
+    if (action == ELARIS_EXTENSION_ENABLE || action == ELARIS_EXTENSION_DISABLE ||
+        action == ELARIS_EXTENSION_UNINSTALL || action == ELARIS_EXTENSION_ANSWER_ACCEPT ||
+        action == ELARIS_EXTENSION_ALLOW_PRIVATE || action == ELARIS_EXTENSION_DENY_PRIVATE)
+        app.publish_extension_bindings();
     AK::JsonObject result;
     result.set("extensions"sv, app.installed_extensions_json());
     if (prompt.active) {
