@@ -229,8 +229,14 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
         });
     }
     results = results.child(entries(cx));
-    let layout =
-        PageLayout::new(HISTORY_SCROLL, results.children(pagination(state, kit))).toolbar(toolbar);
+    let layout = PageLayout::new(HISTORY_SCROLL, results.children(pagination(state, kit)))
+        .toolbar(toolbar)
+        .resume(format!(
+            "{} {} {}",
+            history.archive,
+            history.previous.len(),
+            history.input.text.trim()
+        ));
     if history.archive {
         layout.description("Reopen closed tabs from up to 2,000 addresses.")
     } else {

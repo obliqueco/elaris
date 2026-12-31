@@ -56,14 +56,20 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
         tools = tools.child(discover::search(cx));
         return PageLayout::new(DISCOVER_SCROLL, discover::view(cx, list))
             .description("Mozilla receives your add-on searches.")
-            .toolbar(tools);
+            .toolbar(tools)
+            .resume(format!("discover {}", page.catalog.query));
     }
     if !list.is_empty() {
         tools = tools.child(filters::search(cx));
     }
     let visible = filters::visible(cx.state, list);
-    let layout =
-        PageLayout::new(EXTENSIONS_SCROLL, installed::view(cx, list, &visible)).toolbar(tools);
+    let layout = PageLayout::new(EXTENSIONS_SCROLL, installed::view(cx, list, &visible))
+        .toolbar(tools)
+        .resume(format!(
+            "installed {:?} {}",
+            page.filter,
+            page.search.text.trim()
+        ));
     if list.is_empty() {
         layout
     } else {

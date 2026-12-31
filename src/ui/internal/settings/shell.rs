@@ -113,22 +113,12 @@ fn content(
     clicked: bool,
 ) -> El {
     let inset = inset(cx);
-    let mut scroll = col()
+    let scroll = col()
         .key(SCROLL)
         .scroll(ScrollSpec::default())
         .scroll_margin(theme::PAGE_ROW_PADDING);
-    if let Some(tab) = cx.state.browser.tab(cx.tab) {
-        let offset = tab.settings_scroll(cx.state.settings_search.text.trim());
-        let resume = offset.get();
-        scroll = scroll
-            .on_mount(move |_: &mut AppState, tx| {
-                if resume > 0.0 {
-                    tx.scroll_from(SCROLL, resume);
-                }
-                tx.live_only();
-            })
-            .on_scroll_offset(move |pos| offset.set(pos.offset[1]));
-    }
+    let mut scroll =
+        layout::resume_scroll(scroll, SCROLL, cx.state.settings_search.text.trim(), cx);
     let column = || col().w_full().max_w(theme::PAGE_CONTENT_WIDTH).px(inset);
     let center = |child| row().w_full().justify_center().child(child);
     let mut body = column()

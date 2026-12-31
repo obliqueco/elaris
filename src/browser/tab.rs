@@ -199,8 +199,8 @@ pub(crate) struct WebpageColors {
 }
 
 #[derive(Default)]
-struct SettingsScroll {
-    query: RefCell<String>,
+struct PageScroll {
+    view: RefCell<String>,
     offset: Rc<Cell<f32>>,
 }
 
@@ -302,7 +302,7 @@ pub(crate) struct Tab {
     pub(crate) shields: Option<elaris::engine_api::ShieldsSnapshot>,
     pub(crate) error: Option<String>,
     pub(crate) internal: Option<InternalRoute>,
-    settings_scroll: OnceCell<Box<SettingsScroll>>,
+    page_scroll: OnceCell<Box<PageScroll>>,
     /// The internal pages this tab has shown, so Back and Forward work between them. Web pages
     /// keep their history in the engine instead.
     internal_trail: Trail,
@@ -451,14 +451,16 @@ impl Tab {
         self.navigated_at = std::time::Instant::now();
         self.url = route.address();
         self.title = route.title().to_owned();
-        self.settings_scroll.take();
+        self.page_scroll.take();
         self.internal = Some(route);
     }
 
-    pub(crate) fn settings_scroll(&self, query: &str) -> Rc<Cell<f32>> {
-        let saved = self.settings_scroll.get_or_init(Default::default);
-        if *saved.query.borrow() != query {
-            query.clone_into(&mut saved.query.borrow_mut());
+    /// How far down the internal page is scrolled, to come back to after a tab switch. `view` names
+    /// what the page shows, such as its search; another view starts at the top.
+    pub(crate) fn page_scroll(&self, view: &str) -> Rc<Cell<f32>> {
+        let saved = self.page_scroll.get_or_init(Default::default);
+        if *saved.view.borrow() != view {
+            view.clone_into(&mut saved.view.borrow_mut());
             saved.offset.set(0.0);
         }
         saved.offset.clone()
@@ -489,7 +491,7 @@ impl Tab {
     /// Notes that the tab shows a website (set `internal` to none first), which follows the internal pages shown so far and
     /// replaces any website Forward would have returned to.
     pub(crate) fn leave_for_web(&mut self) {
-        self.settings_scroll.take();
+        self.page_scroll.take();
         self.internal_trail.web_forward = None;
         self.web_history = (false, false);
         self.internal_trail.truncate_forward();
@@ -603,7 +605,7 @@ impl Tab {
             error: None,
             omnibox_open: false,
             internal: None,
-            settings_scroll: Default::default(),
+            page_scroll: Default::default(),
             internal_trail: Trail::default(),
             web_history: (false, false),
             zoom_override: None,

@@ -215,6 +215,72 @@ fn show_details_reaches_an_offscreen_extension_after_the_list_arrives() {
 }
 
 #[test]
+fn switching_tabs_keeps_the_extensions_view_and_its_scroll_position() {
+    use crate::ui::EXTENSIONS_SCROLL;
+    let mut page = Page::open();
+    let ids: Vec<_> = (0..32).map(|id| format!("extension-{id}")).collect();
+    page.answer(list(ids.iter().map(|id| extension(id, true)).collect()));
+    let extensions = page.tab;
+    let other = page
+        .runtime
+        .state
+        .browser
+        .open_tab("elaris://downloads")
+        .unwrap();
+    let show = |page: &mut Page, tab| {
+        page.runtime.update(move |state, _| state.activate(tab));
+        settle(&mut page.runtime);
+    };
+    let top = |page: &Page, key: &str| page.runtime.presented(key).unwrap().0[1];
+    show(&mut page, extensions);
+    for (region, first) in [
+        (EXTENSIONS_SCROLL, "extension-extension-0"),
+        ("discover-scroll", "discover-extension-0"),
+    ] {
+        if region != EXTENSIONS_SCROLL {
+            page.runtime.update({
+                let ids = ids.clone();
+                move |state, _| {
+                    let catalog = &mut state.extensions_page.catalog;
+                    catalog.open = true;
+                    catalog.results = ids
+                        .iter()
+                        .map(|id| {
+                            serde_json::from_value(serde_json::json!({
+                                "guid":id, "name":{"en-US":id}, "authors":[{"name":"Example"}],
+                                "summary":{"en-US":"Read without distractions."},
+                                "current_version":{"version":"1.0","file":{"status":"public","url":"","hash":""}}
+                            }))
+                            .unwrap()
+                        })
+                        .collect();
+                }
+            });
+            settle(&mut page.runtime);
+        }
+        let start = top(&page, first);
+        page.runtime
+            .update(move |_, tx| tx.scroll_to_instant(region, 0.0, 60.0));
+        settle(&mut page.runtime);
+        let scrolled = top(&page, first);
+        assert!(scrolled < start);
+        show(&mut page, other);
+        assert!(page.runtime.presented(region).is_none());
+        show(&mut page, extensions);
+        assert_eq!(top(&page, first), scrolled, "{region}");
+    }
+
+    show(&mut page, other);
+    page.runtime.update(crate::app::open_extensions);
+    settle(&mut page.runtime);
+    let region = top(&page, EXTENSIONS_SCROLL);
+    assert!(
+        top(&page, "extension-extension-0") >= region,
+        "opening the page from a menu starts at the top"
+    );
+}
+
+#[test]
 fn removal_waits_for_explicit_confirmation_and_is_cancelled_by_a_registry_change() {
     let mut page = Page::open();
     page.answer(list(vec![extension("a", true), extension("b", false)]));

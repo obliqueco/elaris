@@ -1524,3 +1524,60 @@ fn an_archived_page_opens_as_its_owner_beside_a_container_page_left_behind() {
     assert!(page.container().is_none());
     crate::app::unregister_window(state.window_id);
 }
+
+#[test]
+fn switching_tabs_keeps_the_history_page_and_its_scroll_position() {
+    use crate::ui::HISTORY_SCROLL;
+    let root = tempfile::tempdir().unwrap();
+    let paths = storage::Paths::for_profile_root(root.path());
+    let db = elaris_core::history::History::open(&paths.history_file).unwrap();
+    for index in 0..60 {
+        let url = format!("https://example.com/{index}");
+        db.record_visit(&url, &format!("Page {index}")).unwrap();
+    }
+    let store = Arc::new(Storage::open(paths).unwrap());
+    let mut state = AppState::new(Some("elaris://history"));
+    state.storage = Some(store.clone());
+    let history = state.browser.active_tab().unwrap().id();
+    let other = state.browser.open_tab("elaris://downloads").unwrap();
+    state.activate(history);
+    let mut ui = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (960.0, 480.0),
+        elaris_ui::Env::default(),
+    );
+    let load = |ui: &mut elaris_ui::Runtime<AppState>| {
+        ui.update(|state, tx| {
+            state.poll_history_page(tx);
+        });
+        store.flush_on_close().unwrap();
+        ui.update(|state, tx| {
+            state.poll_history_page(tx);
+        });
+        super::settle(ui);
+    };
+    let top = |ui: &elaris_ui::Runtime<AppState>| ui.presented("history-entries").unwrap().0[1];
+    load(&mut ui);
+    let start = top(&ui);
+    for older in [false, true] {
+        if older {
+            ui.update(|state, tx| state.move_history_page(true, tx));
+            load(&mut ui);
+            assert_eq!(top(&ui), start, "another page starts at the top");
+        }
+        ui.update(|_, tx| tx.scroll_to_instant(HISTORY_SCROLL, 0.0, 200.0));
+        super::settle(&mut ui);
+        let scrolled = top(&ui);
+        assert!(scrolled < start);
+        ui.update(move |state, _| state.activate(other));
+        load(&mut ui);
+        assert!(ui.presented(HISTORY_SCROLL).is_none());
+        ui.update(move |state, _| state.activate(history));
+        super::settle(&mut ui);
+        assert_eq!(top(&ui), scrolled);
+        load(&mut ui);
+        assert_eq!(top(&ui), scrolled, "loading the page again moved it");
+        assert_eq!(ui.state.history_page.previous.len(), usize::from(older));
+    }
+}
