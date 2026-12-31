@@ -119,6 +119,7 @@ pub(crate) struct CxCore {
     pub(super) time_scale: f32,
     /// [`Cx::zoom`], read once the view returns.
     pub(super) zoom: f32,
+    pub(super) window_scale: f32,
     pub(super) window_size: (f32, f32),
     pub(super) window_size_read: std::cell::Cell<bool>,
     pub(super) caret: Option<(String, [f32; 4])>,
@@ -304,6 +305,9 @@ impl<S> Cx<S> {
 
     #[inline(always)]
     pub fn env(&self) -> Env { self.core.env() }
+    /// Device pixels per window point, independent of [`Self::zoom`].
+    #[inline(always)]
+    pub fn window_scale(&self) -> f32 { self.core.window_scale }
     #[inline(always)]
     pub fn system_dark(&self) -> bool { self.core.system_dark() }
     /// The theme's text colour, as CSS `color` on the page: text, icons and text fields that

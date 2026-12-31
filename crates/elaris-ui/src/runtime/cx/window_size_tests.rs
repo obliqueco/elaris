@@ -383,3 +383,19 @@ fn memo_window_size_is_exact_on_the_first_run_and_rebuilds_only_while_read() {
     assert_eq!((rt.state.seen.get(), rt.state.builds.get()), (Some((500.0, 600.0)), 3));
     assert_eq!(crate::memo::window_size(), None);
 }
+
+#[test]
+fn window_scale_preserves_the_displays_density_across_ui_zoom_and_monitor_changes() {
+    fn view(seen: &Cell<(f32, f32)>, cx: &mut Cx<Cell<(f32, f32)>>) -> El {
+        cx.zoom(0.9);
+        seen.set((cx.window_scale(), cx.env().scale));
+        el()
+    }
+
+    let mut rt = Runtime::new(Cell::new((0.0, 0.0)), view, (800.0, 600.0), Env::new(false, 1.5));
+    rt.frame(0.0);
+    assert_eq!(rt.state.get(), (1.5, 1.5 * 0.9));
+    rt.set_viewport((800.0, 600.0), 2.0);
+    rt.frame(0.0);
+    assert_eq!(rt.state.get(), (2.0, 2.0 * 0.9));
+}

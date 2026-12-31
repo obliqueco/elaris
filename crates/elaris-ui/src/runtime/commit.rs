@@ -512,6 +512,7 @@ pub(super) struct Measurement<'a> {
     pub(super) app: &'a dyn ViewDriver,
     pub(super) env: Env,
     pub(super) viewport: (f32, f32),
+    pub(super) window_scale: f32,
     pub(super) window_size: (f32, f32),
     pub(super) content_sizing: crate::ContentSizing,
     pub(super) content_limits: crate::overlay::sizing::SizeLimits,

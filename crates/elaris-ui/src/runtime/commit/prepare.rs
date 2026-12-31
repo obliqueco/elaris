@@ -103,6 +103,7 @@ impl RuntimeCore {
             languages_gen: self.host.languages_gen,
             reduced_motion: self.reduced_motion,
             time_scale: self.time_scale,
+            window_scale: self.host.window_scale(),
             zoom: self.host.zoom.k,
             defaults: self.commit.defaults.clone(),
             titlebar: self.titlebar_set(),
