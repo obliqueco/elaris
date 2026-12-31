@@ -1197,3 +1197,29 @@ fn swipe_ink_stays_legible_between_opposite_space_modes() {
         }
     }
 }
+
+#[test]
+fn floating_sidebar_glass_follows_the_space_colour_during_a_swipe() {
+    let theme = |hue| {
+        for_mix(
+            &Settings::default(),
+            SpaceTheme {
+                count: 1,
+                colors: [ThemePoint {
+                    hue,
+                    saturation: 100,
+                }; 3],
+                intensity: 100,
+                ..Default::default()
+            },
+            true,
+        )
+    };
+    let start = theme(20);
+    let end = theme(240);
+    let middle = mix::blend(start.clone(), end.clone(), 0.5);
+    for endpoint in [start, end] {
+        assert_ne!(middle.overlay_panel, endpoint.overlay_panel);
+        assert_ne!(middle.overlay_glass, endpoint.overlay_glass);
+    }
+}

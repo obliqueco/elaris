@@ -207,6 +207,8 @@ pub(super) fn blend(mut from: Theme, to: Theme, progress: f32) -> Theme {
         from.control_border = blend(from.control_border, to.control_border);
         from.address_field = blend(from.address_field, to.address_field);
         from.tab_active = blend(from.tab_active, to.tab_active);
+        from.overlay_panel = blend(from.overlay_panel, to.overlay_panel);
+        from.overlay_glass = blend(from.overlay_glass, to.overlay_glass);
         from.internal_page = blend(from.internal_page, to.internal_page);
         from.settings_surface = blend(from.settings_surface, to.settings_surface);
         from.settings_panel = blend(from.settings_panel, to.settings_panel);
