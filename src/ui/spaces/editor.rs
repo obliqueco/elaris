@@ -74,7 +74,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     if let Some(confirm) = &editor.confirm {
         let (key, message) = match confirm {
             SpaceConfirm::Delete(delete) => ("space-delete-message", delete.message()),
-            SpaceConfirm::Reload => ("space-reload-question", "Reload the tabs in this Space to use the new logins, or leave them signed in as they are.".into()),
+            SpaceConfirm::Reload => ("space-reload-question", "Reload regular and pinned tabs with the selected logins? Pins and folders stay in place. Unsaved changes may be lost.".into()),
         };
         body = body
             .child(

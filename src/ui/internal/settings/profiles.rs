@@ -42,9 +42,15 @@ pub(super) static SPACES: Entry = Entry::new(
 pub(super) static START_IN: Entry = Entry::new(
     "start-in",
     "Start in",
-    "Opens at startup and in new windows.",
+    "Choose the Space and profile to use at startup and in new windows.",
 )
-.keywords(&["launch", "default space", "last used", "new window"])
+.keywords(&[
+    "launch",
+    "default space",
+    "default profile",
+    "last used",
+    "new window",
+])
 .when(AppState::has_spaces);
 
 pub(super) static SHARE_SETTINGS: Entry = Entry::new(
@@ -74,7 +80,7 @@ pub(super) static SHARE_SETTINGS: Entry = Entry::new(
 pub(super) static CONTAINERS: Entry = Entry::new(
     "containers",
     "Containers",
-    "Each container keeps its own logins and site data.",
+    "Containers separate logins and site data while sharing the profile’s history and bookmarks.",
 )
 .keywords(&[
     "accounts",
@@ -240,7 +246,6 @@ fn space_row(cx: &mut PageContext, space: &Space) -> El {
                         state.space_actions_menu = None;
                         if state.settings.containers_enabled
                             && state.browser.space_container_key(id) == Some((profile, current))
-                            && container != current
                         {
                             state.open_space_editor(Some(id), tx);
                             state.pick_space_container(container);

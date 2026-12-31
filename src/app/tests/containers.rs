@@ -272,6 +272,12 @@ fn a_space_default_applies_to_new_tabs_only_and_survives_a_restart() {
     crate::app::new_tab(&mut state, &mut tx);
     let new = state.browser.active_tab().unwrap();
     assert_eq!(new.container_id(), work);
+    assert!(state.tab_container(new).is_none());
+    assert!(
+        state
+            .tab_container(state.browser.tab(original).unwrap())
+            .is_some()
+    );
     assert_eq!(
         state.browser.tab(original).unwrap().container_id(),
         personal
@@ -482,6 +488,12 @@ fn applying_a_container_reopens_web_tabs_in_place_and_keeps_pin_folders_and_spli
         .collect();
     state.open_space_editor(Some(space), &mut tx);
     state.pick_space_profile(Some(profile));
+    state.pick_space_container(work);
+    state.save_space_editor(&mut tx);
+    state.answer_space_reload(false, &mut tx);
+    assert_eq!(state.browser.space_container(), Some(work));
+    assert!(state.browser.tab(pin).is_some());
+    state.open_space_editor(Some(space), &mut tx);
     state.pick_space_container(work);
     state.save_space_editor(&mut tx);
     state.answer_space_reload(true, &mut tx);

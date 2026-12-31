@@ -50,6 +50,7 @@ pub(crate) struct SpaceEditor {
     shared_profile: ProfileId,
     pub(crate) more_options: bool,
     pub(crate) container: ContainerId,
+    container_picked: bool,
     source: SpaceSource,
     /// The question in place of the fields, if any.
     pub(crate) confirm: Option<SpaceConfirm>,
@@ -378,6 +379,7 @@ impl AppState {
             shared_profile: profile,
             more_options: false,
             container,
+            container_picked: false,
             source: SpaceSource {
                 id: source,
                 profile,
@@ -448,6 +450,7 @@ impl AppState {
     pub(crate) fn pick_space_container(&mut self, id: ContainerId) {
         if let Some(editor) = &mut self.spaces_ui.editor {
             editor.container = id;
+            editor.container_picked = true;
             editor.error = None;
         }
     }
@@ -557,7 +560,7 @@ impl AppState {
                 search_engine: engine,
                 ..space.clone()
             };
-            if unchanged {
+            if unchanged && !editor.container_picked {
                 self.apply_space_edit(edit);
             } else {
                 if !self.closing_tabs.is_empty() {
