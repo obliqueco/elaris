@@ -3,7 +3,7 @@
 //! The engine thread: starting it, its loop, and finishing it as the process exits.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, Once};
@@ -127,8 +127,7 @@ pub(super) fn start<B: Backend>(
         extension_icons: Mutex::default(),
         extension_bindings: Mutex::default(),
         first_new_tab: std::sync::OnceLock::new(),
-        receiver: Mutex::new(updates),
-        pending: Mutex::new(VecDeque::new()),
+        pending: Mutex::new(super::PendingUpdates::new(updates)),
         restarts: Mutex::default(),
         failure: Mutex::default(),
         forgetting: Mutex::default(),
@@ -233,6 +232,7 @@ fn run<B: Backend>(
                 // Closing lets go of the profiles, and one may be deleted from then on, which
                 // forgets only what is already noted.
                 if !matches!(outcome, Ok(Ok(()))) {
+                    shared.backend_stopped();
                     transfers.fail(&startup.interrupted, &report);
                 }
                 // A panic can leave the backend half-closed, so closing it must not take the thread down.
@@ -243,7 +243,10 @@ fn run<B: Backend>(
                     Err(panic) => format!("the web engine panicked: {}", panic_message(&*panic)),
                 }
             }
-            Err(error) => error,
+            Err(error) => {
+                shared.backend_stopped();
+                error
+            }
         };
         // A failed launch counts too: what was queued for it is dropped while waiting to try again.
         restarting = true;
@@ -442,9 +445,7 @@ fn serve<B: Backend>(
                 crate::platform::macos::dock_tag::queue_progress(progress);
             }
         }
-        for update in events {
-            report(update);
-        }
+        super::report_runtime_events(events, report);
     }
 }
 

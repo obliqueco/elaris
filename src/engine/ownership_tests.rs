@@ -287,7 +287,7 @@ fn forgotten_private_downloads_stay_gone_until_the_engine_answers() {
 fn a_deleted_profiles_updates_are_dropped_and_later_ones_refused() {
     let (_dir, first, second, fake) = two_profiles();
     let deleted = second.owner.profile;
-    let held = || first.updates.pending.lock().unwrap().len();
+    let held = || first.updates.pending.lock().unwrap().queue.len();
     let report = |origin| {
         let id = DownloadId::next().unwrap();
         let mut failed = download(matches!(origin, ContextKey::Private(_)));
@@ -392,7 +392,7 @@ fn what_is_held_for_a_window_that_never_polls_is_bounded() {
     use elaris_core::downloads::Status;
     let (_dir, first, second, fake) = two_profiles();
     let x = second.owner.key();
-    let held = |engine: &Engine| engine.updates.pending.lock().unwrap().len();
+    let held = |engine: &Engine| engine.updates.pending.lock().unwrap().queue.len();
     let one = DownloadId::next().unwrap();
     for round in 0..1000 {
         let status = if round % 2 == 0 {

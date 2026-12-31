@@ -639,3 +639,26 @@ fn reopened_views_capture_preview_revision_before_later_navigation() {
     assert!(matches!(&queued[0], Command::Open(_, _, _, _, 3)));
     assert_eq!(surface.preview_source.revision(), 4);
 }
+
+#[test]
+fn a_stopped_backend_cannot_restore_queued_extension_grants() {
+    let (engine, fake) = Engine::fake();
+    let bindings = || {
+        Update::ExtensionBindings(elaris::ladybird::ExtensionBindings {
+            enabled: Some(vec!["notes".into()]),
+            normal: vec!["Alt+Shift+Y".into()],
+            ..Default::default()
+        })
+    };
+    fake.updates.send(bindings()).unwrap();
+    engine.updates_for(Vec::new, false);
+    assert_eq!(engine.enabled_extensions(), Some(vec!["notes".into()]));
+    fake.updates.send(bindings()).unwrap();
+    engine.updates.backend_stopped();
+    assert_eq!(engine.enabled_extensions(), None);
+    engine.updates_for(Vec::new, false);
+    assert_eq!(engine.enabled_extensions(), None);
+    assert!(engine.has_extension_shortcut("Alt+Shift+Y"));
+    fake.updates.send(bindings()).unwrap();
+    assert_eq!(engine.enabled_extensions(), Some(vec!["notes".into()]));
+}

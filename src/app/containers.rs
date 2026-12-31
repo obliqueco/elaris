@@ -236,6 +236,7 @@ impl AppState {
             let Some(enabled) = self
                 .browser
                 .engine()
+                .filter(|_| self.browser.engine_error().is_none())
                 .and_then(|engine| engine.enabled_extensions())
             else {
                 self.profile_error = Some(
