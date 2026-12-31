@@ -453,6 +453,7 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
     let (engine, _fake) = crate::engine::Engine::fake();
     state.browser.connect(engine);
     state.edit_container(profile, None);
+    state.container_editor.as_mut().unwrap().copy_extensions = false;
     state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Office");
     let mut tx = Tx::default();
     state.save_container(&mut tx);

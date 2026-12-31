@@ -232,6 +232,22 @@ impl AppState {
             self.profile_error = Some("This container is unavailable.".into());
             return;
         };
+        let extensions = if editor.id.is_none() && editor.copy_extensions {
+            let Some(enabled) = self
+                .browser
+                .engine()
+                .and_then(|engine| engine.enabled_extensions())
+            else {
+                self.profile_error = Some(
+                    "Extensions aren’t ready. Try again or turn off Copy profile extensions."
+                        .into(),
+                );
+                return;
+            };
+            Some(enabled)
+        } else {
+            None
+        };
         let name = &editor.name.text;
         let color = editor.color;
         let icon = editor.icon.as_deref();
@@ -249,8 +265,8 @@ impl AppState {
                 let editor = self.container_editor.take().unwrap();
                 self.close_container_editor();
                 self.containers_changed();
-                if editor.id.is_none() && editor.copy_extensions {
-                    self.copy_profile_extensions(profile, id);
+                if let Some(enabled) = extensions {
+                    self.copy_profile_extensions(profile, id, enabled);
                 }
                 if let Some(url) = editor.url {
                     self.open_in_container(profile, id, &url, tx);

@@ -232,6 +232,7 @@ fn failed_container_creation_leaves_no_partial_space_or_storage() {
         } else {
             state.close_space_editor();
             state.edit_container(ProfileId::DEFAULT, None);
+            state.container_editor.as_mut().unwrap().copy_extensions = false;
             state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("bad\nname");
             state.save_container(&mut tx);
             assert!(state.profile_error.is_some());
@@ -751,6 +752,7 @@ fn a_new_container_opens_the_address_and_remains_available_as_an_extra() {
     let mut state = AppState::new(Some(MAIL));
     let original = state.browser.active_tab().unwrap().id();
     state.new_container(MAIL);
+    state.container_editor.as_mut().unwrap().copy_extensions = false;
     state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Old Gmail");
     state.save_container(&mut Tx::default());
     let tab = state.browser.active_tab().unwrap();
@@ -773,6 +775,7 @@ fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
     let (engine, fake) = Engine::fake();
     state.browser.connect(engine.clone());
     state.edit_container(profile, None);
+    state.container_editor.as_mut().unwrap().copy_extensions = false;
     state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Office");
     let mut tx = Tx::default();
     state.save_container(&mut tx);

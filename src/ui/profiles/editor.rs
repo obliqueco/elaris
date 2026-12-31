@@ -127,6 +127,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
                             |state: &mut AppState, _| {
                                 if let Some(editor) = &mut state.container_editor {
                                     editor.copy_extensions = !editor.copy_extensions;
+                                    state.profile_error = None;
                                 }
                             },
                         )

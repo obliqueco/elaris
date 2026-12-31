@@ -24,7 +24,11 @@ fn containers() -> Containers {
     let office = lease.create_container("Office", "blue").unwrap();
     let mut page = Page::open();
     page.runtime.state.settings.containers_enabled = true;
-    page.answer(list(vec![extension(NOTES, true), extension("other", true)]));
+    page.answer(list(vec![
+        extension(NOTES, true),
+        extension("other", true),
+        extension("disabled", false),
+    ]));
     page.frame();
     Containers {
         page,
@@ -373,7 +377,7 @@ fn a_new_container_copies_its_profiles_extensions_once() {
         .updates
         .send(Update::ExtensionBindings(
             elaris::ladybird::ExtensionBindings {
-                enabled: vec![NOTES.into(), "other".into()],
+                enabled: Some(vec![NOTES.into(), "other".into()]),
                 ..Default::default()
             },
         ))
@@ -388,6 +392,8 @@ fn a_new_container_copies_its_profiles_extensions_once() {
         .unwrap();
     let state = &mut signed.page.runtime.state;
     state.set_extension_works_in(NOTES, (work, ContainerId::DEFAULT), true);
+    state.set_extension_works_in("disabled", (work, ContainerId::DEFAULT), true);
+    assert!(state.extension_works_in("disabled", (work, ContainerId::DEFAULT)));
     let mut create = |profile, name: &str, copy| {
         state.edit_container(profile, None);
         let editor = state.container_editor.as_mut().unwrap();
@@ -410,10 +416,49 @@ fn a_new_container_copies_its_profiles_extensions_once() {
     assert!(!state.extension_works_in(NOTES, (home, empty)));
     assert!(state.extension_works_in(NOTES, (work, school)));
     assert!(!state.extension_works_in("other", (work, school)));
+    assert!(!state.extension_works_in("disabled", (work, school)));
     assert!(state.extension_works_in(NOTES, (home, personal)));
+    assert!(!state.extension_works_in("disabled", (home, personal)));
     assert!(!state.extension_works_in(NOTES, (home, signed.office)));
     state.set_extension_works_in(NOTES, (work, school), false);
     assert!(state.extension_works_in(NOTES, (work, ContainerId::DEFAULT)));
     assert!(!state.extension_works_in(NOTES, (work, school)));
+    signed.close();
+}
+
+#[test]
+fn copying_extensions_waits_for_a_real_snapshot() {
+    let mut signed = containers();
+    let page = &mut signed.page;
+    let profile = ProfileId::DEFAULT;
+    page.runtime.state.edit_container(profile, None);
+    page.runtime.state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("School");
+    for restarting in [false, true] {
+        if restarting {
+            page.fake
+                .updates
+                .send(Update::ExtensionBindings(Default::default()))
+                .unwrap();
+            page.frame();
+        }
+        page.runtime.update(AppState::save_container);
+        assert!(page.runtime.state.container_editor.is_some());
+        assert!(page.runtime.state.profile_error.is_some());
+        assert_eq!(page.runtime.state.containers_of(profile).unwrap().len(), 1);
+    }
+    page.fake
+        .updates
+        .send(Update::ExtensionBindings(
+            elaris::ladybird::ExtensionBindings {
+                enabled: Some(vec![]),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+    page.frame();
+    page.runtime.update(AppState::save_container);
+    assert!(page.runtime.state.container_editor.is_none());
+    assert!(page.runtime.state.profile_error.is_none());
+    assert_eq!(page.runtime.state.containers_of(profile).unwrap().len(), 2);
     signed.close();
 }

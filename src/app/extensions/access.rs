@@ -13,11 +13,8 @@ impl AppState {
         &mut self,
         profile: ProfileId,
         container: ContainerId,
+        enabled: Vec<String>,
     ) {
-        let Some(engine) = self.browser.engine() else {
-            return;
-        };
-        let enabled = engine.enabled_extensions();
         self.change_extension_access(|access| {
             let mut changed = false;
             for id in enabled {
