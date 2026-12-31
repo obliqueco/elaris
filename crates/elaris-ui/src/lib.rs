@@ -498,6 +498,7 @@ pub use elaris_ui_edit as edit;
 pub use elaris_ui_image as image;
 pub use elaris_ui_media::native_surface;
 pub use elaris_ui_motion::Anim;
+pub use elaris_ui_motion::Animatable;
 pub use elaris_ui_motion::Animated;
 pub use elaris_ui_motion::AnimExt;
 pub use elaris_ui_motion::AnimLoop;
