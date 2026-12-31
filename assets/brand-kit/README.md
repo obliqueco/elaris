@@ -18,6 +18,14 @@ Each set pairs a 1024×1024 profile picture with a 1500×500 X banner. The banne
 | Eclipse · [avatar](social/elaris/eclipse-avatar.png) · [banner](social/elaris/eclipse-banner.png) | Graphite · [avatar](social/canary/graphite-avatar.png) · [banner](social/canary/graphite-banner.png) |
 | Eclipse Gradient · [avatar](social/elaris/eclipse-gradient-avatar.png) · [banner](social/elaris/eclipse-gradient-banner.png) | Graphite Gradient · [avatar](social/canary/graphite-gradient-avatar.png) · [banner](social/canary/graphite-gradient-banner.png) |
 
+## Elaris 0.5.0 release film
+
+[Watch the 42-second film](social/elaris/elaris-0.5.0.mp4) · [English captions](social/elaris/elaris-0.5.0.vtt) · [Poster](social/elaris/elaris-0.5.0.jpg)
+
+The film follows a tab search, a new Space, Shields and Reader View, then introduces the [experimental x64 Windows build](../../SETUP.md#windows-experimental). It uses the [White Orbit logo](logo/logo-white-orbit-2048.png). Pair the 1080p60 MP4 with the matching WebVTT file for captions.
+
+The source recordings are [CC0](https://creativecommons.org/publicdomain/zero/1.0/). Music is [Static by HoliznaCC0](https://freemusicarchive.org/music/holiznacc0/lo-fi-and-chill/static-1/). Sound effects include recordings by [Kenney](https://opengameart.org/content/interface-sounds), [SoundBiterSFX](https://freesound.org/people/SoundBiterSFX/sounds/730938/), [Breviceps](https://freesound.org/people/Breviceps/sounds/447938/), [ManDaKi](https://freesound.org/people/ManDaKi/sounds/843786/) and [MegaPenguin13](https://freesound.org/people/MegaPenguin13/sounds/118206/).
+
 ## Desktop icons
 
 Stable, beta and alpha builds use Eclipse. Canary and dev use Honey in light mode and Graphite in dark mode. The [Icon Composer documents](apple/Icon%20Exports/) supply the macOS appearance variants. The Linux and Windows window icons follow the desktop appearance where supported. Static launcher and executable icons use the light variant.
