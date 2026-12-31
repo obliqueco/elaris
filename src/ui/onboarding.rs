@@ -401,33 +401,57 @@ fn preferences(state: &AppState, cx: &mut Cx<AppState>) -> El {
     )
 }
 
-fn accent_swatches(state: &AppState) -> El {
-    use elaris_core::appearance::AccentColor;
-    let mut swatches = row().role("radiogroup").label("Accent colour").gap(10.);
-    for accent in AccentColor::ALL {
-        let selected = state.accent() == elaris_core::appearance::Accent::Named(accent);
-        let swatch = theme::accent_color(accent);
-        swatches = swatches.child(
-            control(accent.label(), move |s, tx| {
-                if !s.reduced_motion() {
-                    tx.animated();
-                    tx.motion(theme::SIDEBAR_TOGGLE);
-                }
-                s.set_accent_color(accent)
-            })
-            .role("radio")
-            .checked(selected)
-            .size(36., 36.)
-            .radius(18.)
-            .border(if selected { 2. } else { 0. }, swatch)
-            .hover_fill(WHITE.alpha(0.6))
-            .child(
-                el().size(26., 26.)
-                    .radius(13.)
-                    .fill(swatch)
-                    .scale(if selected { 0.82 } else { 1. }),
-            ),
-        );
+/// The colour sets Customize offers, and none, for the first space.
+fn space_colours(state: &AppState) -> El {
+    use crate::ui::customize::{Change, Mixer, PRESETS, preset, selected_preset, swatch};
+    use elaris_session::spaces::ThemeMode;
+
+    let theme = theme::for_window(state, false);
+    let current = state.color_mix();
+    let selected = current.and_then(selected_preset);
+    let none = el()
+        .size(22., 22.)
+        .radius(11.)
+        .border(1.5, ink().alpha(0.35));
+    let choice = |name, selected, dot: El, index: Option<usize>| {
+        control(name, move |s, tx| {
+            if s.settings.webpage_themes {
+                return;
+            }
+            if !s.reduced_motion() {
+                tx.animated();
+                tx.motion(theme::SIDEBAR_TOGGLE);
+            }
+            if let Some(index) = index {
+                let mut mixer = Mixer::new(s.own_space_theme());
+                mixer.apply(Change::Preset(index), &s.settings);
+                s.set_space_theme(mixer.theme);
+            } else if s.color_mix().is_some() {
+                s.set_space_theme(None);
+            }
+        })
+        .role("radio")
+        .checked(selected)
+        .help(name)
+        .size(32., 32.)
+        .radius(16.)
+        .border(if selected { 2. } else { 0. }, accent())
+        .hover_fill(WHITE.alpha(0.6))
+        .child(dot.scale(if selected { 0.82 } else { 1. }))
+    };
+    let mut swatches = row()
+        .role("radiogroup")
+        .label("Space colours")
+        .gap(2.)
+        .child(choice("No colours", current.is_none(), none, None));
+    for (index, name) in PRESETS.into_iter().enumerate() {
+        let colours = preset(index, ThemeMode::Auto);
+        swatches = swatches.child(choice(
+            name,
+            selected == Some(index),
+            swatch(colours, 22., &theme),
+            Some(index),
+        ));
     }
     swatches
 }
@@ -462,18 +486,23 @@ fn look(state: &AppState) -> El {
         )),
         TabLayout::Horizontal => None,
     };
+    let (subtitle, options) = if settings.webpage_themes {
+        ("Choose a tab layout.", detail.map(panel))
+    } else {
+        let colours = look_row("Space colours", space_colours(state));
+        (
+            "Choose a tab layout and colours.",
+            Some(panel(col().children(detail).child(colours))),
+        )
+    };
     let choices = col()
         .gap(12.)
         .child(panel(tabs))
         .child(layout_options(state))
-        .child(panel(
-            col()
-                .children(detail)
-                .child(look_row("Accent colour", accent_swatches(state))),
-        ));
+        .children(options);
     page(
         "Make Elaris yours",
-        "Choose a tab layout and an accent colour.",
+        subtitle,
         choices,
         Step::Welcome,
         primary("Continue", Some(Step::Preferences)),

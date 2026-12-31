@@ -399,15 +399,10 @@ fn programmatic_confined_coexists_with_declarative_pointer_lock() {
 }
 
 #[test]
-fn async_and_unsupported_policies_keep_programmatic_mode_free() {
+fn unsupported_policy_keeps_programmatic_mode_free() {
     fn view(_: &(), _: &mut Cx<()>) -> El { el().size(100.0, 100.0) }
     let mut rt = Runtime::new((), view, (100.0, 100.0), Env::new(true, 1.0));
     rt.window_focus(true);
-    rt.core_mut().set_pointer_lock_policy(LockPolicy::Async);
-    rt.update(|_, tx| tx.set_pointer_mode(PointerMode::locked()));
-    assert_eq!(rt.pointer_mode(), PointerMode::FREE);
-    assert_eq!(rt.core_mut().pointer_grab_desire(true).programmatic, None);
-
     rt.core_mut().set_pointer_lock_policy(LockPolicy::Unsupported);
     rt.update(|_, tx| tx.set_pointer_mode(PointerMode::confined()));
     assert_eq!(rt.pointer_mode(), PointerMode::FREE);

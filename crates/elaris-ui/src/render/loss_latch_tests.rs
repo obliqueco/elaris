@@ -211,7 +211,6 @@ fn wake_id_and_guard_unregister_hooks_and_trip_drains_remaining_hooks() {
     assert_eq!(latch.wake_count(), 0);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn app_gpu_loss_policy_terminal_does_not_leak_shared_core_cycle() {
     fn view(_: &(), _: &mut crate::Cx<()>) -> crate::El { crate::el() }
@@ -224,33 +223,6 @@ fn app_gpu_loss_policy_terminal_does_not_leak_shared_core_cycle() {
     assert!(weak_latch.upgrade().is_none(), "GpuLossLatch must drop once App and SharedCore drop");
 }
 
-#[test]
-fn web_terminal_policy_keeps_page_alive_without_cpu_fallback_or_webgl_restore() {
-    use crate::frame::host_step::Gate;
-    use crate::platform::web_math::{
-        LossAction, WebDrawKind, loss_action_for_policy, web_frame_gate, webgl_prevent_default,
-    };
-
-    for is_webgl in [false, true] {
-        for gpu_first in [false, true] {
-            for embedded in [false, true] {
-                for document in [false, true] {
-                    assert_eq!(
-                        loss_action_for_policy(GpuLossPolicy::Terminal, is_webgl, gpu_first, embedded, document),
-                        LossAction::TerminalLatch,
-                        "Terminal must latch without CPU fallback, restore pause, or Fatal end",
-                    );
-                }
-            }
-        }
-    }
-    assert!(!webgl_prevent_default(GpuLossPolicy::Terminal), "Terminal must omit event.preventDefault() on webglcontextlost");
-    assert!(webgl_prevent_default(GpuLossPolicy::Recover), "Recover keeps event.preventDefault() on webglcontextlost");
-    assert!(matches!(web_frame_gate(false, WebDrawKind::TerminalFailed, false), Gate::Skip));
-    assert!(matches!(web_frame_gate(false, WebDrawKind::TerminalFailed, true), Gate::Skip));
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn frame_teardown_state_defers_teardown_until_surface_texture_is_released() {
     let mut state = FrameTeardownState::default();

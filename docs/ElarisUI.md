@@ -15,7 +15,7 @@ for popovers, glass and presentation.
 | --- | --- |
 | `elaris-ui` | Windows, elements, layout, input, animation, platform integration |
 | `elaris-ui-kit` | Ready-made components and theming |
-| `elaris-ui-core`, `-text`, `-gpu`, `-image`, `-media`, `-motion`, `-staging`, `-taffy`, `-edit`, `-spell`, `-highlights`, `-mermaid` | Rendering, text, GPU, media and layout building blocks |
+| `elaris-ui-core`, `-text`, `-gpu`, `-image`, `-media`, `-motion`, `-staging`, `-taffy`, `-edit`, `-spell`, `-highlights` | Rendering, text, GPU, media and layout building blocks |
 | `elaris-ui-theme-opencode` | A theme used by the kit's tests and examples only |
 | `procwatch` | Process sampling helper |
 | `vendor/` | Patched third-party crates (`winit`, `wgpu-hal`, `naga`, `parley_engine`, `sctk-adwaita`, `accesskit_*`, `tiny-skia-path`), each with a `.patch` that records the change and a `scripts/vendor-*.sh` that regenerates it. |
@@ -46,7 +46,7 @@ Review each one on its own and skip architectural changes that conflict with Ela
 
 The command fetches the commit from <https://github.com/anomalyco/rune> (or `--repo <url-or-path>`), renames crate paths
 and identifiers for Elaris UI (`crates/rune-*` to `crates/elaris-ui-*`, `rune_*` to `elaris_ui_*`, `rune::` to `elaris_ui::`),
-drops files Elaris UI does not carry (`www/`, `site/`, `examples/`, `research/`), applies it with `git am -3`, and adds a
+drops files Elaris UI does not carry (`www/`, `site/`, `examples/`, `research/`, and the parts listed as `REMOVED` in `tools/elaris_cli/adopt_rune.py`), applies it with `git am -3`, and adds a
 `Rune-Commit: <sha>` trailer. `git am` keeps the original author. It leaves `RUNE_*` variables and `rune_compositor` alone.
 It needs a clean working tree and refuses merge commits.
 

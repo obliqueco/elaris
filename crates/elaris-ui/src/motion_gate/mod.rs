@@ -54,7 +54,6 @@ mod gate;
 pub mod metrics;
 
 pub use check::{Finding, Handover, RULES, Recording, Rule, ScrollSample, Snap, Track, check, dump, rule, short};
-#[cfg(any(not(target_arch = "wasm32"), feature = "png"))]
 pub use check::sheet;
 pub use gate::{Allow, AllowRow, Cell, Job, Report, allowed, gate, gate_rows, report, report_rows, run};
 pub use metrics::{CellMetrics, metrics};

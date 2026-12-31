@@ -4,11 +4,13 @@
 //! per-parent child key orders so scroll settle and single-element edits emit compact patches
 //! (`{ "p": 1, "d": [...], "u": [...], "o": {...} }`) instead of rebuilding and re-serializing
 //! the entire scene.
-#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 use serde_json::{Value, json};
 
-use super::{A11yFont, A11yItem, A11yRun, MirrorAria, round1};
+#[cfg(test)]
+use super::{A11yItem, round1};
+use super::{A11yFont, A11yRun, MirrorAria};
+#[cfg(test)]
 use crate::runtime::HashMap;
 
 #[inline]
@@ -16,7 +18,8 @@ pub(super) fn clean_zero(v: f32) -> f32 {
     if v == 0.0 { 0.0 } else { v }
 }
 
-/// HTML tag `bridge.js` creates for `item`.
+/// HTML tag for `item`.
+#[cfg(test)]
 pub(crate) fn item_tag(item: &A11yItem) -> String {
     match item.kind {
         "group" | "textbox" => item.tag.unwrap_or("div").to_owned(),
@@ -28,8 +31,9 @@ pub(crate) fn item_tag(item: &A11yItem) -> String {
     }
 }
 
-/// Stable DOM-node map key matching `bridge.js` (`"${tag}:${item.p}"`, suffixed with
+/// Stable DOM-node map key (`"${tag}:${item.p}"`, suffixed with
 /// `\x1f${item.ca}` for custom accessibility action buttons).
+#[cfg(test)]
 pub(crate) fn item_key(item: &A11yItem) -> String {
     match item.custom_action.as_deref() {
         Some(ca) => format!("{}:{}\x1f{ca}", item_tag(item), item.path),
@@ -37,6 +41,7 @@ pub(crate) fn item_key(item: &A11yItem) -> String {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SentItem {
     pub kind: &'static str,
@@ -74,6 +79,7 @@ pub(crate) struct SentItem {
     pub secure: bool,
 }
 
+#[cfg(test)]
 impl SentItem {
     pub(crate) fn from_item(item: &A11yItem, parent_origin: [f32; 2]) -> Self {
         Self {
@@ -276,6 +282,7 @@ pub(super) fn item_json_fields(
 }
 
 /// Previously sent web accessibility mirror state, used to emit compact incremental patches.
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct PatchState {
     sent: HashMap<String, SentItem>,
@@ -285,10 +292,10 @@ pub(crate) struct PatchState {
     root_lang: Option<String>,
 }
 
+#[cfg(test)]
 impl PatchState {
     /// Diffs `items` against the previously sent state and updates the cache.
     /// Returns `None` when nothing changed, or a patch object `{ "p": 1, "d"?, "u"?, "o"? }`.
-    #[cfg(test)]
     pub(crate) fn diff(&mut self, items: &[A11yItem]) -> Option<Value> {
         self.diff_inner(items, None, None)
     }

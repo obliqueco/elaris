@@ -292,14 +292,14 @@ impl<S: 'static> Runtime<S> {
 
 impl<S: 'static> crate::App<S> {
     /// Fallback handler for pop-up and context menus on platforms where
-    /// [`crate::popup_menu_supported`] is `false` and not on the web (such as Linux).
+    /// [`crate::popup_menu_supported`] is `false` (such as Linux).
     ///
-    /// When set and `!popup_menu_supported() && !cfg!(target_arch = "wasm32")`, Rune hands
+    /// When set and `!popup_menu_supported()`, Rune hands
     /// every validated pop-up menu request (app [`Tx::popup_menu`], selectable-text Copy menus,
     /// default link/image menus, and text-field menus when [`Self::on_field_menu`] is unset) as
     /// a [`crate::PopupMenuRequest`] to `f` instead of answering `None` immediately. Render it
     /// in-window (for example with `elaris_ui_kit::Menu::from_popup_menu`) and answer with
-    /// [`Tx::resolve_popup_menu`]. On macOS, Windows, and web, this hook is never called.
+    /// [`Tx::resolve_popup_menu`]. On macOS and Windows, this hook is never called.
     ///
     /// ```
     /// use elaris_ui::{App, AppSpec, PopupMenuRequest, Tx, el};
@@ -333,7 +333,7 @@ impl<S: 'static> crate::App<S> {
     /// At runtime Rune probes once whether Rust's global allocator is backed by glibc `malloc`;
     /// binaries using a custom `#[global_allocator]` (such as mimalloc or jemalloc) or an
     /// `LD_PRELOAD` allocator skip the trim automatically unless opted in via
-    /// [`Self::trim_c_heap_at_rest`]. Ignored on macOS, Windows, musl, and `wasm32`.
+    /// [`Self::trim_c_heap_at_rest`]. Ignored on macOS, Windows and musl.
     ///
     /// ```
     /// use elaris_ui::{App, AppSpec, el};
@@ -342,10 +342,7 @@ impl<S: 'static> crate::App<S> {
     ///     .trim_heap_at_rest(false);
     /// ```
     pub fn trim_heap_at_rest(self, enabled: bool) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
         crate::window::rest::set_heap_trim_enabled(enabled);
-        #[cfg(target_arch = "wasm32")]
-        let _ = enabled;
         self
     }
 
@@ -359,8 +356,7 @@ impl<S: 'static> crate::App<S> {
     /// `VmRSS` at rest, sharing the same 30 s cooldown, off-UI-thread task pool, and
     /// `.trim_heap_at_rest(false)` / `RUNE_MALLOC_TRIM=0` opt-outs. This setting is
     /// process-wide (the last call wins), resolves `malloc_trim` dynamically via `dlsym`
-    /// (a no-op under `crt-static`), and is ignored on macOS, Windows, musl,
-    /// and `wasm32`.
+    /// (a no-op under `crt-static`), and is ignored on macOS, Windows and musl.
     ///
     /// ```
     /// use elaris_ui::{App, AppSpec, el};
@@ -369,10 +365,7 @@ impl<S: 'static> crate::App<S> {
     ///     .trim_c_heap_at_rest(true);
     /// ```
     pub fn trim_c_heap_at_rest(self, enabled: bool) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
         crate::window::rest::set_c_heap_trim_enabled(enabled);
-        #[cfg(target_arch = "wasm32")]
-        let _ = enabled;
         self
     }
 
@@ -392,7 +385,6 @@ impl<S: 'static> crate::App<S> {
     /// ```
     pub fn wheel_glide(mut self, on: bool) -> Self {
         self.runtime.wheel_glide = on;
-        #[cfg(not(target_arch = "wasm32"))]
         for overlay in &mut self.overlays {
             overlay.inherit_wheel_glide(on);
         }
@@ -415,7 +407,6 @@ impl<S: 'static> crate::App<S> {
     /// ```
     pub fn wheel_curve(mut self, curve: crate::WheelCurve) -> Self {
         self.runtime.wheel_curve = curve;
-        #[cfg(not(target_arch = "wasm32"))]
         for overlay in &mut self.overlays {
             overlay.inherit_wheel_curve(curve);
         }
@@ -424,7 +415,7 @@ impl<S: 'static> crate::App<S> {
 
     /// Sets how many window points one mouse-wheel line/notch scrolls for this app's window and
     /// overlays, overriding the platform default (Windows `SPI_GETWHEELSCROLLLINES`, 120 pt on
-    /// Linux, 40 pt on macOS and web).
+    /// Linux, 40 pt on macOS).
     ///
     /// Positive finite values override the platform default; zero, negative, or non-finite values
     /// restore the platform default. Overlays added with [`Self::overlay`] (before or after this
@@ -443,7 +434,6 @@ impl<S: 'static> crate::App<S> {
     pub fn wheel_line(mut self, points: f32) -> Self {
         let points = normalize_wheel_line(points);
         self.runtime.wheel_line = points;
-        #[cfg(not(target_arch = "wasm32"))]
         for overlay in &mut self.overlays {
             overlay.inherit_wheel_line(points);
         }

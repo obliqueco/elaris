@@ -15,10 +15,8 @@ pub(in crate::overlay) struct SharedCore {
     /// What the overlay's meter last published.
     pub(in crate::overlay) stats: Arc<Mutex<crate::SurfaceStats>>,
     /// Bounded zero-allocation ring buffer of app-injected `PointerInput` events.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::overlay) pointers: Mutex<pointer_inject::PointerQueue>,
     /// Latest physical top-left origin and backing scale for `OverlayHandle::screen_to_local`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::overlay) screen_transform: Mutex<Option<((i32, i32), f32)>>,
     /// Latest requested `inhibit_idle` state (`OverlayOptions::inhibit_idle` or the most recent
     /// `OverlayHandle::set_inhibit_idle`), readable immediately before the event loop applies it.
@@ -56,7 +54,6 @@ impl SharedCore {
     }
 
     fn finish_close(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
         {
             let pending = self
                 .requests
@@ -82,7 +79,6 @@ impl SharedCore {
     fn set_display(&self, display: DisplayTarget) { self.request(|q| q.display = Some(display)); }
     fn request_keys(&self) { self.request(|q| q.keys = Some(KeyRequest::Take)); }
     fn release_keys(&self) { self.request(|q| q.keys = Some(KeyRequest::Release)); }
-    #[cfg(not(target_arch = "wasm32"))]
     fn activation_token(&self, reply: requests::TokenReply) {
         let rejected = self.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).tokens.push(reply);
         if let Some(reply) = rejected {
@@ -137,7 +133,6 @@ impl SharedCore {
     }
     fn failure(&self) -> Option<String> { crate::sync::lock_unpoisoned(&self.failure).clone() }
     fn surface_description(&self) -> Option<String> { crate::sync::lock_unpoisoned(&self.surface).clone() }
-    #[cfg(not(target_arch = "wasm32"))]
     fn send_pointer(&self, event: crate::PointerInput) {
         if self.is_closed() {
             return;
@@ -145,7 +140,6 @@ impl SharedCore {
         let should_wake = self.pointers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(event);
         if should_wake { self.wake(); }
     }
-    #[cfg(not(target_arch = "wasm32"))]
     fn screen_to_local(&self, screen_px: (i32, i32)) -> Option<(f32, f32)> {
         let transform = *self.screen_transform.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         pointer_inject::screen_to_local(transform, screen_px)
@@ -177,7 +171,6 @@ impl<T> Clone for OverlayHandle<T> {
 }
 
 impl<T: 'static> OverlayHandle<T> {
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::overlay) fn pending() -> (Arc<Shared<T>>, Self) {
         let shared = Arc::new(Shared {
             core: Arc::default(),
@@ -190,7 +183,6 @@ impl<T: 'static> OverlayHandle<T> {
     pub(crate) fn disconnected() -> Self {
         let core = Arc::new(SharedCore::default());
         core.closed.store(true, Ordering::Release);
-        #[cfg(not(target_arch = "wasm32"))]
         let _ = core.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).tokens.close();
         Self {
             shared: Arc::new(Shared {
@@ -258,9 +250,6 @@ impl<T: 'static> OverlayHandle<T> {
     /// # }
     /// ```
     pub fn activation_token(&self, reply: impl FnOnce(Option<String>) + Send + 'static) {
-        #[cfg(target_arch = "wasm32")]
-        reply(None);
-        #[cfg(not(target_arch = "wasm32"))]
         self.shared.core.activation_token(Box::new(reply));
     }
 
@@ -286,9 +275,6 @@ impl<T: 'static> OverlayHandle<T> {
     /// ```
     #[inline(always)]
     pub fn send_pointer(&self, event: crate::PointerInput) {
-        #[cfg(target_arch = "wasm32")]
-        let _ = event;
-        #[cfg(not(target_arch = "wasm32"))]
         self.shared.core.send_pointer(event);
     }
 
@@ -306,9 +292,6 @@ impl<T: 'static> OverlayHandle<T> {
     /// ```
     #[inline(always)]
     pub fn screen_to_local(&self, screen_px: (i32, i32)) -> Option<(f32, f32)> {
-        #[cfg(target_arch = "wasm32")]
-        { let _ = screen_px; None }
-        #[cfg(not(target_arch = "wasm32"))]
         self.shared.core.screen_to_local(screen_px)
     }
 

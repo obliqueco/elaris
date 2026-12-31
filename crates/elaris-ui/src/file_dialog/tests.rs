@@ -342,7 +342,6 @@ fn options_new_and_filter_patterns_handle_mime_and_extensions() {
     assert!(options.add_to_recent);
     assert_eq!(options.filters, vec![("Images".to_owned(), vec!["image/*".to_owned()])]);
 
-    #[cfg(not(target_arch = "wasm32"))]
     {
         use super::filter::{FilterPattern, panel_types, parse_filter_pattern};
 

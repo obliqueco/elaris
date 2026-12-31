@@ -22,7 +22,7 @@ pub(in crate::ui) fn mark(token: Option<&str>, color: Color) -> El {
 }
 
 pub(in crate::ui) fn titlebar_width(state: &AppState, room: f32) -> f32 {
-    if !state.has_spaces() || state.toolbar().contains(ToolbarItem::Spaces) {
+    if !state.shows_spaces() || state.toolbar().contains(ToolbarItem::Spaces) {
         return 0.0;
     }
     if !state.settings.show_space_name || room < theme::HORIZONTAL_TAB_MIN {

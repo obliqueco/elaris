@@ -1,7 +1,6 @@
 //! What a window reopens as when its native window is destroyed while hidden
 //! (`App::release_gpu_when_closed`, Wayland unmapping, or GPU surface loss) and recreated on a
 //! later `show` or `open`.
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize, Position};
 use winit::window::{Fullscreen, WindowAttributes};

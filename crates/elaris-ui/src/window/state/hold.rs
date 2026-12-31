@@ -28,7 +28,6 @@ pub(crate) fn merge_hold_duration(current: Option<Duration>, asked: Duration) ->
 }
 
 /// Host conditions determining whether an off-draw dispatch may defer its redraw.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HoldFacts {
     /// Host is shown, uncovered, and not minimized / fading / frameless.
@@ -47,7 +46,6 @@ pub(crate) struct HoldFacts {
     pub(crate) already_holding: bool,
 }
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 impl HoldFacts {
     /// Returns `true` when the host may honor a non-zero `Tx::hold_frame` request.
     pub(crate) const fn can_hold(self) -> bool {
@@ -61,7 +59,6 @@ impl HoldFacts {
 }
 
 /// Lifecycle state of a deferred redraw hold on a native window or overlay host.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum FrameHoldState {
     /// No redraw is currently being held.
@@ -71,7 +68,6 @@ pub(crate) enum FrameHoldState {
     Holding { until: Instant },
 }
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 impl FrameHoldState {
     /// Whether a redraw is currently held back waiting for a reply or deadline.
     pub(crate) const fn is_holding(self) -> bool {
@@ -88,7 +84,6 @@ impl FrameHoldState {
 }
 
 /// Events driving [`FrameHoldState`].
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FrameHoldEvent {
     /// An off-draw dispatch (immediate input or non-quiet update) finished and wants to paint.
@@ -114,7 +109,6 @@ pub(crate) enum FrameHoldEvent {
 }
 
 /// Side effect produced by [`step`].
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FrameHoldEffect {
     /// Release the deferred draw and request a redraw now.
@@ -122,7 +116,6 @@ pub(crate) enum FrameHoldEffect {
 }
 
 /// Pure transition function for [`FrameHoldState`].
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn step(state: &mut FrameHoldState, event: FrameHoldEvent) -> Effects<FrameHoldEffect> {
     match (*state, event) {
         (_, FrameHoldEvent::Arm { asked: Some(max), can_hold: true, now }) if !max.is_zero() => {

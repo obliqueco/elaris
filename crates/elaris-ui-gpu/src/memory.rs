@@ -17,8 +17,8 @@ pub const MEMORY_USAGE_BLOCK_SIZE: Range<u64> = (4 * 1024 * 1024)..(8 * 1024 * 1
 /// `elaris_ui::App::gpu_memory_policy` or `elaris_ui::set_gpu_memory_policy`.
 ///
 /// Maps directly to wgpu's `MemoryHints` on backends that suballocate device memory (D3D12 on
-/// Windows and Vulkan on Linux). Rune's native Metal backend, wgpu's Metal backend, and browser
-/// backends (WebGPU and WebGL2) ignore it.
+/// Windows and Vulkan on Linux). Rune's native Metal backend and wgpu's Metal
+/// backend ignore it.
 ///
 /// The default is [`Self::MemoryUsage`], which bounds shared device blocks to
 /// [`MEMORY_USAGE_BLOCK_SIZE`] instead of wgpu's 8–64 MiB preset.

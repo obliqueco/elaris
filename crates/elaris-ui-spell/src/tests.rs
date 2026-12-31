@@ -71,15 +71,6 @@ fn chosen_languages_match_case_underscores_and_regional_variants() {
 }
 
 #[test]
-fn active_dicts_excludes_deselected_loaded_dictionaries() {
-    let loaded = vec![("en-US".to_owned(), 1u8), ("de-DE".to_owned(), 2u8)];
-    assert_eq!(active_dicts(&loaded, &s(&["en-US"])), vec![&1]);
-    assert_eq!(active_dicts(&loaded, &s(&["de_de"])), vec![&2]);
-    assert_eq!(active_dicts(&loaded, &s(&["en-US", "de-DE"])), vec![&1, &2]);
-    assert!(active_dicts(&loaded, &s(&["fr-FR"])).is_empty());
-}
-
-#[test]
 fn dialect_names_normalize_case_and_underscores() {
     assert_eq!(language_name("en_US"), "American English");
     assert_eq!(language_name("en-au"), "Australian English");
@@ -178,72 +169,4 @@ fn pause_caret_moved_clears_pending_wake_and_stale_attempt_is_ignored() {
     let (settled, due_eff) = pause::step(&mut seq, p3, pause::Event::Tick { attempt: a2, now: due2 });
     assert_eq!(settled, pause::Pause::Settled);
     assert_eq!(due_eff, Some(pause::Effect::Redraw));
-}
-
-#[test]
-fn web_dict_waiters_survive_sibling_dict_completing_and_deduplicate() {
-    use elaris_ui_core::live::Wake;
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-
-    let make_wake = || -> (Arc<Wake>, Arc<AtomicUsize>) {
-        let count = Arc::new(AtomicUsize::new(0));
-        let c = count.clone();
-        let wake = Wake::new(Arc::new(move || {
-            c.fetch_add(1, Ordering::Relaxed);
-        }));
-        (wake, count)
-    };
-    let notify = |waiters: Vec<std::sync::Weak<Wake>>| {
-        for w in waiters.iter().filter_map(std::sync::Weak::upgrade) {
-            w.notify();
-        }
-    };
-
-    let mut store = web::DictStore::<u8>::default();
-    let (w_en, c_en) = make_wake();
-    let (w_de, c_de) = make_wake();
-    let (w_both, c_both) = make_wake();
-
-    // Window 1 asks for en-US, Window 2 asks for de-DE, Window 3 asks for both concurrently.
-    assert_eq!(store.prepare(&s(&["en-US"]), Some(&w_en)), (false, s(&["en-US"])));
-    assert_eq!(store.prepare(&s(&["de-DE"]), Some(&w_de)), (false, s(&["de-DE"])));
-    // Repeated prepare on an already-loading dict starts no duplicate fetch and deduplicates waiters.
-    assert_eq!(store.prepare(&s(&["en_us", "de_de"]), Some(&w_both)), (false, Vec::<String>::new()));
-    assert_eq!(store.prepare(&s(&["de-DE"]), Some(&w_de)), (false, Vec::<String>::new()));
-    assert_eq!(store.prepare(&s(&["en-US", "de-DE"]), Some(&w_both)), (false, Vec::<String>::new()));
-
-    // Dict A (en-US) finishes first: notifies w_en and w_both once each (deduped), leaving w_de
-    // untouched AND leaving w_both registered on de-DE.
-    let woken_a = store.finish("en-US", Some(1));
-    assert_eq!(woken_a.len(), 2, "only en-US waiters (deduplicated) should be drained");
-    notify(woken_a);
-    assert_eq!(c_en.load(Ordering::Relaxed), 1);
-    assert_eq!(c_de.load(Ordering::Relaxed), 0, "waiter for dict B must not be woken by dict A");
-    assert_eq!(c_both.load(Ordering::Relaxed), 1);
-    assert!(w_both.take_visible(), "Window 3 drains its wake from dict A");
-    assert_eq!(store.active_ready(&s(&["en-US", "de-DE"])), vec![&1]);
-
-    // Preparing en-US alone is now ready; preparing de-DE is still loading.
-    assert_eq!(store.prepare(&s(&["en-US"]), Some(&w_en)), (true, Vec::<String>::new()));
-    assert_eq!(store.prepare(&s(&["de-DE"]), None), (false, Vec::<String>::new()));
-
-    // Dict B (de-DE) now finishes: notifies w_de (which survived dict A completing!) and w_both.
-    let woken_b = store.finish("de-DE", Some(2));
-    assert_eq!(woken_b.len(), 2, "de-DE waiters (w_de and w_both, deduplicated) must survive dict A");
-    notify(woken_b);
-    assert_eq!(c_en.load(Ordering::Relaxed), 1);
-    assert_eq!(c_de.load(Ordering::Relaxed), 1, "waiter for dict B must still be woken when dict B finishes");
-    assert_eq!(c_both.load(Ordering::Relaxed), 2);
-    assert_eq!(store.active_ready(&s(&["en-US", "de-DE"])), vec![&1, &2]);
-
-    // Failed dictionary notifies its own waiters once and marks itself settled so it does not retry.
-    let (w_fr, c_fr) = make_wake();
-    assert_eq!(store.prepare(&s(&["fr-FR"]), Some(&w_fr)), (false, s(&["fr-FR"])));
-    notify(store.finish("fr-FR", None));
-    assert_eq!(c_fr.load(Ordering::Relaxed), 1);
-    assert_eq!(store.prepare(&s(&["fr-FR"]), Some(&w_fr)), (true, Vec::<String>::new()));
-    assert!(store.active_ready(&s(&["fr-FR"])).is_empty());
 }

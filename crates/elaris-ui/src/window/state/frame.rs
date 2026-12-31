@@ -61,7 +61,6 @@ impl FrameRequest {
 /// bound (the screen's usable area or `max_size`): `ratio` is the content width-to-height
 /// ratio `(w, h)`, and `chrome` is the non-client frame delta `(outer - content)` in the same
 /// coordinate units as `outer` and `visible_size`.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct AspectConstraint {
     pub ratio: (f32, f32),
@@ -237,7 +236,6 @@ pub(crate) fn clamp_size(size: (f32, f32), min: (f32, f32), max: Option<(f32, f3
 
 /// Like [`clamp_size`], scaling down proportionally at `aspect_ratio` when `max` constrains an
 /// oversized request, without shrinking below `min`.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn clamp_size_with_aspect(
     size: (f32, f32),
     min: (f32, f32),

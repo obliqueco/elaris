@@ -104,7 +104,7 @@ pub enum Cursor {
     ResizeN,
     /// One-way rightward resize (CSS `e-resize`), for a vertical edge at its left limit that can
     /// only move east. Shows AppKit's `resizeRightCursor` on macOS, `e-resize`/`right_side` on
-    /// Linux and the web, and Windows's two-way horizontal `IDC_SIZEWE` (matching Chrome).
+    /// Linux, and Windows's two-way horizontal `IDC_SIZEWE` (matching Chrome).
     ///
     /// ```
     /// # use elaris_ui::{Cursor, el};
@@ -115,7 +115,7 @@ pub enum Cursor {
     ResizeE,
     /// One-way downward resize (CSS `s-resize`), for a horizontal edge at its upper limit that can
     /// only move south. Shows AppKit's `resizeDownCursor` on macOS, `s-resize`/`bottom_side` on
-    /// Linux and the web, and Windows's two-way vertical `IDC_SIZENS` (matching Chrome).
+    /// Linux, and Windows's two-way vertical `IDC_SIZENS` (matching Chrome).
     ///
     /// ```
     /// # use elaris_ui::{Cursor, el};
@@ -126,7 +126,7 @@ pub enum Cursor {
     ResizeS,
     /// One-way leftward resize (CSS `w-resize`), for a vertical edge at its right limit that can
     /// only move west. Shows AppKit's `resizeLeftCursor` on macOS, `w-resize`/`left_side` on
-    /// Linux and the web, and Windows's two-way horizontal `IDC_SIZEWE` (matching Chrome).
+    /// Linux, and Windows's two-way horizontal `IDC_SIZEWE` (matching Chrome).
     ///
     /// ```
     /// # use elaris_ui::{Cursor, el};
@@ -136,7 +136,7 @@ pub enum Cursor {
     /// ```
     ResizeW,
     /// An alias or shortcut will be created (CSS `alias`). Shows AppKit's `dragLinkCursor` on
-    /// macOS, `alias`/`link` on Linux and the web, and Chromium's Windows `alias` bitmap on
+    /// macOS, `alias`/`link` on Linux, and Chromium's Windows `alias` bitmap on
     /// Windows (Windows has no system alias cursor).
     ///
     /// ```
@@ -147,7 +147,7 @@ pub enum Cursor {
     /// ```
     Alias,
     /// Something is to be copied (CSS `copy`). Shows AppKit's `dragCopyCursor` on macOS, `copy`
-    /// on Linux and the web, and Chromium's Windows `copy` bitmap on Windows (Windows has no
+    /// on Linux, and Chromium's Windows `copy` bitmap on Windows (Windows has no
     /// system copy cursor).
     ///
     /// ```
@@ -325,7 +325,6 @@ impl CursorImage {
         self.hot
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn crisp(&self) -> bool {
         self.crisp
     }

@@ -165,7 +165,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn poisoned_warned_mutex_recovers_without_panicking() {
         let err = std::thread::spawn(|| {

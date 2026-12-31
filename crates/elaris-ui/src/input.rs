@@ -3,7 +3,6 @@ pub(crate) mod chord;
 mod chord_label;
 pub(crate) mod cursor;
 pub(crate) mod dead_key;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod drop_pointer;
 #[cfg(target_os = "macos")]
 pub(crate) mod fn_key;
@@ -16,7 +15,6 @@ pub(crate) mod physical_input;
 pub(crate) mod pointer_input;
 #[cfg(any(test, target_os = "windows", x11))]
 pub(crate) mod pointer_observer;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod secure_input;
 pub(crate) mod time;
 #[cfg(any(test, all(unix, not(target_os = "macos"))))]

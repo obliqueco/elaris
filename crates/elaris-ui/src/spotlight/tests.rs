@@ -146,7 +146,6 @@ impl Glue for FakeGlue {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn on_spotlight_open_buffers_at_launch_wakes_active_window_and_hands_off_on_drop() {
     let inbox: &'static Inbox<String> = Box::leak(Box::new(Inbox::new()));

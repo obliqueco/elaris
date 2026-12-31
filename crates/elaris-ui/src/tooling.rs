@@ -289,7 +289,6 @@ pub use args::{RELAUNCH_DROPS, without_relaunch_drops};
 pub use flags::{FlagSpec, FlagValue, flags};
 pub(crate) use args::*;
 pub use headless::headless;
-#[cfg(not(target_arch = "wasm32"))]
 pub use perf_warn::launch::process_age;
 pub(crate) use headless::*;
 pub(crate) use key_names::{key_named, script_key_base, script_mods};
@@ -347,7 +346,6 @@ pub(crate) const WITHOUT_TOOLING: &str = "this build has no agent tooling (--sna
 /// CLI `run*` entry points keep their exit codes.
 pub(crate) enum StartError {
     Window(String),
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Headless(String),
 }
 
@@ -359,9 +357,7 @@ impl StartError {
     }
 }
 
-/// Reports a failed startup and exits the process on native targets. wasm32 has no process
-/// exit, so there it panics.
-#[cfg(not(target_arch = "wasm32"))]
+/// Reports a failed startup and exits the process.
 pub(crate) fn started(result: Result<(), String>) {
     if let Err(error) = result {
         eprintln!("{error}");
@@ -369,24 +365,13 @@ pub(crate) fn started(result: Result<(), String>) {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn started(result: Result<(), String>) {
-    if let Err(error) = result { panic!("{error}"); }
-}
-
 /// Like `started`, preserving exit code 2 for headless tooling failures.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn finish_start(result: Result<(), StartError>) {
     match result {
         Ok(()) => {}
         Err(StartError::Window(error)) => started(Err(error)),
         Err(StartError::Headless(error)) => die(&error),
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn finish_start(result: Result<(), StartError>) {
-    started(result.map_err(StartError::message));
 }
 
 type Factory = Box<dyn FnOnce(&[crate::Display]) -> Vec<crate::AnyWindowSpec>>;
@@ -798,16 +783,8 @@ pub(crate) fn desktop(args: &Args, script: Option<&Value>) -> crate::desktop::di
     let size = args.desktop.as_ref().map(|path| match args.size {
         Some((w, h)) => (f64::from(w), f64::from(h)),
         None => {
-            #[cfg(any(not(target_arch = "wasm32"), feature = "png"))]
-            {
-                let (w, h) = ::image::image_dimensions(path).unwrap_or_else(|e| die(&format!("{}: {e}", path.display())));
-                (f64::from(w) / scale, f64::from(h) / scale)
-            }
-            #[cfg(all(target_arch = "wasm32", not(feature = "png")))]
-            {
-                let _ = (path, scale);
-                die("desktop backdrop images require native or the `png` feature")
-            }
+            let (w, h) = ::image::image_dimensions(path).unwrap_or_else(|e| die(&format!("{}: {e}", path.display())));
+            (f64::from(w) / scale, f64::from(h) / scale)
         }
     });
     crate::desktop::displays::VirtualDesktop::from_script_sized(script, scale, size).unwrap_or_else(|e| die(&e))

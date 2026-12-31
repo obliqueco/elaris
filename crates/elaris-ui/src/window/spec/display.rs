@@ -4,7 +4,6 @@
 pub(crate) struct PlaceRequest {
     pub display: crate::DisplayTarget,
     pub placement: crate::OverlayPlacement,
-    #[cfg(not(target_arch = "wasm32"))]
     pub pointer: Option<(i32, i32)>,
     /// The caller's target, before sampling the pointer; headless runs resolve this.
     pub requested: crate::DisplayTarget,
@@ -17,7 +16,6 @@ impl PlaceRequest {
             requested: display.clone(),
             display,
             placement,
-            #[cfg(not(target_arch = "wasm32"))]
             pointer: None,
         };
         if request.display == crate::DisplayTarget::UnderPointer {
@@ -349,12 +347,10 @@ impl OpenAs {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn maximizes(self) -> bool {
         matches!(self, OpenAs::Maximized | OpenAs::FullScreen { maximized: true })
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn full_screens(self) -> bool {
         matches!(self, OpenAs::FullScreen { .. })
     }

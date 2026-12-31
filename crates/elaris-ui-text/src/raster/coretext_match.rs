@@ -81,27 +81,6 @@ impl Default for FontSmoothing {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-mod web_platform {
-    use wasm_bindgen::prelude::*;
-
-    #[wasm_bindgen(module = "/src/raster/browser_platform.js")]
-    extern "C" {
-        #[wasm_bindgen(js_name = browserPlatform)]
-        fn browser_platform_name() -> Option<String>;
-        #[wasm_bindgen(js_name = touchPoints)]
-        fn touch_points() -> u32;
-    }
-
-    /// The browser's platform name and its touch points, read once.
-    pub(super) fn browser_platform() -> Option<(String, u32)> {
-        thread_local! {
-            static PLATFORM: Option<(String, u32)> = browser_platform_name().map(|name| (name, touch_points()));
-        }
-        PLATFORM.with(Clone::clone)
-    }
-}
-
 impl FontSmoothing {
     /// The mode this OS drew with before `Windfoil`: `On` on macOS and in a Mac's browser,
     /// `DirectWrite` on Windows and `Off` elsewhere. Where it's `On` it stays the default; an
@@ -112,22 +91,9 @@ impl FontSmoothing {
         } else if cfg!(target_os = "windows") {
             FontSmoothing::DirectWrite
         } else {
-            #[cfg(target_arch = "wasm32")]
-            if let Some(platform) = web_platform::browser_platform() {
-                return browser_default(&platform.0, platform.1);
-            }
             FontSmoothing::Off
         }
     }
-}
-
-/// What a browser's page text draws like, from its `navigator` platform and touch points:
-/// Safari, Chrome and Firefox on a Mac draw with font smoothing unless a page turns it off.
-/// iPhones and iPads never smooth, and an iPad reports itself as a Mac with a touch screen.
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) fn browser_default(platform: &str, touch_points: u32) -> FontSmoothing {
-    let mac = platform.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("mac"));
-    if mac && touch_points <= 1 { FontSmoothing::On } else { FontSmoothing::Off }
 }
 
 /// `AppleFontSmoothing` read once (`text::macos::smoothing_allowed_by_user`); true off macOS.
@@ -289,36 +255,13 @@ const LINUX_GAMMA: [f32; 2] = [1.02, 0.83];
 /// browser reports, not the WASM target OS, nor the smoothing default (an iPad's is Off, and it
 /// still draws as is). Cached: this runs during glyph placement.
 pub(crate) fn apple_coverage() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        thread_local! { static APPLE: bool = web_platform::browser_platform().is_some_and(|p| apple_platform(&p.0)); }
-        APPLE.with(|apple| *apple)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        cfg!(target_os = "macos")
-    }
-}
-
-/// Whether a browser's `navigator` platform is an Apple one: `MacIntel`, `iPhone`, `iPad`,
-/// `iPod` (an iPad in desktop mode says `MacIntel`), or `macOS` from `userAgentData`.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn apple_platform(platform: &str) -> bool {
-    ["mac", "iphone", "ipad", "ipod"].iter().any(|p| platform.get(..p.len()).is_some_and(|q| q.eq_ignore_ascii_case(p)))
+    cfg!(target_os = "macos")
 }
 
 /// Whether text takes Windows' Chromium gamma rather than Linux's: on Windows, and in a browser
 /// on Windows, whose platform name the page reads once.
 pub(crate) fn windows_gamma() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        thread_local! { static WIN: bool = web_platform::browser_platform().is_some_and(|p| p.0.get(..3).is_some_and(|w| w.eq_ignore_ascii_case("win"))); }
-        WIN.with(|win| *win)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        cfg!(target_os = "windows")
-    }
+    cfg!(target_os = "windows")
 }
 
 /// The exponent glyph coverage in `mode` is raised to when drawn in premultiplied `fill`, on

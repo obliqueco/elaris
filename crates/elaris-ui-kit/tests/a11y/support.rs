@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 use elaris_ui::accesskit::Action;
 use elaris_ui::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit};
-use elaris_ui_kit::diff::DiffState;
 use elaris_ui_kit::shell::PaneState;
 use elaris_ui_kit::{ComboboxState, FileNode, Kit, ShortcutRecorderState, TableState, TreeModel};
 use serde_json::Value;
@@ -23,7 +22,6 @@ pub struct App {
     pub files: TreeModel<FileNode<(u32, u32)>>,
     pub table: TableState,
     pub sidebar: PaneState,
-    pub diff: DiffState,
     pub level: f32,
 }
 
@@ -41,7 +39,6 @@ impl Default for App {
             files: TreeModel::new(),
             table: TableState::new(),
             sidebar: PaneState::new(240.0),
-            diff: DiffState::new(Vec::new()),
             level: 0.4,
         }
     }

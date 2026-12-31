@@ -185,7 +185,6 @@ impl State {
 }
 
 /// Advances the `ext_session_lock_v1` state machine by one event and returns its effects.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn step(state: &mut State, event: Event) -> Effects<Effect> {
     match (std::mem::take(state), event) {
         (State::Idle | State::Finished { .. }, Event::RequestLock { lock_id, supported }) => {

@@ -13,13 +13,11 @@
 //! With the window's cursor rects off, nothing in AppKit puts the image back once the system
 //! shows another cursor (a window coming or going over the pointer, another app's click-through
 //! overlay), so while it holds the pointer the host sets it again every [`REASSERT`], frame or
-//! no frame. On web the canvas's CSS names the PNG itself (`cursor/web.rs`).
+//! no frame.
 
 use std::sync::Arc;
-#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::time::Instant;
 
 use winit::event_loop::ActiveEventLoop;
@@ -28,7 +26,6 @@ use winit::window::{CursorIcon, Window};
 use crate::el::Cursor;
 
 /// How often an image cursor is set again while it holds the pointer and nothing redraws.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const REASSERT: Duration = Duration::from_millis(50);
 
 pub(crate) struct OsCursor {
@@ -76,7 +73,6 @@ impl OsCursor {
     }
 
     /// When to set the image cursor again: while one holds the pointer, on macOS.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn reassert_at(&self, now: Instant) -> Option<Instant> {
         (cfg!(target_os = "macos") && holds_image(self.applied)).then(|| now + REASSERT)
     }
@@ -90,9 +86,7 @@ impl OsCursor {
 
 /// The 1×1 clear cursor `Cursor::Hidden` sets, one per thread, made the first time a window
 /// hides the cursor, before the loop sleeps (`make_pending`): making it takes ~1,000 µs, too
-/// long for every window's creation. On web it is kept for the page's life: winit makes a custom
-/// cursor asynchronously, and dropping one before it's ready leaves the browser calling a freed
-/// closure, as a web app unmounted just after it mounts would.
+/// long for every window's creation.
 mod clear {
     use std::cell::{OnceCell, RefCell};
     use std::sync::{Arc, Weak};
@@ -139,14 +133,13 @@ fn os_image(c: Cursor) -> Option<crate::cursor::CursorImage> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn holds_image(applied: (bool, Cursor)) -> bool {
     matches!(applied, (true, Cursor::Image(_)))
 }
 
 /// Pixels per point in the OS cursors made for `window`.
 fn image_scale(window: &Window) -> f32 {
-    if cfg!(any(target_os = "macos", target_arch = "wasm32")) { crate::cursor::image::SOURCE_SCALE } else { window.scale_factor() as f32 }
+    if cfg!(target_os = "macos") { crate::cursor::image::SOURCE_SCALE } else { window.scale_factor() as f32 }
 }
 
 /// Makes the image cursors windows asked for since the loop last slept, and sets them.
@@ -156,11 +149,7 @@ pub(crate) fn make_pending(event_loop: &ActiveEventLoop) {
     clear::make_pending(event_loop);
 }
 
-#[cfg(target_arch = "wasm32")]
-#[path = "web.rs"]
-mod images;
-
-#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+#[cfg(not(target_os = "macos"))]
 mod images {
     use std::cell::RefCell;
     use std::sync::{Arc, Weak};

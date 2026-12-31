@@ -15,8 +15,6 @@
 //! - **X11**: `CursorGrabMode::Locked` returns `NotSupported`, so it falls back to
 //!   `CursorGrabMode::Confined` (`xcb_grab_pointer`) and reports `PointerGrab::Confined`;
 //!   XInput2 `RawMotion` device counts are divided by `scale_factor()`.
-//! - **Web**: `El::pointer_lock` is handled asynchronously in `platform/web` via the browser
-//!   Pointer Lock API; programmatic `Tx::set_pointer_mode` stays `PointerMode::FREE`.
 //! - **Native overlays**: pointer lock and grab are disabled
 //!   (`set_pointer_lock_supported(false)`).
 
@@ -65,7 +63,6 @@ pub(crate) fn apply_grab_with<E>(
 /// - `PointerGrab::Confined`: tries `CursorGrabMode::Confined` only (never upgrades to `Locked`),
 ///   returning `Ok(PointerGrab::None)` if unsupported (such as macOS).
 /// - `PointerGrab::None`: calls `CursorGrabMode::None`, ignoring errors.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn apply_grab_mode_with<E>(
     target: PointerGrab,
     mut set_grab: impl FnMut(CursorGrabMode) -> Result<(), E>,
@@ -138,7 +135,6 @@ impl WindowPointerGrab {
 }
 
 /// Platform unit convention for `winit::event::DeviceEvent::MouseMotion`.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MotionPlatform {
     /// macOS (`NSEvent` delta) and Wayland (`zwp_relative_pointer_v1`): already logical points.
@@ -148,7 +144,6 @@ pub(crate) enum MotionPlatform {
 }
 
 impl MotionPlatform {
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     #[inline]
     pub(crate) const fn for_host(wayland: bool) -> Self {
         if cfg!(target_os = "macos") || wayland {
@@ -160,7 +155,6 @@ impl MotionPlatform {
 }
 
 /// Scales raw `DeviceEvent::MouseMotion` `(dx, dy)` into Rune points (`[f32; 2]`).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[inline]
 pub(crate) fn scale_motion(
     dx: f64,

@@ -1,5 +1,5 @@
 //! Unit and Linux `test-gpu-noop` tests for app-attributed `AppHandle::warm_gpu_with`
-//! ownership in `WarmSlot` (Windows & Linux; no-op on macOS and `wasm32`).
+//! ownership in `WarmSlot` (Windows & Linux; no-op on macOS).
 
 use std::sync::{
     Arc, Mutex,

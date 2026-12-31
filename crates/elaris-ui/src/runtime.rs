@@ -131,19 +131,14 @@ pub(crate) use input::field_menu;
 pub use input::help_look::HelpLook;
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(unused_imports))]
 pub(crate) use input::physical::Unhandled;
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(test)]
 pub(crate) use input::pointer_lock::LockEffect;
-#[cfg(target_arch = "wasm32")]
-pub(crate) use input::pointer_lock::LockPolicy;
 pub(crate) use input::pointer_lock::RawPointerInput;
 pub(crate) use input::titlebar::WindowMenu;
-#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) use input::titlebar::WindowMenuTrigger;
 #[cfg(target_os = "windows")]
 pub(crate) use input::titlebar::{DragHit, drag_hit_at};
 pub use input::touch::TouchPhase;
-#[cfg_attr(not(target_arch = "wasm32"), allow(unused_imports))]
-pub(crate) use input::touch::{TouchHoldCommand, TouchHoldPolicy};
 #[cfg(any(target_os = "linux", test))]
 use input::primary_selection;
 use input::{
@@ -184,7 +179,6 @@ pub use commit::path::{child_path, path_segment};
 pub use scroll::watch::scroll_watch_state;
 #[cfg(not(target_os = "windows"))]
 pub(crate) use scroll::x::LINE_POINTS;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use scroll::trackpad::NATIVE_DEFAULT as NATIVE_TRACKPAD_MOMENTUM;
 pub(crate) use scroll::x::{SHIFT_TURNS_WHEEL, wheel_delta};
 use scroll::{
@@ -209,14 +203,10 @@ use selection::{caret, click as input_click, links, select_all, text_marks};
 use virtual_list::{fill as virtual_fill, row_reorder};
 
 pub(crate) use web::{a11y as web_a11y, export as web_export, page as web_page};
-#[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) use web::runtime as web_runtime;
 
 pub(crate) use anchor::anchor_position;
 use anchor::{anchor_ancestors, anchor_index, anchor_index_live, anchor_index_live_in, step_up};
 pub use cx::{Cx, Env, Waker, commit_generation};
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) use cx::CxCore;
 pub(crate) use cx::caret_of;
 use cx::COMMITS;
 pub use elements::{ElementInfo, MatchedHandover, Pose, ResolvedTextStyle};

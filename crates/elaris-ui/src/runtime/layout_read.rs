@@ -207,7 +207,6 @@ pub(crate) struct LayoutSeen {
     pub(crate) rects: LayoutRects,
     pub(super) reads: LayoutReads,
     /// Whether `rects` are the last launch's, for the first view (`layout_seed`).
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) seeded: super::layout_seed::Seeded,
 }
 
@@ -751,7 +750,6 @@ impl RuntimeCore {
     /// pending direct scroll, momentum coast, glide, or wheel ease). Unlike [`Self::scrolling`],
     /// this does not stay true from the one-step `hand.scrolling` latch after a scroll finishes
     /// and no later frame steps it.
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
     pub(crate) fn a11y_scroll_active(&self) -> bool {
         self.pointer.touch_scroll().is_some()
             || self.scroll.scrolls.values().any(|st| {

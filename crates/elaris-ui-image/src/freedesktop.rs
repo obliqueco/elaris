@@ -10,17 +10,17 @@
 use super::{Image, ImageCache, ImageError, Input, icon_pixels};
 
 pub(crate) struct ThemedIconRequest {
-    #[cfg_attr(not(any(target_os = "linux", all(test, not(target_arch = "wasm32")))), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     pub names: Vec<String>,
-    #[cfg_attr(not(any(target_os = "linux", all(test, not(target_arch = "wasm32")))), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     pub theme: Option<String>,
-    #[cfg_attr(not(any(target_os = "linux", all(test, not(target_arch = "wasm32")))), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     pub nominal_px: u32,
-    #[cfg_attr(not(any(target_os = "linux", all(test, not(target_arch = "wasm32")))), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     pub scale: u32,
-    #[cfg_attr(not(any(target_os = "linux", all(test, not(target_arch = "wasm32")))), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     pub raster_px: u32,
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     pub data_dirs: Option<Vec<std::path::PathBuf>>,
 }
 
@@ -109,13 +109,13 @@ impl ImageCache {
                 nominal_px,
                 scale: scale_int,
                 raster_px,
-                #[cfg(all(test, not(target_arch = "wasm32")))]
+                #[cfg(test)]
                 data_dirs: None,
             })),
         )
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     pub(crate) fn themed_icon_in(
         &self,
         names: &[&str],
@@ -147,7 +147,7 @@ impl ImageCache {
 }
 
 pub(crate) fn decode_themed_request(req: ThemedIconRequest) -> Result<super::Decoded, super::DecodeFailure> {
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     if let Some(dirs) = req.data_dirs {
         return decode_themed_icon_in(
             &req.names,
@@ -218,11 +218,11 @@ fn themed_icon_id(
     *hash.finalize().as_bytes()
 }
 
-#[cfg(any(target_os = "linux", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) use spec::*;
 
-#[cfg(any(target_os = "linux", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod spec {
     use std::collections::{HashMap, HashSet, VecDeque};
@@ -795,9 +795,10 @@ mod spec {
     }
 
     fn strip_icon_extension(name: &str) -> &str {
-        for ext in [".png", ".svg", ".xpm"] {
-            if name.len() > ext.len() && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext) {
-                return &name[..name.len() - ext.len()];
+        let bytes = name.as_bytes();
+        for ext in [b".png", b".svg", b".xpm"] {
+            if bytes.len() > ext.len() && bytes[bytes.len() - ext.len()..].eq_ignore_ascii_case(ext) {
+                return &name[..bytes.len() - ext.len()];
             }
         }
         name
@@ -997,5 +998,18 @@ mod spec {
 
     fn read_bounded_text(path: &Path) -> Option<String> {
         String::from_utf8(read_bounded_bytes(path, MAX_TEXT_FILE_BYTES).ok()?).ok()
+    }
+
+    #[cfg(test)]
+    mod strip_tests {
+        use super::strip_icon_extension;
+
+        #[test]
+        fn strip_icon_extension_handles_non_ascii_names() {
+            assert_eq!(strip_icon_extension("icon.PNG"), "icon");
+            assert_eq!(strip_icon_extension("🎨a"), "🎨a");
+            assert_eq!(strip_icon_extension("日本語"), "日本語");
+            assert_eq!(strip_icon_extension("日本語.svg"), "日本語");
+        }
     }
 }

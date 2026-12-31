@@ -222,18 +222,6 @@ pub(super) fn step(c: &mut Control, event: Event) -> Effects<Effect> {
             }
         }
         Event::Follow { current, stopped, frame_time, now } => return follow(c, current, stopped, frame_time, now),
-        #[cfg(any(test, all(target_arch = "wasm32", feature = "web-video")))]
-        Event::WebFollow { current, ended, now } => {
-            if let Stage::Ready { settle, .. } = &mut c.stage {
-                if c.kind == Kind::Audio || matches!(*settle, Settle::Holding { .. }) {
-                    *settle = Settle::Still;
-                }
-                if !settle.pending() {
-                    let restart = c.observe(current, ended);
-                    return after_observe(c, restart, now);
-                }
-            }
-        }
         Event::Finish { now } => {
             if let Stage::Ready { settle, .. } = &mut c.stage {
                 settle.expire(now);

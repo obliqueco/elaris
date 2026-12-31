@@ -253,7 +253,6 @@ pub(super) fn finish_wayland_teardown(event_loop: &ActiveEventLoop, has_display_
 
 /// Tears down Wayland surfaces, helpers, and flushes/syncs the display before fast exit calls
 /// `_exit`. No-op off Wayland (Windows, macOS, X11 keep full fast exit with zero teardown work).
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn prepare_fast_exit_wayland(
     hosts: &mut [Option<Box<dyn AnyHost>>],
     event_loop: &ActiveEventLoop,

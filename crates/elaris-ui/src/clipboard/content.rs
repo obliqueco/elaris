@@ -4,7 +4,7 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 use crate::edit::Wiped;
-use super::{WebFile, sanitize_html};
+use super::sanitize_html;
 
 /// What a copy puts on the clipboard, or what a paste found there: plain text, and optionally
 /// HTML, RTF, an image and files. Debug output never includes its contents.
@@ -32,7 +32,6 @@ pub struct ClipboardContent {
     rtf: Option<Wiped>,
     image: Option<ClipboardImage>,
     files: Vec<PathBuf>,
-    web_files: Vec<WebFile>,
     custom: Vec<(String, Arc<[u8]>)>,
     offered_types: Vec<String>,
     pub(super) own_pills: bool,
@@ -40,7 +39,7 @@ pub struct ClipboardContent {
 impl PartialEq for ClipboardContent {
     fn eq(&self, other: &Self) -> bool {
         self.text == other.text && self.html == other.html && self.rtf == other.rtf && self.image == other.image && self.files == other.files
-            && self.web_files == other.web_files && self.custom == other.custom
+            && self.custom == other.custom
     }
 }
 impl Eq for ClipboardContent {}
@@ -52,10 +51,10 @@ impl ClipboardContent {
     /// Adds an RTF form, for apps that read RTF but not HTML.
     pub fn with_rtf(mut self, rtf: impl Into<String>) -> Self { self.rtf = Some(Wiped(rtf.into())); self }
     /// Adds an image. macOS writes it as PNG and TIFF beside the other forms; Windows and Linux
-    /// write it alone (see [`Tx::copy_rich`](crate::Tx::copy_rich)); the web as PNG.
+    /// write it alone (see [`Tx::copy_rich`](crate::Tx::copy_rich)).
     pub fn with_image(mut self, image: ClipboardImage) -> Self { self.image = Some(image); self }
     /// Adds files, so a paste into a file manager copies them. macOS writes one file URL item
-    /// per file; Linux and Windows write them alongside any other forms; the web skips them.
+    /// per file; Linux and Windows write them alongside any other forms.
     /// Paths should be absolute.
     pub fn with_files(mut self, files: impl IntoIterator<Item = PathBuf>) -> Self { self.files.extend(files); self }
     /// Adds or replaces an arbitrary MIME type (for example `x-special/gnome-copied-files` or
@@ -98,19 +97,9 @@ impl ClipboardContent {
     pub fn image(&self) -> Option<&ClipboardImage> { self.image.as_ref() }
     /// The files on the clipboard. Like the image, only pastes to a hook carry them.
     pub fn files(&self) -> &[PathBuf] { &self.files }
-    /// The browser files a paste or drop on the web offered the focused field, at most
-    /// [`MAX_WEB_FILES`](super::MAX_WEB_FILES), with no paths and no bytes read: call
-    /// `WebFile::read` (wasm32) for the ones the app takes. Like the image, only hooks hear them (a
-    /// field's `on_input_paste` or a root `on_paste_content`; never a password field). Some
-    /// files come twice: a pasted or dropped raster image is also the [`image`](Self::image), and the
-    /// contents of a dropped text file of at most 1 MiB are also the [`text`](Self::text).
-    /// Always empty on native platforms.
-    pub fn web_files(&self) -> &[WebFile] { &self.web_files }
-    #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
-    pub(crate) fn with_web_files(mut self, files: Vec<WebFile>) -> Self { self.web_files.extend(files); self }
     /// HTML, RTF, an image, files, or custom MIME forms beside the text.
     pub fn is_rich(&self) -> bool {
-        self.html.is_some() || self.rtf.is_some() || self.image.is_some() || !self.files.is_empty() || !self.web_files.is_empty() || !self.custom.is_empty()
+        self.html.is_some() || self.rtf.is_some() || self.image.is_some() || !self.files.is_empty() || !self.custom.is_empty()
     }
     /// No text and no other form.
     pub fn is_empty(&self) -> bool { self.text.is_empty() && !self.is_rich() }
@@ -132,8 +121,6 @@ impl ClipboardContent {
     /// assert!(!external.has_own_pills());
     /// ```
     pub fn has_own_pills(&self) -> bool { self.own_pills }
-    /// Marks clipboard content as carrying this app's verified pill copy (used on wasm32).
-    pub(crate) fn mark_own_pills(&mut self) { self.own_pills = true; }
     /// Text, HTML and RTF only, for a rich text target: no image or files to decode or list.
     /// None when the image or files were all it had, so a paste of them alone changes nothing;
     /// genuinely empty text stays.
@@ -141,7 +128,6 @@ impl ClipboardContent {
         let had = !self.is_empty();
         self.image = None;
         self.files.clear();
-        self.web_files.clear();
         self.custom.clear();
         (!had || !self.is_empty()).then_some(self)
     }
@@ -167,7 +153,6 @@ impl std::fmt::Debug for ClipboardContent {
             .field("rtf", &self.rtf.as_ref().map(|r| r.len()))
             .field("image", &self.image)
             .field("files", &self.files.len())
-            .field("web_files", &self.web_files.len())
             .field("custom", &self.custom.len())
             .finish()
     }

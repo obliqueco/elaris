@@ -248,7 +248,6 @@ fn shared_core_burst_coalesces_through_wake_gate_and_rearms() {
     assert!(gate.is_pending());
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn overlay_wake_gate_coalesces_update_burst_and_rearms() {
     use std::rc::Rc;

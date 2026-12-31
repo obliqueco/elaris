@@ -15,7 +15,6 @@ pub enum Shell {
     Relaunch,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Shell {
     /// What follows the app's exit for this request, when it quits.
     pub(crate) fn after(self) -> Option<crate::quit::After> {
@@ -53,14 +52,9 @@ impl Tx {
     /// marks the other dirty and wakes it for the next frame. Closing the secondary window drops
     /// only that window without dropping `S` or closing the primary window, so the same key can
     /// be opened again later. Its key must differ from every currently open window's key.
-    ///
-    /// On `wasm32` (single-canvas web), returns a handle without opening a window.
     pub fn open_shared_window<S: 'static>(&mut self, spec: crate::SharedWindowSpec<S>) -> crate::WindowHandle {
         let handle = crate::WindowHandle::new(&spec.key);
-        #[cfg(not(target_arch = "wasm32"))]
         self.cold_mut().shared_windows.push(crate::el::SharedWindowRequest::new(spec, handle.clone()));
-        #[cfg(target_arch = "wasm32")]
-        let _ = spec;
         handle
     }
 
@@ -183,7 +177,7 @@ impl Tx {
     /// [`Cx::window_backdrop`](crate::Cx::window_backdrop) optimistically: views observe the new
     /// backdrop only once the OS accepts the attribute (Windows draws the live material only while
     /// the window is the foreground window and shows a flat fallback while unfocused). Ignored on
-    /// web and headless.
+    /// headless runs.
     ///
     /// ```no_run
     /// use elaris_ui::{El, WindowBackdrop, el};
@@ -272,11 +266,8 @@ impl Tx {
         Ok(())
     }
 
-    /// `open_url`, but on web the link replaces this page instead of opening a tab: the app's
-    /// [`App::same_tab_router`](crate::App::same_tab_router) gets it first (a single-page app
-    /// routes it with `history.pushState`), else the browser loads it with `location.assign`.
-    /// On web a link without a scheme (`/notes/42`) is relative to the page. Native opens it as
-    /// `open_url` does, and headless runs record it with the others.
+    /// `open_url` that also accepts a link without a scheme (`/notes/42`). It opens as `open_url`
+    /// does, and headless runs record it with the others.
     pub fn open_url_same_tab(&mut self, url: &str) -> Result<(), crate::open_url::OpenUrlError> {
         let url = crate::open_url::check_same_tab(url)?;
         self.cold_mut().open_urls.push(crate::open_url::Link { url, same_tab: true, opened: None });
@@ -308,7 +299,7 @@ impl Tx {
     ///
     /// Passing `None` (or non-positive / non-finite axes) for `min` removes the minimum floor;
     /// passing `None` (or a non-positive / non-finite axis) for `max` removes the maximum cap.
-    /// When `min` exceeds `max` on an axis, `min` clamps to `max`. Ignored on overlays and web.
+    /// When `min` exceeds `max` on an axis, `min` clamps to `max`. Ignored on overlays.
     ///
     /// ```no_run
     /// use elaris_ui::{El, el};
@@ -493,10 +484,7 @@ impl Tx {
     ///   when to release.
     /// - **Fallbacks & platforms:** on platforms where `PointerGrab::Locked` is unsupported (such
     ///   as X11), Rune falls back to `PointerGrab::Confined`. On macOS, `PointerGrab::Confined` is
-    ///   unsupported and reports `PointerGrab::None`. On web (where browsers require a user gesture
-    ///   for pointer lock), native overlays, and headless `Runtime`s, this is a
-    ///   no-op and [`Self::pointer_mode`] / [`crate::Cx::pointer_mode`] stay
-    ///   [`PointerMode::FREE`](crate::PointerMode::FREE).
+    ///   unsupported and reports `PointerGrab::None`.
     ///
     /// Read the platform-applied mode back with [`Self::pointer_mode`] or
     /// [`crate::Cx::pointer_mode`].

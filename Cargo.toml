@@ -17,7 +17,6 @@ members = [
     "crates/elaris-ui-image",
     "crates/elaris-ui-kit",
     "crates/elaris-ui-media",
-    "crates/elaris-ui-mermaid",
     "crates/elaris-ui-motion",
     "crates/elaris-ui-spell",
     "crates/elaris-ui-staging",
@@ -43,7 +42,6 @@ elaris-ui-highlights = { path = "crates/elaris-ui-highlights" }
 elaris-ui-image = { path = "crates/elaris-ui-image", default-features = false }
 elaris-ui-kit = { path = "crates/elaris-ui-kit", default-features = false }
 elaris-ui-media = { path = "crates/elaris-ui-media", default-features = false }
-elaris-ui-mermaid = { path = "crates/elaris-ui-mermaid" }
 elaris-ui-motion = { path = "crates/elaris-ui-motion" }
 elaris-ui-spell = { path = "crates/elaris-ui-spell", default-features = false }
 elaris-ui-staging = { path = "crates/elaris-ui-staging" }
@@ -57,7 +55,6 @@ block2 = "0.6"
 bytemuck = { version = "1.25", features = ["derive"] }
 half = "2"
 image = { version = "0.25", default-features = false }
-js-sys = "0.3"
 libc = "0.2"
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 moxcms = "0.8"
@@ -80,10 +77,6 @@ skrifa = "0.44"
 taffy = { version = "0.15.1", default-features = false }
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 unicode-segmentation = "1.13"
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-wasmi = { version = "1.1", default-features = false }
-web-sys = "0.3"
 wgpu = { version = "~30.0.1", default-features = false }
 wgpu-naga-bridge = "~30.0.1"
 windows = "0.62"
@@ -314,9 +307,6 @@ opt-level = 1
 opt-level = 1
 
 [profile.dev.package.elaris-ui-media]
-opt-level = 1
-
-[profile.dev.package.elaris-ui-mermaid]
 opt-level = 1
 
 [profile.dev.package.elaris-ui-motion]

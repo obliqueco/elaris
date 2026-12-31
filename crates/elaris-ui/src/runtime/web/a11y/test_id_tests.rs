@@ -7,7 +7,6 @@ use serde_json::Value;
 use crate::app::{DEFAULT_TEST_ID_ATTRIBUTE, normalize_test_id_attribute};
 use crate::runtime::web_a11y::A11yMirror;
 use crate::runtime::web_export::page;
-use crate::runtime::web_runtime::Mirror;
 use crate::tooling::tree_json;
 use crate::{
     App, AppSpec, Cx, El, Env, InputMode, Key, KeyEvent, Mods, Runtime, TextEdit, TextStyle,
@@ -120,18 +119,6 @@ fn app_test_id_attribute_validates_normalizes_and_rejects_unsafe_names() {
     assert_eq!(make(Some("data-QA")).core().test_id_attribute(), "data-qa");
     assert_eq!(make(Some("onclick")).core().test_id_attribute(), "data-testid");
     assert_eq!(make(Some("bad attr!")).core().test_id_attribute(), "data-testid");
-
-    let wake: crate::Waker = std::sync::Arc::new(|| {});
-    let app = App::new(AppSpec::new("Web", (320.0, 200.0), || (), |_, _| el().test_id("root")))
-        .test_id_attribute("data-e2e");
-    let (rt, _, _, _, _) = crate::platform::web_math::start_web_runtime(
-        app,
-        (320.0, 200.0),
-        Env::default(),
-        wake.clone(),
-        wake,
-    );
-    assert_eq!(rt.core().test_id_attribute(), "data-e2e");
 }
 
 #[test]
@@ -482,17 +469,14 @@ fn focused_textbox_moves_test_id_to_input_proxy_and_never_duplicates_on_canvas_f
     let mut rt = Runtime::new(State::default(), view, (400.0, 320.0), Env::default());
     rt.set_full_keyboard_access(true);
     let mut a11y_mirror = A11yMirror::default();
-    let mut edit_mirror = Mirror::default();
     rt.frame(0.0);
 
-    // 1. Unfocused: all inputs appear in a11y_json with ti; web_context has no test_id.
+    // 1. Unfocused: all inputs appear in a11y_json with ti.
     let items = items_json(&rt);
     assert_eq!(find_key(&items, "email").expect("unfocused email")["ti"], "email-input");
     assert_eq!(find_key(&items, "pw").expect("unfocused pw")["ti"], "password-input");
     assert_eq!(find_key(&items, "combo").expect("combo")["ti"], "fruit-combo");
     assert_eq!(find_key(&items, "save").expect("save")["ti"], "save-btn");
-    rt.core().web_context(&mut edit_mirror);
-    assert_eq!(edit_mirror.test_id, "");
 
     // 2. Focus email input: omitted from mirror, present on focusA11y JSON ("ti") and Mirror.
     rt.update(|_, tx| tx.focus("email", false));
@@ -502,8 +486,6 @@ fn focused_textbox_moves_test_id_to_input_proxy_and_never_duplicates_on_canvas_f
     let focus: Value = serde_json::from_str(rt.core().web_a11y_focus(&mut a11y_mirror).expect("email focus")).unwrap();
     assert_eq!(focus["o"], "textbox");
     assert_eq!(focus["ti"], "email-input");
-    rt.core().web_context(&mut edit_mirror);
-    assert_eq!(edit_mirror.test_id, "email-input");
 
     // 3. Focus password input: omitted from mirror, present on focusA11y JSON with sec:true + ti.
     rt.update(|_, tx| tx.focus("pw", false));
@@ -515,8 +497,6 @@ fn focused_textbox_moves_test_id_to_input_proxy_and_never_duplicates_on_canvas_f
     assert_eq!(focus["o"], "textbox");
     assert_eq!(focus["sec"], true);
     assert_eq!(focus["ti"], "password-input");
-    rt.core().web_context(&mut edit_mirror);
-    assert_eq!(edit_mirror.test_id, "password-input");
 
     // 4. Focus palette input with active_descendant: omitted from mirror, host test_id sent as
     //    "fti" for activeText while the canvas focus proxy option gets NO "ti" (option stays mirrored).
@@ -539,8 +519,6 @@ fn focused_textbox_moves_test_id_to_input_proxy_and_never_duplicates_on_canvas_f
     assert_eq!(focus["o"], "combobox");
     assert!(focus.get("ti").is_none(), "mirrored combobox must not duplicate ti on focus proxy");
     assert!(focus.get("fti").is_none());
-    rt.core().web_context(&mut edit_mirror);
-    assert_eq!(edit_mirror.test_id, "", "mirrored combobox must not duplicate test_id on hidden input");
 
     // 6. Focus button: stays mirrored in a11y_json, canvas focus proxy omits ti.
     rt.update(|_, tx| tx.focus("save", false));
@@ -554,6 +532,4 @@ fn focused_textbox_moves_test_id_to_input_proxy_and_never_duplicates_on_canvas_f
     rt.update(|_, tx| tx.blur());
     rt.frame(0.0);
     assert_eq!(rt.core().web_a11y_focus(&mut a11y_mirror), Some(""));
-    rt.core().web_context(&mut edit_mirror);
-    assert_eq!(edit_mirror.test_id, "");
 }

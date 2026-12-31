@@ -5,7 +5,6 @@
 //! icons, avatars and chrome. Opt in per element with [`El::image_menu`]; the item list goes
 //! through the same pure [`build_context_menu`](super::link_menu::build_context_menu) function
 //! and unified `Popups` queue as links and selectable text.
-#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -16,7 +15,6 @@ use super::*;
 
 /// Maximum source file size copied by `Save Image As…` (256 MiB, matching `elaris-ui-image`'s
 /// `MAX_ALLOC`).
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_SAVE_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Original image source handed to `Save Image As…` so SVG, SVGZ, APNG, animated GIF and
@@ -100,8 +98,7 @@ impl ImageMenu {
 
     /// Original encoded bytes written verbatim on a background thread when the user picks
     /// **Save Image As…** (preserving SVG, SVGZ, APNG, animated GIF and animated WebP). Clears
-    /// any earlier [`Self::save_path`]. On `wasm32`, **Save Image As…** is omitted because
-    /// [`Tx::save_file`](crate::Tx::save_file) is not yet supported on the web.
+    /// any earlier [`Self::save_path`].
     pub fn save_bytes(mut self, bytes: impl Into<Arc<[u8]>>) -> Self {
         self.save = Some(SaveSource::Bytes(bytes.into()));
         self
@@ -109,8 +106,7 @@ impl ImageMenu {
 
     /// Original regular file copied verbatim on a background thread when the user picks
     /// **Save Image As…** (refusing non-regular files and files over 256 MiB). Clears any
-    /// earlier [`Self::save_bytes`]. On `wasm32`, **Save Image As…** is omitted because
-    /// [`Tx::save_file`](crate::Tx::save_file) is not yet supported on the web.
+    /// earlier [`Self::save_bytes`].
     pub fn save_path(mut self, path: impl Into<PathBuf>) -> Self {
         self.save = Some(SaveSource::Path(path.into()));
         self
@@ -180,14 +176,12 @@ impl crate::El {
     }
 }
 
-#[cfg(any(not(target_arch = "wasm32"), test))]
 const KNOWN_IMAGE_EXTS: [&str; 11] = [
     "png", "jpg", "jpeg", "webp", "gif", "avif", "svg", "svgz", "bmp", "ico", "icns",
 ];
 
 /// Sanitizes a single filename component: drops directory prefixes, strips path separators,
 /// control characters and `..`, and trims spaces/dots.
-#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) fn sanitize_file_name(raw: &str) -> Option<String> {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
     let cleaned: String = base
@@ -201,7 +195,6 @@ pub(crate) fn sanitize_file_name(raw: &str) -> Option<String> {
     Some(trimmed.to_owned())
 }
 
-#[cfg(any(not(target_arch = "wasm32"), test))]
 fn known_ext_of(name: &str) -> Option<&'static str> {
     let (_, ext) = name.rsplit_once('.')?;
     let lower = ext.to_ascii_lowercase();
@@ -209,7 +202,6 @@ fn known_ext_of(name: &str) -> Option<&'static str> {
 }
 
 /// Infers an image extension from magic bytes (falling back to `"png"`).
-#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) fn infer_image_ext(bytes: &[u8]) -> &'static str {
     if bytes.len() >= 8 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
         return "png";
@@ -260,7 +252,6 @@ pub(crate) fn infer_image_ext(bytes: &[u8]) -> &'static str {
 /// Suggested filename and extension for **Save Image As…**:
 /// sanitized `file_name` -> `save_path.file_name()` -> sanitized last URL segment with a known
 /// image extension -> `"image.<ext>"` inferred from magic bytes.
-#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) fn suggested_file_name(
     file_name: Option<&str>,
     save: Option<&SaveSource>,
@@ -303,7 +294,6 @@ pub(crate) fn suggested_file_name(
     (format!("image.{ext}"), ext)
 }
 
-#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) fn save_filter(ext: &'static str) -> (&'static str, &'static [&'static str]) {
     match ext {
         "png" => ("PNG Image", &["png"]),
@@ -320,18 +310,18 @@ pub(crate) fn save_filter(ext: &'static str) -> (&'static str, &'static [&'stati
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 type SaveSeam = Box<dyn FnMut(SaveSource, PathBuf)>;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 thread_local! {
     static SAVE_SEAM: std::cell::RefCell<Option<SaveSeam>> = std::cell::RefCell::new(None);
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(crate) struct SaveSeamGuard;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 impl Drop for SaveSeamGuard {
     fn drop(&mut self) {
         SAVE_SEAM.with(|s| *s.borrow_mut() = None);
@@ -339,14 +329,13 @@ impl Drop for SaveSeamGuard {
 }
 
 /// Intercepts `Save Image As…` writes in tests so headless tests never touch the filesystem.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(crate) fn intercept_saves(f: impl FnMut(SaveSource, PathBuf) + 'static) -> SaveSeamGuard {
     SAVE_SEAM.with(|s| *s.borrow_mut() = Some(Box::new(f)));
     SaveSeamGuard
 }
 
 /// Writes original bytes or copies a regular source file verbatim off the UI thread.
-#[cfg(not(target_arch = "wasm32"))]
 fn write_saved_image(source: SaveSource, dest: PathBuf) {
     #[cfg(test)]
     {
@@ -372,7 +361,6 @@ fn write_saved_image(source: SaveSource, dest: PathBuf) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_saved_image_sync(source: &SaveSource, dest: &Path) -> std::io::Result<()> {
     use std::io::Read;
     match source {
@@ -453,8 +441,7 @@ impl RuntimeCore {
         let link = self.enclosing_href_link(i);
         let selectable = self.is_selectable(i);
         let (text, html) = selectable.then(|| self.copy_content(app)).flatten().map_or((None, None), |(t, h)| (Some(t), h));
-        let can_save = !cfg!(target_arch = "wasm32");
-        let img_target = img_menu.target(can_save);
+        let img_target = img_menu.target(true);
         let Some(menu) = build_context_menu(ContextMenuTarget {
             has_link: link.is_some(),
             has_on_link: link.as_ref().is_some_and(|(_, p)| p.is_some()),
@@ -464,7 +451,6 @@ impl RuntimeCore {
         }) else { return false };
         let address = img_menu.valid_address().map(str::to_owned);
         let image = img_menu.image.clone();
-        #[cfg(not(target_arch = "wasm32"))]
         let save_info = img_menu.save.clone().map(|source| {
             let (name, ext) = suggested_file_name(
                 img_menu.file_name.as_deref(),
@@ -501,7 +487,6 @@ impl RuntimeCore {
                         tx.copy(url);
                     }
                 }
-                #[cfg(not(target_arch = "wasm32"))]
                 Some("save-image-as") => {
                     if let Some((source, name, ext)) = save_info {
                         let (filter_name, exts) = save_filter(ext);

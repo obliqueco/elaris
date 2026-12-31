@@ -3,7 +3,6 @@
 
 pub use elaris_ui_text::*;
 
-#[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub mod pixel_compare;
 

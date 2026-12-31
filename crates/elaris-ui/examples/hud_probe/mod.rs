@@ -1,4 +1,4 @@
-//! `overlay_hud_cost`'s and `window_scroll_cost`'s probes: thread and process CPU clocks, CPU
+//! `frame_matrix`'s probes: thread and process CPU clocks, CPU
 //! time by thread, and counts of the Metal calls a frame makes (command buffers committed,
 //! encoders, presents, completion handlers), counted by replacing those methods on the GPU's
 //! command buffer class.

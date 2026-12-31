@@ -117,7 +117,6 @@ fn transparent_window_with_active_backdrop_does_not_ghost_previous_text_under_da
     assert_eq!(opaque_frame2, opaque_fresh, "opaque partial damage must match fresh render");
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn surface_to_empty_surface_catchup_requests_whole_present() {
     use crate::native_surface::{ByteFrame, ColorInfo, Format, NativeSurface, SurfaceFit};
@@ -187,7 +186,6 @@ fn surface_to_empty_surface_catchup_requests_whole_present() {
     assert_eq!(step(&mut rt, [0, 0, 16, 16]), Ok(KeptDraw::Partial));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_drawable_surface_releases_the_retained_window_but_an_empty_one_does_not() {
     use crate::native_surface::{ByteFrame, ColorInfo, Format, NativeSurface, SurfaceFit};
@@ -398,7 +396,6 @@ fn format_switch_and_resize_invalidate_retained_damage_on_blit_path() {
     assert_eq!(after_resize, fresh_r, "resized catch-up must match fresh render");
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn give_back_unseen_drops_retained_damage_texture_and_wakes_cleanly() {
     let Some(gpu) = Gpu::test_headless() else { return };
@@ -512,7 +509,6 @@ fn a_poisoned_damage_lock_still_arms_draws_and_reports() {
 /// update only the loop rect in the retained texture and copy or blit the full kept image into
 /// fresh swapchain drawables without leaving stale pixels, on both `COPY_DST` and blit-fallback
 /// surfaces, and fall back to full damage after a swapchain reset.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn arm_loop_partial_redraw_presents_full_drawable_across_copy_and_blit_paths() {
     use crate::window::damage::{Damage, GlyphAtlas, Plan};
@@ -631,42 +627,16 @@ fn arm_loop_partial_redraw_presents_full_drawable_across_copy_and_blit_paths() {
 }
 
 #[test]
-fn arm_cycle_shares_arc_runs_and_clear_retained_resets_state() {
+fn releasing_and_invalidating_damage_reset_its_state() {
     let Some(gpu) = Gpu::test_headless_or_noop() else { return };
     let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
-    let insts = [
-        Instance {
-            rect: [4.0, 4.0, 16.0, 16.0],
-            radii: [0.0; 4],
-            fill: [1.0, 0.0, 0.0, 1.0],
-            border: [0.0; 4],
-            params: [0.0, KIND_RECT, 0.0, 1.0],
-            uv: [0.0; 4],
-            clip: NO_CLIP,
-            fade: [0; 4],
-        },
-        Instance {
-            rect: [40.0, 20.0, 12.0, 12.0],
-            radii: [0.0; 4],
-            fill: [0.0, 1.0, 0.0, 1.0],
-            border: [0.0; 4],
-            params: [0.0, KIND_RECT, 0.0, 1.0],
-            uv: [0.0; 4],
-            clip: NO_CLIP,
-            fade: [0; 4],
-        },
-    ];
     let clear = [0.1, 0.1, 0.1, 1.0];
     let size = (80, 48);
-    renderer.arm_cycle(&gpu.device, &gpu.queue, 7, &insts, &[0], clear, size, OFFSCREEN_FORMAT, false).expect("first arm_cycle");
-    let first_runs = lock(&renderer.damage).runs.clone().expect("runs populated");
+    let rects = [[4, 4, 16, 16]];
+    renderer.arm_damage(&gpu.device, &gpu.queue, &rects, clear, size, OFFSCREEN_FORMAT, false);
+    assert!(!lock(&renderer.damage).armed.is_empty());
     assert!(lock(&renderer.damage).blit.is_some(), "non-copy_dst prepares blit pipeline");
 
-    renderer.arm_cycle(&gpu.device, &gpu.queue, 7, &insts, &[0], clear, size, OFFSCREEN_FORMAT, false).expect("cached arm_cycle");
-    let second_runs = lock(&renderer.damage).runs.clone().expect("runs populated on cache hit");
-    assert!(std::sync::Arc::ptr_eq(&first_runs, &second_runs), "cached arm_cycle shares Arc<Vec<Vec<Range<u32>>>> without deep cloning");
-
-    #[cfg(not(target_arch = "wasm32"))]
     {
         renderer.release_damage_retained();
         let d = lock(&renderer.damage);
@@ -674,16 +644,12 @@ fn arm_cycle_shares_arc_runs_and_clear_retained_resets_state() {
         assert!(d.blit.is_some(), "release_damage_retained preserves blit pipeline");
     }
 
-    renderer.arm_cycle(&gpu.device, &gpu.queue, 8, &insts, &[1], clear, size, OFFSCREEN_FORMAT, false).expect("new paint arm_cycle");
-    let third_runs = lock(&renderer.damage).runs.clone().expect("runs populated on new paint");
-    assert!(!std::sync::Arc::ptr_eq(&first_runs, &third_runs), "new paint key computes fresh Cull");
-
+    renderer.arm_damage(&gpu.device, &gpu.queue, &rects, clear, size, OFFSCREEN_FORMAT, false);
     renderer.invalidate_damage();
     let d = lock(&renderer.damage);
     assert!(d.retained.is_none() && d.blit.is_none() && d.armed.is_empty() && d.runs.is_none() && d.drawn.is_none());
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn changed_group_partial_redraw_updates_shadow_overflowing_child_nested_and_lifecycle() {
     use crate::window::damage::{Damage, GlyphAtlas, Plan};
@@ -786,7 +752,6 @@ fn changed_group_partial_redraw_updates_shadow_overflowing_child_nested_and_life
 /// clear only the icon's rect with the non-blending transparent clear pipeline and redraw the new
 /// angle with zero ghosting of prior rotation angles, across both `COPY_DST` and blit-fallback
 /// swapchain paths.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn arm_loop_transparent_overlay_rotating_icon_matches_fresh_across_copy_and_blit_paths() {
     use crate::window::damage::{Damage, GlyphAtlas};
@@ -1201,7 +1166,6 @@ fn gather_bounds_and_merge_min_waste_prebin_1000_disjoint_rects_with_full_covera
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn partial_redraws_follow_a_row_in_and_out_of_its_layer() {
     use crate::window::damage::{Damage, GlyphAtlas, Plan};

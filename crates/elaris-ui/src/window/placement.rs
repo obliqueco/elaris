@@ -9,33 +9,23 @@
 //! window queries, and apps that register it perform zero queries on idle or animating turns when
 //! the window did not move or change state.
 
-#[cfg(not(target_arch = "wasm32"))]
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, Position, Size};
-#[cfg(not(target_arch = "wasm32"))]
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
-#[cfg(not(target_arch = "wasm32"))]
 use winit::window::WindowAttributes;
 
-#[cfg(not(target_arch = "wasm32"))]
 use super::host::Host;
-#[cfg(not(target_arch = "wasm32"))]
 use super::state::reopen::RestoredSize;
-#[cfg(not(target_arch = "wasm32"))]
 use super::surface::Win;
 use crate::el::Tx;
 use crate::windows::{OpenAs, WindowOptions, WindowPlacement};
 
 /// `App::on_placement`'s hook.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type OnPlacement<S> = fn(&mut S, WindowPlacement, &mut Tx) -> bool;
 
 /// Per-app placement hook and initial placement / logical-position / centring settings owned by `App<S>`.
 pub(crate) struct AppPlacement<S> {
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) on_placement: Option<OnPlacement<S>>,
-    #[cfg(target_arch = "wasm32")]
-    _marker: std::marker::PhantomData<fn(&mut S)>,
     pub(crate) logical_position: Option<(f64, f64)>,
     pub(crate) initial_placement: Option<WindowPlacement>,
     pub(crate) centered: bool,
@@ -44,10 +34,7 @@ pub(crate) struct AppPlacement<S> {
 impl<S> Default for AppPlacement<S> {
     fn default() -> Self {
         Self {
-            #[cfg(not(target_arch = "wasm32"))]
             on_placement: None,
-            #[cfg(target_arch = "wasm32")]
-            _marker: std::marker::PhantomData,
             logical_position: None,
             initial_placement: None,
             centered: false,
@@ -135,12 +122,8 @@ impl<S: 'static> crate::App<S> {
     ///     })
     ///     .run();
     /// ```
-    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     pub fn on_placement(mut self, f: fn(&mut S, WindowPlacement, &mut Tx) -> bool) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
         { self.placement.on_placement = Some(f); }
-        #[cfg(target_arch = "wasm32")]
-        let _ = f;
         self
     }
 
@@ -151,7 +134,7 @@ impl<S: 'static> crate::App<S> {
     /// unambiguously on any display of a mixed-scale desktop regardless of which screen is main.
     /// On Windows and X11, winit converts logical points with the primary scale; prefer
     /// [`Self::window_placement`] or [`WindowOptions::position`](crate::WindowOptions::position)
-    /// for mixed-DPI Windows desktops. Ignored on Wayland and web.
+    /// for mixed-DPI Windows desktops. Ignored on Wayland.
     ///
     /// ```no_run
     /// use elaris_ui::{App, AppSpec, el};
@@ -291,7 +274,7 @@ impl<S: 'static> crate::AppHandle<S> {
     /// Sets the outer position in logical desktop points (negative coordinates are valid).
     ///
     /// On macOS this moves the window directly in AppKit global points, unaffected by the
-    /// window's current display scale. Retained across recreation. Ignored on Wayland and web.
+    /// window's current display scale. Retained across recreation. Ignored on Wayland.
     #[inline]
     pub fn set_logical_position(&self, position: (f64, f64)) {
         self.shared.core.set_logical_position(position);
@@ -299,14 +282,12 @@ impl<S: 'static> crate::AppHandle<S> {
 }
 
 /// Dirty-flagged coalescing watcher for `App::on_placement`.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub(in crate::window) struct PlacementWatch {
     dirty: bool,
     last: Option<WindowPlacement>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl PlacementWatch {
     /// Marks placement dirty so the next idle turn samples and notifies if it changed.
     #[inline]
@@ -436,7 +417,6 @@ pub(in crate::window) fn sample_native_placement(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn sample_window_placement(w: &Win) -> Option<WindowPlacement> {
     let panel = w.is_panel();
     let flags = if panel {
@@ -447,7 +427,6 @@ fn sample_window_placement(w: &Win) -> Option<WindowPlacement> {
     sample_native_placement(&w.window, panel, Some(flags))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Host {
     /// At idle: samples and delivers `App::on_placement` when dirty and changed. Returns true
     /// when the hook finished the window (for example via `Tx::close_window`).
@@ -485,7 +464,6 @@ impl Host {
 /// Converts a saved [`WindowPlacement`] into platform-native `ReopenState` creation bounds:
 /// logical points on macOS, physical pixels (preferring `restore` on Windows/X11) elsewhere,
 /// and logical size with no position on Wayland.
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) fn placement_to_reopen_state(
     placement: WindowPlacement,
     macos: bool,
@@ -527,7 +505,6 @@ pub(in crate::window) fn placement_to_reopen_state(
 }
 
 /// One macOS display's global top-left point bounds (`CGDisplayBounds`) and backing scale factor.
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MacScreenBounds {
@@ -536,7 +513,6 @@ pub(crate) struct MacScreenBounds {
     pub scale: f64,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 impl MacScreenBounds {
     fn valid(self) -> bool {
@@ -592,7 +568,6 @@ impl MacScreenBounds {
 /// Logical global-point position (and optional logical size) resolved from physical coordinates on
 /// macOS so winit passes them to AppKit without dividing by `NSScreen::mainScreen` or the
 /// window's current screen scale.
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ResolvedMacPlacement {
@@ -612,7 +587,6 @@ pub(crate) struct ResolvedMacPlacement {
 ///    if multiple screens overlap at `position`).
 /// 3. The nearest display in physical space (preferring `fallback_scale` on ties).
 /// 4. `fallback_scale` (or `1.0` if invalid) when no valid screens are available.
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) fn resolve_mac_physical_position(
     position: (i32, i32),
@@ -679,7 +653,6 @@ pub(crate) fn resolve_mac_physical_position(
 
 /// Applies an explicit logical position or macOS screen-resolved physical position onto creation
 /// `WindowAttributes`, before `ReopenState`'s create plan overrides it if present.
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) fn apply_initial_position_attrs(
     mut attrs: WindowAttributes,
     logical_position: Option<(f64, f64)>,
@@ -707,7 +680,6 @@ pub(in crate::window) fn apply_initial_position_attrs(
 /// Active only when `.centered()` was requested and no explicit position (`WindowOptions::position`,
 /// `App::logical_position`), overlay `PlaceRequest`, or saved/reopened position (`CreatePlan::position`)
 /// overrides it.
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) fn should_center_on_create(
     centered: bool,
     options_position: Option<(i32, i32)>,
@@ -728,7 +700,6 @@ pub(in crate::window) fn should_center_on_create(
 /// height above, clamped to the work area). Used on X11 before `map_window`, where WM decoration
 /// extents are not yet available (exact for borderless windows, approximate by frame borders for
 /// server-decorated windows).
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(any(x11, test)), allow(dead_code))]
 pub(in crate::window) fn centered_physical_position(
     inner_size: Option<Size>,

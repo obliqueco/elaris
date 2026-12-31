@@ -260,3 +260,73 @@ fn space_heading_opens_actions_and_can_be_hidden() {
     assert!(element_rect(&window, &key).is_none());
     assert!(element_rect(&window, "space-actions").is_none());
 }
+
+#[test]
+fn single_space_hides_sidebar_space_chrome_until_a_second_space_exists() {
+    let state = AppState::new(Some("one.example"));
+    let first = state.browser.active_space();
+    let mut window = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (960.0, 640.0),
+        elaris_ui::Env::default(),
+    );
+    settle(&mut window);
+    assert!(element_rect(&window, "space-dock").is_none());
+    assert!(element_rect(&window, &format!("space-heading-{}", first.raw())).is_none());
+    assert!(element_rect(&window, "toolbar-menu").is_some());
+
+    window.update(|state, tx| {
+        let id = state
+            .browser
+            .create_space("Work", None, None, state.browser.active_profile())
+            .unwrap();
+        state.switch_space(id, tx);
+    });
+    let second = window.state.browser.active_space();
+    settle(&mut window);
+    assert!(element_rect(&window, "space-dock").is_some());
+    assert!(element_rect(&window, &format!("space-heading-{}", second.raw())).is_some());
+
+    window.update(|state, tx| {
+        assert!(state.browser.delete_space(second).is_some());
+        state.switch_space(first, tx);
+    });
+    settle(&mut window);
+    assert!(element_rect(&window, "space-dock").is_none());
+    assert!(element_rect(&window, &format!("space-heading-{}", first.raw())).is_none());
+    assert!(element_rect(&window, "toolbar-menu").is_some());
+}
+
+#[test]
+fn single_space_hides_horizontal_tabs_space_switcher_until_a_second_space_exists() {
+    let mut state = AppState::new(Some("one.example"));
+    state.settings.tab_layout = elaris_core::settings::TabLayout::Horizontal;
+    let first = state.browser.active_space();
+    let mut window = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (960.0, 640.0),
+        elaris_ui::Env::default(),
+    );
+    settle(&mut window);
+    assert!(element_rect(&window, "toolbar-spaces").is_none());
+
+    window.update(|state, tx| {
+        let id = state
+            .browser
+            .create_space("Work", None, None, state.browser.active_profile())
+            .unwrap();
+        state.switch_space(id, tx);
+    });
+    let second = window.state.browser.active_space();
+    settle(&mut window);
+    assert!(element_rect(&window, "toolbar-spaces").is_some());
+
+    window.update(|state, tx| {
+        assert!(state.browser.delete_space(second).is_some());
+        state.switch_space(first, tx);
+    });
+    settle(&mut window);
+    assert!(element_rect(&window, "toolbar-spaces").is_none());
+}

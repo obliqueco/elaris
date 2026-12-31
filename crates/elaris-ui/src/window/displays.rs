@@ -16,7 +16,6 @@ use crate::windows::Display;
 #[path = "displays/watch.rs"]
 mod watch;
 pub use watch::DisplayEvent;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use watch::DisplayWatch;
 
 thread_local! {
@@ -27,7 +26,6 @@ thread_local! {
 }
 
 /// Forgets the previous run's windows and displays, at the start of a run.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn reset() {
     WINDOWS.with(|windows| windows.borrow_mut().clear());
     LAST.with(|last| last.borrow_mut().clear());
@@ -132,12 +130,7 @@ fn platform_primary_display_scale() -> Option<f32> {
     (dpi > 0).then(|| dpi as f32 / 96.0)
 }
 
-#[cfg(target_arch = "wasm32")]
-fn platform_primary_display_scale() -> Option<f32> {
-    web_sys::window().map(|w| w.device_pixel_ratio() as f32)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_arch = "wasm32")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn platform_primary_display_scale() -> Option<f32> {
     None
 }
@@ -154,7 +147,6 @@ pub(crate) trait Monitors: HasDisplayHandle {
 impl Monitors for ActiveEventLoop {
     fn monitors(&self) -> Vec<MonitorHandle> { self.available_monitors().collect() }
     fn primary(&self) -> Option<MonitorHandle> { self.primary_monitor() }
-    #[cfg(not(target_arch = "wasm32"))]
     fn wayland(&self) -> bool { super::is_wayland(self) }
 }
 

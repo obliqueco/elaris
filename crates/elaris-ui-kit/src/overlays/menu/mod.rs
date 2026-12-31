@@ -438,8 +438,8 @@ impl Menu {
     /// lies beneath once the menu closes ([`El::modal_secondary_repost`](elaris_ui::El::modal_secondary_repost)).
     ///
     /// When unset (the default), Rune follows the host platform's policy (dismiss and repost on
-    /// Windows; dismiss and swallow on macOS, Linux and web). Pass `true` for single-click
-    /// context-menu retargeting on Linux, macOS and web, or `false` to suppress reposting even on
+    /// Windows; dismiss and swallow on macOS and Linux). Pass `true` for single-click
+    /// context-menu retargeting on Linux and macOS, or `false` to suppress reposting even on
     /// Windows. Requires [`Self::on_close`] or [`Self::on_close_tx`].
     ///
     /// ```

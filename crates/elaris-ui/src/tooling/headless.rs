@@ -63,7 +63,6 @@ impl HeadlessWake {
 
 fn wait_for_profiler() -> Instant {
     // RUNE_HEADLESS_WAIT=SECS holds the run before it starts, so a sampling profiler can attach.
-    #[cfg(not(target_arch = "wasm32"))]
     if let Some(wait) = elaris_ui_core::env::var("RUNE_HEADLESS_WAIT").and_then(|s| s.parse::<f64>().ok()).and_then(|secs| std::time::Duration::try_from_secs_f64(secs).ok()) {
         std::thread::sleep(wait);
     }
@@ -428,7 +427,6 @@ fn run_headless_pool(
 
     for k in 0..=last_frame {
         let real_t = k as f64 * dt;
-        #[cfg(not(target_arch = "wasm32"))]
         if args.realtime {
             let deadline = std::time::Duration::try_from_secs_f64(real_t)
                 .ok()
@@ -850,7 +848,6 @@ fn report_traffic_light_overlaps(rt: &RuntimeCore, lights: &[[f32; 4]; 3]) {
 /// Waits until `deadline` on the wall clock for a `--realtime` frame tick, waking early on
 /// `wake` notifications to run `on_wake` (draining queued updates and requests) before waiting
 /// out whatever time remains until `deadline`.
-#[cfg(not(target_arch = "wasm32"))]
 fn wait_realtime_tick(
     wake: &HeadlessWake,
     deadline: Instant,
@@ -870,12 +867,12 @@ fn wait_realtime_tick(
 #[cfg(test)]
 #[path = "headless/await_key_tests.rs"]
 mod await_key_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[path = "headless/realtime_tests.rs"]
 mod realtime_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[path = "headless/open_window_tests.rs"]
 mod open_window_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[path = "headless/shared_window_tests.rs"]
 mod shared_window_tests;

@@ -631,7 +631,7 @@ pub(super) fn script_tags(chars: &[char]) -> Vec<[u8; 4]> {
 /// [`parley::fontique::FallbackKey`] locale canonicalization so equivalent tags such as `"zh"`,
 /// `"zh-CN"`, `"zh-Hans"`, and `"zh-Hans-CN"` share one entry without collapsing distinct CJK
 /// locales (`"zh-TW"`/`"zh-Hant"`, `"zh-HK"`, `"zh-MO"`, `"zh-SG"`, `"ja"`, `"ko"`).
-#[cfg(any(all(unix, not(target_vendor = "apple")), all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(all(unix, not(target_vendor = "apple")), test))]
 pub(super) fn canonical_script_cache_key(
     script: [u8; 4],
     locale: Option<&str>,

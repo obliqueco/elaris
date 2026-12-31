@@ -591,7 +591,6 @@ fn post_step_hold_drops_drawable_and_skips_without_missing() {
     assert!(!log.iter().any(|s| s == "submit_and_present"));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn should_poll_after_encoder_only_on_live_vulkan() {
     assert!(should_poll_after_encoder(wgpu::Backend::Vulkan, false));
@@ -608,7 +607,6 @@ fn should_poll_after_encoder_only_on_live_vulkan() {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn create_frame_encoder_polls_after_encoder_on_live_vulkan_and_skips_lost_or_other_backends() {
     let events = RefCell::new(Vec::new());
@@ -670,7 +668,6 @@ fn create_frame_encoder_polls_after_encoder_on_live_vulkan_and_skips_lost_or_oth
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn create_frame_encoder_caches_backend_and_retires_finished_vulkan_work() {
     use std::sync::{

@@ -33,28 +33,6 @@ impl TextSystem {
             added.sort_unstable();
             registered.extend(added);
         }
-        // A web app's own fonts first: the embedded faces fill in only a family it brought none
-        // of, so they never stand in for its own, and the full Inter faces are fetched only when
-        // the embedded Inter is in use.
-        #[cfg(all(target_arch = "wasm32", feature = "embedded-fonts"))]
-        {
-            let fill: Vec<bool> = default_fonts::DEFAULT_FAMILIES
-                .iter()
-                .map(|f| fonts.is_empty() || family_aliases.resolve_id(&mut collection, f).is_none())
-                .collect();
-            for (data, _) in DEFAULT_FONTS.iter().zip(&fill).filter(|(_, fill)| **fill && !fonts.is_empty()) {
-                face_weights::register(&mut collection, &mut family_aliases, data);
-            }
-            if fill[0] {
-                full_faces::note_embedded_inter();
-            }
-        }
-        // In a browser, the face the page draws what no other font has (`platform_face`).
-        #[cfg(target_arch = "wasm32")]
-        platform_face::register(&mut collection);
-        // No system font loads here: each comes the first time a text needs it (`load_fallbacks`).
-        #[cfg(target_arch = "wasm32")]
-        let families = if fonts.is_empty() { ("Inter", "IBM Plex Mono") } else { families };
         let (sans, mono) = families::slots(families.0, families.1);
         let (script_fonts_epoch, script_fallbacks) = fonts::script_fonts::chosen_snapshot();
         let mut text = TextSystem {

@@ -199,7 +199,7 @@ impl Atlas {
                 out.push((page, fills));
             }
         }
-        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+        #[cfg(debug_assertions)]
         super::fill_bench::record(&self.outlines, &out);
         out
     }
@@ -207,7 +207,6 @@ impl Atlas {
     /// Every mask the GPU filled goes back in its page's queue, for the CPU to fill
     /// (`render::cpu_boot::fill_masks`): the GPU that held its texels is gone (a page whose
     /// device was lost), and the page's CPU copy has zeros under it.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     #[doc(hidden)]
     pub fn refill_gpu_masks(&mut self) {
         let mut queued = Vec::new();

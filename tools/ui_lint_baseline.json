@@ -21,16 +21,12 @@
     "unwrap_used": 9
   },
   "elaris-ui-kit": {
-    "expect_used": 6,
-    "unwrap_used": 20
+    "expect_used": 2,
+    "unwrap_used": 6
   },
   "elaris-ui-media": {
     "expect_used": 3,
     "unwrap_used": 13
-  },
-  "elaris-ui-mermaid": {
-    "expect_used": 6,
-    "unwrap_used": 1
   },
   "elaris-ui-motion": {
     "expect_used": 3,

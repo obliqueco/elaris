@@ -27,10 +27,10 @@ static SEGMENTER_INITS: AtomicUsize = AtomicUsize::new(0);
 /// Returns the process-wide cached `LineSegmenterBorrowed<'static>` used by pretty wrapping.
 ///
 /// Mirrors `parley_engine`'s `line_segmenter_impl`: uses ICU4X's compiled Thai/Lao/Khmer/Burmese
-/// line dictionaries on every target where `elaris-ui-text` enables `parley/complex-scripts` (Linux,
-///  non-browser wasm32, or `feature = "segmenter-dictionaries"`) or
+/// line dictionaries on every target where `elaris-ui-text` enables `parley/complex-scripts` (Linux
+/// or `feature = "segmenter-dictionaries"`) or
 /// `parley_engine/line-dictionaries` (Windows), and the rule-based non-complex segmenter on macOS
-/// and browser wasm32 without `segmenter-dictionaries`.
+/// without `segmenter-dictionaries`.
 fn line_segmenter() -> LineSegmenterBorrowed<'static> {
     *LINE_SEGMENTER.get_or_init(|| {
         #[cfg(test)]
@@ -39,18 +39,12 @@ fn line_segmenter() -> LineSegmenterBorrowed<'static> {
     })
 }
 
-#[cfg(any(
-    feature = "segmenter-dictionaries",
-    not(any(all(target_arch = "wasm32", target_os = "unknown"), target_os = "macos")),
-))]
+#[cfg(any(feature = "segmenter-dictionaries", not(target_os = "macos")))]
 fn build_line_segmenter() -> LineSegmenterBorrowed<'static> {
     LineSegmenter::new_dictionary(LineBreakOptions::default())
 }
 
-#[cfg(all(
-    any(all(target_arch = "wasm32", target_os = "unknown"), target_os = "macos"),
-    not(feature = "segmenter-dictionaries"),
-))]
+#[cfg(all(target_os = "macos", not(feature = "segmenter-dictionaries")))]
 fn build_line_segmenter() -> LineSegmenterBorrowed<'static> {
     LineSegmenter::new_for_non_complex_scripts(LineBreakOptions::default())
 }

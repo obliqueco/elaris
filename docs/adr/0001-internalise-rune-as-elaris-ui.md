@@ -47,7 +47,8 @@ Benefits:
 Costs:
 
 - Elaris now owns the framework's bugs, security fixes and platform support, including targets it does not ship
-  (Windows, Android, web code paths come with the import and are not tested by Elaris CI).
+  (Windows and Android code paths come with the import and are not tested by Elaris CI). The web target was
+  removed later, because Elaris never runs its interface in a page.
 - Upstream fixes must be found and ported by hand.
 - The repository is larger: the working tree adds the
   imported crates, `vendor/` forks and their generating scripts.

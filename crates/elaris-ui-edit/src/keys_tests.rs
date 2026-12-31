@@ -77,52 +77,9 @@ const EXPECTED_MACOS: [[bool; 3]; 32] = [
     [false, false, false], // 31: cmd=true  ctrl=true  logo=true  alt=true  shift=true
 ];
 
-/// Expected `[Mac, Windows, Linux]` results of `primary_alone_on` on wasm32, where `cmd` can
-/// repeat either `ctrl` or `logo`.
-const EXPECTED_WASM: [[bool; 3]; 32] = [
-    [true, true, true],    // 00: cmd=false ctrl=false logo=false alt=false shift=false
-    [true, true, true],    // 01: cmd=true  ctrl=false logo=false alt=false shift=false
-    [false, true, true],   // 02: cmd=false ctrl=true  logo=false alt=false shift=false
-    [false, true, true],   // 03: cmd=true  ctrl=true  logo=false alt=false shift=false
-    [true, false, false],  // 04: cmd=false ctrl=false logo=true  alt=false shift=false
-    [true, false, false],  // 05: cmd=true  ctrl=false logo=true  alt=false shift=false
-    [false, false, false], // 06: cmd=false ctrl=true  logo=true  alt=false shift=false
-    [false, false, false], // 07: cmd=true  ctrl=true  logo=true  alt=false shift=false
-    [false, false, false], // 08: cmd=false ctrl=false logo=false alt=true  shift=false
-    [false, false, false], // 09: cmd=true  ctrl=false logo=false alt=true  shift=false
-    [false, false, false], // 10: cmd=false ctrl=true  logo=false alt=true  shift=false
-    [false, false, false], // 11: cmd=true  ctrl=true  logo=false alt=true  shift=false
-    [false, false, false], // 12: cmd=false ctrl=false logo=true  alt=true  shift=false
-    [false, false, false], // 13: cmd=true  ctrl=false logo=true  alt=true  shift=false
-    [false, false, false], // 14: cmd=false ctrl=true  logo=true  alt=true  shift=false
-    [false, false, false], // 15: cmd=true  ctrl=true  logo=true  alt=true  shift=false
-    [true, true, true],    // 16: cmd=false ctrl=false logo=false alt=false shift=true
-    [true, true, true],    // 17: cmd=true  ctrl=false logo=false alt=false shift=true
-    [false, true, true],   // 18: cmd=false ctrl=true  logo=false alt=false shift=true
-    [false, true, true],   // 19: cmd=true  ctrl=true  logo=false alt=false shift=true
-    [true, false, false],  // 20: cmd=false ctrl=false logo=true  alt=false shift=true
-    [true, false, false],  // 21: cmd=true  ctrl=false logo=true  alt=false shift=true
-    [false, false, false], // 22: cmd=false ctrl=true  logo=true  alt=false shift=true
-    [false, false, false], // 23: cmd=true  ctrl=true  logo=true  alt=false shift=true
-    [false, false, false], // 24: cmd=false ctrl=false logo=false alt=true  shift=true
-    [false, false, false], // 25: cmd=true  ctrl=false logo=false alt=true  shift=true
-    [false, false, false], // 26: cmd=false ctrl=true  logo=false alt=true  shift=true
-    [false, false, false], // 27: cmd=true  ctrl=true  logo=false alt=true  shift=true
-    [false, false, false], // 28: cmd=false ctrl=false logo=true  alt=true  shift=true
-    [false, false, false], // 29: cmd=true  ctrl=false logo=true  alt=true  shift=true
-    [false, false, false], // 30: cmd=false ctrl=true  logo=true  alt=true  shift=true
-    [false, false, false], // 31: cmd=true  ctrl=true  logo=true  alt=true  shift=true
-];
-
 #[test]
 fn primary_alone_matches_truth_table_for_all_modifier_combinations_and_platforms() {
-    let table = if cfg!(target_arch = "wasm32") {
-        &EXPECTED_WASM
-    } else if cfg!(target_os = "macos") {
-        &EXPECTED_MACOS
-    } else {
-        &EXPECTED_OTHER
-    };
+    let table = if cfg!(target_os = "macos") { &EXPECTED_MACOS } else { &EXPECTED_OTHER };
 
     for bits in 0u8..32 {
         let mods = Mods {
@@ -215,50 +172,5 @@ fn edit_command_recognizes_shift_insert_paste_off_macos_only() {
             assert_eq!(ev.edit_command_on(platform), want[idx], "{ev:?} on {platform:?}");
         }
         assert_eq!(ev.edit_command(), ev.edit_command_on(KeyPlatform::current()), "{ev:?}");
-    }
-}
-
-#[test]
-fn browser_platform_detects_windows_mac_and_linux_with_uad_precedence() {
-    let cases = [
-        // Windows: userAgentData.platform and navigator.platform variants.
-        (Some("Windows"), Some("Win32"), KeyPlatform::Windows),
-        (Some("Windows"), None, KeyPlatform::Windows),
-        (Some("windows"), Some("Linux x86_64"), KeyPlatform::Windows),
-        (None, Some("Win32"), KeyPlatform::Windows),
-        (None, Some("Win64"), KeyPlatform::Windows),
-        (None, Some("WinCE"), KeyPlatform::Windows),
-        (Some(""), Some("Win32"), KeyPlatform::Windows),
-        (Some("   "), Some("Win32"), KeyPlatform::Windows),
-        (Some("Unknown"), Some("Win32"), KeyPlatform::Windows),
-        // Apple: macOS, iOS, and navigator.platform strings.
-        (Some("macOS"), Some("MacIntel"), KeyPlatform::Mac),
-        (Some("iOS"), None, KeyPlatform::Mac),
-        (None, Some("MacIntel"), KeyPlatform::Mac),
-        (None, Some("MacPPC"), KeyPlatform::Mac),
-        (None, Some("Mac68K"), KeyPlatform::Mac),
-        (None, Some("iPhone"), KeyPlatform::Mac),
-        (None, Some("iPad"), KeyPlatform::Mac),
-        (None, Some("iPod"), KeyPlatform::Mac),
-        (Some(""), Some("MacIntel"), KeyPlatform::Mac),
-        (Some("Unknown"), Some("iPhone"), KeyPlatform::Mac),
-        // Linux and other non-Apple, non-Windows platforms stay Linux.
-        (Some("Linux"), Some("Linux x86_64"), KeyPlatform::Linux),
-        (Some("Linux"), Some("Win32"), KeyPlatform::Linux),
-        (Some("Android"), Some("Linux armv8l"), KeyPlatform::Linux),
-        (Some("Chrome OS"), Some("Linux x86_64"), KeyPlatform::Linux),
-        (None, Some("Linux x86_64"), KeyPlatform::Linux),
-        (None, Some("FreeBSD amd64"), KeyPlatform::Linux),
-        (None, Some("Darwin"), KeyPlatform::Linux),
-        (None, Some("日本語"), KeyPlatform::Linux),
-        (None, Some(""), KeyPlatform::Linux),
-        (None, None, KeyPlatform::Linux),
-    ];
-    for (uad, platform, want) in cases {
-        assert_eq!(
-            KeyPlatform::from_browser_platform(uad, platform),
-            want,
-            "userAgentData={uad:?}, platform={platform:?}"
-        );
     }
 }

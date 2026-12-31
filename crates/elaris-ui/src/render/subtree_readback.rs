@@ -25,7 +25,6 @@ pub(crate) struct SubtreeReadbackQueue {
 
 impl SubtreeReadbackQueue {
     #[inline]
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn is_empty(&self) -> bool {
         self.in_flight.is_empty()
     }
@@ -159,7 +158,6 @@ impl SubtreeReadbackQueue {
     }
 
     /// Fails all in-flight captures with `reason` (e.g. device teardown or fallback off GPU).
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn fail_all(&mut self, rt: &mut RuntimeCore, reason: &str) {
         for item in self.in_flight.drain(..) {
             rt.resolve_subtree_capture(item.id, Err(reason.to_owned()));
@@ -287,7 +285,6 @@ impl Renderer {
     /// [`Runtime::frame`](crate::Runtime::frame) before capturing. For live windowed apps, prefer
     /// [`Tx::capture_subtree`](crate::Tx::capture_subtree) which reads back asynchronously without
     /// blocking the UI thread.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn capture_subtree_pixels<S: 'static>(
         &mut self,
         device: &wgpu::Device,

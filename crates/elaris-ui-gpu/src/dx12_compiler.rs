@@ -37,7 +37,6 @@ pub fn pick() -> wgpu::Dx12Compiler {
 /// containing a regular file named `dxcompiler.dll` whose full path is valid UTF-8. In every
 /// other case (missing `exe`, relative path, missing DLL, or directory named `dxcompiler.dll`)
 /// returns `wgpu::Dx12Compiler::Fxc`.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn from_exe(exe: Option<&std::path::Path>) -> wgpu::Dx12Compiler {
     let Some(exe_dir) = exe.and_then(std::path::Path::parent) else {
         return wgpu::Dx12Compiler::Fxc;
@@ -49,7 +48,6 @@ pub fn from_exe(exe: Option<&std::path::Path>) -> wgpu::Dx12Compiler {
 ///
 /// Rejects any non-absolute directory so `wgpu-hal` is never handed a bare DLL name or relative
 /// path that Windows' loader could satisfy from `PATH` or the current working directory.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn from_exe_dir(exe_dir: &std::path::Path) -> wgpu::Dx12Compiler {
     if !exe_dir.is_absolute() {
         return wgpu::Dx12Compiler::Fxc;
@@ -64,6 +62,6 @@ pub fn from_exe_dir(exe_dir: &std::path::Path) -> wgpu::Dx12Compiler {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[path = "dx12_compiler_tests.rs"]
 mod tests;

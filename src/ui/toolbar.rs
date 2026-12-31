@@ -361,24 +361,21 @@ fn shown_elsewhere(state: &AppState, area: ToolbarArea, bar: Bar, item: ToolbarI
     }
 }
 
-/// The buttons of `items`, laid out in `area`, that the current layout and settings leave visible,
-/// at their original indices. `pins` is the toolbar's [`pin_count`]: a sidebar row draws each pin
-/// as a button of its own.
-fn visible_items<'a>(
+/// Buttons available before a collapsed toolbar takes any of them, at their original indices.
+/// A sidebar row draws each pin as a button of its own.
+fn available_items<'a>(
     state: &'a AppState,
-    area: ToolbarArea,
     items: &'a [ToolbarItem],
     bar: Bar,
     pins: usize,
-) -> impl Iterator<Item = (usize, ToolbarItem)> + 'a {
+) -> impl Iterator<Item = (usize, ToolbarItem)> + Clone + 'a {
     items
         .iter()
         .copied()
         .enumerate()
-        .filter(move |&(_, item)| !shown_elsewhere(state, area, bar, item))
         .filter(move |&(_, item)| match item {
             ToolbarItem::SidebarToggle => !state.horizontal_tabs(),
-            ToolbarItem::Spaces => state.has_spaces(),
+            ToolbarItem::Spaces => state.shows_spaces(),
             ToolbarItem::Back | ToolbarItem::Forward | ToolbarItem::Reload => {
                 !state.compact_toolbar()
             }
@@ -392,6 +389,25 @@ fn visible_items<'a>(
             };
             std::iter::repeat_n((index, item), copies)
         })
+}
+
+fn visible_items<'a>(
+    state: &'a AppState,
+    area: ToolbarArea,
+    items: &'a [ToolbarItem],
+    bar: Bar,
+    pins: usize,
+) -> impl Iterator<Item = (usize, ToolbarItem)> + 'a {
+    let visible = available_items(state, items, bar, pins)
+        .filter(move |&(_, item)| !shown_elsewhere(state, area, bar, item));
+    // Once the toolbar takes the other buttons, the hidden dock's spacers have nothing to centre.
+    let empty_footer = bar == Bar::Vertical
+        && area == ToolbarArea::End
+        && state.toolbar_customize.is_none()
+        && state.collapsed_bar()
+        && items.contains(&ToolbarItem::Spaces)
+        && visible.clone().all(|(_, item)| item == ToolbarItem::Spacer);
+    visible.filter(move |_| !empty_footer)
 }
 
 /// A horizontal toolbar also has no spacer at either end or beside another.
@@ -411,12 +427,11 @@ fn shown(state: &AppState, area: ToolbarArea, bar: Bar, pins: usize) -> Vec<(usi
     shown
 }
 
-/// Whether `area` keeps its row in the vertical layout: a spacer alone holds the row open.
+/// Whether `area` holds a row when docked, including an explicit spacer-only row.
 pub(in crate::ui) fn holds_row(state: &AppState, area: ToolbarArea) -> bool {
-    visible_items(
+    available_items(
         state,
-        area,
-        area_items(state, area, Bar::Vertical),
+        state.toolbar().area(area),
         Bar::Vertical,
         pin_count(state),
     )
@@ -659,7 +674,7 @@ pub(in crate::ui) fn measure(row: El, area: ToolbarArea) -> El {
         // The budget sizes a dock, and decides whether two spacers centre what is between them.
         let uses_budget = state.toolbar_customize.is_none()
             && (spacers.count() > 1
-                || (state.has_spaces() && items.contains(&ToolbarItem::Spaces)));
+                || (state.shows_spaces() && items.contains(&ToolbarItem::Spaces)));
         let changed = previous.is_none_or(|old| (old - reserved).abs() >= 0.5);
         // Compare to the last committed budget so successive small changes accumulate instead of
         // leaving the row indefinitely laid out for an old width.

@@ -10,11 +10,9 @@
 //! Dropping a [`SessionLockHandle`], closing a lock overlay, panicking, or exiting without
 //! calling unlock leaves the session locked (fail-closed by protocol design).
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Mutex, OnceLock};
 
 /// Lifecycle events delivered to the callback passed to
@@ -67,15 +65,8 @@ pub struct SessionLockHandle {
 }
 
 impl SessionLockHandle {
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn new(state: Arc<HandleState>) -> Self {
         Self { state }
-    }
-
-    /// Returns a disconnected handle whose [`Self::is_locked`] is always `false`.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub(crate) fn disconnected() -> Self {
-        Self { state: Arc::new(HandleState::default()) }
     }
 
     /// True while this lock attempt has been confirmed [`SessionLockEvent::Locked`] by the
@@ -91,7 +82,6 @@ impl SessionLockHandle {
     /// previous lock cycle cannot unlock a later lock, and calling unlock before
     /// [`SessionLockEvent::Locked`] is ignored.
     pub fn unlock(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
         hub().push_unlock(Some(Arc::clone(&self.state)));
     }
 }
@@ -100,23 +90,14 @@ impl SessionLockHandle {
 ///
 /// Returns `true` on Linux/Unix Wayland once the event loop has connected to a compositor that
 /// advertises `ext_session_lock_manager_v1`. Returns `false` on Windows, macOS, X11,
-/// `wasm32`, headless runs, and Wayland compositors without `ext_session_lock_manager_v1`.
+/// headless runs, and Wayland compositors without `ext_session_lock_manager_v1`.
 #[inline]
 pub fn session_lock_supported() -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        hub().is_supported()
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        false
-    }
+    hub().is_supported()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type OnSessionLockEvent = Box<dyn FnMut(SessionLockEvent) + Send + 'static>;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) enum HubCommand {
     Lock {
         on_event: OnSessionLockEvent,
@@ -128,20 +109,17 @@ pub(crate) enum HubCommand {
     },
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct HubInner {
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
     pending: VecDeque<HubCommand>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct Hub {
     supported: AtomicBool,
     inner: Mutex<HubInner>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Hub {
     fn new() -> Self {
         Self {
@@ -206,10 +184,8 @@ impl Hub {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 static HUB: OnceLock<Hub> = OnceLock::new();
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn hub() -> &'static Hub {
     HUB.get_or_init(Hub::new)
 }

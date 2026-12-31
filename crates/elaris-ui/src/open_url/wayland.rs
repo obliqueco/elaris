@@ -165,7 +165,6 @@ impl<T> ExternalLinkQueue<T> {
 /// Builds the `xdg-open` child command for `url`, setting `XDG_ACTIVATION_TOKEN` solely on the
 /// child process when a non-empty token is supplied and stripping any inherited startup token
 /// otherwise. Never mutates Rune's own process environment.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn build_xdg_open_command(
     url: &str,
     activation_token: Option<&str>,

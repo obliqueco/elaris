@@ -6,7 +6,7 @@ use crate::el::{SubtreeCaptureFn, SubtreeCaptureRequest};
 /// Pending isolated element-subtree capture requests and callbacks owned by [`HostState`].
 #[derive(Default)]
 pub(crate) struct SubtreeCaptures {
-    /// True when a live host (window, overlay, or web) owns fulfilling pending requests after
+    /// True when a live host (window or overlay) owns fulfilling pending requests after
     /// each drawn frame; false on headless [`Runtime`]s so [`RuntimeCore::frame`] fulfills them
     /// automatically on the CPU.
     hosted: bool,
@@ -77,7 +77,6 @@ impl RuntimeCore {
     }
 
     /// Cancels all pending unstarted capture requests with `reason` (e.g. host teardown).
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn cancel_pending_subtree_captures(&mut self, reason: &str) {
         let pending = self.take_subtree_captures();
         for (id, _) in pending {

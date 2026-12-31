@@ -222,13 +222,6 @@ pub(in crate::video) enum Event {
         frame_time: Option<f64>,
         now: Instant,
     },
-    /// A browser media element reports its position after any in-flight DOM seek.
-    #[cfg(any(test, all(target_arch = "wasm32", feature = "web-video")))]
-    WebFollow {
-        current: f64,
-        ended: bool,
-        now: Instant,
-    },
     /// The turn is over.
     Finish {
         now: Instant,

@@ -15,9 +15,7 @@ use std::sync::{
 
 use crate::machine::Effects;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod terminal;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use terminal::TerminalLoss;
 
 /// Maximum UTF-8 byte length stored for a latched GPU failure reason so an unbounded driver or
@@ -44,8 +42,6 @@ pub(crate) const MAX_REASON_BYTES: usize = 512;
 ///   errors through `Device::on_uncaptured_error`: shader and pipeline errors and the calls it
 ///   doesn't implement. It validates far less than wgpu does, so most misuse wgpu would report
 ///   isn't an error there.
-/// - On `wasm32`, [`GpuLossPolicy::Terminal`] skips CPU canvas fallback and WebGL2 context
-///   restoration (`event.preventDefault()` is omitted on `webglcontextlost`).
 /// - Windows only in this step: overlays share the process GPU pool; when a `Terminal` window
 ///   latches, Rune marks that device lost and clears the shared pool so overlays do not keep
 ///   drawing with a device the app declared dead.
@@ -73,7 +69,6 @@ pub enum GpuLossPolicy {
 
 /// Classification of the first failure recorded by [`GpuLossLatch`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) enum GpuFailureKind {
     /// `Device::set_device_lost_callback` fired (`Unknown` or `Destroyed` while armed).
     DeviceLost,
@@ -89,7 +84,6 @@ pub(crate) enum GpuFailureKind {
 
 /// Explicit state machine for a [`GpuLossPolicy::Terminal`] failure latch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) enum LatchState {
     /// Watching the current GPU device; any failure transitions permanently to [`Self::Failed`].
     #[default]
@@ -107,7 +101,6 @@ pub(crate) enum LatchState {
 
 /// Inputs to [`step`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) enum LatchEvent {
     /// `Device::set_device_lost_callback` fired. `destroyed` is `true` for
     /// `DeviceLostReason::Destroyed`.
@@ -129,7 +122,6 @@ pub(crate) enum LatchEvent {
 
 /// Side effect emitted once when [`LatchState`] first enters [`LatchState::Failed`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) enum LatchEffect {
     /// Wake the event loop once so the host and app observe the latched failure immediately.
     Wake,
@@ -141,7 +133,6 @@ pub(crate) enum LatchEffect {
 /// Dropping `wgpu::Surface` before its acquired `wgpu::SurfaceTexture` panics in `wgpu-core`
 /// (`Cannot get non-existent resource SurfaceId`) and in the Vulkan swapchain HAL
 /// (`Trying to destroy a SwapchainAcquireSemaphore that is still in use by a SurfaceTexture`).
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum FrameTeardownState {
     /// No `SurfaceTexture` acquired from this surface is currently alive.
@@ -156,7 +147,6 @@ pub(crate) enum FrameTeardownState {
 }
 
 /// Events driving [`step_frame_teardown`].
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FrameTeardownEvent {
     /// `acquire` returned a live `wgpu::SurfaceTexture`.
@@ -168,7 +158,6 @@ pub(crate) enum FrameTeardownEvent {
 }
 
 /// Effect emitted by [`step_frame_teardown`].
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FrameTeardownEffect {
     /// Safe to drop `wgpu::Surface`, `Gpu`, and compositor GPU resources now.
@@ -177,7 +166,6 @@ pub(crate) enum FrameTeardownEffect {
 
 /// Pure transition function enforcing that GPU/surface teardown never runs while a frame's
 /// `wgpu::SurfaceTexture` is still alive.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn step_frame_teardown(
     state: &mut FrameTeardownState,
     event: FrameTeardownEvent,
@@ -214,7 +202,6 @@ pub(crate) fn step_frame_teardown(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl FrameTeardownState {
     #[inline]
     pub(crate) const fn has_live_texture(self) -> bool {
@@ -233,14 +220,12 @@ impl FrameTeardownState {
 /// device is lost or a terminal latch has tripped: a texture from a lost device must be dropped
 /// without calling `pre_present_notify()` (which arms an unfulfillable Wayland frame callback)
 /// or `queue.present()`.
-#[cfg(not(target_arch = "wasm32"))]
 #[inline]
 pub(crate) const fn should_present_after_submit(gpu_lost: bool, terminal_failed: bool) -> bool {
     !gpu_lost && !terminal_failed
 }
 
 /// Advances `state` on `event`, returning at most a one-shot [`LatchEffect::Wake`].
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn step(state: &mut LatchState, event: LatchEvent) -> Effects<LatchEffect> {
     match (&*state, event) {
         // Terminal state: first failure wins permanently; ignore every subsequent event.
@@ -289,7 +274,6 @@ pub(crate) fn step(state: &mut LatchState, event: LatchEvent) -> Effects<LatchEf
 }
 
 /// Truncates `message` to at most [`MAX_REASON_BYTES`] on a valid UTF-8 character boundary.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn truncate_reason(message: &str, kind: GpuFailureKind) -> String {
     let trimmed = message.trim();
     if trimmed.is_empty() {
@@ -315,24 +299,20 @@ pub(crate) fn truncate_reason(message: &str, kind: GpuFailureKind) -> String {
     out
 }
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 type WakeHook = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Identifier for a wake hook registered on [`GpuLossLatch`]. `WakeId(0)` represents a hook that
 /// fired immediately because the latch was already failed and was never stored.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct WakeId(u64);
 
 /// RAII guard that unregisters its wake hook from [`GpuLossLatch`] when dropped.
 #[must_use = "dropping the WakeGuard unregisters the wake hook"]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) struct WakeGuard {
     latch: Weak<GpuLossLatch>,
     id: WakeId,
 }
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 impl Drop for WakeGuard {
     fn drop(&mut self) {
         if let Some(latch) = self.latch.upgrade() {
@@ -341,7 +321,6 @@ impl Drop for WakeGuard {
     }
 }
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 struct WakeList {
     next_id: u64,
     hooks: Vec<(u64, WakeHook)>,
@@ -354,14 +333,12 @@ struct WakeList {
 /// allocations). First transition into `LatchState::Failed` stores `failed = true` with `Release`
 /// ordering and invokes every registered wake hook (publishing `SharedCore::window_error` before
 /// sending `WakeEvent::App`) once.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) struct GpuLossLatch {
     failed: AtomicBool,
     state: Mutex<LatchState>,
     wakes: Mutex<WakeList>,
 }
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 impl GpuLossLatch {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
@@ -551,7 +528,6 @@ impl<S: 'static> crate::App<S> {
     /// ```
     pub fn gpu_loss_policy(mut self, policy: GpuLossPolicy) -> Self {
         self.gpu_loss_policy = policy;
-        #[cfg(not(target_arch = "wasm32"))]
         {
             match policy {
                 GpuLossPolicy::Terminal => {
@@ -587,8 +563,7 @@ impl<S: 'static> crate::App<S> {
 }
 
 impl<S: 'static> crate::AppHandle<S> {
-    /// App-attributed form of [`crate::warm_gpu_with`] on Windows and Linux (no-op on macOS and
-    /// `wasm32`).
+    /// App-attributed form of [`crate::warm_gpu_with`] on Windows and Linux (no-op on macOS).
     ///
     /// Under [`GpuLossPolicy::Recover`] (the default), behaves like [`crate::warm_gpu_with`]:
     /// warms a GPU device on a background thread and runs `prepare` with the new or live
@@ -623,7 +598,7 @@ impl<S: 'static> crate::AppHandle<S> {
         features: wgpu::Features,
         prepare: impl FnOnce(&wgpu::Device) + Send + 'static,
     ) {
-        #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+        #[cfg(not(target_os = "macos"))]
         {
             let owner = self.shared.core.gpu_loss_latch();
             if owner.as_ref().is_some_and(|l| l.is_failed()) {
@@ -631,7 +606,7 @@ impl<S: 'static> crate::AppHandle<S> {
             }
             crate::render::warmup::warm_gpu_with_owner(features, owner, Box::new(prepare));
         }
-        #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+        #[cfg(target_os = "macos")]
         let _ = (features, prepare);
     }
 }

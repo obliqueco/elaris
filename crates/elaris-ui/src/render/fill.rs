@@ -233,7 +233,6 @@ impl Renderer {
     /// Reads every atlas page back and compares each mask the GPU filled with what
     /// `text::outline::fill_mask` gives for it, byte for byte. A diagnostic: it blocks on the GPU.
     #[doc(hidden)]
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn fill_drift(&self, device: &wgpu::Device, queue: &wgpu::Queue, atlas: &crate::text::Atlas) -> FillDrift {
         self.submit_uploads();
         let pages: Vec<&wgpu::Texture> = std::iter::once(&self.atlas).chain(self.atlas_pages.iter().map(|(t, _)| t)).collect();

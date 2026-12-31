@@ -390,8 +390,13 @@ fn adding_a_folder_past_the_mounted_rows_reveals_and_focuses_its_field() {
 
 #[test]
 fn collapsed_sidebar_releases_its_rows_after_sliding_and_restores_the_scroll() {
-    for reduced in [false, true] {
+    use elaris_core::settings::ToolbarItem::{Menu, Spaces};
+
+    for (custom, reduced) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut state = AppState::new(Some("https://one.example/"));
+        if custom {
+            state.settings.toolbar.end = vec![Spaces, Menu];
+        }
         state.set_reduce_motion(reduced);
         for i in 1..35 {
             state
@@ -422,7 +427,7 @@ fn collapsed_sidebar_releases_its_rows_after_sliding_and_restores_the_scroll() {
         let reopened = window.presented(&key).unwrap().0[1];
         assert!(
             (reopened - position).abs() < 0.5,
-            "reduced={reduced}, y {position} -> {reopened}, scroll {before:?} -> {closed:?} -> {:?}",
+            "custom={custom}, reduced={reduced}, y {position} -> {reopened}, scroll {before:?} -> {closed:?} -> {:?}",
             scroll.get()
         );
     }

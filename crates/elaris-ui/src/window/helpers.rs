@@ -15,7 +15,6 @@ use super::*;
 #[inline(always)]
 pub(crate) fn covered_step<S: 'static>(rt: &mut Runtime<S>) { rt.covered_wake(); }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_wayland(event_loop: &ActiveEventLoop) -> bool {
     #[cfg(all(unix, not(target_os = "macos")))]
     return winit::platform::wayland::ActiveEventLoopExtWayland::is_wayland(event_loop);
@@ -31,7 +30,6 @@ pub(crate) fn is_wayland(event_loop: &ActiveEventLoop) -> bool {
 /// `DisplayTarget::Primary` is in. Elsewhere than macOS that's desktop pixels from the
 /// primary's origin over the window's scale, as `overlay::position` converts the other way.
 /// Wayland hides it.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn screen_origin(window: &Window) -> Option<(f32, f32)> {
     #[cfg(target_os = "macos")]
     return crate::platform::macos::content_origin(window);
@@ -47,7 +45,6 @@ pub(crate) fn screen_origin(window: &Window) -> Option<(f32, f32)> {
 /// Tells `rt` where `window`'s content is on screen: in points for `El::on_screen_layout`
 /// ([`screen_origin`]), and in desktop pixels for `Drag::screen_point`. True when that moved
 /// an `El::on_screen_layout` element.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn sync_screen_origin_core(rt: &mut RuntimeCore, window: &Window) -> bool {
     rt.set_window_pixels(window.inner_position().ok().map(|p| (p.x, p.y)));
     screen_origin(window).is_some_and(|o| rt.set_window_origin(o))
@@ -55,7 +52,6 @@ pub(crate) fn sync_screen_origin_core(rt: &mut RuntimeCore, window: &Window) -> 
 
 /// The scale an overlay draws at. On macOS, read from the panel AppKit shows, and before it's
 /// ordered in from the display holding most of its frame, where it will appear.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn backing_scale(window: &Window) -> f32 {
     #[cfg(target_os = "macos")]
     if let Some(scale) = crate::platform::macos::backing_scale(window) { return scale; }
@@ -73,7 +69,6 @@ pub(crate) fn pointer_button(button: MouseButton) -> crate::PointerButton {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn gesture_phase(phase: TouchPhase) -> crate::GesturePhase {
     match phase {
         TouchPhase::Started => crate::GesturePhase::Began,
@@ -101,7 +96,6 @@ pub(crate) fn touch_core_at(rt: &mut RuntimeCore, app: &mut dyn AppDriver, touch
 }
 
 /// Hands a winit touch to the runtime, timed on a clock that starts with the first touch.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn touch_core(rt: &mut RuntimeCore, app: &mut dyn AppDriver, touch: &winit::event::Touch) {
     static START: std::sync::OnceLock<crate::time::Instant> = std::sync::OnceLock::new();
     let time = START.get_or_init(crate::time::now).elapsed().as_secs_f64();

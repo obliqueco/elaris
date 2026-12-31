@@ -55,15 +55,12 @@ fn window_handle_queues_window_backdrop_requests_in_order() {
     handle.set_window_backdrop(WindowBackdrop::None);
 
     let events = handle.take_headless();
-    #[cfg(not(target_arch = "wasm32"))]
     {
         assert_eq!(events.len(), 3);
         assert!(matches!(events[0], WakeEvent::WindowBackdrop(0, WindowBackdrop::Mica)));
         assert!(matches!(events[1], WakeEvent::WindowBackdrop(0, WindowBackdrop::Acrylic)));
         assert!(matches!(events[2], WakeEvent::WindowBackdrop(0, WindowBackdrop::None)));
     }
-    #[cfg(target_arch = "wasm32")]
-    assert!(events.is_empty());
 }
 
 #[test]

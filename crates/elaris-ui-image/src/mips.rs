@@ -58,7 +58,6 @@ pub fn downsample_rgba_to(w: u32, h: u32, bytes: Vec<u8>, nw: u32, nh: u32) -> R
 
 /// Validates opaque sRGB RGB8 `bytes` and resamples them in linear light directly into opaque
 /// sRGB RGBA8 (`a = 255`) at `(nw, nh)`, avoiding a full-size RGBA8 intermediate buffer.
-#[cfg_attr(all(target_arch = "wasm32", not(feature = "png")), allow(dead_code))]
 pub(super) fn downsample_rgb_to_rgba(
     w: u32,
     h: u32,

@@ -1,5 +1,4 @@
 use super::super::*;
-#[cfg(not(target_arch = "wasm32"))]
 use super::TimingPool;
 use super::{Prepared, SurfaceRenderer};
 use bytemuck::{Pod, Zeroable};
@@ -102,12 +101,10 @@ fn write_uniform(
 }
 
 impl SurfaceRenderer {
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn supports_gpu_timing(&self) -> bool {
         self.timing_pool.is_some()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn gpu_timing_capabilities(&self) -> super::GpuTimingCapabilities {
         self.timing_pool.as_ref().map_or(super::GpuTimingCapabilities::default(), |pool| super::GpuTimingCapabilities {
             render_pass: true,
@@ -116,7 +113,6 @@ impl SurfaceRenderer {
     }
 
     pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, draws: &[SurfaceDraw], viewport: (u32, u32)) {
-        #[cfg(not(target_arch = "wasm32"))]
         {
             *self.queries_used.get_mut() = false;
             *self.render_pass_written.get_mut() = false;
@@ -279,7 +275,6 @@ impl SurfaceRenderer {
             count += 1;
         }
         self.draws.truncate(count);
-        #[cfg(not(target_arch = "wasm32"))]
         for (key, err) in self.importer.finish_prepare(Some(queue), Some(&self.completion)) {
             if let Some(d) = draws.iter().find(|d| d.surface.key() == key) {
                 d.surface.set_error(Some(err));
@@ -312,12 +307,10 @@ impl SurfaceRenderer {
         self.draws.is_empty() && !self.importer.has_pending_submit()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn request_gpu_timing(&mut self, requested: bool) {
         self.timing_requested = requested;
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn write_gpu_command_buffer_start(&self, encoder: &mut wgpu::CommandEncoder) {
         if !self.timing_requested {
             return;
@@ -335,25 +328,18 @@ impl SurfaceRenderer {
     /// Plain `Queue::submit` does not retain the timing slot and may let it be reused
     /// while the recorded pass is still in flight.
     pub fn timestamp_writes(&self) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            None
+        if self.draws.is_empty() && !self.timing_requested {
+            return None;
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if self.draws.is_empty() && !self.timing_requested {
-                return None;
+        self.queries.as_ref().map(|slot| {
+            self.queries_used.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.render_pass_written.store(true, std::sync::atomic::Ordering::Release);
+            wgpu::RenderPassTimestampWrites {
+                query_set: &slot.pool.queries,
+                beginning_of_pass_write_index: Some(slot.start),
+                end_of_pass_write_index: Some(slot.start + 1),
             }
-            self.queries.as_ref().map(|slot| {
-                self.queries_used.store(true, std::sync::atomic::Ordering::Relaxed);
-                self.render_pass_written.store(true, std::sync::atomic::Ordering::Release);
-                wgpu::RenderPassTimestampWrites {
-                    query_set: &slot.pool.queries,
-                    beginning_of_pass_write_index: Some(slot.start),
-                    end_of_pass_write_index: Some(slot.start + 1),
-                }
-            })
-        }
+        })
     }
 
     #[cfg(target_os = "windows")]
@@ -445,46 +431,11 @@ impl SurfaceRenderer {
         pass.set_bind_group(0, &self.draws[index].bind, &[]);
         pass.draw(0..4, 0..1);
     }
-    #[cfg(target_arch = "wasm32")]
-    pub fn submit(&self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) -> wgpu::SubmissionIndex {
-        let submitted_at = elaris_ui_core::time::now();
-        let drawn = || self.draws.iter().filter(|p| p.drawn.load(std::sync::atomic::Ordering::Relaxed));
-        let leases = drawn().filter_map(|p| p.imported._lease.clone()).collect();
-        let frames: Vec<_> = drawn()
-            .map(|p| {
-                (
-                    p.surface.clone(),
-                    FrameTiming {
-                        frame_id: p.imported.frame.id,
-                        submitted_at,
-                        completed_at: None,
-                        gpu_start_seconds: None,
-                        gpu_end_seconds: None,
-                    },
-                )
-            })
-            .collect();
-        for (surface, t) in &frames {
-            surface.report(t.clone());
-        }
-        if !frames.is_empty() {
-            encoder.on_submitted_work_done(move || {
-                let completed_at = elaris_ui_core::time::now();
-                for (surface, mut t) in frames {
-                    t.completed_at = Some(completed_at);
-                    surface.report(t);
-                }
-            });
-        }
-        self.importer.submit_leased(queue, encoder, leases)
-    }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn submit(&self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) -> wgpu::SubmissionIndex {
         self.submit_with_timing(queue, encoder, None)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn submit_profiled(
         &self,
         queue: &wgpu::Queue,
@@ -494,7 +445,6 @@ impl SurfaceRenderer {
         self.submit_with_timing(queue, encoder, Some(Box::new(complete)))
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn submit_with_timing(
         &self,
         queue: &wgpu::Queue,
@@ -671,7 +621,6 @@ impl SurfaceRenderer {
     }
 
     /// Decoded video pictures this submission drew may be written again once it's done.
-    #[cfg(not(target_arch = "wasm32"))]
     fn release_decoded(&self, queue: &wgpu::Queue) {
         #[cfg(target_os = "windows")]
         for p in self.draws.iter().filter(|p| p.drawn.load(std::sync::atomic::Ordering::Relaxed)) {
@@ -704,7 +653,7 @@ fn bind_group(
     })
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod abi_tests {
     use super::Uniforms;
 

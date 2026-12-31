@@ -58,7 +58,12 @@ fn prompt_tab(state: &AppState) -> Option<&Tab> {
         .as_ref()
         .map(|peek| peek.page.as_ref())
         .or_else(|| state.browser.active_tab())
-        .filter(|tab| tab.authentication.is_none() && !tab.page_covered)
+        .filter(|tab| {
+            tab.authentication.is_none()
+                && !tab.page_covered
+                && tab.page_dialog.is_none()
+                && tab.extension_prompt.is_none()
+        })
         .filter(|tab| shown_request(tab).is_some())
 }
 

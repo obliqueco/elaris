@@ -28,7 +28,7 @@ pub(crate) enum Outcome {
     /// Rendering could not prepare its target (e.g. a CPU-boot frame needs the GPU or lacked a
     /// buffer, or the web host rejected unsupported native surfaces) and deferred to the host's
     /// recovery path.
-    #[cfg(any(test, target_os = "windows", target_os = "linux", target_arch = "wasm32"))]
+    #[cfg(any(test, target_os = "windows", target_os = "linux"))]
     Aborted,
     /// A frame was drawn, submitted/presented, recorded on the clock and interaction tracker, and
     /// settled.
@@ -90,7 +90,6 @@ pub(crate) enum ReacquireReason {
     Reblend,
     /// A content-sized overlay's committed layout changed height; resize, re-place, and
     /// reconfigure its surface before re-acquiring so the new content presents in the same frame.
-    #[cfg(not(target_arch = "wasm32"))]
     ContentResize,
 }
 
@@ -114,7 +113,7 @@ pub(crate) enum PostStepCheck {
 #[derive(Debug)]
 pub(crate) enum RenderPrep<P> {
     Ready(P),
-    #[cfg(any(test, target_os = "windows", target_os = "linux", target_arch = "wasm32"))]
+    #[cfg(any(test, target_os = "windows", target_os = "linux"))]
     Abort,
 }
 
@@ -187,7 +186,7 @@ pub(crate) enum Event {
     ReacquireMissed(Missed),
     Synced,
     Prepared,
-    #[cfg(any(test, target_os = "windows", target_os = "linux", target_arch = "wasm32"))]
+    #[cfg(any(test, target_os = "windows", target_os = "linux"))]
     PrepareAborted,
     Rendered,
     Presented,
@@ -322,7 +321,7 @@ pub(crate) fn step(phase: &mut Phase, event: Event) -> Effects<Effect> {
             *phase = Phase::Rendering;
             Effects::one(Effect::Render)
         }
-        #[cfg(any(test, target_os = "windows", target_os = "linux", target_arch = "wasm32"))]
+        #[cfg(any(test, target_os = "windows", target_os = "linux"))]
         (Phase::Preparing, Event::PrepareAborted) => {
             *phase = Phase::Done(Outcome::Aborted);
             Effects::none()
@@ -582,7 +581,7 @@ pub(crate) fn run<H: FrameHost>(host: &mut H) -> Outcome {
             let Effects::One(Effect::Render) = step(&mut phase, Event::Prepared) else { unreachable!() };
             prepared
         }
-        #[cfg(any(test, target_os = "windows", target_os = "linux", target_arch = "wasm32"))]
+        #[cfg(any(test, target_os = "windows", target_os = "linux"))]
         RenderPrep::Abort => {
             let Effects::None = step(&mut phase, Event::PrepareAborted) else { unreachable!() };
             return phase.outcome();
@@ -653,13 +652,11 @@ pub(crate) fn prepare_gpu_resources(
 /// Vulkan device keep extra command buffers live (growing Mesa ANV's non-shrinking binding-table
 /// pool). D3D12 skips this to avoid Intel Iris Xe's post-poll cost, Metal uses Rune's native
 /// backend, and lost devices skip it so `poll` is never entered on a known-dead device.
-#[cfg(not(target_arch = "wasm32"))]
 #[inline]
 pub(crate) const fn should_poll_after_encoder(backend: wgpu::Backend, lost: bool) -> bool {
     matches!(backend, wgpu::Backend::Vulkan) && !lost
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[inline]
 fn create_frame_encoder_with<E>(
     backend: wgpu::Backend,
@@ -684,7 +681,6 @@ fn create_frame_encoder_with<E>(
 /// Taking the encoder before polling matters on NVIDIA Vulkan, where the preceding frame is often
 /// still in flight when `prepare_render` starts and polling before `create_command_encoder`
 /// causes per-submission command-buffer allocation churn.
-#[cfg(not(target_arch = "wasm32"))]
 #[inline]
 pub(crate) fn create_frame_encoder(gpu: &Gpu) -> wgpu::CommandEncoder {
     create_frame_encoder_with(

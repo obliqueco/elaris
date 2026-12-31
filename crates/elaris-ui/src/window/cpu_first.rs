@@ -48,12 +48,6 @@
 ///   Vulkan, painting degradable `NeedsGpu` features without their GPU-only modifier. Under
 ///   [`CpuFirst::Off`] or a pinned `WGPU_ADAPTER_NAME`, a transparent window returns the GPU
 ///   startup error without falling back to the CPU renderer.
-/// - **Web (`wasm32`)**: applies to full-window apps (`App::web_document` and inline
-///   `App::canvas_id` pages always start on the GPU). Under [`CpuFirst::Auto`], software/fallback
-///   WebGPU and WebGL2 adapters (`DeviceType::Cpu` / `isFallbackAdapter`, SwiftShader, `llvmpipe`)
-///   are rejected before creating a device so the page stays on the 2D CPU canvas (opt into
-///   software GPU rendering with [`CpuFirst::Off`] or `globalThis.RUNE_CPU_FIRST = "0"`). Under
-///   [`CpuFirst::Only`], the page stays on the 2D CPU canvas and never requests WebGPU or WebGL2.
 /// - **macOS and headless**: ignored (windows open on the GPU as before).
 ///
 /// ```no_run
@@ -143,7 +137,6 @@ impl CpuFirst {
     /// window, overlay, or earlier `NeedsGpu` window) does not pull a second opaque window onto
     /// the software GPU. Hardware pool GPUs, pinned adapters, transparent windows,
     /// `CpuFirst::Off`, and `CpuFirst::Only` follow [`Self::opens_on_cpu`].
-    #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(not(any(target_os = "windows", target_os = "linux", test)), allow(dead_code))]
     pub(crate) const fn opens_on_cpu_with_pool(
         self,
@@ -175,7 +168,6 @@ impl CpuFirst {
     ///   after a swapchain has been configured / on transient device errors.
     /// - Returns `true` only under `CpuFirst::Auto` or `CpuFirst::Only` with `Policy::Automatic`
     ///   on pre-swapchain failures (`SurfaceCreate`, `DeviceCreate`, `SurfaceUnsupported`).
-    #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     pub(crate) const fn transparent_gpu_fallback(
         self,
@@ -206,38 +198,10 @@ impl CpuFirst {
     ) -> bool {
         gpu_failed && reason.is_degradable()
     }
-
-    /// Resolves how a web page's frames start from this effective mode and page layout flags.
-    ///
-    /// Document and inline embedded canvases always start on the GPU; full-window apps follow
-    /// `self`.
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-    pub(crate) const fn web_start(self, document: bool, embedded: bool) -> WebStart {
-        if document || embedded {
-            return WebStart::GpuFirst;
-        }
-        match self {
-            Self::Auto => WebStart::CpuFirst,
-            Self::Only => WebStart::CpuOnly,
-            Self::Off => WebStart::GpuFirst,
-        }
-    }
-}
-
-/// How a web page's frames start: on the CPU until WebGPU/WebGL2 takes over (a full-window app
-/// under `CpuFirst::Auto`), on the CPU only (`CpuFirst::Only`), or on the GPU from the first
-/// frame (`CpuFirst::Off`, or a document/inline canvas).
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WebStart {
-    GpuFirst,
-    CpuFirst,
-    CpuOnly,
 }
 
 /// Threads the CPU renderer paints on: the UI thread and up to five workers that park between
 /// frames.
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(any(target_os = "windows", target_os = "linux", test)), allow(dead_code))]
 pub(in crate::window) fn painter_threads() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 6)

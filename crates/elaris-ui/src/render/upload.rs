@@ -71,28 +71,24 @@ impl Uploads {
     }
 
     /// Frees the gathered glyph atlas rectangle and `prepare_lists` scratch (`Renderer::give_back(true)`).
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn give_back_rect(&mut self) {
         self.atlas_rect = Vec::new();
         self.lists = Vec::new();
     }
 
     /// Frees the staging chunks kept for reuse (`Renderer::give_back`).
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn trim(&self) {
         if let Some(staging) = &self.staging { staging.trim(); }
         if let Some(frame_writes) = &self.frame_writes { frame_writes.trim(); }
     }
 
     /// Frees only oversized (> 4 MiB) staging chunks at idle rest, keeping <= 4 MiB chunks.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn trim_oversized(&self) {
         if let Some(staging) = &self.staging { staging.trim_oversized(); }
         if let Some(frame_writes) = &self.frame_writes { frame_writes.trim_oversized(); }
     }
 
     /// Whether any recyclable oversized staging chunks are in flight on the GPU.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn has_oversized_in_flight(&self) -> bool {
         self.staging.as_ref().is_some_and(Staging::has_oversized_in_flight)
             || self.frame_writes.as_ref().is_some_and(Staging::has_oversized_in_flight)
@@ -260,14 +256,13 @@ impl Renderer {
     /// Drops every uploaded image page's GPU texture and any layer bind groups referencing them.
     /// Returns whether any texture was held. The next `upload_images` recreates textures for pages
     /// still present in `ImageAtlas`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn clear_images(&mut self) -> bool {
         let had = self.images.iter().any(Option::is_some);
         if self.images.is_empty() && !had { return false; }
         self.images.clear();
         self.layers.clear_images();
         self.images_changed();
-        #[cfg(all(feature = "alloc-sites", not(target_arch = "wasm32")))]
+        #[cfg(feature = "alloc-sites")]
         self.report_pools();
         had
     }
@@ -276,7 +271,6 @@ impl Renderer {
     /// dimensions no longer match), keeping live pages resident. Drops layer image bind groups
     /// when anything changes so no layer target retains a reference to a freed texture. Returns
     /// whether any GPU image texture was dropped.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prune_images(&mut self, images: &ImageAtlas) -> bool {
         let mut dropped = false;
         let mut changed = self.images.len() > images.pages.len();
@@ -296,7 +290,7 @@ impl Renderer {
         if changed {
             self.layers.clear_images();
             self.images_changed();
-            #[cfg(all(feature = "alloc-sites", not(target_arch = "wasm32")))]
+            #[cfg(feature = "alloc-sites")]
             self.report_pools();
         }
         dropped
@@ -486,7 +480,7 @@ impl Renderer {
         if self.first_frame_submitted.load(Ordering::Acquire) {
             self.warm_effects(device);
         }
-        #[cfg(all(feature = "alloc-sites", not(target_arch = "wasm32")))]
+        #[cfg(feature = "alloc-sites")]
         self.report_pools();
     }
 
@@ -501,7 +495,6 @@ impl Renderer {
 
     /// Whether the native-surface pipeline is still compiling (`build_surfaces`), so the frame
     /// skipped drawing surfaces and must not be recorded as a presented resting frame.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn surfaces_pending(&self) -> bool {
         self.surfaces.is_none() && self.surfaces_building.is_some()
     }
@@ -540,7 +533,7 @@ impl Renderer {
     }
 
     pub fn prepare_surfaces(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, draws: &[crate::native_surface::SurfaceDraw], viewport: (u32,u32)) {
-        #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+        #[cfg(feature = "frame-profile")]
         let timing_requested = self.gpu_timing_requested;
         let built = match &self.surfaces_building {
             Some(building) => crate::native_surface::SurfaceRenderer::finish(device, building),
@@ -560,7 +553,7 @@ impl Renderer {
         }
         if let Some(s) = &mut self.surfaces {
             s.set_srgb_blend(self.srgb_blend);
-            #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+            #[cfg(feature = "frame-profile")]
             s.request_gpu_timing(timing_requested);
             if self.layers.additive.is_some() { s.add_plus_lighter(device, layers::FORMAT); }
             s.prepare(device,queue,draws,viewport);
@@ -725,7 +718,6 @@ impl Renderer {
     }
 
     /// The instances the buffer holds, when they are paint `paint`'s and `len` of them.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn held_instances(&self, paint: u64, len: usize) -> Option<&[Instance]> {
         (self.uploads.held_paint == Some(paint) && self.uploads.instances.len() == len).then_some(&self.uploads.instances[..])
     }

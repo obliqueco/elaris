@@ -8,5 +8,5 @@ allow-dbg-in-tests = true
 disallowed-methods = [
   { path = "std::env::var", reason = "use elaris_ui_core::env::var (or elaris_ui::env::var)" },
   { path = "std::time::SystemTime::now", reason = "use elaris_ui_core::time::system_now (or elaris_ui::time::system_now)" },
-  { path = "std::time::Instant::now", reason = "use elaris_ui_core::time::now (or elaris_ui::time::now) for wasm/headless clocks" },
+  { path = "std::time::Instant::now", reason = "use elaris_ui_core::time::now (or elaris_ui::time::now) for headless clocks" },
 ]

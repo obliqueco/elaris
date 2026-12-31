@@ -21,8 +21,6 @@
 //!   `org.freedesktop.portal.Background.RequestBackground` when the `dbus` feature is enabled;
 //!   `status` returns [`LoginItemStatus::Unsupported`] because the Background portal has no
 //!   read-only query method.
-//! - **Web**: no-op returning [`LoginItemStatus::Unsupported`] and
-//!   [`LoginItemError::Unsupported`].
 //!
 //! Every call may touch the filesystem, registry, or an OS daemon and can block. Never call it on
 //! the UI thread during frames or input; run it from `App::on_ready` or a background task
@@ -313,7 +311,6 @@ pub(crate) fn resolve_app_id(options: &LoginItemOptions) -> Result<String, Login
     if let Some(id) = crate::tooling::app_id() {
         return Ok(validate_app_id(id)?.to_owned());
     }
-    #[cfg(not(target_arch = "wasm32"))]
     if let Ok(exe) = std::env::current_exe()
         && let Some(stem) = exe.file_stem().and_then(|s| s.to_str())
         && let Ok(valid) = validate_app_id(stem)

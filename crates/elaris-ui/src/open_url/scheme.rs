@@ -134,7 +134,7 @@ impl<S: 'static> crate::AppHandle<S> {
     /// - Windows: writes `HKEY_CURRENT_USER\Software\Classes\<scheme>` (`URL Protocol`, and
     ///   `shell\open\command` running this executable with the link), replacing what another app
     ///   wrote there for the user.
-    /// - Linux and web: [`UrlSchemeError::Unsupported`], so the app can fall back.
+    /// - Linux: [`UrlSchemeError::Unsupported`], so the app can fall back.
     ///
     /// Headless runs and tests don't touch the system: they record the scheme for
     /// [`Runtime::take_url_scheme_requests`](crate::Runtime::take_url_scheme_requests) and answer

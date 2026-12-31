@@ -144,7 +144,6 @@ fn activate_queues_open_with_token_and_drops_empty_tokens() {
     assert!(matches!(&taken[3], WakeEvent::Window(0, WindowRequest::Open(Some(t))) if t == "xdg-token-2"));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn extract_startup_activation_token_takes_leading_activate_and_preserves_order() {
     // Leading activate token is extracted while surrounding non-window requests stay in order.
@@ -203,7 +202,6 @@ fn extract_startup_activation_token_takes_leading_activate_and_preserves_order()
     assert!(matches!(&rest[2], WakeEvent::Window(0, WindowRequest::Show)));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn callback_route_drains_pre_bind_requests_and_forwards_live_requests_and_readiness() {
     let handle = WindowHandle::new("prefs");
@@ -271,7 +269,6 @@ fn display_returns_none_when_unbound_or_headless_even_with_remembered_displays()
     crate::window::displays::reset();
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn bound_route_drains_pre_bind_requests_outside_lock_and_allows_reentrant_send() {
     let handle = WindowHandle::new("reentrant");
@@ -354,7 +351,6 @@ fn window_handle_tolerates_poisoned_route_and_window_mutexes() {
     assert_eq!(handle.scale(), None);
     assert_eq!(handle.restorable_state(), None);
 
-    #[cfg(not(target_arch = "wasm32"))]
     {
         handle.activate("poison-token");
         let events: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
@@ -374,7 +370,6 @@ fn window_handle_tolerates_poisoned_route_and_window_mutexes() {
 fn transient_outcome_is_none_without_live_window_and_stores_raw_state() {
     let handle = WindowHandle::new("chooser");
     assert_eq!(handle.transient_outcome(), None);
-    #[cfg(not(target_arch = "wasm32"))]
     {
         handle.set_transient_outcome(Some(crate::TransientOutcome::Applied));
         assert_eq!(

@@ -542,14 +542,12 @@ fn tree_json_reports_the_pointer_and_the_cursor_on_the_element_it_is_read_from()
 
 /// A sink that holds every write until its gate opens, as a disk that stalls does, and says which
 /// thread wrote each piece.
-#[cfg(not(target_arch = "wasm32"))]
 struct GatedSink {
     gate: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     #[allow(clippy::type_complexity)]
     written: std::sync::Arc<std::sync::Mutex<Vec<(std::thread::ThreadId, Vec<u8>)>>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl std::io::Write for GatedSink {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let (open, opened) = &*self.gate;
@@ -566,7 +564,6 @@ impl std::io::Write for GatedSink {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn trace_lines_are_written_by_another_thread_and_a_stalled_disk_holds_no_frame() {
     use std::io::Write;
@@ -601,7 +598,6 @@ fn trace_lines_are_written_by_another_thread_and_a_stalled_disk_holds_no_frame()
     assert!(written.iter().all(|(thread, _)| *thread != frames_thread && *thread != std::thread::current().id()), "the sink is written by the writer's own thread");
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn trace_file_holds_every_line_after_a_flush_and_after_the_drop() {
     use std::io::Write;

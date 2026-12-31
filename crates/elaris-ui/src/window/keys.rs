@@ -208,81 +208,11 @@ pub(crate) fn key_base(event: &winit::event::KeyEvent, m: ModifiersState) -> Opt
             _ => None,
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        web_key_base(&event.logical_key, map_mods(m))
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux", target_arch = "wasm32")))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = (event, m);
         None
     }
-}
-
-/// Derives `Tx::key_base()` from a browser `KeyboardEvent.key` (`WKey`) and its held modifiers.
-///
-/// Browsers expose no synchronous `key_without_modifiers`:
-/// - `Space` always maps to `' '` (a composed Space such as macOS Option+Space arrives as
-///   `"\u{00a0}"`, not `NamedKey::Space`).
-/// - With Alt/Option/AltGr held, `key` may be a composed character (`"å"`, `"@"`, `"€"`), so
-///   return `None`.
-/// - Without Alt, an unshifted single non-control character is the key's unmodified character,
-///   lowercased so CapsLock still yields `'a'` / `'ö'` while unshifted punctuation stays intact.
-/// - With Shift (and no Alt), only a single alphabetic character is accepted and lowercased
-///   (`'A'` -> `'a'`, `'Ö'` -> `'ö'`, `'М'` -> `'м'`), leaving shifted punctuation and digits
-///   (`'+'` from `Shift+=`, `'{'` from `Shift+[`, `'/'` from German `Shift+7`, `'¿'` from
-///   Spanish `Shift+¡`) as `None` so `Chord::matches_tx` never mistakes them for unmodified keys.
-/// - Dead keys, named keys, control characters, and multi-character strings return `None`.
-#[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) fn web_key_base(logical: &WKey, mods: Mods) -> Option<char> {
-    match logical {
-        WKey::Named(winit::keyboard::NamedKey::Space) => Some(' '),
-        WKey::Character(s) => web_char_base(s, mods),
-        _ => None,
-    }
-}
-
-/// Same rule as [`web_key_base`] for a raw DOM `KeyboardEvent.key` string (`bridge.js` -> `web_key`).
-#[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) fn web_key_base_str(name: &str, mods: Mods) -> Option<char> {
-    if name == " " {
-        return Some(' ');
-    }
-    web_char_base(name, mods)
-}
-
-#[cfg(any(test, target_arch = "wasm32"))]
-fn web_char_base(s: &str, mods: Mods) -> Option<char> {
-    if mods.alt {
-        return None;
-    }
-    let mut chars = s.chars();
-    let c = chars.next().filter(|_| chars.next().is_none())?;
-    if c.is_control() {
-        return None;
-    }
-    if mods.shift && !c.is_alphabetic() {
-        return None;
-    }
-    Some(crate::input::chord::lower(c))
-}
-
-#[cfg(test)]
-pub(super) fn map_web_winit_key(
-    physical: PhysicalKey,
-    logical: &WKey,
-    text: Option<&str>,
-    shift: bool,
-    ctrl: bool,
-    alt: bool,
-    meta: bool,
-) -> (Option<KeyEvent>, Option<char>) {
-    let mods = crate::input::key_table::web_mods(shift, ctrl, alt, meta);
-    let mut ev = map_parts_with_mods(false, physical, logical, text, mods, meta);
-    if let Some(ev) = &mut ev {
-        remap_non_ascii_command(ev, physical);
-    }
-    (ev, web_key_base(logical, mods))
 }
 
 #[cfg(test)]

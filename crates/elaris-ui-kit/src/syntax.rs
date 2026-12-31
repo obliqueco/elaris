@@ -1,6 +1,5 @@
 //! Syntax highlighting for code: kinds of token ([`Syntax`]) over byte ranges, coloured by a
-//! [`SyntaxTheme`]. [`Markdown`](crate::Markdown) colours its code fences with it, and the same
-//! output paints any other text, such as code in a composer or a diff.
+//! [`SyntaxTheme`]. The same output paints any text, such as code in an editor or a diff.
 //!
 //! ```
 //! # use elaris_ui_kit::{Kit, syntax::{Highlight, Highlighter, SyntaxTheme}};
@@ -678,7 +677,7 @@ thread_local! {
     };
 }
 
-/// A cheap content hash, shared with Markdown's block and inline keys.
+/// A cheap content hash.
 pub(crate) fn hash_of(v: impl Hash) -> u64 {
     let mut h = DefaultHasher::new();
     v.hash(&mut h);

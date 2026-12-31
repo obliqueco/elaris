@@ -3,9 +3,45 @@
 use super::*;
 
 #[test]
+fn a_floating_sidebar_skips_an_empty_dock_row_but_keeps_custom_controls() {
+    use elaris_core::settings::ToolbarItem;
+
+    let mut state = AppState::new(Some("one.example"));
+    state.sidebar.collapsed = true;
+    let mut runtime = peeking_runtime(state);
+    assert!(element_rect(&runtime, "sidebar-peek").is_some());
+    assert!(element_rect(&runtime, "downloads-button").is_some());
+    assert!(element_rect(&runtime, "toolbar-menu").is_some());
+    assert!(element_rect(&runtime, "space-dock").is_none());
+    assert!(element_rect(&runtime, "sidebar-bottom-controls").is_none());
+
+    runtime.update(|state, _| state.settings.toolbar.end.push(ToolbarItem::History));
+    settle(&mut runtime);
+    assert!(element_rect(&runtime, "sidebar-bottom-controls").is_some());
+    assert!(element_rect(&runtime, "toolbar-history").is_some());
+
+    runtime.update(|state, _| state.settings.toolbar.end = vec![ToolbarItem::Spacer]);
+    settle(&mut runtime);
+    assert!(element_rect(&runtime, "sidebar-bottom-controls").is_some());
+    assert!(element_rect(&runtime, "toolbar-spacer-end-0").is_some());
+
+    runtime.update(|state, tx| {
+        state.settings.toolbar.end.clear();
+        state.open_toolbar_customize(tx);
+    });
+    settle(&mut runtime);
+    assert!(element_rect(&runtime, "sidebar-bottom-controls").is_some());
+    assert!(element_rect(&runtime, "toolbar-end-slot").is_some());
+}
+
+#[test]
 fn the_space_menu_and_its_editor_hold_the_floating_sidebar_until_dismissal() {
     for side in [SidebarSide::Left, SidebarSide::Right] {
         let mut state = AppState::new(Some("elaris://settings"));
+        state
+            .browser
+            .create_space("Work", None, None, state.browser.active_profile())
+            .unwrap();
         state.settings.sidebar_side = side;
         state.sidebar.collapsed = true;
         let mut runtime = peeking_runtime(state);
@@ -38,6 +74,10 @@ fn the_space_menu_and_its_editor_hold_the_floating_sidebar_until_dismissal() {
 #[test]
 fn new_space_from_the_floating_sidebar_shows_a_usable_creator() {
     let mut state = AppState::new(Some("elaris://settings"));
+    state
+        .browser
+        .create_space("Work", None, None, state.browser.active_profile())
+        .unwrap();
     state.sidebar.collapsed = true;
     state.settings.sidebar_collapsed = true;
     let mut runtime = peeking_runtime(state);

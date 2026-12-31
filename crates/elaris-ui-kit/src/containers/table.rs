@@ -708,8 +708,7 @@ struct ColumnDrag {
     from: f32,
 }
 
-/// A table's metrics and colours. [`TableStyle::from_kit`] takes them from the theme;
-/// `MarkdownStyle::table_like` draws Markdown tables with the same font, padding and rules.
+/// A table's metrics and colours. [`TableStyle::from_kit`] takes them from the theme.
 #[derive(Clone, Copy, Debug)]
 pub struct TableStyle {
     pub row_height: f32,

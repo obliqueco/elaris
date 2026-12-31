@@ -27,7 +27,6 @@ pub(crate) use display::macos_visible_frame_to_work_area;
 pub(crate) use display::native_bounds_for;
 pub(crate) use erased::{flatten, has_opened, take_opened, validate};
 pub(crate) use limits::WindowSizeLimits;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use limits::{SizeLimitOp, plan_size_limit_ops};
 #[cfg(test)]
 pub(crate) use options::needs_no_redirection_bitmap;
@@ -122,9 +121,6 @@ impl<S: 'static> WindowSpec<S> {
         /// let _ = spec;
         /// ```
         reveal_fps(fps: f32);
-        /// Mount this window onto an existing `<canvas id="…">` on web, like [`App::canvas_id`].
-        /// Ignored on native.
-        canvas_id(id: impl Into<String>);
         /// Size this window's height to its content, like `App::fit_content_height`.
         fit_content_height();
         /// Which edge or corner stays fixed when Rune resizes this window, like [`App::resize_anchor`].

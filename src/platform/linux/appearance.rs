@@ -314,7 +314,7 @@ pub(crate) fn start() {
 }
 
 pub(crate) fn sync(settings: &mut Settings) -> bool {
-    if !settings.follow_desktop_accent && !settings.follow_desktop_font {
+    if settings.accent_chosen && !settings.follow_desktop_font {
         return false;
     }
     desktop().apply(settings)
@@ -330,7 +330,7 @@ impl Appearance {
             settings.font.clone_from(font);
             changed = true;
         }
-        if settings.follow_desktop_accent && settings.desktop_accent != self.accent {
+        if !settings.accent_chosen && settings.desktop_accent != self.accent {
             settings.desktop_accent = self.accent;
             changed = true;
         }

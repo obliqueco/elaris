@@ -1,5 +1,4 @@
 //! Text slicing, inline link runs, and inline/flowed run merging for the web DOM mirror.
-#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 use super::{A11yItem, A11yRun, round1};
 

@@ -166,7 +166,6 @@ mod tests {
         assert_eq!(Track::constant(1.0).settle_at(), 0.0);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn wgsl_spring_layouts_match_rust() {
         use wgpu::naga::{

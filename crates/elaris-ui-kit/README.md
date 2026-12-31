@@ -47,7 +47,7 @@ See rustdoc on each builder and the examples under `crates/elaris-ui-kit/example
   and inline `.shortcut(..)`), `IconButton`, `Switch` (compact, standard, `.flat()`),
   `SegmentedControl` (icons, badges, `.as_tabs()`), `Checkbox`, `RadioGroup`/`RadioItem`,
   `Slider`, `ColorPicker`, `TimeField`, `DateTimeField`, `TabStrip` (with `TabGroup` drag reorder
-  and tear-out), `LineChart`, `BarChart`, `Badge`, `Keybind`, `Divider`, `Card`, `Accordion`,
+  and tear-out), `Badge`, `Keybind`, `Divider`, `Card`, `Accordion`,
   `Collapsible`, `Spinner`, `Loader`, `Progress`, `ProgressCircle`, and `ScrollBarStyle`
   (`.scroll_bar(&k)`, `.scroll_bars_xy(&k)`, `windows` preset, and `row_pitch` with zero view
   commits per scroll frame).
@@ -72,16 +72,8 @@ See rustdoc on each builder and the examples under `crates/elaris-ui-kit/example
   + `TableState` support sticky resizable/reorderable headers (`TableColumn::label` for icon
   headers), sorting, `scroll_bar(true)`, `selectable_cells(true)`, `scroll_wide(true)` with
   sideways arrow keys, `frozen_columns`, and `virtual_columns` across 100k+ rows (`--example table`).
-- **Markdown (feature `markdown`):** streaming-friendly CommonMark + GFM tables (`Markdown::new`),
-  cross-block `selectable(true)` copy, `markdown::find` byte-range highlights, `MissingImage`
-  fallback modes, `diff` fences, 80-language build-time syntax highlighting via `elaris_ui_kit::syntax`
-  (`elaris-ui-highlights`), and 17 native diagram types via `mermaid` fences (feature `mermaid`,
-  `elaris-ui-mermaid`).
-- **Diff (`elaris_ui_kit::diff`):** `diff::parse` and `FileDiff::from_texts` feed a virtualized
-  `DiffView` supporting unified and split modes (wrapped via `set_wrap(true)` or unwrapped with
-  horizontal `scroll_bar(true)`), word-level highlights, syntax colouring, expandable context
-  folds, sticky file headers, line-range selection, and inline review annotations
-  (`cargo run -p elaris-ui-kit --example diff`).
+- **Syntax highlighting (`elaris_ui_kit::syntax`):** 80 languages, built in through
+  `elaris-ui-highlights`.
 
 ### Accessibility
 

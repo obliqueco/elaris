@@ -56,7 +56,7 @@ const RECOLOURED_MAX: usize = 256;
 
 /// One self-copy on a retained surface: copy `width × height` pixels from `(src_x, src_y)` to
 /// `(dst_x, dst_y)`.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScrollBlit {
     pub src_x: u32,
@@ -69,7 +69,7 @@ pub(crate) struct ScrollBlit {
 
 /// How a host with a retained surface updates it from a painted frame: an optional self-blit of
 /// the scrolled region followed by uploading `uploads` from the CPU buffer.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UploadPlan<'a> {
     pub blit: Option<ScrollBlit>,
@@ -162,7 +162,7 @@ impl CpuPainter {
     /// How a host with a retained surface updates it for `painted` on a `size` surface: when the
     /// frame scrolled cleanly, returns the in-surface blit and the dirty-only rectangles to upload;
     /// otherwise returns no blit and `painted.rects`.
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(test)]
     pub(crate) fn upload_plan<'a>(&'a self, painted: &'a Painted, size: (u32, u32)) -> UploadPlan<'a> {
         match scroll_blit(painted.scrolled, size) {
             Some(blit) => UploadPlan { blit: Some(blit), uploads: &self.dirty_rects },
@@ -384,7 +384,7 @@ fn propagate_blur_damage(bins: &Bins, dirty: &mut [bool]) {
 }
 
 /// Validates `scrolled` against a `size` surface and turns it into source/destination copy bounds.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(test)]
 fn scroll_blit(scrolled: Option<([u32; 4], i32)>, size: (u32, u32)) -> Option<ScrollBlit> {
     let ([x0, y0, x1, y1], dy) = scrolled?;
     if dy == 0 || x1 <= x0 || y1 <= y0 || x1 > size.0 || y1 > size.1 {

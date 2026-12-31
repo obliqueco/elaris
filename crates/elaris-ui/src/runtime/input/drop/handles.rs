@@ -104,9 +104,7 @@ impl RuntimeCore {
     }
 
     /// Whether the most recent file drop was claimed by a Rune drop target (and clears the flag).
-    /// Used by the web host to fall back to focused text-field file paste only when no drop
-    /// target claimed the drop.
-    #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn take_last_drop_claimed(&mut self) -> bool {
         std::mem::take(&mut self.pointer.file_drag.last_drop_claimed)
     }

@@ -187,7 +187,7 @@ pub(crate) struct HostState {
     #[cfg(target_os = "windows")]
     pub(in crate::runtime) tablet_setting_gen: u64,
     /// Host-supplied safe-area insets `[top, right, bottom, left]` in logical points
-    /// (`Runtime::set_safe_area`); `None` falls back to browser insets on wasm32 or `[0.0; 4]`.
+    /// (`Runtime::set_safe_area`); `None` falls back to `[0.0; 4]`.
     pub(in crate::runtime) safe_area: Option<[f32; 4]>,
     /// Bottom overlap of an on-screen software keyboard in logical points
     /// (`Runtime::set_keyboard_inset`), kept separate from `safe_area` so edge-drag bands stay
@@ -457,7 +457,6 @@ impl HostState {
     }
 
     #[inline]
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) const fn fit_height(&self) -> bool {
         matches!(self.content_sizing, crate::ContentSizing::FitHeight)
     }
@@ -552,7 +551,6 @@ pub(crate) enum Latched<T> {
 }
 
 enum LatchedEvent<T> {
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Seed(T),
     Set(T),
     TakeChange,
@@ -561,7 +559,6 @@ enum LatchedEvent<T> {
 
 impl<T: PartialEq> Latched<T> {
     /// Seeds the initial creation-time value before any `Tx` update runs.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn seed(&mut self, value: T) {
         *self = std::mem::take(self).step(LatchedEvent::Seed(value)).0;
     }
@@ -670,7 +667,6 @@ impl FitWindow {
     }
 
     /// Arms or clears one-shot centring on the first content-fit commit after native creation.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn set_center_on_first_fit(&mut self, on: bool) {
         self.center_on_first_fit = on;
     }
@@ -732,7 +728,6 @@ impl RuntimeCore {
 
     /// The root's natural `(width, height)` in window points (view points times `Cx::zoom`),
     /// measured without committing or firing `apply`, `on_layout`, `on_ready`, `poll`, or timers.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn measure_content(&mut self, app: &dyn ViewDriver) -> (f32, f32) {
         let measured = self.measure_pass(app, &Tx::default(), false);
         let zoom = measured.zoom;
@@ -743,7 +738,7 @@ impl RuntimeCore {
 
     /// The last committed root element's target `(width, height)` in window points from Taffy
     /// layout (not interpolated spring rects).
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     pub(crate) fn committed_content_size(&self) -> Option<(f32, f32)> {
         let root = self.tree.nodes.first()?;
         Some((root.local.w * self.host.zoom.k, root.local.h * self.host.zoom.k))
@@ -769,13 +764,11 @@ impl RuntimeCore {
     }
 
     /// Takes a latched `Tx::request_urgent_frame` request for the host.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn take_urgent_frame(&mut self) -> bool {
         std::mem::take(&mut self.host.urgent_frame)
     }
 
     /// Takes a latched `Tx::hold_frame` request for the host.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn take_hold_frame(&mut self) -> Option<std::time::Duration> {
         self.host.hold_frame.take()
     }

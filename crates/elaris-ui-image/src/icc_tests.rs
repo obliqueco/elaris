@@ -285,7 +285,6 @@ fn apng_converts_every_frame_from_display_p3_to_srgb() {
     assert_eq!(frames[0][0].pixels, expected_f1.mips[0].pixels, "APNG frame 1 converted to sRGB");
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn jpeg_converts_display_p3_with_exif_orientation() {
     use image::ImageEncoder;
@@ -319,7 +318,6 @@ fn jpeg_converts_display_p3_with_exif_orientation() {
     );
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn build_lossless_gif(palette: &[[u8; 3]; 8], frames: &[&[u8]], icc: Option<&[u8]>) -> Vec<u8> {
     let w = frames[0].len() as u16;
     let h = 1u16;
@@ -374,7 +372,6 @@ fn build_lossless_gif(palette: &[[u8; 3]; 8], frames: &[&[u8]], icc: Option<&[u8
     out
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn gif_still_and_animated_convert_every_frame_from_display_p3_to_srgb() {
     let palette: [[u8; 3]; 8] = [
@@ -414,7 +411,6 @@ fn gif_still_and_animated_convert_every_frame_from_display_p3_to_srgb() {
     );
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn push_riff_chunk(out: &mut Vec<u8>, fourcc: &[u8; 4], payload: &[u8]) {
     out.extend_from_slice(fourcc);
     out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
@@ -424,7 +420,6 @@ fn push_riff_chunk(out: &mut Vec<u8>, fourcc: &[u8; 4], payload: &[u8]) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn encode_webp_vp8l_chunk(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     use image::ImageEncoder;
     let mut still = Vec::new();
@@ -435,7 +430,6 @@ fn encode_webp_vp8l_chunk(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     still[12..].to_vec()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn build_animated_webp(w: u32, h: u32, frame0: &[u8], frame1: &[u8], icc: Option<&[u8]>) -> Vec<u8> {
     let mut body = b"WEBP".to_vec();
     let mut vp8x = [0u8; 10];
@@ -465,7 +459,6 @@ fn build_animated_webp(w: u32, h: u32, frame0: &[u8], frame1: &[u8], icc: Option
     riff
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn webp_still_and_animated_convert_from_display_p3_to_srgb() {
     use image::ImageEncoder;
@@ -576,7 +569,6 @@ fn load_scaled_converts_display_p3_rgb_png_and_exif_jpeg_to_srgb() {
     );
     assert!(scaled_rgb.mips[0].pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
 
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let solid_rgb = [0u8, 200, 0].repeat(64 * 32);
         let mut encoded = Vec::new();

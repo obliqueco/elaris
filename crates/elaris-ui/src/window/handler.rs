@@ -1,10 +1,8 @@
 //! The `ApplicationHandler` itself: resume, user and window events, device motion, the idle
 //! turn and exit.
 
-#[cfg(not(target_arch = "wasm32"))]
 use super::*;
 
-#[cfg(not(target_arch = "wasm32"))]
 impl ApplicationHandler<WakeEvent> for Windows {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         self.guard(event_loop, |this| {
@@ -123,7 +121,7 @@ impl ApplicationHandler<WakeEvent> for Windows {
                     return;
                 }
                 WakeEvent::QuitRequest => { this.quit_request(event_loop); this.cleanup(event_loop); return; }
-                WakeEvent::Turn => { #[cfg(not(target_arch = "wasm32"))] this.turn(event_loop); return; }
+                WakeEvent::Turn => { this.turn(event_loop); return; }
                 WakeEvent::FileDrop => return,
                 WakeEvent::AppColorScheme => {
                     for host in this.hosts.iter_mut().flatten() {
@@ -186,7 +184,6 @@ impl ApplicationHandler<WakeEvent> for Windows {
         self.guard(event_loop, |this| {
             let _handling = crate::quit::handling();
             // The last window's close ends a fast-exiting app: the window can go at once.
-            #[cfg(not(target_arch = "wasm32"))]
             if matches!(event, WindowEvent::CloseRequested) && crate::quit::fast_exit_hook().is_some()
                 && !this.hosts.iter().flatten().any(|h| !h.owns(id) && !h.finished() && h.keeps_loop())
                 && let Some(host) = this.hosts.iter_mut().flatten().find(|h| h.owns(id) && h.keeps_loop())
@@ -324,7 +321,6 @@ impl ApplicationHandler<WakeEvent> for Windows {
         }
         let _handling = crate::quit::handling();
         crate::marks::mark("loop.exiting");
-        #[cfg(not(target_arch = "wasm32"))]
         crate::render::cancel_prewarm();
         #[cfg(all(unix, not(target_os = "macos")))]
         if self.display_error.is_none()
@@ -336,10 +332,7 @@ impl ApplicationHandler<WakeEvent> for Windows {
         let has_display_error = self.display_error.is_some();
         #[cfg(not(all(unix, not(target_os = "macos"))))]
         let has_display_error = false;
-        #[cfg(not(target_arch = "wasm32"))]
         let fast_hook = crate::quit::fast_exit_hook();
-        #[cfg(target_arch = "wasm32")]
-        let fast_hook: Option<fn()> = None;
         #[cfg(debug_assertions)]
         {
             let error_exit = app_events::is_error_exit(
@@ -373,7 +366,6 @@ impl ApplicationHandler<WakeEvent> for Windows {
             },
             crate::quit::send,
         );
-        #[cfg(not(target_arch = "wasm32"))]
         if step == app_events::ExitStep::FastExit && let Some(last) = fast_hook {
             app_events::prepare_fast_exit_wayland(&mut self.hosts, event_loop);
             crate::quit::end_fast(last);
@@ -387,7 +379,6 @@ impl ApplicationHandler<WakeEvent> for Windows {
             &mut self.hosts,
             matches!(step, app_events::ExitStep::Orderly { relaunch: true }),
             || {
-                #[cfg(not(target_arch = "wasm32"))]
                 crate::tray::remove_all();
             },
             || {

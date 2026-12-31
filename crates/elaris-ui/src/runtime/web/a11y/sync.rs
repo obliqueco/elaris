@@ -1,11 +1,10 @@
-//! Web accessibility mirror dirty tracking, scroll digests, schedule events, and patch/snapshot sync.
-#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+//! Web accessibility mirror dirty tracking, scroll digests, and patch/snapshot sync.
 
 use std::hash::{Hash, Hasher};
 
 use serde_json::Value;
 
-use super::{A11yItem, A11yMirror, FrameStamp, RuntimeCore, schedule};
+use super::{A11yItem, A11yMirror, RuntimeCore};
 
 /// While motion runs (a sheet sliding in, a panel opening), how often the mirror follows what's
 /// drawn. Its boxes are the drawn ones, so a build at the commit alone keeps a sliding element
@@ -13,9 +12,6 @@ use super::{A11yItem, A11yMirror, FrameStamp, RuntimeCore, schedule};
 const MOVING_EVERY: f64 = 0.1;
 
 impl RuntimeCore {
-    #[cfg(test)]
-    pub(super) fn scroll_digest_for_test(&self) -> u64 { self.scroll_digest() }
-
     fn scroll_digest(&self) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         // A page hands horizontal scrolling to the DOM, whose container scrolls its own children:
@@ -33,16 +29,6 @@ impl RuntimeCore {
         entries.sort_unstable_by_key(|e| e.0);
         entries.hash(&mut h);
         h.finish()
-    }
-
-    /// The page's horizontal scroll viewports: their paths and how far each is scrolled right.
-    /// The browser's mirror holds the containers, so the DOM keeps an offset Rune scrolls too.
-    pub(crate) fn page_scroll_x(&self) -> Vec<(String, f32)> {
-        if self.host.page.is_none() { return Vec::new(); }
-        self.tree.nodes.iter()
-            .filter(|n| n.scroll_axes == crate::el::ScrollAxes::X)
-            .filter_map(|n| self.scroll.scrolls.get(&n.id).map(|st| (n.path.clone(), st.x.offset as f32)))
-            .collect()
     }
 
     /// Digest of `positioned_text` drawn sizes and `live_scale` factors so zero-commit zoom
@@ -92,68 +78,6 @@ impl RuntimeCore {
             || follow
     }
 
-    /// Whether any scroll viewport has ongoing scroll motion right now.
-    pub(crate) fn web_a11y_scroll_active(&self) -> bool {
-        self.a11y_scroll_active()
-    }
-
-    /// Builds the [`schedule::ScheduleEvent::Frame`] input for the web host and tests alike.
-    ///
-    /// Reports whether scroll motion is active or scroll / `CommitWhy::VIRTUAL` movement occurred
-    /// on *this* frame (compared against the previous frame's stamp), not how stale the unflushed
-    /// mirror is.
-    pub(crate) fn web_a11y_frame_event(
-        &self,
-        mirror: &mut A11yMirror,
-        now: crate::time::Instant,
-        document: bool,
-    ) -> schedule::ScheduleEvent {
-        let dirty = self.web_a11y_needs_sync(mirror);
-        let cur = FrameStamp {
-            commits: self.commit.commits,
-            non_virtual_commits: self.commit.non_virtual_commits,
-            scroll_digest: self.scroll_digest(),
-        };
-        let prev = mirror.last_frame.replace(cur);
-        let frame_scroll_moved = prev.is_some_and(|p| {
-            p.scroll_digest != cur.scroll_digest
-                || (p.commits != cur.commits && p.non_virtual_commits == cur.non_virtual_commits)
-        });
-        schedule::ScheduleEvent::Frame {
-            now,
-            document,
-            dirty,
-            scrolling: self.web_a11y_scroll_active() || frame_scroll_moved,
-            non_virtual_commit: cur.non_virtual_commits != mirror.non_virtual_commits,
-        }
-    }
-
-    /// Builds the [`schedule::ScheduleEvent::SettleDue`] input for the web host and tests alike.
-    pub(crate) fn web_a11y_settle_event(
-        &self,
-        attempt: crate::machine::Attempt,
-        now: crate::time::Instant,
-    ) -> schedule::ScheduleEvent {
-        schedule::ScheduleEvent::SettleDue {
-            attempt,
-            now,
-            scrolling: self.web_a11y_scroll_active(),
-        }
-    }
-
-    /// Builds the [`schedule::ScheduleEvent::IdleDue`] input for the web host and tests alike.
-    pub(crate) fn web_a11y_idle_event(
-        &self,
-        attempt: crate::machine::Attempt,
-        now: crate::time::Instant,
-    ) -> schedule::ScheduleEvent {
-        schedule::ScheduleEvent::IdleDue {
-            attempt,
-            now,
-            scrolling: self.web_a11y_scroll_active(),
-        }
-    }
-
     /// Builds and diffs the mirror against what was previously sent, returning a compact
     /// incremental patch JSON (`{ "p": 1, "d"?, "u"?, "o"? }`) or `None` when nothing changed.
     pub(crate) fn web_a11y_patch<'a>(&self, mirror: &'a mut A11yMirror) -> Option<&'a str> {
@@ -165,17 +89,11 @@ impl RuntimeCore {
         mirror.moving = self.animating;
         mirror.built_at = self.clock;
         mirror.commits = self.commit.commits;
-        mirror.non_virtual_commits = self.commit.non_virtual_commits;
         mirror.live_text_gen = self.frame.live_text_gen;
         mirror.viewport = self.mirror_viewport();
         mirror.zoom = self.zoom().to_bits();
         mirror.scroll_digest = sd;
         mirror.positioned_digest = pd;
-        mirror.last_frame = Some(FrameStamp {
-            commits: self.commit.commits,
-            non_virtual_commits: self.commit.non_virtual_commits,
-            scroll_digest: sd,
-        });
         let root_dir = self.web_a11y_root_dir();
         let root_lang = self.web_a11y_root_lang();
         mirror.root_dir = Some(root_dir);
@@ -206,7 +124,6 @@ impl RuntimeCore {
         mirror.moving = moving;
         mirror.built_at = self.clock;
         mirror.commits = self.commit.commits;
-        mirror.non_virtual_commits = self.commit.non_virtual_commits;
         mirror.live_text_gen = self.frame.live_text_gen;
         mirror.viewport = vp;
         mirror.zoom = zoom;

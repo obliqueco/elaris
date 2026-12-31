@@ -19,8 +19,6 @@ mod swiftui;
 
 #[path = "build/consts.rs"]
 mod consts;
-#[path = "src/render/wgsl_minify.rs"]
-mod wgsl_minify;
 
 use consts::{WgslSources, parse_shader_consts};
 
@@ -36,7 +34,6 @@ fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=build/consts.rs");
     x11_cfg();
-    println!("cargo::rerun-if-changed=src/render/wgsl_minify.rs");
     // Paths are from the package's folder, where cargo runs this.
     let read = |path: &str| {
         println!("cargo::rerun-if-changed={path}");
@@ -115,31 +112,20 @@ fn main() {
     stale("The precompiled Metal Windfoil shader (uber_windfoil.metallib)", recorded("src/render/uber/windfoil_hash.rs", "WINDFOIL_WGSL_BLAKE3"),
         &windfoil_hash, "scripts/precompile-metal-shaders.sh on a Mac");
 
-    let is_wasm = std::env::var_os("CARGO_CFG_TARGET_ARCH").as_deref() == Some(std::ffi::OsStr::new("wasm32"));
-    let embed = |src: &str| if is_wasm { wgsl_minify::minify(src) } else { src.to_owned() };
-    let clip_embed = embed(&clip_wgsl);
-    let shader_embed = embed(&shader_wgsl);
-    let outline_embed = embed(&outline_wgsl);
-    let layer_blur_embed = embed(&layer_blur_wgsl);
-    let backdrop_blur_embed = embed(&backdrop_blur_wgsl);
-    let backdrop_composite_embed = embed(&backdrop_composite_wgsl);
-    let surface_alpha_embed = embed(&surface_alpha_wgsl);
-    let glyph_branch = if is_wasm { wgsl_minify::minify(GLYPH_BRANCH) } else { GLYPH_BRANCH.to_owned() };
-    let outline_branch = if is_wasm { wgsl_minify::minify(OUTLINE_BRANCH) } else { OUTLINE_BRANCH.to_owned() };
-    assert!(shader_embed.matches(&glyph_branch).count() == 1,
-        "embedded shader.wgsl must hold Windfoil's anchor `{glyph_branch}` exactly once");
+    assert!(shader_wgsl.matches(GLYPH_BRANCH).count() == 1,
+        "embedded shader.wgsl must hold Windfoil's anchor `{GLYPH_BRANCH}` exactly once");
 
     let out = Path::new(&std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).to_owned();
     let write = |name: &str, text: &str| std::fs::write(out.join(name), text).unwrap_or_else(|e| panic!("{name}: {e}"));
-    // Embed each shader source once (minified on wasm32, normalized LF on native) and assemble
+    // Embed each shader source once (line endings normalized to LF) and assemble
     // Classic/Windfoil at shader-creation time instead of duplicating clip.wgsl and shader.wgsl.
-    write("clip.wgsl", &clip_embed);
-    write("shader.wgsl", &shader_embed);
-    write("outline.wgsl", &outline_embed);
-    write("layer_blur.wgsl", &layer_blur_embed);
-    write("backdrop_blur.wgsl", &backdrop_blur_embed);
-    write("backdrop_composite.wgsl", &backdrop_composite_embed);
-    write("surface_alpha.wgsl", &surface_alpha_embed);
+    write("clip.wgsl", &clip_wgsl);
+    write("shader.wgsl", &shader_wgsl);
+    write("outline.wgsl", &outline_wgsl);
+    write("layer_blur.wgsl", &layer_blur_wgsl);
+    write("backdrop_blur.wgsl", &backdrop_blur_wgsl);
+    write("backdrop_composite.wgsl", &backdrop_composite_wgsl);
+    write("surface_alpha.wgsl", &surface_alpha_wgsl);
     write("uber_wgsl.rs", &format!(
         "/// Shared clip helpers (`clip.wgsl`), embedded once.\n\
          pub(crate) const CLIP: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/clip.wgsl\"));\n\
@@ -156,8 +142,8 @@ fn main() {
          /// Surface alpha shader (`surface_alpha.wgsl`), embedded once.\n\
          pub(crate) const SURFACE_ALPHA: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/surface_alpha.wgsl\"));\n\
          /// Anchor inside [`SHADER`] replaced by [`OUTLINE_BRANCH`] when assembling Windfoil.\n\
-         pub(crate) const GLYPH_BRANCH: &str = {glyph_branch:?};\n\
-         pub(crate) const OUTLINE_BRANCH: &str = {outline_branch:?};\n\
+         pub(crate) const GLYPH_BRANCH: &str = {GLYPH_BRANCH:?};\n\
+         pub(crate) const OUTLINE_BRANCH: &str = {OUTLINE_BRANCH:?};\n\
          /// BLAKE3 of raw Classic WGSL, which only macOS ships a library for.\n\
          #[cfg_attr(not(target_os = \"macos\"), allow(dead_code))]\n\
          pub(crate) const CLASSIC_BLAKE3: &str = \"{classic_hash}\";\n\
@@ -372,7 +358,6 @@ fn require_location(path: &str, locs: &[(String, u32)], field: &str) -> u32 {
     assert_eq!(found.len(), 1, "{path}: struct In must declare `@location(...) {field}:` once");
     found[0]
 }
-
 
 /// `cfg(x11)`: a Linux or BSD build with the `x11` feature, where X11 windows, overlays,
 /// shortcuts, pointer queries and arboard's clipboard are compiled in. `cfg(wayland_only)`: the

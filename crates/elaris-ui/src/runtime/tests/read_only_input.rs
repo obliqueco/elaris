@@ -451,52 +451,6 @@ fn read_only_a11y_node_and_actions_allow_focus_and_selection_but_block_value_edi
 }
 
 #[test]
-fn read_only_field_keeps_web_editing_proxy_inactive_and_rejects_web_edits() {
-    struct State {
-        ro: TextEdit,
-    }
-    fn view(s: &State, _: &mut Cx<State>) -> El {
-        col().w_full().h_full().child(
-            text_input(&s.ro, style())
-                .key("ro")
-                .w(240.0)
-                .h(32.0)
-                .read_only(true)
-                .on_edit(|s: &mut State| &mut s.ro),
-        )
-    }
-
-    let mut ro = TextEdit::new("immutable");
-    ro.focused = true;
-    let mut rt = Runtime::new(State { ro }, view, (300.0, 100.0), Env::new(true, 1.0));
-    rt.frame(0.0);
-
-    assert!(!rt.core().web_has_editable_focus(), "read-only field must not claim editable web focus");
-    let mut mirror = crate::runtime::web_runtime::Mirror::default();
-    mirror.key = "stale".into();
-    assert!(rt.web_context(&mut mirror), "web_context clears mirror key for read-only field");
-    assert!(mirror.key.is_empty());
-    assert_eq!(rt.web_edit_context(&mut mirror), None);
-
-    // Even if a browser edit event arrives for its path, web_edit rejects it.
-    let path = rt.core().kbd.focus.owned().unwrap();
-    let ev = serde_json::json!({
-        "kind": "edit",
-        "key": path,
-        "base": 0,
-        "expected": "immutable",
-        "start": 0,
-        "end": 9,
-        "text": "hacked",
-        "anchor": 6,
-        "focus": 6,
-    });
-    rt.web_edit(&ev, &mut mirror);
-    rt.frame(0.0);
-    assert_eq!(rt.state.ro.text, "immutable");
-}
-
-#[test]
 fn read_only_field_supports_pointer_drag_double_click_empty_edge_and_zero_commits_on_blocked_keys() {
     struct State {
         ro: TextEdit,

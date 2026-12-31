@@ -1,5 +1,5 @@
 //! Silent clock-paced [`SinkDevice`](super::SinkDevice) implementation. Works on every platform
-//! (including `wasm32`) without opening any OS audio device or producing sound.
+//! without opening any OS audio device or producing sound.
 
 use super::{AudioBackend, ClockFn, SinkDevice, SinkError, ValidatedSpec};
 use elaris_ui_core::time::Instant;

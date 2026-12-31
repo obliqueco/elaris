@@ -820,12 +820,6 @@ fn key_modifier_state_reports_locks_and_alt_graph_without_changing_mods() {
     rt.frame(0.0);
     assert_eq!(rt.state.mods, [Mods::default()]);
     assert_eq!(rt.state.ext, [all]);
-
-    // Web DOM flags helper maps all 5 extended bits into ModifiersState -> KeyModifierState.
-    let web = crate::input::host_events::modifiers_from_web_flags(false, false, false, false, true, false, true, true, true);
-    let web_ext = crate::input::host_events::map_key_modifier_state(web);
-    assert!(web_ext.caps_lock() && !web_ext.num_lock() && web_ext.scroll_lock() && web_ext.alt_graph() && web_ext.hyper() && !web_ext.xkb_meta());
-    assert_eq!(crate::window::map_mods(web), Mods::default());
 }
 
 #[test]

@@ -7,14 +7,12 @@
 //! Rune wakes any window drawing it as soon as it lands.
 
 use super::{MediaSource, WakerSlot};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::lock::lock;
 use elaris_ui_image::Pixels;
-#[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Condvar, Mutex};
 
 /// Default longest-side thumbnail cap in pixels.
@@ -22,15 +20,15 @@ const DEFAULT_MAX_SIZE: u32 = 320;
 /// Hard ceiling on thumbnail dimensions, matching `elaris_ui_image::MAX_SIDE`.
 const MAX_THUMBNAIL_SIDE: u32 = 8192;
 
-#[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 const MAX_WORKERS: usize = 4;
 
 const PHASE_QUEUED: u8 = 0;
-#[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 const PHASE_RUNNING: u8 = 1;
 const PHASE_DONE: u8 = 2;
 
-#[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 const INVALID_TIMESTAMP: &str = "invalid timestamp";
 const CANCELLED: &str = "cancelled";
 #[cfg(any(not(any(target_os = "macos", target_os = "windows")), test))]
@@ -195,7 +193,7 @@ impl ThumbnailRequest {
         Thumbnails(Arc::new(Handle { frames, state }))
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     fn start_inner(
         self,
         #[cfg(test)] test_opener: Option<TestOpener>,
@@ -238,7 +236,7 @@ impl ThumbnailRequest {
         Thumbnails(Arc::new(Handle { frames, state }))
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     pub(super) fn start_with_decoder(self, opener: TestOpener) -> Thumbnails {
         self.start_inner(Some(opener))
     }
@@ -346,14 +344,10 @@ impl Thumbnails {
     }
 
     /// Blocks the calling thread until every slot has settled (or the batch is cancelled).
-    /// Non-blocking on `wasm32` (where batches settle immediately in `start()`).
     pub fn wait(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let mut done = lock(&self.0.state.done_lock);
-            while !*done {
-                done = self.0.state.done_cv.wait(done).unwrap_or_else(|e| e.into_inner());
-            }
+        let mut done = lock(&self.0.state.done_lock);
+        while !*done {
+            done = self.0.state.done_cv.wait(done).unwrap_or_else(|e| e.into_inner());
         }
     }
 }
@@ -432,12 +426,12 @@ pub(crate) struct DecodedFrame {
     pub(crate) actual_time: f64,
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(super) trait TestDecoder {
     fn decode(&mut self, at: f64, max_size: u32, precision: ThumbnailPrecision) -> Result<DecodedFrame, String>;
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(super) type TestOpener = Arc<
     dyn Fn(&MediaSource, &[(String, String)], u32, ThumbnailPrecision) -> Result<Box<dyn TestDecoder>, String>
         + Send
@@ -463,11 +457,9 @@ struct BatchState {
     completed: AtomicUsize,
     generation: AtomicU64,
     waker: WakerSlot,
-    #[cfg(not(target_arch = "wasm32"))]
     done_lock: Mutex<bool>,
-    #[cfg(not(target_arch = "wasm32"))]
     done_cv: Condvar,
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     test_opener: Option<TestOpener>,
 }
 
@@ -493,11 +485,9 @@ impl BatchState {
             completed: AtomicUsize::new(0),
             generation: AtomicU64::new(0),
             waker: WakerSlot::default(),
-            #[cfg(not(target_arch = "wasm32"))]
             done_lock: Mutex::new(false),
-            #[cfg(not(target_arch = "wasm32"))]
             done_cv: Condvar::new(),
-            #[cfg(all(test, not(target_arch = "wasm32")))]
+            #[cfg(test)]
             test_opener: None,
         });
         if let Some(waker) = waker {
@@ -506,7 +496,7 @@ impl BatchState {
         state
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
     }
@@ -518,7 +508,7 @@ impl BatchState {
         }
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     fn settle_ok(&self, slots: &[usize], frame: DecodedFrame) {
         let DecodedFrame { width, height, rgba, actual_time } = frame;
         let last = slots.len().saturating_sub(1);
@@ -574,7 +564,6 @@ impl BatchState {
     fn finish_done(&self) {
         self.phase.store(PHASE_DONE, Ordering::Release);
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        #[cfg(not(target_arch = "wasm32"))]
         {
             let mut done = lock(&self.done_lock);
             *done = true;
@@ -583,7 +572,7 @@ impl BatchState {
         self.tell_caught(generation);
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     fn drive_decoder<D>(
         &self,
         mut decoder: D,
@@ -619,7 +608,7 @@ impl BatchState {
         self.finish_done();
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     fn run(&self) {
         if self.phase.compare_exchange(PHASE_QUEUED, PHASE_RUNNING, Ordering::AcqRel, Ordering::Acquire).is_err() {
             return;
@@ -676,7 +665,7 @@ fn make_frames(times: &[f64]) -> Vec<Thumbnail> {
 
 /// Groups finite timestamps (negative clamped to `0.0`) in ascending order, deduplicating equal
 /// clamped timestamps while recording every original slot index, and collects non-finite indices.
-#[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn build_plan(times: &[f64]) -> (Vec<DecodeStep>, Vec<usize>) {
     let mut invalid = Vec::new();
     // All finite values >= 0.0 share the same total order under `to_bits()` once `-0.0` is
@@ -694,13 +683,13 @@ fn build_plan(times: &[f64]) -> (Vec<DecodeStep>, Vec<usize>) {
     (plan, invalid)
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 struct Queue {
     jobs: VecDeque<Arc<BatchState>>,
     workers: usize,
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 impl Queue {
     const fn new() -> Self {
         Self { jobs: VecDeque::new(), workers: 0 }
@@ -727,13 +716,13 @@ impl Queue {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(super) static WORKER_POOL_TESTS: Mutex<()> = Mutex::new(());
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(super) fn shrink_oversized_empty_queue_sample(burst: usize) -> (usize, usize) {
     let mut q = Queue::new();
     let mut pruned = Vec::new();
@@ -753,7 +742,7 @@ pub(super) fn shrink_oversized_empty_queue_sample(burst: usize) -> (usize, usize
     (peak_cap, q.jobs.capacity())
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn enqueue(state: Arc<BatchState>) -> bool {
     let mut pruned = Vec::new();
     let mut q = lock(&QUEUE);
@@ -781,7 +770,7 @@ fn enqueue(state: Arc<BatchState>) -> bool {
     false
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn worker_loop() {
     struct WorkerGuard {
         active: bool,
@@ -832,7 +821,6 @@ fn worker_loop() {
 }
 
 #[cfg(test)]
-#[cfg(not(target_arch = "wasm32"))]
 mod unwind_tests {
     use super::*;
     use std::sync::mpsc;

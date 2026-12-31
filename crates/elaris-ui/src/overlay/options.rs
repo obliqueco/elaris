@@ -35,8 +35,6 @@ impl DisplayId {
         // Without the `x11` feature every Linux/BSD monitor is a Wayland output.
         #[cfg(wayland_only)]
         let native = { use winit::platform::wayland::MonitorHandleExtWayland; Some(NativeDisplayId::Wayland(monitor.native_id())) };
-        #[cfg(target_arch = "wasm32")]
-        let native = None;
         Self(monitor, native)
     }
 }
@@ -136,8 +134,6 @@ pub enum OverlayInput {
     All,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-#[cfg(not(target_arch = "wasm32"))]
 impl OverlayInput {
     pub(crate) fn resolved(self, interactive: bool) -> Self {
         match self { Self::Legacy => if interactive { Self::All } else { Self::None }, other => other }
@@ -685,7 +681,7 @@ impl<T: 'static> ConfiguredOverlay<T> {
         self
     }
     /// Cap the swap chain's frame latency on macOS (`1` = 2 drawables, `2` = 3 drawables;
-    /// clamped to `1..=2`, default `2`). Ignored on Windows, Linux, and the web.
+    /// clamped to `1..=2`, default `2`). Ignored on Windows and Linux.
     ///
     /// With two drawables a frame that runs late waits instead of overlapping the next; at
     /// 120 Hz that can show as a dropped frame during fast animation, whereas for a rarely
@@ -735,7 +731,7 @@ impl<T: 'static> ConfiguredOverlay<T> {
     /// [`App::keyboard_dispatch`](crate::App::keyboard_dispatch).
     ///
     /// Defaults to [`KeyboardDispatch::Batched`](crate::KeyboardDispatch::Batched). Ignored for
-    /// overlays with [`KeyPolicy::None`](crate::KeyPolicy::None) and on web and headless
+    /// overlays with [`KeyPolicy::None`](crate::KeyPolicy::None) and on headless runs
     /// hosts.
     ///
     /// ```no_run
@@ -755,7 +751,7 @@ impl<T: 'static> ConfiguredOverlay<T> {
     ///
     /// Defaults to [`PointerDispatch::Batched`](crate::PointerDispatch::Batched). Ignored for
     /// native input on overlays with [`OverlayInput::None`](crate::OverlayInput::None) and on
-    /// web and headless hosts.
+    /// headless hosts.
     ///
     /// ```no_run
     /// use elaris_ui::{OverlayInput, OverlayOptions, OverlaySpec, PointerDispatch, el};
@@ -897,7 +893,6 @@ pub struct OverlayCapabilities {
 impl OverlayCapabilities {
     /// A backend that places, stacks and passes clicks through as asked (every one but the
     /// Wayland toplevel fallback), with what else it reports.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) const fn placed(capture_exclusion: OverlaySupport, nonactivating_keys: OverlaySupport, global_pointer: OverlaySupport) -> Self {
         let s = OverlaySupport::Supported;
         OverlayCapabilities { capture_exclusion, nonactivating_keys, global_pointer, placement: s, always_on_top: s, click_through: s, idle_inhibit: OverlaySupport::Unsupported, outside: OverlaySupport::Unsupported }
@@ -960,7 +955,6 @@ pub(crate) fn local_rect_with_pointer(at: crate::overlay::Placement, placement: 
 }
 
 /// Bounds in logical points, local to a display. Also shared by native placement tests.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn local_rect(at: crate::overlay::Placement, placement: Option<OverlayPlacement>, area: (f32, f32)) -> [f32; 4] {
     local_rect_with_pointer(at, placement, area, None)
 }

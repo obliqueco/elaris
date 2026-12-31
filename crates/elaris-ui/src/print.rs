@@ -16,8 +16,6 @@
 //! - **Linux**: XDG Desktop Portal `org.freedesktop.portal.Print` (`PreparePrint` + `Print`
 //!   passing a PDF file descriptor over `zbus` when the `dbus` feature is enabled) with clean
 //!   `lp` / `lpr` CLI fallback.
-//! - **Web (`wasm32`)**: Renders PDF blobs, HTML documents, or RGBA pages with ` @page ` size and
-//!   margin CSS in a hidden `<iframe>` and invokes `window.print()` cleanly.
 //! - **Headless / tests**: Validates inputs and returns
 //!   `Ok(PrintOutcome::Unsupported)` without launching OS print UI or spawning spooler jobs.
 //!
@@ -41,8 +39,6 @@ mod macos;
 pub(crate) mod pdf;
 #[cfg(test)]
 mod tests;
-#[cfg(any(test, target_arch = "wasm32"))]
-mod web;
 #[cfg(any(test, target_os = "windows"))]
 mod windows;
 
@@ -479,23 +475,12 @@ impl std::error::Error for PrintError {}
 pub type PrintResult = Result<PrintOutcome, PrintError>;
 
 /// Validated, normalized content ready for a platform print backend.
-#[cfg_attr(
-    not(any(
-        target_os = "macos",
-        target_os = "windows",
-        target_os = "linux",
-        target_arch = "wasm32"
-    )),
-    allow(dead_code)
-)]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows", target_os = "linux")), allow(dead_code))]
 pub(crate) enum PreparedSource<'a> {
     Pdf(&'a [u8]),
     Pages(Vec<PrintPage>),
     Html(
-        #[cfg_attr(
-            not(any(target_os = "macos", target_os = "windows", target_arch = "wasm32")),
-            allow(dead_code)
-        )]
+        #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
         &'a str,
     ),
 }
@@ -717,15 +702,8 @@ use macos::live as system;
 use windows::live as system;
 #[cfg(target_os = "linux")]
 use linux::live as system;
-#[cfg(target_arch = "wasm32")]
-use web::live as system;
 
-#[cfg(not(any(
-    target_os = "macos",
-    target_os = "windows",
-    target_os = "linux",
-    target_arch = "wasm32",
-)))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod system {
     use super::{PreparedSource, PrintOptions, PrintOutcome, PrintResult};
 

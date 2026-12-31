@@ -1,7 +1,7 @@
 //! Web accessibility mirror action dispatch and custom action button emission.
-#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 use super::{A11yItem, RuntimeCore};
+#[cfg(test)]
 use crate::runtime::Action;
 
 impl RuntimeCore {
@@ -36,6 +36,7 @@ impl RuntimeCore {
     }
 
     /// Dispatches assistive-tech activation of a mirrored button, inline link, or custom action.
+    #[cfg(test)]
     pub(crate) fn web_a11y_action(&mut self, event: &serde_json::Value) -> bool {
         let Some(path) = event["path"].as_str() else { return false };
         match event["kind"].as_str() {

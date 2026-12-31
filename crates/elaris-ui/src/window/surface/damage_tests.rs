@@ -655,7 +655,6 @@ fn whole_frames_env_escape_hatch_disables_window_and_overlay_damage() {
     assert_eq!(damage.can_patch_loop_with(&frame_b, &[0], size, clear, 1, atlas, true), Err("whole frames"));
 
     // Overlay present-only planner: whole_frames=true returns None and clears baseline.
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let input = PresentInput { size, swap: 1, fade_stops: [0.0; 2], atlas, instances_only: true };
         let mut present = PresentDamage::default();
@@ -667,7 +666,6 @@ fn whole_frames_env_escape_hatch_disables_window_and_overlay_damage() {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn overlay_present_damage_trigger_requires_layer_and_extension() {
     assert!(overlay_present_damage_with(true, true, false).is_some());
@@ -677,7 +675,6 @@ fn overlay_present_damage_trigger_requires_layer_and_extension() {
     assert!(overlay_present_damage_with(true, true, true).is_none());
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn present_damage_tracks_incremental_changes_and_whole_fallbacks() {
     let size = (400, 40);
@@ -781,7 +778,6 @@ fn present_damage_tracks_incremental_changes_and_whole_fallbacks() {
     assert!(planner.plan_and_commit_with(&[layer_a, child], re_input, false).is_none());
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn present_damage_rects_cover_all_differing_pixels_against_cpu_painter() {
     let size = (240u32, 44u32);
@@ -899,7 +895,6 @@ fn overlay_card_layout_change_bounds_reorder_and_many_to_single_union_rect() {
     let mut s = Scratch::default();
     assert_eq!(changed(&[header, card_old, footer], &many_card, size, &mut s), Area::Rects(vec![[21, 58, 571, 670]]));
 
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let input = PresentInput { size, swap: 1, fade_stops: [0.0; 2], atlas, instances_only: true };
         let mut planner = PresentDamage::default();

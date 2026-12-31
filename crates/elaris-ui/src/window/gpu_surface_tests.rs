@@ -518,39 +518,6 @@ fn cpu_takes_atlases_back_invalidates_images_and_text_with_renderer_kind_round_t
     assert!(rt.core().stale());
 }
 
-/// Terminal GPU loss on web runs the same runtime input/IME/pointer/timer/dialog teardown as
-/// native `Host::enter_terminal_gpu_loss`: held modifiers, pointer capture, IME composition,
-/// timer frames, and pending file dialogs are cleared immediately.
-#[test]
-fn terminal_loss_input_teardown_clears_modifiers_pointer_ime_and_keys() {
-    use crate::runtime::{Cx, Env, Runtime};
-    use winit::keyboard::ModifiersState;
-
-    let mut rt = Runtime::new(
-        (),
-        |_: &(), _: &mut Cx<()>| crate::el::el().key("box").size(64.0, 64.0),
-        (64.0, 64.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
-    rt.pointer_move(10.0, 10.0);
-    rt.pointer_down(10.0, 10.0);
-    let mut mods = ModifiersState::SHIFT | ModifiersState::CONTROL;
-    let mut control_click = true;
-
-    crate::input::host_events::hide_reset(rt.core_mut(), &mut mods, &mut control_click);
-    rt.core_mut().cancel_timer_frame();
-    rt.core_mut().refuse_file_dialog("the GPU device was lost");
-    let _ = rt.core_mut().pointer_lock_lost();
-    rt.cancel_popups();
-
-    assert_eq!(mods, ModifiersState::empty());
-    assert!(!control_click);
-    assert!(!rt.core().pointer_captured(), "active pointer capture must be cancelled");
-    assert!(rt.core().edit.ime_reset, "IME composition must be marked for reset");
-    assert!(rt.core().keys_queued(), "keys_lost must queue FocusLost release");
-}
-
 #[cfg(feature = "test-gpu-noop")]
 #[test]
 fn configure_and_acquire_checked_skip_zero_sized_surface_without_calling_wgpu() {

@@ -358,17 +358,20 @@ pub(in crate::ui) fn view(
     // The field, the rule, the panel's padding and the gaps between them.
     let chrome = theme::ROW_HEIGHT + 1.0 + 4.0 * space::S2;
     let rows = found.len().clamp(1, VISIBLE_ROWS) as f32 * ROW;
-    let list_height = rows.min((window[1] - 2.0 * EDGE - chrome).max(ROW));
-    let [x, y, width] = if horizontal {
-        strip_placement(window, list, anchor)
+    let (list_height, [x, y, width]) = if horizontal {
+        let place = strip_placement(window, list, anchor);
+        let available = (window[1] - place[1] - EDGE - chrome).max(ROW);
+        (rows.min(available), place)
     } else {
-        placement(
+        let list_height = rows.min((window[1] - 2.0 * EDGE - chrome).max(ROW));
+        let place = placement(
             window,
             list,
             anchor,
             state.sidebar_on_right(),
             list_height + chrome,
-        )
+        );
+        (list_height, place)
     };
 
     let label = format!("Search {}", folder.name);

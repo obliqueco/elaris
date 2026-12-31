@@ -106,16 +106,7 @@ fn offset_at(secs: i64) -> Option<i32> {
     ok.then(|| ((wall_ticks - utc_ticks) / 10_000_000) as i32)
 }
 
-/// The browser's time zone offset east of UTC, in seconds, at `secs` since the Unix epoch.
-#[cfg(all(target_arch = "wasm32", not(unix)))]
-fn offset_at(secs: i64) -> Option<i32> {
-    // `Date` holds ±8.64e15 ms; past that, its offset is NaN.
-    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(secs as f64 * 1000.0));
-    let minutes_west = date.get_timezone_offset();
-    minutes_west.is_finite().then(|| (-minutes_west * 60.0) as i32)
-}
-
-#[cfg(not(any(unix, windows, target_arch = "wasm32")))]
+#[cfg(not(any(unix, windows)))]
 fn offset_at(_secs: i64) -> Option<i32> {
     None
 }

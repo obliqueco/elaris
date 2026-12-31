@@ -10,38 +10,24 @@ use crate::TextSystem;
 use crate::fonts::fallback;
 
 use super::SYMBOL_FAMILIES;
-#[cfg(not(target_arch = "wasm32"))]
 use super::async_load::FallbackJob;
 use super::async_load::PreloadedFont;
 #[cfg(windows)]
 use super::async_load::WINDOWS_TEXT_SYMBOLS;
-#[cfg(not(target_arch = "wasm32"))]
 use super::{SYSTEM_MONO_FAMILIES, blobs, platform};
 use super::{load_preloaded, present_families, system_fonts_enabled};
 
-#[cfg(not(target_arch = "wasm32"))]
 fn try_cached_family_entries(names: &[&str]) -> Option<Vec<PreloadedFont>> {
     let paths = platform::try_cached_family_files(names)?;
     blobs::try_cached_paths(&paths)
 }
 
-#[cfg(target_arch = "wasm32")]
-fn try_cached_family_entries(_: &[&str]) -> Option<Vec<PreloadedFont>> {
-    Some(Vec::new())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn try_cached_fallback_entries(chars: &[char], locale: Option<&str>, cap: usize) -> Option<Vec<PreloadedFont>> {
     let mut paths = platform::try_cached_fallback_family_files(chars, locale)?;
     if paths.len() > cap {
         paths.truncate(cap);
     }
     blobs::try_cached_paths(&paths)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn try_cached_fallback_entries(_: &[char], _: Option<&str>, _: usize) -> Option<Vec<PreloadedFont>> {
-    Some(Vec::new())
 }
 
 #[cfg(all(unix, not(target_vendor = "apple")))]
@@ -52,7 +38,6 @@ fn try_cached_fallback_emoji() -> Option<Option<(String, Vec<PreloadedFont>)>> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn try_cached_system_mono() -> Option<(Option<String>, Vec<PreloadedFont>)> {
     #[cfg_attr(not(all(unix, not(target_vendor = "apple"))), allow(unused_mut))]
     let mut preferred_family = None;
@@ -70,11 +55,6 @@ fn try_cached_system_mono() -> Option<(Option<String>, Vec<PreloadedFont>)> {
     }
     let entries = blobs::try_cached_paths(&paths)?;
     Some((preferred_family, entries))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn try_cached_system_mono() -> Option<(Option<String>, Vec<PreloadedFont>)> {
-    Some((None, Vec::new()))
 }
 
 impl TextSystem {
@@ -102,7 +82,6 @@ impl TextSystem {
             }
             return;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if self.fallbacks.async_load.is_enabled() {
             let also_mono_scripts = needs_mono && self.fallbacks.async_load.mark_mono_scripts_pending();
             self.fallbacks.async_load.enqueue(FallbackJob::Script {
@@ -141,7 +120,6 @@ impl TextSystem {
             self.register_cjk_entries(entries);
             return;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if self.fallbacks.async_load.is_enabled() {
             self.fallbacks.async_load.enqueue(FallbackJob::Cjk { chars: cjk, locale: locale.map(str::to_owned) });
             return;
@@ -204,7 +182,6 @@ impl TextSystem {
             }
             return true;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if self.fallbacks.async_load.is_enabled() {
             if self.fallbacks.async_load.mark_symbols_pending(emoji_wanted) {
                 self.fallbacks.async_load.enqueue(FallbackJob::Symbols {
@@ -288,7 +265,6 @@ impl TextSystem {
             self.fallbacks.async_load.mark_math_loaded();
             return true;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if self.fallbacks.async_load.is_enabled() {
             if self.fallbacks.async_load.mark_math_pending() {
                 self.fallbacks.async_load.enqueue(FallbackJob::Math);
@@ -336,7 +312,6 @@ impl TextSystem {
             self.add_symbol_entries(entries);
             return;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if self.fallbacks.async_load.is_enabled() {
             self.fallbacks.async_load.enqueue(FallbackJob::MissingChars {
                 chars: missing,
@@ -384,7 +359,6 @@ impl TextSystem {
             self.fallbacks.async_load.mark_system_mono_loaded();
             return self.system_mono.as_deref().unwrap_or_default();
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if self.fallbacks.async_load.is_enabled() {
             if self.fallbacks.async_load.mark_system_mono_pending() {
                 self.fallbacks.async_load.enqueue(FallbackJob::SystemMono);
@@ -427,7 +401,6 @@ impl TextSystem {
                 self.family_aliases.record_requested(&mut self.font_cx.collection, &name, &added);
                 continue;
             }
-            #[cfg(not(target_arch = "wasm32"))]
             if self.fallbacks.async_load.is_enabled() {
                 self.fallbacks.async_load.enqueue(FallbackJob::InstalledFamily { name });
                 continue;

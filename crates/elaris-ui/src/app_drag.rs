@@ -549,7 +549,6 @@ pub(crate) fn is_globally_active() -> bool {
 }
 
 /// Fast lock-free check for cross-window end outcomes awaiting delivery to their source window.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[inline]
 pub(crate) fn has_pending_ends() -> bool {
     APP_DRAG.with(|slot| !slot.borrow().pending_ends.is_empty())

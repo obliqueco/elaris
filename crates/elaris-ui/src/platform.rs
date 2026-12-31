@@ -16,8 +16,6 @@ pub(crate) mod display_link_machine;
 pub mod embed;
 #[cfg(any(test, target_vendor = "apple"))]
 pub(crate) mod embed_frame;
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) mod gl_links;
 pub(crate) mod idle_inhibit;
 pub(crate) mod ime;
 pub(crate) mod languages;
@@ -39,7 +37,6 @@ pub(crate) mod portal;
 #[cfg(any(test, all(target_os = "linux", feature = "dbus")))]
 pub(crate) mod portal_appearance;
 pub(crate) mod preferences;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod ready_signal;
 pub(crate) mod reopen;
 pub(crate) mod scroll_bars;
@@ -49,10 +46,6 @@ pub(crate) mod session_lock_machine;
 pub(crate) mod text_scale;
 #[cfg(any(test, all(unix, not(target_os = "macos"))))]
 pub(crate) mod wayland;
-#[cfg(target_arch = "wasm32")]
-pub mod web;
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) mod web_math;
 #[cfg(target_os = "windows")]
 pub(crate) mod win32;
 #[cfg(all(test, not(target_os = "windows")))]

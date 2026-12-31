@@ -87,7 +87,6 @@ pub(super) enum Lcd {
     Unbuilt,
     /// No shipped bytecode takes it here, so its WGSL compiles on a thread of its own (FXC takes
     /// about a minute for it on a Windows laptop) and subpixel text draws grayscale meanwhile.
-    #[cfg(not(target_arch = "wasm32"))]
     Building(std::sync::mpsc::Receiver<Result<wgpu::RenderPipeline, String>>),
     Built(wgpu::RenderPipeline),
     /// It can't be built here: subpixel text draws grayscale from now on.
@@ -365,7 +364,6 @@ impl Renderer {
             };
             if matches!(self.lcd, Lcd::Built(_)) { self.lcd_built(); }
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if let Lcd::Building(done) = &self.lcd {
             match done.try_recv() {
                 Ok(Ok(pipeline)) => {
@@ -403,9 +401,6 @@ impl Renderer {
         if let Some((_, pipeline)) = dxbc::uber_dual(device, |shader| lcd_pipeline(device, &layout, format, entry, shader)) {
             return Ok(Lcd::Built(pipeline));
         }
-        #[cfg(target_arch = "wasm32")]
-        return compile(device, &wgsl, |shader| lcd_pipeline(device, &layout, format, entry, shader)).map(|(_, pipeline)| Lcd::Built(pipeline));
-        #[cfg(not(target_arch = "wasm32"))]
         {
             let (sent, done) = std::sync::mpsc::channel();
             let (device, wake) = (device.clone(), self.frame_wake.clone());

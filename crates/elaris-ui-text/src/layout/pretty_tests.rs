@@ -55,10 +55,7 @@ fn line_breaks_respect_span_and_no_wrap_ranges() {
     assert_eq!(filtered, vec![expected_gamma]);
 }
 
-#[cfg(any(
-    feature = "segmenter-dictionaries",
-    not(any(all(target_arch = "wasm32", target_os = "unknown"), target_os = "macos")),
-))]
+#[cfg(any(feature = "segmenter-dictionaries", not(target_os = "macos")))]
 #[test]
 fn southeast_asian_line_breaks_match_parley_dictionaries() {
     fn parley_soft_breaks(text: &str) -> Vec<usize> {
@@ -87,10 +84,7 @@ fn southeast_asian_line_breaks_match_parley_dictionaries() {
     }
 }
 
-#[cfg(all(
-    any(all(target_arch = "wasm32", target_os = "unknown"), target_os = "macos"),
-    not(feature = "segmenter-dictionaries"),
-))]
+#[cfg(all(target_os = "macos", not(feature = "segmenter-dictionaries")))]
 #[test]
 fn non_complex_targets_keep_rule_based_line_segmenter() {
     let thai = "ภาษาไทยเป็นภาษาประจำชาติของประเทศไทย";

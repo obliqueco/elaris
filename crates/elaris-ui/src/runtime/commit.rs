@@ -1,7 +1,6 @@
 //! View-to-scene commit orchestration (`Runtime::commit`, `Measurement`, `Measured`).
 use super::*;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod prepare;
 pub(super) mod apply;
 pub(super) mod apply_scratch;
@@ -53,8 +52,6 @@ pub(crate) struct CommitState {
     /// Why this frame committed, as [`commit_why::CommitWhy`] bits, until the frame log takes them.
     commit_why: u16,
     pub(crate) commits: u64,
-    /// Commits whose cause was not purely `CommitWhy::VIRTUAL` (the initial commit counts).
-    pub(crate) non_virtual_commits: u64,
     commit_gen: u64,
     /// The memo pass the current commit's first view build was. Memos none of its builds used
     /// go once it applies.
@@ -117,7 +114,6 @@ impl CommitState {
             memo_since: 0,
             apply_scratch: Default::default(),
             commits: 0,
-            non_virtual_commits: 0,
             commit_gen: 0,
             dirty: true,
             relayout: false,

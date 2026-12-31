@@ -1,10 +1,9 @@
 //! The platform's spell checker for text fields that ask for it (`El::spellcheck`): Windows'
-//! spell checking API (`ISpellChecker`), AppKit's `NSSpellChecker` on macOS, installed system
-//! Hunspell dictionaries on Linux (`linux.rs`, default-on `hunspell` feature), and Hunspell
-//! dictionaries a page fetches in a browser (`web.rs`, `hunspell` feature), none elsewhere.
+//! spell checking API (`ISpellChecker`), AppKit's `NSSpellChecker` on macOS, and installed system
+//! Hunspell dictionaries on Linux (`linux.rs`, default-on `hunspell` feature), none elsewhere.
 //! A field's misspelled words get a red marker under them and their suggestions in its menu.
 //!
-//! Where the platform checks one language at a time (Windows, Linux, web), an app picks the
+//! Where the platform checks one language at a time (Windows, Linux), an app picks the
 //! dictionaries: [`available_languages`], [`set_languages`] and the fields' Spellcheck Languages
 //! menu (`El::on_spellcheck_languages`). A word is misspelled when every chosen dictionary says
 //! so, as Chromium's multilingual checking does. macOS picks each text's language itself.
@@ -16,7 +15,7 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(any(test, all(any(target_os = "linux", target_arch = "wasm32"), feature = "hunspell")))]
+#[cfg(any(test, all(target_os = "linux", feature = "hunspell")))]
 mod hunspell;
 #[cfg(any(test, all(target_os = "linux", feature = "hunspell")))]
 mod linux;
@@ -28,11 +27,7 @@ mod platform;
 #[cfg(target_os = "windows")]
 #[path = "windows.rs"]
 mod platform;
-#[cfg(not(any(
-    target_os = "windows",
-    target_os = "macos",
-    all(any(target_os = "linux", target_arch = "wasm32"), feature = "hunspell"),
-)))]
+#[cfg(not(any(target_os = "windows", target_os = "macos", all(target_os = "linux", feature = "hunspell"))))]
 mod platform {
     pub(super) const OFF_THREAD: bool = false;
     pub(super) fn misspelled(_: &str) -> Vec<(usize, usize)> {
@@ -58,12 +53,8 @@ mod platform {
         false
     }
 }
-#[cfg(any(test, all(target_arch = "wasm32", feature = "hunspell")))]
-mod web;
 #[cfg(all(target_os = "linux", feature = "hunspell"))]
 use linux as platform;
-#[cfg(all(target_arch = "wasm32", feature = "hunspell"))]
-use web as platform;
 
 /// The most suggestions a field's menu offers, as Chromium's.
 const MAX_SUGGESTIONS: usize = 5;
@@ -103,21 +94,6 @@ pub fn languages() -> Vec<String> {
     let available = platform::available();
     let chosen = CHOSEN.lock().map(|c| c.clone()).unwrap_or_default();
     resolve_languages(&available, &chosen, &platform::preferred())
-}
-
-/// In a browser, the Hunspell dictionaries the page has beside it, as `spell/<tag>.aff` and
-/// `spell/<tag>.dic` (`en-US`): each is fetched the first time a field checks text in it.
-#[cfg(target_arch = "wasm32")]
-pub fn set_web_dictionaries(tags: &[&str]) {
-    #[cfg(feature = "hunspell")]
-    {
-        platform::set_tags(tags.iter().map(|t| (*t).to_owned()).collect());
-        GENERATION.fetch_add(1, Ordering::Relaxed);
-    }
-    #[cfg(not(feature = "hunspell"))]
-    {
-        let _ = tags;
-    }
 }
 
 /// Check with these dictionaries. None, or none the platform has, follows the system languages.
@@ -226,13 +202,6 @@ fn resolve_languages(available: &[String], chosen: &[String], preferred: &[Strin
     default_languages(available, preferred)
 }
 
-/// Filters loaded dictionaries to only those in `active`, so deselected web dictionaries stop
-/// being consulted without needing to unload them.
-#[cfg_attr(not(any(test, all(target_arch = "wasm32", feature = "hunspell"))), allow(dead_code))]
-pub(crate) fn active_dicts<'a, T>(loaded: &'a [(String, T)], active: &[String]) -> Vec<&'a T> {
-    loaded.iter().filter(|(tag, _)| active.iter().any(|wanted| tags_match(tag, wanted))).map(|(_, dict)| dict).collect()
-}
-
 /// Desktop's `defaultSpellcheckLanguages` (spellcheck-languages.ts): one dictionary per preferred
 /// language, then US English when none of them is English, as prompts mix prose with English
 /// code terms.
@@ -286,17 +255,8 @@ pub fn misspelled(text: &str, wake: Option<&std::sync::Arc<elaris_ui_core::live:
         if checked.len() > 256 {
             checked.clear();
         }
-        // macOS finds each text's language from the text, so it checks the whole of it.
-        // A page fetches its dictionaries the first time it checks: until they're in, nothing is
-        // marked and nothing kept, and the window asking is woken when they arrive.
-        #[cfg(all(target_arch = "wasm32", feature = "hunspell"))]
-        let ready = platform::prepare(wake);
-        #[cfg(not(all(target_arch = "wasm32", feature = "hunspell")))]
         let ready = true;
-        let (found, whole) = if cfg!(any(
-            target_os = "windows",
-            all(any(target_os = "linux", target_arch = "wasm32"), feature = "hunspell"),
-        )) {
+        let (found, whole) = if cfg!(any(target_os = "windows", all(target_os = "linux", feature = "hunspell"))) {
             by_words(text, wake)
         } else {
             (platform::misspelled(text), true)

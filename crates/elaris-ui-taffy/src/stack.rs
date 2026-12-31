@@ -48,7 +48,7 @@ fn reserve_fiber_stack_guarantee() {
 /// Runs `f` on the current stack when at least `STACK_RED_ZONE` bytes remain, or continues on
 /// a new segment on Windows, macOS, and Linux.
 ///
-/// Every other target (`wasm32`, `tvos`, `watchos`, `visionos`, etc.) runs `f`
+/// Every other target (`tvos`, `watchos`, `visionos`, etc.) runs `f`
 /// directly rather than hitting `stacker`'s fallback path, which cannot query stack bounds and
 /// would allocate a segment on every uncached container layout.
 #[inline(always)]

@@ -419,11 +419,9 @@ fn hidden_wake_covers_paste_and_motion_settles_on_uncover() {
     assert!(!rt.animating, "no animation left playing from a stale start after uncover");
 }
 
-/// Direct state-machine coverage for `frame::drain` (`step_drain` and `drain_turn`) and the web
-/// hidden-tab wake policy.
+/// Direct state-machine coverage for `frame::drain` (`step_drain` and `drain_turn`).
 #[test]
-fn pure_hidden_wake_state_machine_and_web_hidden_tab_policy() {
-    use crate::platform::web_math::{web_hidden_timer_target, web_wake_covered};
+fn pure_hidden_wake_state_machine() {
     use frame::drain::{
         DrainEffect, DrainEvent, DrainOutcome, DrainState, MAX_POLL_ROUNDS, drain_turn, step_drain,
     };
@@ -463,13 +461,4 @@ fn pure_hidden_wake_state_machine_and_web_hidden_tab_policy() {
         (out, infinite),
         (DrainOutcome { rounds: MAX_POLL_ROUNDS, capped: true }, 100 - MAX_POLL_ROUNDS),
     );
-
-    // Web hidden tab and suspended canvas policy.
-    assert!(!web_wake_covered(false, false));
-    assert!(web_wake_covered(true, false));
-    assert!(web_wake_covered(false, true));
-    assert!(web_wake_covered(true, true));
-    let frame_floor = crate::window::TIMER_FRAME.as_secs_f64();
-    assert!((web_hidden_timer_target(10.0, 10.0) - (10.0 + frame_floor)).abs() < 1e-9);
-    assert_eq!(web_hidden_timer_target(10.5, 10.0), 10.5);
 }

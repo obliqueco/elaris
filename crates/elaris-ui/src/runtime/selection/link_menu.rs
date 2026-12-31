@@ -29,7 +29,7 @@ pub(crate) fn link_address(spec: &TextSpec, l: &crate::Link) -> Option<String> {
 /// Opt-in image menu state under the secondary gesture ([`El::image_menu`](crate::El::image_menu)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ImageMenuTarget {
-    /// `Save Image As…` is offered (source bytes or path supplied, and not on `wasm32`).
+    /// `Save Image As…` is offered (source bytes or path supplied).
     pub has_save: bool,
     /// The image finished decoding with no error (enables `Save Image As…`).
     pub ready: bool,

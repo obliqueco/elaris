@@ -446,7 +446,7 @@ fn a_kept_row_takes_on_every_look() {
     }
     for accent in [AccentColor::Pink, AccentColor::Blue] {
         twins.change(&format!("the accent is {accent:?}"), |state, _| {
-            state.set_accent_color(accent);
+            state.settings.set_accent_color(accent);
         });
     }
     for opacity in [20, 90] {

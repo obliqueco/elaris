@@ -37,7 +37,6 @@ impl RuntimeCore {
     }
 
     /// The document's height in points: the root's laid-out height.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn page_height(&self) -> f32 {
         self.tree.nodes.first().map_or(self.viewport.1, |root| root.local.h.max(0.0))
     }
@@ -45,7 +44,6 @@ impl RuntimeCore {
     /// The band's size in points: the canvas covers `band` points of the document, of which
     /// `view` are on screen at once. The host sets it from the canvas's own size. Returns whether
     /// the band moved (the next frame draws it).
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn set_band(&mut self, band: f32, view: f32) -> bool {
         let Some(mut page) = self.host.page else { return false };
         let (band, view) = (band.max(0.0), view.max(0.0));
@@ -68,7 +66,6 @@ impl RuntimeCore {
     /// follows it, so the page bounces with the finger rather than stopping at the first pixel.
     /// Returns whether a frame must draw a new band; while the viewport stays inside the skirt the
     /// browser's compositor scrolls the canvas it already has and nothing is drawn.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn set_page_scroll(&mut self, y: f32) -> bool {
         let Some(page) = self.host.page else { return false };
         let y = if y.is_finite() { self.snap_band(y) } else { 0.0 };
@@ -96,7 +93,6 @@ impl RuntimeCore {
     }
 
     /// The browser's scroll position, in points.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn page_scroll_y(&self) -> f32 {
         self.host.page.map_or(0.0, |p| p.scroll)
     }
@@ -112,7 +108,6 @@ impl RuntimeCore {
     /// Draw a horizontal viewport at `path` scrolled `x` points from its content's left edge. A
     /// page's horizontal viewports are the browser's: it scrolls its own mirror's container and
     /// tells Rune where it went. Returns whether the content moved (the next frame draws it).
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn set_page_scroll_x(&mut self, path: &str, x: f32) -> bool {
         if self.host.page.is_none() || !x.is_finite() { return false; }
         let Some(i) = self.live(path) else { return false };

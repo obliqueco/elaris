@@ -1,4 +1,4 @@
-use super::{CpuFirst, WebStart};
+use super::CpuFirst;
 
 #[test]
 fn cpu_first_defaults_to_auto() {
@@ -59,14 +59,12 @@ fn desktop_opens_on_cpu_decision_matrix() {
     assert!(!CpuFirst::Off.opens_on_cpu(false, false, true));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn painter_threads_is_bounded_between_one_and_six() {
     let threads = super::painter_threads();
     assert!((1..=6).contains(&threads), "expected 1..=6 painter threads, got {threads}");
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn desktop_opens_on_cpu_with_pool_ignores_software_pool_under_auto_automatic() {
     use crate::gpu::fallback::Policy;
@@ -109,7 +107,6 @@ fn desktop_gpu_owed_decision_matrix() {
     assert!(CpuFirst::Off.gpu_owed(true));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn linux_transparent_gpu_fallback_decision_matrix() {
     use crate::gpu::fallback::{Failure, Policy};
@@ -178,17 +175,3 @@ fn linux_transparent_gpu_fallback_decision_matrix() {
     }
 }
 
-#[test]
-fn web_start_decision_matrix() {
-    // Document and inline embedded pages always start on the GPU regardless of CpuFirst.
-    for mode in [CpuFirst::Auto, CpuFirst::Only, CpuFirst::Off] {
-        assert_eq!(mode.web_start(true, false), WebStart::GpuFirst, "{mode:?} document");
-        assert_eq!(mode.web_start(false, true), WebStart::GpuFirst, "{mode:?} embedded");
-        assert_eq!(mode.web_start(true, true), WebStart::GpuFirst, "{mode:?} document+embedded");
-    }
-
-    // Full-window pages follow the resolved CpuFirst mode.
-    assert_eq!(CpuFirst::Auto.web_start(false, false), WebStart::CpuFirst);
-    assert_eq!(CpuFirst::Only.web_start(false, false), WebStart::CpuOnly);
-    assert_eq!(CpuFirst::Off.web_start(false, false), WebStart::GpuFirst);
-}

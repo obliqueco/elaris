@@ -8,7 +8,7 @@ without restarting. Settings reports invalid entries and skips them. The rest of
 site permissions, custom search engines and custom filters.
 See [profile migrations](profile-migrations.md) for how Elaris handles older or newer config files.
 
-The window follows the system light or dark appearance by default. Adjust the accent colour, glass and transparency in Settings → Appearance.
+The window follows the system light or dark appearance by default. Adjust Space colours, glass and transparency in Settings → Appearance.
 
 ## Space themes
 
@@ -22,17 +22,23 @@ Each Space remembers its mix after a restart, even when Spaces share settings.
 The wave controls how strong and how opaque the tint is. At zero the desktop shows clearly
 through the window. Moving right adds colour and covers more of the desktop and, on macOS,
 blends in more frosted material. On Linux the compositor sets the blur radius. The round dial
-controls noise only.
+controls noise only. Menus, panels and Settings keep at least half of the first colour's full tint.
 
 While a Space has a mix, **Settings → Appearance → Window effects** edits that Space alone.
 **Transparency** there is the wave in reverse: 30% transparency is 70% tint. Turning **Glass**
 off makes the Space's background solid, and moving the wave turns it back on. Right-click the
 colour field to remove it and restore the previous accent and effects.
 
-Choosing **Accent colour** replaces the mix. With several Spaces, it changes only the
-Space on screen. A Space without its own colour uses the default accent for Spaces
-that share its history. With one Space, the setting changes that default. **Reset…**
-clears the colours of Spaces that share the current Space's history in this window.
+**Settings → Appearance → Space colours → Customize…** opens the same mixer. Without a mix,
+a Space uses its profile’s accent unless it has an accent saved in an older version.
+Choose **Remove Accent** to return that Space to the profile’s accent. **Reset…** clears
+the colours of all Spaces in this window that share the current Space’s history.
+
+A saved Space accent or a profile accent set in `config.toml` lightly tints menus, panels
+and Settings. Grey (`"gray"`), the default accent and the desktop accent leave them neutral.
+For blue controls with a light tint, set `accent = "tinted-blue"` under `[appearance]`.
+On Linux, `"blue"` also adds the tint. Elsewhere, older versions used `"blue"` by default,
+so it keeps those surfaces neutral.
 
 ## Glass on macOS
 
@@ -103,7 +109,7 @@ which groups you share.
 
 A Space with its own search engine keeps it even when Search is shared. Spaces set
 to **Default** use the shared engine. Sharing preferences never combines containers,
-history, bookmarks, downloads, site permissions, or website data. Accent colours,
+history, bookmarks, downloads, site permissions, or website data. Space colours,
 per-site exceptions, link rules, page zoom, Shields, **Clear data on quit**, Memory
 Saver exceptions, and the archive interval also stay separate.
 

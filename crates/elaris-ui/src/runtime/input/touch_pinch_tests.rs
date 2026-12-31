@@ -263,7 +263,7 @@ fn pinch_started_near_edge_still_locks_initial_target_when_midpoint_crosses_edge
 
 #[test]
 fn pinch_cancels_pending_press_hold_timer_active_drag_and_touch_pan_without_click_or_fling() {
-    // 1. Pending press + armed DirectTimer long-press hold + active on_drag.
+    // 1. Pending press + armed long-press hold + active on_drag.
     let mut rt = chart_rig(ChartState::new());
     rt.touch(1, TouchPhase::Started, 100.0, 150.0, 0.0);
     assert!(rt.wake_deadline().is_some(), "pending single touch arms hold timer");
@@ -285,23 +285,12 @@ fn pinch_cancels_pending_press_hold_timer_active_drag_and_touch_pan_without_clic
     assert_eq!(rt.state.drags.last(), Some(&(Phase::Up, true)), "active drag receives cancelled Phase::Up");
     assert_eq!(rt.state.magnifies.len(), 3, "pinch still ran cleanly");
 
-    // 2. Armed hold timer (DirectTimer & ConfirmingTimer) cancelled before crossing slop.
+    // 2. Armed hold timer cancelled before crossing slop.
     let mut rt2 = chart_rig(ChartState::new());
-    rt2.core_mut().set_touch_hold_policy(TouchHoldPolicy::ConfirmingTimer);
     rt2.touch(1, TouchPhase::Started, 100.0, 150.0, 0.0);
+    rt2.touch(2, TouchPhase::Started, 180.0, 150.0, 0.3);
     rt2.frame.test_clock_mut().unwrap().seek(0.6);
     rt2.frame(0.6);
-    let Some(TouchHoldCommand::Confirm(attempt)) = rt2.core_mut().take_touch_hold_command() else {
-        panic!("expected ConfirmHold");
-    };
-    // Second finger lands during Confirming window -> cancels confirmation!
-    rt2.touch(2, TouchPhase::Started, 180.0, 150.0, 0.61);
-    assert_eq!(rt2.core_mut().take_touch_hold_command(), Some(TouchHoldCommand::Cancel));
-    let stale_fired = {
-        let (core, app) = rt2.split_mut();
-        core.confirm_touch_hold(&app, attempt)
-    };
-    assert!(!stale_fired, "stale ConfirmHold after pinch takes over must not fire");
     rt2.touch(2, TouchPhase::Ended, 180.0, 150.0, 0.62);
     rt2.touch(1, TouchPhase::Ended, 100.0, 150.0, 0.63);
     rt2.frame(0.0);

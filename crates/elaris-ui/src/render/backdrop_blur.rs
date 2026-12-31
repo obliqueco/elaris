@@ -363,7 +363,6 @@ impl BackdropBlur {
     /// Points the first down pass at the pooled backdrop of `format` (new or resized).
     /// Drops the pyramid and the bindings of the pooled backdrops, which `Renderer::give_back`
     /// drops; the next blurred frame makes them again.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn give_back(&mut self) {
         self.pyramid = None;
         self.first.clear();
@@ -378,7 +377,6 @@ impl BackdropBlur {
             None => self.first.push((format, bind)),
         }
     }
-
 
     pub(super) fn ensure_composite(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
         self.warmed.ensure_composite(device, format);

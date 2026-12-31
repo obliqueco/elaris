@@ -35,7 +35,6 @@ pub(crate) type OnPower<S> = fn(&mut S, PowerEvent, &mut crate::Tx);
 
 /// Shared emitter handed to platform power watchers so notifications from OS callbacks or D-Bus
 /// threads wake the event loop with [`WakeEvent::Power`](crate::window::WakeEvent::Power).
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(
     not(any(
         target_os = "macos",
@@ -206,7 +205,6 @@ pub(crate) fn step_logind_locked_hint(
     Some(if locked { PowerEvent::ScreenLocked } else { PowerEvent::ScreenUnlocked })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 #[allow(dead_code)] // Variants hold RAII platform watchers for their Drop impls.
 enum PlatformPowerWatch {
@@ -224,14 +222,12 @@ enum PlatformPowerWatch {
 ///
 /// Starts lazily when at least one live host registers [`App::on_power`](crate::App::on_power)
 /// and tears down when no live host watches power events or the event loop exits.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub(crate) struct PowerWatch {
     started: bool,
     platform: PlatformPowerWatch,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl PowerWatch {
     /// Starts the platform watcher once any live host has `App::on_power`, or tears it down if
     /// no live host remains that listens for power events.

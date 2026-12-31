@@ -9,7 +9,7 @@ from . import ui
 from .common import ROOT
 
 RUNE_URL = "https://github.com/anomalyco/rune.git"
-CRATES = "core|edit|gpu|highlights|image|kit|media|mermaid|motion|spell|staging|taffy|text"
+CRATES = "core|edit|gpu|highlights|image|kit|media|motion|spell|staging|taffy|text"
 # Upstream paths Elaris UI carries, with the prefix they were imported under.
 PATH_RULES: Tuple[Tuple[str, str], ...] = (
     ("crates/rune-theme-opencode/", "crates/elaris-ui-theme-opencode/"),
@@ -22,6 +22,71 @@ PATH_RULES: Tuple[Tuple[str, str], ...] = (
     ("vendor/", "vendor/"),
     ("scripts/", "scripts/"),
 )
+# Imported once and since removed because Elaris does not use them. Upstream changes to them are dropped.
+REMOVED = (
+    "crates/elaris-ui/examples/cpu_vs_software_gpu_bench/",
+    "crates/elaris-ui-mermaid/",
+    "crates/elaris-ui-kit/assets/math/",
+    "crates/elaris-ui-kit/build.rs",
+    "crates/elaris-ui-kit/examples/layout_text_cost/",
+    "crates/elaris-ui-kit/examples/markdown_large_bench/",
+    "crates/elaris-ui-kit/src/chart/",
+    "crates/elaris-ui-kit/src/diff/",
+    "crates/elaris-ui-kit/src/line_selection.rs",
+    "crates/elaris-ui-kit/src/markdown",
+    "crates/elaris-ui-kit/src/math",
+    "crates/elaris-ui-kit/src/mermaid",
+    "crates/elaris-ui-kit/src/notes",
+    "crates/elaris-ui-kit/tests/golden/",
+    "crates/elaris-ui-kit/tests/integration/diff",
+    "crates/elaris-ui-kit/tests/markdown",
+    "crates/elaris-ui-kit/tests/mermaid",
+    "crates/elaris-ui-kit/tests/a11y/docs.rs",
+    "crates/elaris-ui-core/src/task/web.rs",
+    "crates/elaris-ui-image/src/animated/web.rs",
+    "crates/elaris-ui-image/src/from_url.js",
+    "crates/elaris-ui-image/src/from_url.test.mjs",
+    "crates/elaris-ui-media/src/video/web",
+    "crates/elaris-ui-spell/src/web.",
+    "crates/elaris-ui-text/src/fonts/platform_",
+    "crates/elaris-ui-text/src/raster/browser_platform.js",
+    "crates/elaris-ui-text/src/segmenter/web.",
+    "crates/elaris-ui/src/app/web_island.rs",
+    "crates/elaris-ui/src/clipboard/web",
+    "crates/elaris-ui/src/input/cursor/web.rs",
+    "crates/elaris-ui/src/platform/gl_links",
+    "crates/elaris-ui/src/platform/web",
+    "crates/elaris-ui/src/print/web.rs",
+    "crates/elaris-ui/src/render/webgl_shader_tests.rs",
+    "crates/elaris-ui/src/render/wgsl_minify.rs",
+    "crates/elaris-ui/src/runtime/web/runtime",
+    "crates/elaris-ui/src/runtime/web/a11y/schedule",
+    "crates/elaris-ui-core/src/prefs/store.rs",
+    "crates/elaris-ui-core/src/time/page_clock",
+    "scripts/web-build.sh",
+)
+# These directories also contain supported files, including new upstream additions.
+REMOVED_FILES = {
+    "crates/elaris-ui-kit/tests/rest_memory.rs",
+    *(f"crates/elaris-ui-kit/tests/a11y/golden/{name}.json" for name in (
+        "charts", "diff", "markdown", "mermaid", "notes",
+    )),
+    *(f"crates/elaris-ui/examples/{name}" for name in """
+        cache_pan_zoom.rs canvas_input.rs custom_titlebar.rs dock_menu_probe.rs effect_damage_cost.rs
+        effect_warm_bench.rs embed_cost.rs expressive_press.json expressive_press.rs gpu_springs.rs
+        growth_reorder.rs hold_layout.rs interaction_cost.rs keep_stuck.rs live_resize_check.rs
+        long_note.rs matched_zoom.rs material_check.rs menu_probe.rs one_snap.rs one_snap_proof.rs
+        overlay_hud_cost.rs pacing.rs pacing_overlay.rs pinch_bench.rs popup_menu.rs rewind_cost.rs
+        scroll_anchor.rs scroll_commits.rs scroll_keys.rs shortcut_probe.rs slow_click.json
+        slow_click.rs spaces_probe.rs sticky-collapse.json sticky.json sticky.rs taffy_adapter_bench.rs
+        text_coverage.rs text_glide.rs tree_swap.rs upload_bench.rs window-panel.rs window_resize.rs
+        window_scroll_cost.rs zoom_sweep.rs
+    """.split()),
+    *(f"crates/elaris-ui-kit/examples/{name}" for name in """
+        diff.rs diff_scrolled.json glyphs.rs markdown_math.rs markdown_resize.rs mermaid_snap.rs
+        number_field.rs scroll_bench.rs scroll_x.json scroll_x.rs shortcut_recorder.rs tab_strip.rs
+    """.split()),
+}
 # Lower-case identifiers only: `RUNE_*` variables, `rune_compositor` and similar names stay as they were imported.
 TEXT_RULES: Tuple[Tuple["re.Pattern[str]", str], ...] = (
     (re.compile(r"\brune-theme-opencode\b"), "elaris-ui-theme-opencode"),
@@ -35,7 +100,8 @@ def map_path(path: str) -> str:
     """The Elaris path of an upstream path, or "" when Elaris UI does not carry it."""
     for old, new in PATH_RULES:
         if path.startswith(old):
-            return new + path[len(old) :]
+            mapped = new + path[len(old) :]
+            return "" if mapped in REMOVED_FILES or mapped.startswith(REMOVED) else mapped
     return ""
 
 

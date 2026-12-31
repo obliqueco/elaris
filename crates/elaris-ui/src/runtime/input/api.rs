@@ -8,7 +8,7 @@ use super::*;
 #[cfg(test)]
 use crate::file_dialog::DialogOutcome;
 use crate::file_dialog::{FileDialogError, FileDialogKind, FileDialogOptions, FileHandle};
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::popup_menu::Show;
 use crate::popup_menu::{PopupMenu, PopupMenuError};
 use crate::{MagnifyEvent, PhysicalInput, PointerButton, RotateEvent, WheelEvent};
@@ -182,7 +182,7 @@ impl<S: 'static> Runtime<S> {
     #[inline(always)]
     pub fn set_wheel_curve(&mut self, curve: crate::WheelCurve) { self.core_mut().set_wheel_curve(curve); }
     /// Configured window points per mouse-wheel line/notch, or `None` when using the platform
-    /// default (Windows `SPI_GETWHEELSCROLLLINES`, 120 pt on Linux, 40 pt on macOS and web).
+    /// default (Windows `SPI_GETWHEELSCROLLLINES`, 120 pt on Linux, 40 pt on macOS).
     #[inline(always)]
     pub fn wheel_line(&self) -> Option<f32> { self.core().wheel_line() }
     /// Overrides how many window points one mouse-wheel line/notch scrolls for this runtime.
@@ -200,10 +200,8 @@ impl<S: 'static> Runtime<S> {
 
     #[inline(always)]
     pub fn secondary_down(&mut self, x: f32, y: f32) { self.core_mut().secondary_down(x, y); }
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn secondary_claim(&self) -> &'static str { self.core().secondary_claim() }
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn secondary_abandon(&mut self) { self.core_mut().secondary_abandon(); }
     #[inline(always)]
@@ -593,18 +591,14 @@ impl<S: 'static> Runtime<S> {
     pub(crate) fn headless_chrome(&mut self, chrome: crate::Chrome, titlebar: Option<crate::Titlebar>, borderless: bool) -> crate::Chrome {
         self.core_mut().headless_chrome(chrome, titlebar, borderless)
     }
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     #[inline(always)]
     pub(crate) fn take_toggle_maximized(&mut self) -> bool { self.core_mut().take_toggle_maximized() }
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     #[inline(always)]
     pub(crate) fn take_full_screen_request(&mut self) -> Option<crate::el::FullScreenRequest> { self.core_mut().take_full_screen_request() }
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     #[inline(always)]
     pub(crate) fn take_window_menu(&mut self) -> Option<WindowMenu> { self.core_mut().take_window_menu() }
     #[inline(always)]
     pub(crate) fn titlebar_set(&self) -> crate::titlebar::TitlebarSet { self.core().titlebar_set() }
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     #[inline(always)]
     pub(crate) fn take_titlebar_changed(&mut self) -> bool { self.core_mut().take_titlebar_changed() }
 
@@ -615,10 +609,10 @@ impl<S: 'static> Runtime<S> {
         let (core, mut app) = self.split_mut();
         core.resolve_popup(&mut app, picked)
     }
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn take_popup(&mut self) -> Option<Option<Show>> { self.core_mut().take_popup() }
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn popup_waits_for_layout(&self) -> bool { self.core().popup_waits_for_layout() }
     #[inline(always)]
@@ -708,7 +702,7 @@ impl<S: 'static> Runtime<S> {
         let (core, app) = self.split();
         core.selection(&app)
     }
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn copy_text(&self) -> Option<String> {
         let (core, app) = self.split();

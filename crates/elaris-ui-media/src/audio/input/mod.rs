@@ -122,7 +122,7 @@ impl AudioInputDevice {
 
 /// Lists active audio input (microphone) devices reported by the operating system.
 ///
-/// Returns an empty list on web (`wasm32`), unsupported platforms, or headless hosts with no
+/// Returns an empty list on unsupported platforms, or headless hosts with no
 /// active audio capture hardware. Devices are normalized and sorted with the default input first.
 pub fn list_audio_input_devices() -> Vec<AudioInputDevice> {
     normalize_input_devices(platform::list_devices())
@@ -564,7 +564,7 @@ impl AudioInputStream {
         Ok(Self { shared })
     }
 
-    /// Opens a silent virtual input stream that works on every platform (including `wasm32`)
+    /// Opens a silent virtual input stream that works on every platform
     /// without touching OS microphone hardware.
     pub fn open_silent(config: AudioInputConfig) -> Result<Self, AudioInputError> {
         let validated = config.validate()?;

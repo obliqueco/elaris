@@ -3,7 +3,6 @@
 use super::Display;
 
 /// A window's minimum content size when neither `WindowOptions` nor `AppSpec` sets one.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DEFAULT_MIN_SIZE: (f32, f32) = (420.0, 400.0);
 
 #[derive(Clone, Debug)]
@@ -103,7 +102,6 @@ impl WindowOptions {
 
     /// The window's minimum and maximum content sizes, with `AppSpec::min_size` as the
     /// fallback minimum.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn size_limits(&self, app_min: Option<(f32, f32)>) -> ((f32, f32), Option<(f32, f32)>) {
         let mut min = self.min_size.or(app_min).unwrap_or(DEFAULT_MIN_SIZE);
         if let Some(max) = self.max_size { min = (min.0.min(max.0), min.1.min(max.1)); }
@@ -112,12 +110,10 @@ impl WindowOptions {
 
     /// The minimum a window that fits its content height opens with: the content sets the
     /// height, so the default minimum height doesn't apply.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn fit_min_size(&self, app_min: Option<(f32, f32)>) -> Option<(f32, f32)> {
         if app_min.is_none() && self.min_size.is_none() { Some((DEFAULT_MIN_SIZE.0, 0.0)) } else { app_min }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn attributes_with_theme(
         &self,
         title: &str,
@@ -129,7 +125,6 @@ impl WindowOptions {
         self.attributes(title, size, app_min, visible).with_theme(theme)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn attributes(&self, title: &str, size: (f32, f32), app_min: Option<(f32, f32)>, visible: bool) -> winit::window::WindowAttributes {
         use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
         use winit::window::{Window, WindowButtons, WindowLevel};

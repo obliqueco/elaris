@@ -3,7 +3,7 @@
 
 use super::{
     BatchBind, Instance, Kind, Renderer, backdrop_blur, breaker, dxbc, effect_warm, fill, layers, pass::Backdrop,
-    shader_check, upload, variant,
+    upload, variant,
 };
 
 use super::damaged;
@@ -49,10 +49,6 @@ pub(super) struct WarmRenderer {
     pub(super) backdrop_used: bool,
     pub(super) backdrop_blur: Option<backdrop_blur::BackdropBlur>,
     pub(super) breakers: breaker::Breakers,
-    pub(super) uber_check: shader_check::UberCheck,
-    pub(super) uber_check_seq: crate::machine::Seq,
-    #[cfg(target_arch = "wasm32")]
-    pub(super) uber_check_wake: shader_check::WakeSlot,
     pub(super) uploads: upload::Uploads,
     pub(super) fills: std::sync::Mutex<Option<fill::PendingFills>>,
     pub(super) device_key: crate::compose::DeviceKey,
@@ -61,7 +57,6 @@ pub(super) struct WarmRenderer {
     pub(super) damage: std::sync::Mutex<damaged::DamageState>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 const _: fn() = || {
     fn assert_send<T: Send>() {}
     assert_send::<super::Gpu>();
@@ -108,10 +103,6 @@ impl Renderer {
             backdrop_used,
             backdrop_blur,
             breakers,
-            uber_check,
-            uber_check_seq,
-            #[cfg(target_arch = "wasm32")]
-            uber_check_wake,
             uploads,
             fills,
             device_key,
@@ -123,11 +114,11 @@ impl Renderer {
             effect_warm,
             first_frame_submitted,
             surfaces: None,
-            #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+            #[cfg(feature = "frame-profile")]
             gpu_timestamp_timer: None,
-            #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+            #[cfg(feature = "frame-profile")]
             gpu_timestamp_attempted: false,
-            #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+            #[cfg(feature = "frame-profile")]
             gpu_timestamp_frame: None,
             surface_importer: None,
             fade_stops: [0.0; 2],
@@ -165,10 +156,6 @@ impl Renderer {
             backdrop_used,
             backdrop_blur,
             breakers,
-            uber_check,
-            uber_check_seq,
-            #[cfg(target_arch = "wasm32")]
-            uber_check_wake,
             uploads,
             fills,
             device_key,
@@ -176,16 +163,16 @@ impl Renderer {
             max_texture_dim,
             clear_quad,
             damage,
-            #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+            #[cfg(feature = "frame-profile")]
             gpu_timing_requested: false,
         }
     }
 
     /// Drops surface-specific textures and scratch buffers before parking this renderer for a
     /// future surface (`warm::park`), keeping compiled pipelines and the glyph atlas.
-    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(target_os = "macos"))]
     pub(super) fn clear_for_park(&mut self) {
-        #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+        #[cfg(feature = "frame-profile")]
         {
             self.gpu_timestamp_frame = None;
             self.gpu_timestamp_timer = None;
@@ -201,13 +188,13 @@ impl Renderer {
         self.count = 0;
         self.effects.clear();
         *self.damage.get_mut().unwrap_or_else(|e| e.into_inner()) = Default::default();
-        #[cfg(all(feature = "alloc-sites", not(target_arch = "wasm32")))]
+        #[cfg(feature = "alloc-sites")]
         self.report_pools();
     }
 
     /// Extracts the `Send` core when no native surface renderer has been created; drops `self` on
     /// the calling thread and returns `None` otherwise.
-    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(target_os = "macos"))]
     pub(super) fn into_warm(self) -> Option<WarmRenderer> {
         if self.surfaces.is_some() || self.surface_importer.is_some() {
             return None;
@@ -216,11 +203,11 @@ impl Renderer {
             effect_warm,
             first_frame_submitted,
             surfaces: _,
-            #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+            #[cfg(feature = "frame-profile")]
             gpu_timestamp_timer: _,
-            #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+            #[cfg(feature = "frame-profile")]
             gpu_timestamp_attempted: _,
-            #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+            #[cfg(feature = "frame-profile")]
             gpu_timestamp_frame: _,
             surface_importer: _,
             fade_stops: _,
@@ -258,10 +245,6 @@ impl Renderer {
             backdrop_used,
             backdrop_blur,
             breakers,
-            uber_check,
-            uber_check_seq,
-            #[cfg(target_arch = "wasm32")]
-            uber_check_wake,
             uploads,
             fills,
             device_key,
@@ -269,7 +252,7 @@ impl Renderer {
             max_texture_dim,
             clear_quad,
             damage,
-            #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+            #[cfg(feature = "frame-profile")]
             gpu_timing_requested: _,
         } = self;
         Some(WarmRenderer {
@@ -309,10 +292,6 @@ impl Renderer {
             backdrop_used,
             backdrop_blur,
             breakers,
-            uber_check,
-            uber_check_seq,
-            #[cfg(target_arch = "wasm32")]
-            uber_check_wake,
             uploads,
             fills,
             device_key,
@@ -324,17 +303,16 @@ impl Renderer {
 }
 
 /// A window's or overlay's surface draws with `gpu`, which `warm_gpu` then leaves alone.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn surface_gpu(gpu: &std::sync::Arc<super::Gpu>) {
-    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(target_os = "macos"))]
     super::prewarm::surface_gpu(gpu);
-    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+    #[cfg(target_os = "macos")]
     let _ = gpu;
 }
 
 /// A hidden overlay's device and renderer, its surface dropped, for the next window's or
 /// overlay's surface to take (`warm::park`). macOS drops them: its prewarmed panels keep theirs.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(crate) fn take_parked_gpu_for_test() -> Option<(super::Gpu, super::Renderer)> {
     #[cfg(not(target_os = "macos"))]
     { super::prewarm::take() }
@@ -342,11 +320,10 @@ pub(crate) fn take_parked_gpu_for_test() -> Option<(super::Gpu, super::Renderer)
     { None }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn park_gpu(gpu: super::Gpu, renderer: super::Renderer) {
-    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(target_os = "macos"))]
     super::prewarm::park(gpu, renderer, super::prewarm::PARKED);
-    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+    #[cfg(target_os = "macos")]
     drop((renderer, gpu));
 }
 
@@ -359,9 +336,9 @@ pub(crate) fn park_gpu(gpu: super::Gpu, renderer: super::Renderer) {
 /// use `prewarm_gpu`. On Windows, the first call in a process also makes the DX12-or-Vulkan
 /// choice on its thread. Cheap to call often, from any thread.
 pub fn warm_gpu(features: wgpu::Features) {
-    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(target_os = "macos"))]
     super::prewarm::warm(features, None);
-    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+    #[cfg(target_os = "macos")]
     let _ = features;
 }
 
@@ -369,9 +346,9 @@ pub fn warm_gpu(features: wgpu::Features) {
 /// with: an app makes its own pipelines there, off the UI thread, for its compositor to find.
 /// On Windows, its first call in a process also makes the DX12-or-Vulkan choice on that thread.
 pub fn warm_gpu_with(features: wgpu::Features, prepare: impl FnOnce(&wgpu::Device) + Send + 'static) {
-    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(target_os = "macos"))]
     super::prewarm::warm(features, Some(Box::new(prepare)));
-    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+    #[cfg(target_os = "macos")]
     let _ = (features, prepare);
 }
 
@@ -401,7 +378,7 @@ pub fn prewarm_gpu_with(prepare: impl FnOnce(crate::compose::GpuHandle) + Send +
 }
 
 /// App-attributed form of [`warm_gpu_with`] used by [`crate::AppHandle::warm_gpu_with`].
-#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn warm_gpu_with_owner(
     features: wgpu::Features,
     owner: Option<std::sync::Arc<super::loss_latch::GpuLossLatch>>,
@@ -449,11 +426,8 @@ pub fn warm_gpu_cache() -> Result<(), String> {
 /// example Vulkan/NVIDIA on Linux) never tear down underneath an active GPU init thread.
 ///
 /// Returns `true` when all background GPU warm-up workers finished cleanly (or none were
-/// running, including on `wasm32`), and `false` if a worker did not finish within the
+/// running), and `false` if a worker did not finish within the
 /// shutdown timeout.
 pub fn shutdown_gpu() -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    { matches!(super::device::shutdown_prewarm(), super::warm_machine::ShutdownOutcome::Drained) }
-    #[cfg(target_arch = "wasm32")]
-    { true }
+    matches!(super::device::shutdown_prewarm(), super::warm_machine::ShutdownOutcome::Drained)
 }

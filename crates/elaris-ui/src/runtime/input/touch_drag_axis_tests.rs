@@ -213,13 +213,6 @@ fn long_press_on_drag_without_own_secondary_press_opens_no_menu_while_own_second
     assert!(!rt.core().touch_in_menu());
     assert_eq!(rt.state.plain_drags, vec![(Phase::Down, false)], "drag must remain live after hold duration");
 
-    // Host live contextmenu (web Android/Linux/ChromeOS) must also be ignored.
-    let host_fired = {
-        let (core, app) = rt.split_mut();
-        core.host_touch_hold(&app, 1)
-    };
-    assert!(!host_fired, "host_touch_hold must not fire on on_drag without own on_secondary_press");
-
     // Moving after the long hold drags normally.
     rt.touch(1, TouchPhase::Moved, 140.0, 40.0, 0.72);
     rt.touch(1, TouchPhase::Ended, 140.0, 40.0, 0.74);

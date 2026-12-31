@@ -3,7 +3,7 @@
 
 use super::{
     ATLAS_START_ROWS, Blend, Globals, Instance, Renderer, dxbc, metallib,
-    shader_check::{self, ShaderError, UberCheck},
+    shader_check::{self, ShaderError},
     variant,
     warmup::WarmRenderer,
 };
@@ -17,12 +17,11 @@ pub(super) fn default_srgb_blend(format: wgpu::TextureFormat) -> bool {
 }
 
 impl Renderer {
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     pub(super) fn new_warm(device: &wgpu::Device, format: wgpu::TextureFormat) -> WarmRenderer {
         Self::try_new_warm(device, format).unwrap_or_else(|error| panic!("{error}"))
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn try_new_warm(device: &wgpu::Device, format: wgpu::TextureFormat) -> Result<WarmRenderer, ShaderError> {
         Self::try_create_warm(device, format, None, cfg!(target_os = "macos"))
     }
@@ -34,13 +33,6 @@ impl Renderer {
         classic: bool,
     ) -> Result<Renderer, ShaderError> {
         Ok(Self::from_warm(Self::try_create_warm(device, format, properties, classic)?))
-    }
-
-    /// True when the renderer was created with the Windfoil uber shader rather than Classic.
-    #[cfg(target_arch = "wasm32")]
-    #[cfg_attr(not(feature = "webgl"), allow(dead_code))]
-    pub(crate) fn is_windfoil(&self) -> bool {
-        matches!(self.uber, variant::Uber::Windfoil { .. })
     }
 
     fn try_create_warm(
@@ -63,14 +55,6 @@ impl Renderer {
         if !device.features().contains(wgpu::Features::DUAL_SOURCE_BLENDING) { crate::text::note_dual_source(false); }
         let spring_layout = properties.map(|_| crate::gpu::springs::Bindings::layout(device));
         let vertex_entry = if properties.is_some() { "vs_springs" } else { "vs" };
-        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
-        let mut uber_check = UberCheck::default();
-        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
-        let mut uber_check_seq = crate::machine::Seq::default();
-        #[cfg(target_arch = "wasm32")]
-        let uber_check_wake = shader_check::WakeSlot::default();
-        #[cfg(target_arch = "wasm32")]
-        let web_scopes = crate::platform::web::health::Scopes::push(device);
         // The shader machine starts Classic; everywhere but macOS (whose default text keeps the
         // Classic shader it always drew) and GPU springs, it asks for Windfoil at once.
         let (uber, windfoil) = if classic {
@@ -106,11 +90,6 @@ impl Renderer {
                 res.map(|(shader, pipeline)| (bgl, layout, shader, pipeline))
             }
         };
-        #[cfg(target_arch = "wasm32")]
-        if let Some(scopes) = web_scopes {
-            let answer = shader_check::pop_scope_answer(scopes, &uber_check_wake);
-            let _ = uber_check.step(&mut uber_check_seq, shader_check::UberCheckEvent::Started(answer));
-        }
         let (bgl, layout, shader, pipeline) = built?;
         let atlas = Self::atlas_texture(device, matches!(uber, variant::Uber::Windfoil { .. }), ATLAS_START_ROWS);
         let bind_group = Self::bind_group(device, &bgl, &globals, uber.outlines(), &atlas, &stand_in, None);
@@ -161,10 +140,6 @@ impl Renderer {
             backdrop_used: false,
             backdrop_blur: None,
             breakers: Default::default(),
-            uber_check,
-            uber_check_seq,
-            #[cfg(target_arch = "wasm32")]
-            uber_check_wake,
             uploads: Default::default(),
             fills: Default::default(),
             device_key: crate::compose::DeviceKey::next(),
@@ -323,16 +298,9 @@ impl Renderer {
         let next = match self.extra.iter().position(|(f, _)| *f == format) {
             Some(i) => self.extra.swap_remove(i).1,
             None => {
-                #[cfg(target_arch = "wasm32")]
-                let web_scopes = crate::platform::web::health::Scopes::push(device);
                 let built = shader_check::checked_sync(device, || {
                     Self::pipeline(device, &self.layout, &self.shader, format, self.vertex_entry, Blend::SourceOver)
                 });
-                #[cfg(target_arch = "wasm32")]
-                if let Some(scopes) = web_scopes {
-                    let answer = shader_check::pop_scope_answer(scopes, &self.uber_check_wake);
-                    let _ = self.uber_check.step(&mut self.uber_check_seq, shader_check::UberCheckEvent::Started(answer));
-                }
                 built?
             }
         };
@@ -360,29 +328,5 @@ impl Renderer {
             s.add_format(device, format);
         }
         Ok(())
-    }
-
-    /// Wakes the web host once any async browser WebGPU error-scope check (primary shader or
-    /// lazy feature breaker) resolves. Fires immediately if an answer already arrived.
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn set_uber_check_wake(&self, wake: crate::Waker) {
-        let already_answered = self.uber_check.has_answer() || self.breakers.has_answer();
-        *self.uber_check_wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake.clone());
-        if already_answered {
-            wake();
-        }
-    }
-
-    /// Advances the async primary-shader check and returns the rejection reason if the browser
-    /// rejected the uber shader or pipeline.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub(crate) fn poll_uber_check(&mut self) -> Option<String> {
-        if let Some(event) = self.uber_check.answered()
-            && let Some(shader_check::UberCheckEffect::Fail(reason)) =
-                self.uber_check.step(&mut self.uber_check_seq, event).into_iter().next()
-        {
-            return Some(reason);
-        }
-        self.uber_check.failed_reason().map(str::to_owned)
     }
 }

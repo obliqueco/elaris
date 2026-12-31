@@ -245,11 +245,6 @@ fn hash_draw_state(
 enum CompileState {
     Working(wgpu::RenderPipeline),
     Broken,
-    #[cfg(target_arch = "wasm32")]
-    Checking {
-        pipeline: wgpu::RenderPipeline,
-        answer: super::shader_check::Answer,
-    },
 }
 
 struct CacheEntry {
@@ -330,9 +325,7 @@ impl Cache {
         &mut self,
         device: &wgpu::Device,
         spec: &ShaderSpec,
-        #[cfg(target_arch = "wasm32")] wake: &super::shader_check::WakeSlot,
     ) -> Option<u64> {
-        self.poll_checks();
         self.stamp = self.stamp.wrapping_add(1);
         let stamp = self.stamp;
         let hash = spec.content_hash();
@@ -352,58 +345,10 @@ impl Cache {
             device,
             &self.pipeline_layout,
             spec,
-            #[cfg(target_arch = "wasm32")]
-            wake,
         );
         let ok = matches!(state, CompileState::Working(_));
         self.entries.push(CacheEntry { hash, last_used: stamp, state });
         ok.then_some(hash)
-    }
-
-    /// Polls any async browser WebGPU validation checks, settling them into `Working` or `Broken`.
-    pub(super) fn poll_checks(&mut self) -> bool {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut settled = false;
-            for entry in &mut self.entries {
-                let answer = match &entry.state {
-                    CompileState::Checking { answer, .. } => {
-                        answer.lock().unwrap_or_else(|e| e.into_inner()).take()
-                    }
-                    _ => None,
-                };
-                if let Some(error) = answer {
-                    settled = true;
-                    let prev = std::mem::replace(&mut entry.state, CompileState::Broken);
-                    match (prev, error) {
-                        (CompileState::Checking { pipeline, .. }, None) => {
-                            entry.state = CompileState::Working(pipeline);
-                        }
-                        (_, Some(why)) => {
-                            report_compile_error(&why);
-                            entry.state = CompileState::Broken;
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            settled
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            false
-        }
-    }
-
-    pub(super) fn checking(&self) -> bool {
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.entries.iter().any(|e| matches!(e.state, CompileState::Checking { .. }))
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            false
-        }
     }
 
     /// Allocates an offscreen input texture and uniform buffer matching `size` (the owning layer
@@ -596,14 +541,7 @@ fn compile_pipeline(
     device: &wgpu::Device,
     pipeline_layout: &wgpu::PipelineLayout,
     spec: &ShaderSpec,
-    #[cfg(target_arch = "wasm32")] wake: &super::shader_check::WakeSlot,
 ) -> CompileState {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(scopes) = crate::platform::web::health::Scopes::push(device) {
-        let pipeline = build_pipeline(device, pipeline_layout, spec);
-        let answer = super::shader_check::pop_scope_answer(scopes, wake);
-        return CompileState::Checking { pipeline, answer };
-    }
     let (pipeline, errors) = elaris_ui_gpu::health::with_error_scopes(device, || {
         build_pipeline(device, pipeline_layout, spec)
     });
@@ -616,10 +554,5 @@ fn compile_pipeline(
 }
 
 fn report_compile_error(why: &str) {
-    #[cfg(target_arch = "wasm32")]
-    web_sys::console::error_1(
-        &format!("rune: element shader failed to compile ({why}); drawing element unshaded").into(),
-    );
-    #[cfg(not(target_arch = "wasm32"))]
     eprintln!("rune: element shader failed to compile ({why}); drawing element unshaded");
 }

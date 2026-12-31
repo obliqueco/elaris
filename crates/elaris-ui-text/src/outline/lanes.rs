@@ -200,13 +200,10 @@ impl Lanes for Portable {
     }
 }
 
-#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-#[doc(hidden)]
-pub use simd128::F4;
 #[cfg(target_arch = "x86_64")]
 #[doc(hidden)]
 pub use sse::F4;
-#[cfg(not(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128"))))]
+#[cfg(not(target_arch = "x86_64"))]
 #[doc(hidden)]
 pub type F4 = Portable;
 
@@ -316,109 +313,6 @@ mod sse {
         #[inline(always)]
         fn bits(m: __m128) -> u32 {
             sse!(_mm_movemask_ps(m)) as u32
-        }
-    }
-}
-
-#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-mod simd128 {
-    use std::arch::wasm32::*;
-    use std::ops::{Add, Div, Mul, Neg, Sub};
-
-    use super::Lanes;
-
-    /// Four lanes in a wasm `v128`: `f32x4` arithmetic and `sqrt` are IEEE, rounded to nearest.
-    #[doc(hidden)]
-    #[derive(Clone, Copy)]
-    pub struct F4(v128);
-
-    macro_rules! wasm_op {
-        ($tr:ident, $f:ident, $op:ident) => {
-            impl $tr for F4 {
-                type Output = F4;
-                #[inline(always)]
-                fn $f(self, o: F4) -> F4 {
-                    F4($op(self.0, o.0))
-                }
-            }
-        };
-    }
-    wasm_op!(Add, add, f32x4_add);
-    wasm_op!(Sub, sub, f32x4_sub);
-    wasm_op!(Mul, mul, f32x4_mul);
-    wasm_op!(Div, div, f32x4_div);
-
-    impl Neg for F4 {
-        type Output = F4;
-        #[inline(always)]
-        fn neg(self) -> F4 {
-            F4(f32x4_neg(self.0))
-        }
-    }
-
-    impl Lanes for F4 {
-        type Mask = v128;
-        const N: usize = 4;
-        #[inline(always)]
-        fn splat(v: f32) -> F4 {
-            F4(f32x4_splat(v))
-        }
-        #[inline(always)]
-        fn load(v: &[f32; 4]) -> F4 {
-            F4(f32x4(v[0], v[1], v[2], v[3]))
-        }
-        #[inline(always)]
-        fn store(self) -> [f32; 4] {
-            [
-                f32x4_extract_lane::<0>(self.0),
-                f32x4_extract_lane::<1>(self.0),
-                f32x4_extract_lane::<2>(self.0),
-                f32x4_extract_lane::<3>(self.0),
-            ]
-        }
-        #[inline(always)]
-        fn sqrt(self) -> F4 {
-            F4(f32x4_sqrt(self.0))
-        }
-        #[inline(always)]
-        fn lt(self, o: F4) -> v128 {
-            f32x4_lt(self.0, o.0)
-        }
-        #[inline(always)]
-        fn le(self, o: F4) -> v128 {
-            f32x4_le(self.0, o.0)
-        }
-        #[inline(always)]
-        fn ge(self, o: F4) -> v128 {
-            f32x4_ge(self.0, o.0)
-        }
-        #[inline(always)]
-        fn gt(self, o: F4) -> v128 {
-            f32x4_gt(self.0, o.0)
-        }
-        #[inline(always)]
-        fn ne(self, o: F4) -> v128 {
-            f32x4_ne(self.0, o.0)
-        }
-        #[inline(always)]
-        fn select(m: v128, a: F4, b: F4) -> F4 {
-            F4(v128_bitselect(a.0, b.0, m))
-        }
-        #[inline(always)]
-        fn same(a: v128, b: v128) -> v128 {
-            i32x4_eq(a, b)
-        }
-        #[inline(always)]
-        fn and(a: v128, b: v128) -> v128 {
-            v128_and(a, b)
-        }
-        #[inline(always)]
-        fn and_not(a: v128, b: v128) -> v128 {
-            v128_andnot(a, b)
-        }
-        #[inline(always)]
-        fn bits(m: v128) -> u32 {
-            u32::from(i32x4_bitmask(m))
         }
     }
 }

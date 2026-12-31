@@ -95,7 +95,8 @@ fn pointer_wheel_hover_and_ime_area_scale_by_view_zoom() {
     rt.frame(0.0);
 
     // Physical (120, 180) -> window (60, 90) -> view (40, 60) which hits "mid" (not "top").
-    let (vx, vy) = physical_point(rt.core(), 120.0, 180.0);
+    let scale = rt.core().input_scale();
+    let (vx, vy) = (120.0 / scale, 180.0 / scale);
     assert!((vx - 40.0).abs() < 1e-4 && (vy - 60.0).abs() < 1e-4);
     rt.pointer_move(vx, vy);
     rt.pointer_down(vx, vy);
@@ -104,7 +105,8 @@ fn pointer_wheel_hover_and_ime_area_scale_by_view_zoom() {
     assert_eq!(rt.state.clicks, ["mid"]);
 
     // Window point (45, 30) -> view (30, 20) which hits "top".
-    let (hx, hy) = window_point(rt.core(), 45.0, 30.0);
+    let zoom = rt.core().zoom();
+    let (hx, hy) = (45.0 / zoom, 30.0 / zoom);
     assert!((hx - 30.0).abs() < 1e-4 && (hy - 20.0).abs() < 1e-4);
     rt.pointer_move(hx, hy);
     rt.pointer_down(hx, hy);
@@ -112,27 +114,17 @@ fn pointer_wheel_hover_and_ime_area_scale_by_view_zoom() {
     rt.frame(0.0);
     assert_eq!(rt.state.clicks, ["mid", "top"]);
 
-    let wheel_in = |dx, dy, mods| WheelInput { dx, dy, ticks: None, mods, phase: GesturePhase::Moved, precise: true, notch: false, pinch: false };
-    let (redraw, used) = web_wheel(rt.core_mut(), wheel_in(0.0, -30.0, crate::Mods::default()), false, false);
-    assert!(redraw && used.is_none());
+    let wheel_in = |dx, dy, mods| WheelInput { dx, dy, ticks: None, mods, phase: GesturePhase::Moved, precise: true, notch: false, pinch: true };
+    assert_eq!(wheel_core(rt.core_mut(), wheel_in(0.0, -30.0, crate::Mods::default())), WheelOutcome::Scrolled);
     rt.frame(0.0);
     assert_eq!(rt.state.wheels.len(), 1);
     assert!((rt.state.wheels[0].dy - (-20.0)).abs() < 1e-4);
 
-    // Ctrl+wheel pinches in un-zoomed window points; document mode leaves it to the browser.
+    // Ctrl+wheel pinches in un-zoomed window points.
     let ctrl = crate::Mods { ctrl: true, cmd: true, ..crate::Mods::default() };
-    let (redraw, used) = web_wheel(rt.core_mut(), wheel_in(0.0, -40.0, ctrl), false, false);
-    assert!(redraw && used == Some(true));
+    assert_eq!(wheel_core(rt.core_mut(), wheel_in(0.0, -40.0, ctrl)), WheelOutcome::Pinched);
     rt.frame(0.0);
     assert_eq!(rt.state.pinches.len(), 1);
-    let (redraw, used) = web_wheel(rt.core_mut(), wheel_in(0.0, -40.0, ctrl), true, false);
-    assert!(!redraw && used == Some(false));
-
-    // fit_height leaves vertical wheel to the page, while keeping horizontal wheel.
-    let (redraw, used) = web_wheel(rt.core_mut(), wheel_in(0.0, -30.0, crate::Mods::default()), false, true);
-    assert!(!redraw && used.is_none());
-    let (redraw, used) = web_wheel(rt.core_mut(), wheel_in(-30.0, 0.0, crate::Mods::default()), false, true);
-    assert!(redraw && used.is_none());
 
     // IME area in window points scales by zoom (1.5x view ime_area).
     let (fx, fy) = rt.find("field").unwrap();
@@ -147,54 +139,7 @@ fn pointer_wheel_hover_and_ime_area_scale_by_view_zoom() {
 }
 
 #[test]
-fn web_page_wheel_scales_by_viewport_zoom_and_respects_shift_without_double_swapping() {
-    #[derive(Default)]
-    struct S { wheels: Vec<WheelEvent> }
-    fn view(_: &S, cx: &mut Cx<S>) -> El {
-        cx.zoom(2.0);
-        el().size(200.0, 100.0).hit().on_wheel(|s: &mut S, ev, _| { s.wheels.push(ev); true })
-    }
-    // Window viewport 400x200 at zoom 2.0 -> view viewport 200x100.
-    let mut rt = Runtime::new(S::default(), view, (400.0, 200.0), Env::new(true, 1.0));
-    rt.frame(0.0);
-    rt.pointer_move(50.0, 50.0);
-
-    // 1 vertical page down -> -1.0 * 200 * 0.875 = -175 window pt -> -87.5 view pt.
-    let (dx, dy) = wheel_page_delta(rt.core(), 0.0, -1.0, false);
-    assert!((dx - 0.0).abs() < 1e-4 && (dy - (-175.0)).abs() < 1e-4);
-    let page_in = |dx, dy, mods| WheelInput {
-        dx, dy, ticks: None, mods, phase: GesturePhase::Moved, precise: false, notch: true, pinch: false,
-    };
-    let (redraw, _) = web_wheel(rt.core_mut(), page_in(dx, dy, crate::Mods::default()), false, false);
-    assert!(redraw);
-    rt.frame(0.0);
-    assert_eq!(rt.state.wheels.len(), 1);
-    assert!((rt.state.wheels[0].dy - (-87.5)).abs() < 1e-4);
-    assert!(!rt.state.wheels[0].precise && rt.state.wheels[0].notch && rt.state.wheels[0].phase == GesturePhase::Moved);
-
-    // Shift + vertical page when browser kept dx == 0 turns horizontal using window width (400 * 0.875 = 350 -> 175 view pt).
-    let (dx, dy) = wheel_page_delta(rt.core(), 0.0, -1.0, true);
-    assert!((dx - (-350.0)).abs() < 1e-4 && dy == 0.0);
-    let shift = crate::Mods { shift: true, ..crate::Mods::default() };
-    let (redraw, _) = web_wheel(rt.core_mut(), page_in(dx, dy, shift), false, false);
-    assert!(redraw);
-    rt.frame(0.0);
-    assert!((rt.state.wheels[1].dx - (-175.0)).abs() < 1e-4 && rt.state.wheels[1].dy == 0.0);
-
-    // When the browser already swapped axes (dx != 0, dy == 0), Shift must not double-swap.
-    let (dx, dy) = wheel_page_delta(rt.core(), -1.0, 0.0, true);
-    assert!((dx - (-350.0)).abs() < 1e-4 && dy == 0.0);
-    let (dx_px, dy_px) = crate::runtime::wheel_delta(
-        MouseScrollDelta::PixelDelta(PhysicalPosition::new(-40.0, 0.0)),
-        1.0,
-        true,
-        40.0,
-    );
-    assert_eq!((dx_px, dy_px), (-40.0, 0.0));
-}
-
-#[test]
-fn sync_modifiers_observes_changes_updates_press_mods_and_deduplicates_repeats() {
+fn modifiers_reach_physical_handlers_and_later_presses() {
     #[derive(Default)]
     struct S { physical: Vec<crate::Mods>, click_mods: Vec<crate::Mods> }
     fn view(_: &S, _: &mut Cx<S>) -> El {
@@ -219,21 +164,12 @@ fn sync_modifiers_observes_changes_updates_press_mods_and_deduplicates_repeats()
 
     let redraw = {
         let (core, mut app) = rt.split_mut();
-        sync_modifiers(core, &mut app, &mut mods, shift_ctrl)
+        modifiers(core, &mut app, &mut mods, shift_ctrl)
     };
     assert!(redraw);
     rt.frame(0.0);
     assert_eq!(rt.state.physical.len(), 1);
     assert!(rt.state.physical[0].shift && rt.state.physical[0].ctrl);
-
-    // Repeating the same state (winit's ModifiersChanged after DOM capture) is a no-op.
-    let dup = {
-        let (core, mut app) = rt.split_mut();
-        sync_modifiers(core, &mut app, &mut mods, shift_ctrl)
-    };
-    assert!(!dup);
-    rt.frame(0.0);
-    assert_eq!(rt.state.physical.len(), 1);
 
     // A click after modifier refresh sees the held modifiers via tx.mods().
     rt.pointer_move(50.0, 50.0);
@@ -408,101 +344,7 @@ fn keyboard_core_handles_unidentified_repeat_paste_fallback_and_release_gating()
 }
 
 #[test]
-fn mouse_button_core_handles_macos_ctrl_click_left_down_mods_and_middle_buttons() {
-    #[derive(Default)]
-    struct S {
-        primary: Vec<crate::Mods>,
-        secondary: usize,
-        middle: usize,
-        physical_mods: Vec<crate::Mods>,
-    }
-    fn view(_: &S, _: &mut Cx<S>) -> El {
-        el().key("target").size(100.0, 100.0).focusable(true)
-            .on_press_tx(|s: &mut S, tx| s.primary.push(tx.mods()))
-            .on_secondary_press(|s: &mut S, _, _| s.secondary += 1)
-            .on_middle_press(|s: &mut S, _| s.middle += 1)
-            .on_physical_input(|s: &mut S, ev, _| {
-                if let crate::PhysicalInput::Modifiers(m) = ev {
-                    s.physical_mods.push(*m);
-                    return true;
-                }
-                false
-            })
-    }
-    let mut rt = Runtime::new(S::default(), view, (100.0, 100.0), Env::default());
-    rt.frame(0.0);
-    rt.pointer_move(50.0, 50.0);
-
-    let ctrl = crate::Mods { ctrl: true, cmd: true, ..Default::default() };
-    let mut control_click = false;
-
-    // On macOS (ctrl_click_is_secondary = true), Ctrl+Left is secondary even if Ctrl lifts before mouse-up.
-    let down = {
-        let (core, mut app) = rt.split_mut();
-        mouse_button_core(core, &mut app, MouseButtonInput {
-            x: 50.0, y: 50.0, button: crate::PointerButton::Primary, pressed: true,
-            mods: ctrl, ctrl_click_is_secondary: true, queue_mods_on_primary_down: true,
-        }, &mut control_click)
-    };
-    assert_eq!(down, ButtonAction::SecondaryDown);
-    assert!(control_click);
-    let up = {
-        let (core, mut app) = rt.split_mut();
-        mouse_button_core(core, &mut app, MouseButtonInput {
-            x: 50.0, y: 50.0, button: crate::PointerButton::Primary, pressed: false,
-            mods: crate::Mods::default(), ctrl_click_is_secondary: true, queue_mods_on_primary_down: true,
-        }, &mut control_click)
-    };
-    assert_eq!(up, ButtonAction::SecondaryUp);
-    assert!(!control_click);
-    rt.frame(0.0);
-    assert_eq!((rt.state.primary.len(), rt.state.secondary), (0, 1));
-
-    // Off macOS (ctrl_click_is_secondary = false), Ctrl+Left stays primary and queues modifiers for the newly focused element.
-    let down = {
-        let (core, mut app) = rt.split_mut();
-        mouse_button_core(core, &mut app, MouseButtonInput {
-            x: 50.0, y: 50.0, button: crate::PointerButton::Primary, pressed: true,
-            mods: ctrl, ctrl_click_is_secondary: false, queue_mods_on_primary_down: true,
-        }, &mut control_click)
-    };
-    assert_eq!(down, ButtonAction::PrimaryDown);
-    let up = {
-        let (core, mut app) = rt.split_mut();
-        mouse_button_core(core, &mut app, MouseButtonInput {
-            x: 50.0, y: 50.0, button: crate::PointerButton::Primary, pressed: false,
-            mods: ctrl, ctrl_click_is_secondary: false, queue_mods_on_primary_down: true,
-        }, &mut control_click)
-    };
-    assert_eq!(up, ButtonAction::PrimaryUp);
-    rt.frame(0.0);
-    assert_eq!((rt.state.primary.len(), rt.state.secondary), (1, 1));
-    assert!(rt.state.primary[0].ctrl);
-    assert!(rt.state.physical_mods.last().is_some_and(|m| m.ctrl));
-
-    // Middle button routes through button_down / button_up.
-    let down = {
-        let (core, mut app) = rt.split_mut();
-        mouse_button_core(core, &mut app, MouseButtonInput {
-            x: 50.0, y: 50.0, button: crate::PointerButton::Middle, pressed: true,
-            mods: crate::Mods::default(), ctrl_click_is_secondary: false, queue_mods_on_primary_down: false,
-        }, &mut control_click)
-    };
-    assert_eq!(down, ButtonAction::OtherDown(crate::PointerButton::Middle));
-    let up = {
-        let (core, mut app) = rt.split_mut();
-        mouse_button_core(core, &mut app, MouseButtonInput {
-            x: 50.0, y: 50.0, button: crate::PointerButton::Middle, pressed: false,
-            mods: crate::Mods::default(), ctrl_click_is_secondary: false, queue_mods_on_primary_down: false,
-        }, &mut control_click)
-    };
-    assert_eq!(up, ButtonAction::OtherUp(crate::PointerButton::Middle));
-    rt.frame(0.0);
-    assert_eq!(rt.state.middle, 1);
-}
-
-#[test]
-fn hide_reset_cancels_drag_commits_ime_releases_keys_and_clears_host_state() {
+fn hiding_cancels_drag_commits_ime_and_releases_keys() {
     #[derive(Default)]
     struct S {
         edit: crate::TextEdit,
@@ -541,10 +383,9 @@ fn hide_reset_cancels_drag_commits_ime_releases_keys_and_clears_host_state() {
     rt.frame(0.0);
     assert!(rt.pointer_captured());
 
-    let mut mods = ModifiersState::SHIFT | ModifiersState::CONTROL;
-    let mut control_click = true;
-    hide_reset(rt.core_mut(), &mut mods, &mut control_click);
-    assert!(mods.is_empty() && !control_click);
+    rt.core_mut().cancel_pointer();
+    rt.core_mut().finish_composition();
+    rt.core_mut().keys_lost();
     let (reset, _) = ime_sync_state(rt.core_mut());
     assert!(reset, "finish_composition sets ime_reset for the host");
     rt.frame(0.0);
@@ -553,77 +394,6 @@ fn hide_reset_cancels_drag_commits_ime_releases_keys_and_clears_host_state() {
     assert_eq!(rt.state.focus_lost, 1, "hide delivers FocusLost to release held keys");
     assert!(!rt.pointer_captured());
     assert_eq!(rt.pointer(), None);
-}
-
-#[test]
-fn pointer_cancel_distinguishes_lost_capture_at_rest_from_active_capture_and_cancel() {
-    #[derive(Default)]
-    struct S { cancelled: usize }
-    fn view(_: &S, _: &mut Cx<S>) -> El {
-        el().key("drag").size(100.0, 100.0)
-            .on_drag(|s: &mut S, d: &mut crate::Drag, _| {
-                if d.cancelled { s.cancelled += 1; }
-            })
-    }
-    let mut rt = Runtime::new(S::default(), view, (100.0, 100.0), Env::default());
-    rt.frame(0.0);
-    rt.pointer_move(50.0, 50.0);
-    rt.frame(0.0);
-
-    // At rest (no capture held, e.g. lostpointercapture after a normal pointerup): no-op, hover preserved.
-    let mut control_click = false;
-    assert!(!pointer_cancel(rt.core_mut(), &mut control_click, true));
-    assert_eq!(rt.pointer(), Some((50.0, 50.0)));
-
-    // With an active drag capture, lostpointercapture cancels the drag and drops pointer.
-    rt.pointer_down(50.0, 50.0);
-    rt.frame(0.0);
-    assert!(rt.pointer_captured());
-    assert!(pointer_cancel(rt.core_mut(), &mut control_click, true));
-    rt.frame(0.0);
-    assert_eq!(rt.state.cancelled, 1);
-    assert!(!rt.pointer_captured() && rt.pointer().is_none());
-
-    // Unconditional pointercancel (only_if_captured = false) ends hover even at rest.
-    rt.pointer_move(40.0, 40.0);
-    rt.frame(0.0);
-    assert!(pointer_cancel(rt.core_mut(), &mut control_click, false));
-    assert_eq!(rt.pointer(), None);
-}
-
-#[test]
-fn ime_sync_state_reset_preserves_mirror_diff_when_empty_field_blurs() {
-    #[derive(Default)]
-    struct S { edit: crate::TextEdit }
-    fn view(s: &S, _: &mut Cx<S>) -> El {
-        crate::col().size(200.0, 120.0)
-            .child(el().key("btn").size(100.0, 40.0).focusable(true))
-            .child(crate::text_input(&s.edit, crate::TextStyle::new(14.0, 400.0))
-                .key("field").size(160.0, 40.0).on_edit(|s: &mut S| &mut s.edit))
-    }
-    let mut rt = Runtime::new(S::default(), view, (200.0, 120.0), Env::default());
-    rt.frame(0.0);
-    let mut mirror = crate::runtime::web_runtime::Mirror::default();
-
-    // Focus empty text field and sync mirror.
-    let (fx, fy) = rt.find("field").unwrap();
-    rt.pointer_down(fx, fy);
-    rt.pointer_up(fx, fy);
-    rt.frame(0.0);
-    assert!(rt.core().web_context(&mut mirror));
-    assert!(!mirror.key.is_empty());
-
-    // Blurring the empty field sets ime_reset and leaves focused_input() == None.
-    // web_context must still report a change (key -> "") when mirror.key is not cleared first.
-    let (bx, by) = rt.find("btn").unwrap();
-    rt.pointer_down(bx, by);
-    rt.pointer_up(bx, by);
-    rt.frame(0.0);
-    let (reset, area) = ime_sync_state(rt.core_mut());
-    assert!(area.is_none());
-    let changed = rt.core().web_context(&mut mirror);
-    assert!(changed || reset, "mirror must sync back to empty key so DOM focus returns to canvas");
-    assert!(mirror.key.is_empty());
 }
 
 #[test]
@@ -768,112 +538,6 @@ fn ime_sync_skips_unchanged_area_for_app_ime_cursor() {
 }
 
 #[test]
-fn web_primary_up_activates_only_when_release_focuses_an_editable_field() {
-    #[derive(Default)]
-    struct S {
-        edit: crate::TextEdit,
-        secret: crate::TextEdit,
-        clicks: u32,
-    }
-    fn view(s: &S, _: &mut Cx<S>) -> El {
-        crate::col().size(240.0, 240.0)
-            .child(crate::text("Recall").key("recall").size(100.0, 32.0).on_press_tx(|s: &mut S, tx| {
-                s.edit.replace_text("Recalled text");
-                s.edit.set_caret(s.edit.text.len());
-                tx.focus("editor", false);
-            }))
-            .child(crate::text("Secret").key("focus_secret").size(100.0, 32.0).on_press_tx(|_: &mut S, tx| {
-                tx.focus("secret", false);
-            }))
-            .child(crate::text("Control").key("focus_btn").size(100.0, 32.0).on_press_tx(|_: &mut S, tx| {
-                tx.focus("other", false);
-            }))
-            .child(crate::text("Count").key("plain").size(100.0, 32.0).on_press(|s: &mut S| {
-                s.clicks += 1;
-            }))
-            .child(el().key("other").size(100.0, 24.0).focusable(true))
-            .child(crate::text_input(&s.edit, crate::TextStyle::new(14.0, 400.0))
-                .key("editor").label("Editor").size(200.0, 32.0).on_edit(|s: &mut S| &mut s.edit))
-            .child(crate::text_input(&s.secret, crate::TextStyle::new(14.0, 400.0))
-                .key("secret").label("Secret").secure().size(200.0, 32.0).on_edit(|s: &mut S| &mut s.secret))
-    }
-    let mut rt = Runtime::new(S::default(), view, (240.0, 240.0), Env::default());
-    rt.frame(0.0);
-    let mut mirror = crate::runtime::web_runtime::Mirror::default();
-    let mut control_click = false;
-
-    let click_release = |rt: &mut Runtime<S>, control_click: &mut bool, mirror: &mut crate::runtime::web_runtime::Mirror, key: &str| {
-        let (x, y) = rt.find(key).unwrap();
-        let down = {
-            let (core, mut app) = rt.split_mut();
-            mouse_button_core(core, &mut app, MouseButtonInput {
-                x,
-                y,
-                button: crate::PointerButton::Primary,
-                pressed: true,
-                mods: crate::Mods::default(),
-                ctrl_click_is_secondary: false,
-                queue_mods_on_primary_down: false,
-            }, control_click)
-        };
-        assert_eq!(down, ButtonAction::PrimaryDown);
-        assert!(web_mouse_activate(down).should_activate(rt.core()));
-        rt.frame(0.0);
-        rt.core().web_context(mirror);
-
-        let up = {
-            let (core, mut app) = rt.split_mut();
-            mouse_button_core(core, &mut app, MouseButtonInput {
-                x,
-                y,
-                button: crate::PointerButton::Primary,
-                pressed: false,
-                mods: crate::Mods::default(),
-                ctrl_click_is_secondary: false,
-                queue_mods_on_primary_down: false,
-            }, control_click)
-        };
-        assert_eq!(up, ButtonAction::PrimaryUp);
-        assert!(rt.core().web_release_needs_frame());
-        rt.frame(0.0);
-        rt.core().web_context(mirror);
-        web_mouse_activate(up).should_activate(rt.core())
-    };
-
-    // Release handler focusing a plain editor must activate the DOM editing proxy with synced text and caret.
-    assert!(click_release(&mut rt, &mut control_click, &mut mirror, "recall"));
-    assert!(!mirror.key.is_empty());
-    assert_eq!(mirror.text, "Recalled text");
-    assert_eq!((mirror.anchor, mirror.focus), (13, 13));
-    assert!(!mirror.secure);
-
-    // Ordinary release handler that does not focus an editor must leave DOM focus alone.
-    assert!(!click_release(&mut rt, &mut control_click, &mut mirror, "plain"));
-    assert_eq!(rt.state.clicks, 1);
-    assert!(mirror.key.is_empty());
-
-    // Release handler focusing a non-input control must not activate the editing proxy.
-    assert!(!click_release(&mut rt, &mut control_click, &mut mirror, "focus_btn"));
-    assert!(rt.has_focus());
-    assert!(mirror.key.is_empty());
-
-    // Release handler focusing a secure field must activate its password proxy too.
-    assert!(click_release(&mut rt, &mut control_click, &mut mirror, "focus_secret"));
-    assert!(!mirror.key.is_empty());
-    assert!(mirror.secure);
-
-    // Non-primary mouse actions never activate even while an editor is focused.
-    for action in [
-        ButtonAction::SecondaryDown,
-        ButtonAction::SecondaryUp,
-        ButtonAction::OtherDown(crate::PointerButton::Middle),
-        ButtonAction::OtherUp(crate::PointerButton::Middle),
-    ] {
-        assert!(!web_mouse_activate(action).should_activate(rt.core()));
-    }
-}
-
-#[test]
 fn ctrl_wheel_line_delta_uses_chrome_notch_step_and_keeps_pixel_delta_scale() {
     #[derive(Default)]
     struct S { pinches: Vec<crate::MagnifyEvent> }
@@ -919,80 +583,4 @@ fn ctrl_wheel_line_delta_uses_chrome_notch_step_and_keeps_pixel_delta_scale() {
     assert!((px.delta - 0.1).abs() < 1e-5, "PixelDelta keeps dy / 200.0, got {}", px.delta);
     assert!((page.delta - 0.2).abs() < 1e-5, "page-scroll dy does not inflate Ctrl+wheel zoom, got {}", page.delta);
     assert!((zero_lines.delta - 0.2).abs() < 1e-5, "zero scroll lines still zooms by 1.2x per tick, got {}", zero_lines.delta);
-}
-
-#[test]
-fn web_touch_end_does_not_activate_while_popup_menu_is_open_or_touch_ended_in_menu() {
-    #[derive(Default)]
-    struct S { edit: crate::TextEdit, secondary: u32 }
-    fn view(s: &S, _: &mut Cx<S>) -> El {
-        crate::col().size(240.0, 200.0)
-            .child(crate::text_input(&s.edit, crate::TextStyle::new(14.0, 400.0))
-                .key("editor").label("Editor").size(200.0, 32.0).on_edit(|s: &mut S| &mut s.edit))
-            .child(crate::text("Custom").key("custom").size(120.0, 32.0)
-                .on_secondary_press(|s: &mut S, _, _| { s.secondary += 1; }))
-            .child(crate::text("Menu").key("open_menu").size(120.0, 32.0)
-                .on_press_tx(|_: &mut S, tx| {
-                    tx.popup_menu(crate::PopupMenu::new().item(crate::PopupItem::new("a", "A")), "open_menu", |_: &mut S, _, _| {});
-                }))
-    }
-    let mut rt = Runtime::new(S::default(), view, (240.0, 200.0), Env::default());
-    rt.frame(0.0);
-
-    // 1. Long press on a text field does not focus on touch-down; once the hold fires it focuses
-    // the field, opens field_menu and enters Mode::Menu.
-    let (ex, ey) = rt.find("editor").unwrap();
-    rt.touch(1, crate::TouchPhase::Started, ex, ey, 0.0);
-    rt.frame(0.0);
-    assert!(!rt.core().web_has_editable_focus(), "touch-down must not focus before tap-up or hold");
-    rt.frame(0.6);
-    assert!(rt.core().web_has_editable_focus(), "long press field_menu focuses the text field");
-    assert!(rt.popup_menu().is_some(), "long press on text field must open field_menu");
-    assert!(rt.core().touch_in_menu(), "long press must transition touch into Mode::Menu");
-
-    // Lifting the finger must not activate the editing proxy while the menu is open.
-    let ended_in_menu = rt.core().touch_in_menu();
-    rt.touch(1, crate::TouchPhase::Ended, ex, ey, 0.6);
-    let act_app = web_touch_end_activate(rt.core(), false, ended_in_menu);
-    let act_doc = web_touch_end_activate(rt.core(), true, ended_in_menu);
-    rt.frame(0.0);
-    assert!(!act_app.should_activate(rt.core()));
-    assert!(!act_doc.should_activate(rt.core()));
-    assert!(!WebActivate::Always.should_activate(rt.core()), "popup menu must block activation");
-
-    // 2. Once dismissed, a normal short tap on the field activates again in both modes.
-    rt.resolve_popup(None).unwrap();
-    rt.frame(0.0);
-    assert!(rt.popup_menu().is_none());
-    rt.touch(2, crate::TouchPhase::Started, ex, ey, 1.0);
-    assert!(!rt.core().touch_in_menu());
-    let ended_in_menu = rt.core().touch_in_menu();
-    rt.touch(2, crate::TouchPhase::Ended, ex, ey, 1.05);
-    let act_app = web_touch_end_activate(rt.core(), false, ended_in_menu);
-    let act_doc = web_touch_end_activate(rt.core(), true, ended_in_menu);
-    rt.frame(0.0);
-    assert!(act_app.should_activate(rt.core()));
-    assert!(act_doc.should_activate(rt.core()));
-
-    // 3. Long press on a custom secondary-press element (no PopupMenu) still ends in Mode::Menu
-    // and suppresses touch-end activation.
-    let (cx, cy) = rt.find("custom").unwrap();
-    rt.touch(3, crate::TouchPhase::Started, cx, cy, 2.0);
-    rt.frame(0.6);
-    assert_eq!(rt.state.secondary, 1);
-    assert!(rt.popup_menu().is_none());
-    assert!(rt.core().touch_in_menu());
-    let ended_in_menu = rt.core().touch_in_menu();
-    rt.touch(3, crate::TouchPhase::Ended, cx, cy, 2.6);
-    assert!(!web_touch_end_activate(rt.core(), false, ended_in_menu).should_activate(rt.core()));
-
-    // 4. A normal tap whose press handler opens a PopupMenu suppresses post-frame activation.
-    let (mx, my) = rt.find("open_menu").unwrap();
-    rt.touch(4, crate::TouchPhase::Started, mx, my, 3.0);
-    let ended_in_menu = rt.core().touch_in_menu();
-    rt.touch(4, crate::TouchPhase::Ended, mx, my, 3.05);
-    let act = web_touch_end_activate(rt.core(), false, ended_in_menu);
-    rt.frame(0.0);
-    assert!(rt.popup_menu().is_some());
-    assert!(!act.should_activate(rt.core()));
 }

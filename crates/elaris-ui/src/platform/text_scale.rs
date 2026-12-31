@@ -24,7 +24,7 @@ pub(crate) fn sanitize(scale: f32) -> Option<f32> {
 
 /// Converts a double-precision scale factor (Linux portal/GSettings, WinRT `TextScaleFactor`)
 /// into a sanitized `f32`.
-#[cfg_attr(not(any(test, target_os = "windows", target_os = "linux", target_arch = "wasm32")), allow(dead_code))]
+#[cfg_attr(not(any(test, target_os = "windows", target_os = "linux")), allow(dead_code))]
 pub(crate) fn from_f64(scale: f64) -> Option<f32> {
     (scale.is_finite() && scale > 0.0).then(|| (scale as f32).clamp(MIN, MAX))
 }
@@ -37,21 +37,18 @@ pub(crate) fn from_windows_percent(percent: u32) -> Option<f32> {
 }
 
 /// Parses a `RUNE_TEXT_SCALE` value (e.g. `"1.5"`).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn parse_env(raw: &str) -> Option<f32> {
     raw.trim().parse::<f32>().ok().and_then(sanitize)
 }
 
 /// `RUNE_TEXT_SCALE=<factor>`: capture and check preset (e.g. `RUNE_TEXT_SCALE=1.5`), without
 /// changing the machine's own text size.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn preset() -> Option<f32> {
     elaris_ui_core::env::var("RUNE_TEXT_SCALE").as_deref().and_then(parse_env)
 }
 
 /// Samples the system text-size scale factor freshly (on window creation, focus, or OS settings
 /// broadcast). Honors test overrides and `RUNE_TEXT_SCALE` ahead of the OS.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn current() -> f32 {
     #[cfg(test)]
     if let Some(v) = test_overrides::get() { return v; }
@@ -61,7 +58,6 @@ pub(crate) fn current() -> f32 {
 
 /// Reads the cached system text-size scale factor without touching disk, registry, or D-Bus on
 /// the UI thread (safe to call on every redraw).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn cached() -> f32 {
     #[cfg(test)]
     if let Some(v) = test_overrides::get() { return v; }
@@ -70,7 +66,6 @@ pub(crate) fn cached() -> f32 {
 }
 
 /// Registers `window` to redraw whenever the OS notifies a live text-size change.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn follow(window: &std::sync::Arc<winit::window::Window>) {
     #[cfg(target_os = "windows")]
     win::follow(window);
@@ -99,11 +94,9 @@ fn platform_current() -> f32 {
 fn platform_cached() -> f32 { platform_current() }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn platform_current() -> f32 { DEFAULT }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn platform_cached() -> f32 { DEFAULT }
 
 // ── Windows ───────────────────────────────────────────────────────────────────────────────────────
@@ -298,7 +291,6 @@ unsafe fn gnome_text_scaling_factor() -> Option<f32> {
         )
     }
 }
-
 
 // ── Test overrides ────────────────────────────────────────────────────────────────────────────────
 

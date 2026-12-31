@@ -4,10 +4,8 @@
 use std::time::Duration;
 
 use crate::el::Tx;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::time::Instant;
 
-#[cfg(not(target_arch = "wasm32"))]
 use super::OverlayCore;
 
 pub(super) type Update<T> = Box<dyn FnOnce(&mut T, &mut Tx) -> bool + Send>;
@@ -16,7 +14,6 @@ pub(super) type Update<T> = Box<dyn FnOnce(&mut T, &mut Tx) -> bool + Send>;
 pub(super) type AfterHidden<T> = Box<dyn FnOnce(&mut T, &mut Tx) + Send>;
 
 /// Takes the answer to `OverlayHandle::activation_token`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) type TokenReply = Box<dyn FnOnce(Option<String>) + Send>;
 
 /// Pending handle callbacks (`OverlayHandle::update`, `after_hidden`, `activation_token`), plus
@@ -24,7 +21,6 @@ pub(super) type TokenReply = Box<dyn FnOnce(Option<String>) + Send>;
 /// terminates, or drops, or on a disconnected web handle), late callers receive `f` back to drop
 /// or answer outside the mutex.
 pub(super) enum Queue<F> {
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Open(Vec<F>),
     Closed,
 }
@@ -47,7 +43,6 @@ impl<F> Queue<F> {
     }
 
     /// Takes every queued item while keeping the queue in its current state.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn take(&mut self) -> Vec<F> {
         match self {
             Self::Open(pending) => std::mem::take(pending),
@@ -72,7 +67,6 @@ impl<F> Queue<F> {
     }
 
     #[cfg(test)]
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(super) fn len(&self) -> usize {
         match self {
             Self::Open(pending) => pending.len(),
@@ -83,7 +77,6 @@ impl<F> Queue<F> {
 
 pub(super) type UpdateQueue<T> = Queue<Update<T>>;
 pub(super) type AfterHiddenQueue<T> = Queue<AfterHidden<T>>;
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) type TokenQueue = Queue<TokenReply>;
 
 /// `OverlayHandle::request_keys` or `release_keys`; the latest of the two in a turn wins.
@@ -142,14 +135,12 @@ struct InFlightToken {
 /// Owned subsystem state for in-flight non-blocking `OverlayHandle::activation_token` requests
 /// inside [`OverlayCore`]. Independent of `LayerSurface` so hiding the overlay or releasing
 /// exclusive keyboard focus in the same turn never blocks or cancels committed token replies.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub(in crate::overlay) struct ActivationTokens {
     #[cfg(any(test, all(unix, not(target_os = "macos"))))]
     in_flight: Vec<InFlightToken>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl ActivationTokens {
     #[cfg(any(test, all(unix, not(target_os = "macos"))))]
     fn push(&mut self, source: TokenSource, reply: TokenReply, now: Instant) {
@@ -263,7 +254,6 @@ pub(super) struct Requests {
     pub align: Option<(crate::Align, f32)>,
     pub size: Option<(f32, f32)>,
     /// The content's new size, for an overlay that fits its content and is on screen.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fit_size: Option<(f32, f32)>,
     pub macos_level: Option<isize>,
     pub window_backdrop: Option<crate::WindowBackdrop>,
@@ -276,10 +266,8 @@ pub(super) struct Requests {
     pub span_edge: Option<bool>,
     /// `OverlayHandle::activation_token` replies, started before this turn's show, hide, or
     /// `release_keys`, while the surface may still have the keys.
-    #[cfg(not(target_arch = "wasm32"))]
     pub tokens: TokenQueue,
     /// The `setup` waker fired.
-    #[cfg(not(target_arch = "wasm32"))]
     pub woken: bool,
 }
 
@@ -289,7 +277,6 @@ impl Requests {
     pub fn visible(&self) -> Option<bool> { self.visibility.map(|v| matches!(v, Visibility::Show(_))) }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl OverlayCore {
     /// Starts every activation-token request in `pending` on the live surface while shown
     /// (non-blocking on Wayland layer-shell) or answers it immediately with `None` otherwise.

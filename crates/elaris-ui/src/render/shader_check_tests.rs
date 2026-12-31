@@ -37,49 +37,6 @@ fn classify_scope_error_separates_oom_from_shader_rejection() {
 }
 
 #[test]
-fn uber_check_state_machine_handles_async_ok_failure_and_stale_answers() {
-    let mut seq = Seq::default();
-    let mut check = UberCheck::default();
-    assert!(!check.checking());
-    assert_eq!(check.failed_reason(), None);
-
-    // Async browser check succeeds.
-    let answer = Answer::default();
-    assert!(check.step(&mut seq, UberCheckEvent::Started(answer.clone())).into_iter().next().is_none());
-    assert!(check.checking());
-    assert!(check.answered().is_none());
-    *answer.lock().unwrap() = Some(None);
-    let event = check.answered().expect("answer ready");
-    assert!(check.step(&mut seq, event).into_iter().next().is_none());
-    assert!(!check.checking());
-    assert_eq!(check.failed_reason(), None);
-
-    // Superseding check ignores stale answers from the earlier attempt.
-    let stale_answer = Answer::default();
-    check.step(&mut seq, UberCheckEvent::Started(stale_answer.clone()));
-    *stale_answer.lock().unwrap() = Some(Some("stale failure".into()));
-    let stale_event = check.answered().expect("stale event");
-
-    let live_answer = Answer::default();
-    check.step(&mut seq, UberCheckEvent::Started(live_answer.clone()));
-    assert!(check.step(&mut seq, stale_event).into_iter().next().is_none());
-    assert!(check.checking());
-
-    // Live check rejects the shader -> emits Fail once and sticks in Failed.
-    *live_answer.lock().unwrap() = Some(Some("GPUValidationError: invalid shader".into()));
-    let fail_event = check.answered().expect("fail event");
-    let effects: Vec<_> = check.step(&mut seq, fail_event).into_iter().collect();
-    assert_eq!(effects, vec![UberCheckEffect::Fail("GPUValidationError: invalid shader".into())]);
-    assert!(!check.checking());
-    assert_eq!(check.failed_reason(), Some("GPUValidationError: invalid shader"));
-
-    // Subsequent events cannot clear a failed state.
-    let later = Answer::default();
-    assert!(check.step(&mut seq, UberCheckEvent::Started(later)).into_iter().next().is_none());
-    assert_eq!(check.failed_reason(), Some("GPUValidationError: invalid shader"));
-}
-
-#[test]
 fn rejected_classic_shader_returns_error_without_uncaptured_gpu_error() {
     let Some(gpu) = Gpu::test_headless() else { return };
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);

@@ -43,7 +43,6 @@ pub(crate) fn serves(gpu: &crate::render::Gpu, surface: &wgpu::Surface<'_>, want
 /// opaque only, lavapipe claims premultiplied alpha, but its swapchain sends DRI3 requests
 /// NVIDIA's Xorg refuses, and the X error lands in whichever window is next (hex#1216). The
 /// hardware adapter draws opaque there, and an X compositor still blends its ARGB window.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn prefer(instance: &wgpu::Instance, surface: &wgpu::Surface<'_>, pick: &crate::gpu::pick::Pick) -> wgpu::Adapter {
     if mode(surface, &pick.adapter).is_some() {
         return pick.adapter.clone();
@@ -65,7 +64,6 @@ pub(crate) fn prefer(instance: &wgpu::Instance, surface: &wgpu::Surface<'_>, pic
 
 /// Whether an adapter of type `candidate` may draw a translucent surface in place of `pick`'s:
 /// any but a software adapter, which may only stand in for another.
-#[cfg(not(target_arch = "wasm32"))]
 fn takes_over(pick: wgpu::DeviceType, candidate: wgpu::DeviceType) -> bool {
     candidate != wgpu::DeviceType::Cpu || pick == wgpu::DeviceType::Cpu
 }

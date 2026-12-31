@@ -5,6 +5,7 @@
 use crate::app::{self, AppState};
 use crate::omnibox::{Scope, Suggestion};
 use crate::ui::theme::{self, Theme};
+use elaris_core::address::name_after_search;
 use elaris_ui::tok::type_;
 use elaris_ui::{Color, El, SelectionStyle, Transition, icon, row, text, text_input};
 
@@ -18,7 +19,7 @@ pub(super) fn leading(state: &AppState, theme: &Theme, reduced: bool) -> Option<
     };
     // An engine's name keeps its capitals; "bookmarks" and "commands" are ordinary words.
     let spoken = match state.omnibox.scope {
-        Scope::Engine => name.clone(),
+        Scope::Engine => name_after_search(&name).to_owned(),
         _ => name.to_lowercase(),
     };
     let toolbar = state.inline_omnibox();
@@ -90,7 +91,7 @@ pub(super) fn editor(
         Scope::All => "Search or type a URL".to_owned(),
         Scope::Bookmarks => "Search bookmarks".to_owned(),
         Scope::Commands => "Run a command".to_owned(),
-        Scope::Engine => format!("Search {}", state.omnibox_engine_name()),
+        Scope::Engine => format!("Search {}", name_after_search(&state.omnibox_engine_name())),
     };
     let mut field = text_input(&state.omnibox.input, style);
     if !suggestions.is_empty() && state.omnibox.armed() {

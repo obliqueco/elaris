@@ -1,19 +1,13 @@
 //! Building and running the event loop every native window shares.
-#[cfg(not(target_arch = "wasm32"))]
 use std::rc::Rc;
-#[cfg(not(target_arch = "wasm32"))]
 use winit::event_loop::{ControlFlow, EventLoop};
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::app::App;
 use crate::tooling::Args;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::windows::WindowSpec;
-#[cfg(not(target_arch = "wasm32"))]
 use super::{WakeEvent, Windows};
 use super::Factory;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn run<S: 'static>(app: App<S>, args: Args) -> Result<(), String> {
     let accessory = app.accessory;
     let single_instance_dbus = app.single_instance_dbus;
@@ -27,14 +21,12 @@ pub(crate) fn run_windows(factory: Factory, args: Args, options: crate::RunOptio
 
 /// Without a display (no `WAYLAND_DISPLAY` or `DISPLAY`, a refused X11 connection) the event
 /// loop can't be built.
-#[cfg(not(target_arch = "wasm32"))]
 fn event_loop_error(error: winit::error::EventLoopError) -> String {
     format!("event loop: {error}")
 }
 
 /// Formats an error returned by `event_loop.run_app`, preferring a captured Wayland display
 /// failure over winit's opaque `ExitFailure(code)`.
-#[cfg(any(test, not(target_arch = "wasm32")))]
 fn format_run_error(error: winit::error::EventLoopError, display_error: Option<&str>) -> String {
     match (error, display_error) {
         (winit::error::EventLoopError::ExitFailure(_), Some(cause)) => {
@@ -47,7 +39,6 @@ fn format_run_error(error: winit::error::EventLoopError, display_error: Option<&
 /// Resolves `try_run`'s result once `event_loop.run_app` returns: re-raises a panic caught at
 /// the macOS callback boundary first, then surfaces a loop error or a startup window creation
 /// error when no initial window could be created.
-#[cfg(any(test, not(target_arch = "wasm32")))]
 pub(crate) fn finish_run(
     result: Result<(), winit::error::EventLoopError>,
     display_error: Option<&str>,
@@ -65,7 +56,6 @@ pub(crate) fn finish_run(
 }
 
 /// How `run_configured` finishes after `shutdown_prewarm()`.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ExitAction {
     /// All warm-up workers exited cleanly (or a caught callback panic must unwind): drop
@@ -77,7 +67,6 @@ pub(crate) enum ExitAction {
 }
 
 /// Pure exit decision combining warm-up shutdown outcome, run result, and pixel-check status.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn exit_action(
     warm: crate::render::ShutdownOutcome,
     has_panic: bool,
@@ -108,12 +97,6 @@ pub(crate) fn exit_action(
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn run_configured(_: Factory, _: Args, _: bool, _: bool, _: bool) -> Result<(), String> {
-    Err("native window factories are unsupported on web; use App::run for one canvas".into())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 #[allow(unsafe_code)]
 fn run_configured(factory: Factory, args: Args, accessory: bool, single_instance_dbus: bool, prewarm: bool) -> Result<(), String> {
     let _ = (accessory, single_instance_dbus);
@@ -274,10 +257,8 @@ fn run_configured(factory: Factory, args: Args, accessory: bool, single_instance
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 static TURN_QUEUED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Windows {
     /// The idle turn winit runs between its message loops, run while a native menu's modal
     /// loop holds winit's (`WakeEvent::Turn`): hosts whose timers are due resume, then
@@ -371,7 +352,6 @@ fn finish_run_resumes_a_captured_panic_ahead_of_exit_status_and_startup_errors()
     assert_eq!(err.downcast_ref::<&str>(), Some(&"original callback panic"));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn exit_action_returns_when_drained_and_ends_process_without_destructors_on_timeout() {
     use crate::render::ShutdownOutcome;

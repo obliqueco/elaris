@@ -701,15 +701,9 @@ impl RuntimeCore {
             Action::Gesture(chain, gesture) => self.run_gesture(app, chain, gesture, one),
             Action::Ime(ev) => self.run_ime(app, ev, one),
             Action::FinishIme { reset_ime } => self.finish_ime(app, one, reset_ime),
-            Action::Paste(mut content, target) => {
+            Action::Paste(content, target) => {
                 if target.is_some_and(|target| target != self.paste_target()) { return false; }
                 let hook = self.focused_input().and_then(|i| i.paste.clone());
-                if cfg!(target_arch = "wasm32")
-                    && !self.edit.has_clipboard()
-                    && content.html().is_some_and(|h| self.edit.has_pill_copy_matching(content.text(), h))
-                {
-                    content.mark_own_pills();
-                }
                 let own_pills = content.has_own_pills();
                 let into_field = |mut state: crate::states::States<'_>, access: &crate::el::EditFn, tx: &mut Tx| {
                     if hook.is_some_and(|hook| hook(state.reborrow(), &content, tx)) { return EditOutcome::default(); }
@@ -730,13 +724,7 @@ impl RuntimeCore {
                     true
                 } else { false }
             }
-            Action::ClipboardRead(id, mut content) => {
-                if cfg!(target_arch = "wasm32")
-                    && !self.edit.has_clipboard()
-                    && content.html().is_some_and(|h| self.edit.has_pill_copy_matching(content.text(), h))
-                {
-                    content.mark_own_pills();
-                }
+            Action::ClipboardRead(id, content) => {
                 let Some(f) = self.edit.take_clipboard_read(id) else { return false };
                 f(app.states(), &content, one);
                 true

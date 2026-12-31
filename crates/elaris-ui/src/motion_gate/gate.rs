@@ -1,7 +1,6 @@
 //! Running an app's cells and reporting their findings against its allowlist.
 
 use super::check::{Finding, RULES, Recording, check, dump};
-#[cfg(not(target_arch = "wasm32"))]
 use super::check::sheet;
 
 /// A finding that is the design: `(kind, element contains, cell contains, why)`, the first three
@@ -82,13 +81,6 @@ pub fn run(cells: Vec<(String, Job)>, filter: &str) -> Vec<Cell> {
         let findings = check(&rec);
         Cell { skipped: rec.frames < 10, frames: rec.frames, findings, name }
     };
-    #[cfg(target_arch = "wasm32")]
-    {
-        for (i, (name, job)) in jobs.into_inner().unwrap() {
-            out.lock().unwrap().push((i, one(name, job)));
-        }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(12);
         std::thread::scope(|scope| {
@@ -126,7 +118,6 @@ pub(crate) fn evidence(cell: &str, rec: &Recording, out: Option<String>) {
             }
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
     if let Some(spec) = elaris_ui_core::env::var("MOTION_GATE_SHEET") {
         let mut p = spec.split('|');
         if let (Some(c), Some(Ok(at))) = (p.next(), p.next().map(str::parse))

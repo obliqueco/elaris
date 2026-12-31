@@ -29,10 +29,8 @@ pub(in crate::runtime) struct Titlebar {
     /// The Windows caption buttons the view gets drawn over it, with their state.
     pub(in crate::runtime) caption: Option<crate::titlebar::Caption>,
     /// Configured Wayland `DecorationMode::Server` interior resize-edge policy.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(in crate::runtime) resize_edges_policy: crate::ResizeEdges,
     /// Whether the host window was configured `WindowOptions { borderless: true, .. }`.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(in crate::runtime) resize_edges_borderless: bool,
     /// Interior resize bands drawn over the view for Wayland `DecorationMode::Server`.
     pub(in crate::runtime) server_resize_edges: Option<crate::titlebar::linux::Sides>,
@@ -87,7 +85,6 @@ pub(crate) enum WindowMenu {
 
 /// Whether and when a secondary click on a bare `.window_drag()` region opens the OS/WM
 /// window menu.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WindowMenuTrigger {
     /// This window has no titlebar window menu.
@@ -195,10 +192,8 @@ pub(in crate::runtime) enum Event {
     /// Pointer cancellation or stage replacement ends both halves of any pending press.
     Clear,
     /// The host is starting a synchronous titlebar double-click toggle.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     ToggleStart,
     /// The host's titlebar double-click toggle finished at runtime clock time `until`.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     ToggleEnd { until: f64 },
 }
 
@@ -446,14 +441,12 @@ impl RuntimeCore {
     }
 
     /// Marks a synchronous titlebar double-click toggle as in flight.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn begin_titlebar_toggle(&mut self) {
         self.host.titlebar.act(Event::ToggleStart);
     }
 
     /// Marks the titlebar double-click toggle as completed at runtime clock time `until`; presses
     /// whose native event timestamp is strictly earlier than `until` are dropped.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn end_titlebar_toggle(&mut self, until: f64) {
         self.host.titlebar.act(Event::ToggleEnd { until });
     }
@@ -461,7 +454,6 @@ impl RuntimeCore {
     /// Runs `perform` for a titlebar `action`, bracketing `TitlebarAction::DoubleClick` with
     /// `begin_titlebar_toggle` / `end_titlebar_toggle` so clicks whose native timestamps precede
     /// the end of a blocking toggle (macOS `NSWindow::zoom:`) are dropped.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn run_titlebar_action_with(
         &mut self,
         action: TitlebarAction,
@@ -523,7 +515,6 @@ impl RuntimeCore {
     }
 
     /// Stores the window's configured [`crate::ResizeEdges`] policy and borderless flag.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn set_resize_edges_config(&mut self, policy: crate::ResizeEdges, borderless: bool) {
         self.host.titlebar.resize_edges_policy = policy;
         self.host.titlebar.resize_edges_borderless = borderless;
@@ -546,7 +537,6 @@ impl RuntimeCore {
 
     /// Sets whether and when a secondary click on a bare `.window_drag()` region opens the
     /// window menu.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn set_window_menu_trigger(&mut self, trigger: WindowMenuTrigger) {
         self.host.titlebar.window_menu_trigger = trigger;
     }
@@ -598,20 +588,17 @@ impl RuntimeCore {
     }
 
     /// Takes a `Tx::toggle_maximized`, for the shell to carry out.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn take_toggle_maximized(&mut self) -> bool {
         std::mem::take(&mut self.host.titlebar.toggle_maximized)
     }
 
     /// Takes a `Tx::toggle_full_screen` or `Tx::set_full_screen`, for the shell to carry out.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn take_full_screen_request(&mut self) -> Option<crate::el::FullScreenRequest> {
         self.host.titlebar.full_screen.take()
     }
 
     /// The window menu a secondary click on a drag region or an unclaimed Alt+Space asked for,
     /// for the shell to open.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn take_window_menu(&mut self) -> Option<WindowMenu> {
         self.host.titlebar.window_menu.take()
     }
@@ -623,7 +610,6 @@ impl RuntimeCore {
 
     /// The resolved macOS chrome last computed by `headless_chrome`, updated whenever the view
     /// changes its titlebar (`Cx::set_titlebar`, `Cx::titlebar_height`).
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn headless_chrome_current(&self) -> crate::Chrome {
         self.host.titlebar.headless_chrome
     }
@@ -646,7 +632,6 @@ impl RuntimeCore {
     }
 
     /// Whether the titlebar the view set changed since the shell last asked.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn take_titlebar_changed(&mut self) -> bool {
         std::mem::take(&mut self.host.titlebar.set_changed)
     }

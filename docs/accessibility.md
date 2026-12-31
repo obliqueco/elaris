@@ -89,7 +89,7 @@ accessibility tree is read back with `Runtime::accessibility_json`; it does not 
 | Text, muted text, icons and the focus ring meet WCAG AA against every opaque or full-tint chrome surface in light and dark for every accent | `ui::theme` tests |
 | With the system's Increase Contrast / high contrast on, copy meets 7:1, the focus ring and control borders 4.5:1, hairlines 3:1 | `ui::theme` tests, and the view following the preference |
 | Reduced motion (system setting or the in-app one) turns off animation in the surfaces that have a test for it: the tab switcher, split tabs, tab preview, folder panel and update button | Existing per-surface tests. Other surfaces use the same helpers but are not individually tested. |
-| Kit components expose role, name, value, state and actions, with golden trees | `cargo test -p elaris-ui-kit --features markdown --test a11y` |
+| Kit components expose role, name, value, state and actions, with golden trees | `cargo test -p elaris-ui-kit --test a11y` |
 | Rune's tree reaches AppKit: roles, names, ids, `accessibilityPerformPress` and value changes | macOS harness, below |
 
 ### Verification status
@@ -219,7 +219,7 @@ in `crates/elaris-ui-kit/tests/a11y/` with golden trees (`RUNE_BLESS=1` to accep
 
 ```sh
 cargo test --locked --bin elaris app::tests::accessibility
-cargo test --locked -p elaris-ui-kit --features markdown --test a11y
+cargo test --locked -p elaris-ui-kit --test a11y
 RUNE_GUI_TESTS=1 cargo test --locked -p elaris-ui --test macos_harness -- accessibility_macos
 ```
 

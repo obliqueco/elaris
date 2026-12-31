@@ -29,18 +29,6 @@ pub(crate) fn arrived_now() -> Scope {
     scope(Some(now))
 }
 
-/// Whether a browser `dom_event` `kind` is live user input that stamps `Tx::input_time` and
-/// [`last_input`]. (`"touch_hold"` is stamped separately only when it fires a hold.)
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub(crate) fn is_web_dom_input(kind: &str) -> bool {
-    matches!(
-        kind,
-        "edit" | "preedit" | "selection" | "secure" | "secure_replace" | "autofill"
-            | "key" | "paste" | "a11y_press" | "a11y_link" | "a11y_custom" | "a11y_value" | "leave" | "wheel_page" | "hover" | "pointer_motion"
-            | "file_drag_over" | "file_drag_leave" | "file_drop"
-    )
-}
-
 /// The arrival time of the input being dispatched on this thread, if any.
 pub(crate) fn current() -> Option<Instant> { CURRENT.with(Cell::get) }
 

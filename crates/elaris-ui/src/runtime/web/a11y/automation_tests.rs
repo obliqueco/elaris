@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use crate::runtime::web_a11y::A11yMirror;
-use crate::{App, AppSpec, Cx, El, Env, Runtime, TextEdit, col, el, text, text_input};
+use crate::{Cx, El, Env, Runtime, TextEdit, col, el, text, text_input};
 
 fn items_json<S: 'static>(rt: &Runtime<S>) -> Vec<Value> {
     serde_json::from_str(&rt.a11y_json()).expect("valid a11y json")
@@ -16,19 +16,6 @@ fn find_key<'a>(items: &'a [Value], key: &str) -> &'a Value {
         .iter()
         .find(|v| v["p"].as_str().is_some_and(|p| p.ends_with(&suffix)))
         .unwrap_or_else(|| panic!("missing item for key {key:?} in {items:?}"))
-}
-
-#[test]
-fn app_web_automation_builder_defaults_off_and_sets_flag() {
-    let default_app = App::new(AppSpec::new("Test", (320.0, 200.0), || (), |_, _| el()));
-    assert!(!default_app.web_automation);
-
-    let enabled = App::new(AppSpec::new("Test", (320.0, 200.0), || (), |_, _| el()))
-        .web_automation(true);
-    assert!(enabled.web_automation);
-
-    let disabled = enabled.web_automation(false);
-    assert!(!disabled.web_automation);
 }
 
 #[test]

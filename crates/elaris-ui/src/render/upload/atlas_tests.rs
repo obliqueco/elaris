@@ -118,7 +118,6 @@ fn a_page_zero_growth_resends_that_page_only() {
 }
 
 /// Visible idle rest (`give_back(false)`) keeps `Uploads::atlas_rect` scratch warm for reuse.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn give_back_partial_keeps_atlas_rect_scratch_warm() {
     let Some(gpu) = Gpu::test_headless_or_noop() else { return };
@@ -144,7 +143,6 @@ fn give_back_partial_keeps_atlas_rect_scratch_warm() {
 
 /// Hidden / covered rest (`give_back(true)`) frees `Uploads::atlas_rect` scratch memory, and a
 /// subsequent narrow upload regrows it cleanly with byte-exact GPU pixels.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn give_back_all_frees_atlas_rect_scratch_and_recovers_on_next_upload() {
     let Some(gpu) = Gpu::test_headless_or_noop() else { return };
@@ -307,7 +305,6 @@ fn fill_masks_tracks_dirty_rect_for_sub_rect_and_byte_exact_handover() {
 
 /// Explicit `Atlas::dirty` rows with no shelf placement survive Windfoil texture replacement
 /// (growing the new texture to fit) and dropped-staging `resend_uploads` recovery.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn explicit_dirty_rows_survive_windfoil_promotion_and_resend_uploads() {
     let Some(gpu) = Gpu::test_headless() else { return };

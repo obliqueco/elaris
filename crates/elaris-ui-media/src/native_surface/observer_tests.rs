@@ -1,7 +1,6 @@
 use super::*;
 use std::time::Duration;
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn panicking_frame_observer_does_not_unwind_out_of_report_and_preserves_counts() {
     let surface = NativeSurface::new();

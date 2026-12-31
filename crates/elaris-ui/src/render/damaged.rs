@@ -54,7 +54,6 @@ pub(crate) fn supports_clear(clear: [f32; 4]) -> bool {
 }
 
 /// How `draw_armed` updated the kept frame.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeptDraw {
     /// The kept frame was already current, so only the armed rectangles were redrawn and the
@@ -215,22 +214,17 @@ pub(super) struct DamageState {
     blit: Option<Blit>,
     clear_transparent: Option<Clear>,
     armed: Vec<[u32; 4]>,
-    /// For each armed rectangle, the instances whose quads reach it (`arm_cycle`), when only
+    /// For each armed rectangle, the instances whose quads reach it (`arm_loop`), when only
     /// those are drawn there; `None` or empty: every instance is.
     runs: Option<std::sync::Arc<Vec<Vec<std::ops::Range<u32>>>>>,
-    /// The paint and target size `arm_cycle` last found its rectangles and runs for, and them.
-    cycle: PaintCache<Result<std::sync::Arc<Cull>, &'static str>>,
     /// The paint and target size `arm_loop` last found the units of, and them.
-    #[cfg(not(target_arch = "wasm32"))]
     loop_units: PaintCache<Result<std::sync::Arc<Units>, &'static str>>,
     /// Whether a run of the armed rectangles holds a layer's scope.
     layers_reached: bool,
     clear: [f32; 4],
     drawn: Option<Drawn>,
     /// The armed rectangles are a loop-only frame's (`arm_loop`), for `RUNE_LOOP_CHECK=2`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) looped: bool,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) pixel: Option<super::pixel_check::Check>,
     /// What a compositor that opted in to partial frames said of this frame.
     slots: Slots,
@@ -268,7 +262,6 @@ fn lock(damage: &std::sync::Mutex<DamageState>) -> std::sync::MutexGuard<'_, Dam
 impl Renderer {
     /// The damage state, recovered when a frame panicked holding it: the kept frame may not hold
     /// what the state says, so it's marked behind and nothing stays armed (`lock`).
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn lock_damage(&self) -> std::sync::MutexGuard<'_, DamageState> {
         lock(&self.damage)
     }
@@ -285,7 +278,6 @@ impl Renderer {
     /// Drops the retained full-window damage texture while the window is out of sight
     /// (`Renderer::give_back(true, ...)`). Keeps any blit pipeline so the next armed frame
     /// recreates only the texture and catches up whole (`KeptDraw::Whole`).
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn release_damage_retained(&mut self) {
         let d = self.damage.get_mut().unwrap_or_else(|e| e.into_inner());
         d.clear_retained();
@@ -295,14 +287,13 @@ impl Renderer {
         self.surfaces.as_ref().is_some_and(|s| !s.draws_nothing())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn release_damage_for_surfaces(&mut self) -> bool {
         if !self.draws_surfaces() { return false; }
         self.release_damage_retained();
         true
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     pub(crate) fn has_retained_damage(&self) -> bool {
         lock(&self.damage).retained.is_some()
     }
@@ -418,28 +409,11 @@ impl Renderer {
         Ok(out)
     }
 
-    /// A loop-only frame (`runtime/paint/cycle.rs`): only the instances at `slots` changed since
-    /// the frame the kept texture holds, and only in colour. Arms the rectangles they draw in,
-    /// each with only the instances whose quads reach it (what the rest drew there stays as
-    /// drawn). `Err` says why this frame draws whole.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn arm_cycle(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, paint: u64, instances: &[Instance], slots: &[u32], clear: [f32; 4], size: (u32, u32), format: wgpu::TextureFormat, copy_dst: bool) -> Result<(), &'static str> {
-        self.arm_culled(device, queue, DamageTarget { clear, size, format, copy_dst }, |this| {
-            if slots.is_empty() { return Err("no slots"); }
-            let compositor = this.armed_for_compositor();
-            this.redraws_in_place(compositor)?;
-            let cull = this.cached_by_paint((paint, size), |d| &mut d.cycle, || cycle_cull(instances, slots, size).map(std::sync::Arc::new))?;
-            Ok((cull, ()))
-        })
-    }
-
     /// A window's loop-only frame (`Runtime::loop_step`): only the instances at `patched`
     /// (ascending) changed since the frame the kept texture and the instance buffer hold, both
     /// paint `paint`'s. Arms the pixels they drew on and draw on now, each with only the instances
     /// that reach it (what the rest drew there stays as drawn). Returns those rectangles (x0, y0,
     /// x1, y1) to present, or why this frame draws whole.
-    #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn arm_loop(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, paint: u64, instances: &[Instance], patched: &[u32], clear: [f32; 4], size: (u32, u32), format: wgpu::TextureFormat, copy_dst: bool) -> Result<Vec<[i32; 4]>, &'static str> {
         let rects = self.arm_culled(device, queue, DamageTarget { clear, size, format, copy_dst }, |this| {
@@ -474,7 +448,6 @@ impl Renderer {
     pub(crate) fn damage_drawn(&self) -> Drawn {
         let mut d = lock(&self.damage);
         d.armed.clear();
-        #[cfg(not(target_arch = "wasm32"))]
         let stale = {
             d.looped = false;
             // The check may wait on the GPU to resolve: not while the damage state is locked.
@@ -491,13 +464,11 @@ impl Renderer {
         let drawn = d.drawn.take().unwrap_or(Err("not armed"));
         if drawn.is_err() && let Some(r) = d.retained.as_mut() { r.current = false; }
         drop(d);
-        #[cfg(not(target_arch = "wasm32"))]
         drop(stale);
         drawn
     }
 
     /// Whether the frame about to be armed is an opted-in compositor's, set every frame before arming.
-    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub(crate) fn arm_for_compositor(&self, on: bool) {
         lock(&self.damage).slots = if on { Slots::Armed } else { Slots::Off };
     }
@@ -552,7 +523,6 @@ impl Renderer {
         let dst = dst_view.texture();
         let mut guard = lock(&self.damage);
         let d = &mut *guard;
-        #[cfg(not(target_arch = "wasm32"))]
         let looped = std::mem::take(&mut d.looped);
         if d.armed.is_empty() { return false; }
         if !supports_clear(d.clear) {
@@ -608,7 +578,6 @@ impl Renderer {
         // Behind until it's drawn: a frame that panics drawing leaves the next to draw whole.
         kept.current = false;
         let (kept_texture, kept_view, blit_bind) = (kept.texture.clone(), kept.view.clone(), kept.blit_bind.clone());
-        #[cfg(not(target_arch = "wasm32"))]
         let mut pixel = if looped && partial { d.pixel.take() } else { None };
         drop(guard);
         if partial {
@@ -634,9 +603,9 @@ impl Renderer {
             let size = [dst.width(), dst.height()];
             // frame-profile, `RUNE_LOOP_CHECK_SPOIL=1`: a loop-only frame skips its redraw, so the kept
             // picture goes stale and `RUNE_LOOP_CHECK=2` must find it (its failing row).
-            #[cfg(all(not(target_arch = "wasm32"), feature = "frame-profile"))]
+            #[cfg(feature = "frame-profile")]
             let spoil = looped && super::pixel_check::spoiled();
-            #[cfg(not(all(not(target_arch = "wasm32"), feature = "frame-profile")))]
+            #[cfg(not(feature = "frame-profile"))]
             let spoil = false;
             for (n, &rect) in rects.iter().enumerate().filter(|_| !spoil) {
                 let [x, y, w, h] = rect;
@@ -653,7 +622,7 @@ impl Renderer {
                 let mut active = ActivePass::borrowed_within(&mut pass, rect);
                 active.set_scissor(None, size);
                 match runs.as_deref().and_then(|r| r.get(n)) {
-                    // Only what reaches the rectangle (`arm_cycle`): none of the rest draws there.
+                    // Only what reaches the rectangle (`arm_loop`): none of the rest draws there.
                     Some(runs) => for run in runs { self.draw_layer_range(&mut active, self.format, run.clone(), None, hook); },
                     None => self.draw_layer_range(&mut active, self.format, 0..self.count, None, hook),
                 }
@@ -669,7 +638,6 @@ impl Renderer {
             }
         }
         // `RUNE_LOOP_CHECK=2`: this loop-only frame's picture, and the whole frame's beside it.
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(c) = pixel.as_mut() { self.pixel_check_encode(encoder, c, &kept_texture, clear, &rects, slots.then_some(&mut *hook)); }
         if can_copy {
             let whole = wgpu::Extent3d { width: dst.width(), height: dst.height(), depth_or_array_layers: 1 };
@@ -699,7 +667,6 @@ impl Renderer {
         }
         let mut d = lock(&self.damage);
         if let Some(k) = d.retained.as_mut() { k.current = true; }
-        #[cfg(not(target_arch = "wasm32"))]
         if pixel.is_some() { d.pixel = pixel; }
         d.drawn = Some(Ok(if partial { KeptDraw::Partial } else { KeptDraw::Whole }));
         true
@@ -715,18 +682,6 @@ fn rect_empty(b: &[i32; 4]) -> bool {
 
 fn rect_union(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
     if rect_empty(&a) { b } else if rect_empty(&b) { a } else { [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])] }
-}
-
-/// The rectangles a loop-only frame redraws (each slot's quad 2 px wider, merged with those it
-/// comes within 8 px of, `MAX_RECTS` at most) and, for each, runs of what reaches it, a pixel
-/// wider still: an instance, or a layer's whole scope (its own bounds and all it holds), which
-/// `draw_layer_range` draws as one.
-fn cycle_cull(instances: &[Instance], slots: &[u32], size: (u32, u32)) -> Result<Cull, &'static str> {
-    let quads = slots.iter().map(|&s| instances.get(s as usize).ok_or("slot")).collect::<Result<Vec<_>, _>>()?;
-    let rects = gather(quads.into_iter(), size);
-    if rects.is_empty() { return Err("nothing drawn"); }
-    let units = units(instances, size)?;
-    Ok(cull_runs(instances, &units, &rects, &[]))
 }
 
 /// The pixels `quads` draw on, each 2 px wider, merged with those it comes within 8 px of,

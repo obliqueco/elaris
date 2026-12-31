@@ -14,7 +14,6 @@ use crate::machine::{Attempt, Effects};
 /// Native desktop hosts without OS-supplied trackpad momentum or edge bounce (Linux and BSDs).
 /// macOS AppKit sends its own momentum phases; Windows precision touchpads and web browsers do
 /// not send phased trackpad scroll pairs here.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const NATIVE_DEFAULT: bool =
     cfg!(all(unix, not(target_os = "macos")));
 

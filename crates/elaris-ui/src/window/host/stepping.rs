@@ -203,7 +203,6 @@ impl Host {
             self.wayland_backdrop_ready();
             self.wayland_primary_selection_ready();
         }
-        #[cfg(not(target_arch = "wasm32"))]
         crate::platform::ready_signal::ready();
     }
 

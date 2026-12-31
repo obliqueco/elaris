@@ -8,9 +8,7 @@ use std::time::Duration;
 use crate::Waker;
 use crate::machine::{Attempt, Seq};
 
-#[cfg(not(target_arch = "wasm32"))]
 mod pool;
-#[cfg(not(target_arch = "wasm32"))]
 use pool::Pool;
 
 /// A latest-wins background request. [`request`](Latest::request) runs a closure off the main
@@ -26,8 +24,7 @@ use pool::Pool;
 /// most four, which exit after ten idle seconds), not a thread per request. A request that
 /// hasn't started when a newer one comes in never runs; one already running finishes, and its
 /// answer is dropped. Only the closure runs off the main thread: the answer reaches the state
-/// in `poll`, on the UI thread. On the web, which has no threads, the work runs as
-/// [`task::spawn`](crate::task::spawn) work after the debounce, where it can wait on the network.
+/// in `poll`, on the UI thread.
 ///
 /// Dropping a `Latest` cancels it: nothing it asked for lands or wakes the window afterwards.
 /// State outlives a closed window (see `App`), so an app that wants a close to stop
@@ -105,14 +102,12 @@ use pool::Pool;
 pub struct Latest<T: Send + 'static> {
     inner: Arc<Inner<T>>,
     debounce: Duration,
-    #[cfg(not(target_arch = "wasm32"))]
     pool: Arc<Pool>,
 }
 
 pub(crate) struct Inner<T> {
     slot: Mutex<Slot<T>>,
     /// Wakes a worker waiting out a debounce when a newer request or a cancel replaces its job.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     changed: Condvar,
 }
 
@@ -123,13 +118,12 @@ struct Slot<T> {
     /// A pool task is queued or waiting out a debounce for this slot, and starts whatever is
     /// `Waiting` when it comes due, so a newer request needs no task of its own. Outlives the
     /// request it was submitted for: a cancel leaves the task to wake and find nothing.
-    #[cfg(not(target_arch = "wasm32"))]
     driven: bool,
     /// The key of the last `request_if_changed`; any other request or a cancel clears it.
     key: Option<Box<dyn Any + Send>>,
     /// None once the `Latest` drops, so nothing wakes after.
     waker: Option<Waker>,
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     landings: usize,
 }
 
@@ -139,14 +133,11 @@ enum Request<T> {
     /// nothing, panicked or was cancelled.
     Settled(Option<T>),
     /// Waiting out its debounce; a pool task starts it when it comes due.
-    #[cfg(not(target_arch = "wasm32"))]
     Waiting(Job<T>),
-    /// Running. On the web the task that holds the work also waits out the debounce, so a
-    /// request is `Running` from the start.
+    /// Running.
     Running(Attempt),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct Job<T> {
     attempt: Attempt,
     due: crate::time::Instant,
@@ -158,11 +149,10 @@ impl<T> Slot<T> {
         Slot {
             seq: Seq::default(),
             request: Request::Settled(None),
-            #[cfg(not(target_arch = "wasm32"))]
             driven: false,
             key: None,
             waker,
-            #[cfg(all(test, not(target_arch = "wasm32")))]
+            #[cfg(test)]
             landings: 0,
         }
     }
@@ -174,17 +164,9 @@ impl<T> Slot<T> {
 
     /// A request that supersedes every earlier one, waiting until `due`; any answer not yet
     /// taken is returned for the caller to drop once the slot is unlocked.
-    #[cfg(not(target_arch = "wasm32"))]
     fn wait(&mut self, due: crate::time::Instant, work: Box<dyn FnOnce() -> Option<T> + Send>) -> Request<T> {
         let attempt = self.seq.next();
         std::mem::replace(&mut self.request, Request::Waiting(Job { attempt, due, work }))
-    }
-
-    /// A request that supersedes every earlier one and runs in a task that holds its work.
-    #[cfg(target_arch = "wasm32")]
-    fn run(&mut self) -> (Attempt, Request<T>) {
-        let attempt = self.seq.next();
-        (attempt, std::mem::replace(&mut self.request, Request::Running(attempt)))
     }
 
     /// Drops the newest request, running or not; any answer not yet taken is returned for the
@@ -194,7 +176,6 @@ impl<T> Slot<T> {
     }
 
     /// Starts the waiting request: its job, which now runs as `Running`.
-    #[cfg(not(target_arch = "wasm32"))]
     fn start(&mut self) -> Option<Job<T>> {
         match std::mem::replace(&mut self.request, Request::Settled(None)) {
             Request::Waiting(job) => {
@@ -212,7 +193,7 @@ impl<T> Slot<T> {
     /// when an answer landed and any superseded answer to drop once unlocked; a panic or a
     /// `None` settles with nothing to land.
     fn land(&mut self, attempt: Attempt, out: Result<Option<T>, ()>) -> (Option<Waker>, Option<T>) {
-        #[cfg(all(test, not(target_arch = "wasm32")))]
+        #[cfg(test)]
         {
             self.landings += 1;
         }
@@ -250,23 +231,18 @@ impl<T: Send + 'static> Latest<T> {
 
     fn with(waker: Option<Waker>) -> Self {
         let inner = Arc::new(Inner { slot: Mutex::new(Slot::new(waker)), changed: Condvar::new() });
-        Latest {
-            inner,
-            debounce: Duration::ZERO,
-            #[cfg(not(target_arch = "wasm32"))]
-            pool: pool::shared(),
-        }
+        Latest { inner, debounce: Duration::ZERO, pool: pool::shared() }
     }
 
     /// A `Latest` on its own pool, for tests that count its threads.
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     fn on(pool: Arc<Pool>, waker: Option<Waker>) -> Self {
         let mut latest = Self::with(waker);
         latest.pool = pool;
         latest
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     fn pending_due(&self) -> Option<crate::time::Instant> {
         match &guard(&self.inner.slot).request {
             Request::Waiting(job) => Some(job.due),
@@ -274,12 +250,12 @@ impl<T: Send + 'static> Latest<T> {
         }
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     fn land_probe(&self) -> LandProbe<T> {
         LandProbe(self.inner.clone())
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     fn wait_landings(&self, target: usize) {
         self.land_probe().wait(target);
     }
@@ -364,7 +340,6 @@ impl<T: Send + 'static> Latest<T> {
         // lock, so the slot never holds a value that panicked while dropping, and drop it once
         // unlocked.
         let old_key = std::mem::replace(&mut slot.key, key);
-        #[cfg(not(target_arch = "wasm32"))]
         {
             // A debounce past the clock's range waits a year rather than panicking.
             let now = crate::time::now();
@@ -382,26 +357,6 @@ impl<T: Send + 'static> Latest<T> {
                 guard(&self.inner.slot).driven = false;
             }
             // The new request is queued first: a panicking user Drop can't strand it undriven.
-            drop(old_key);
-            drop(old_request);
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let (attempt, old_request) = slot.run();
-            drop(slot);
-            let (inner, debounce) = (self.inner.clone(), self.debounce);
-            wasm_bindgen_futures::spawn_local(async move {
-                if !debounce.is_zero() {
-                    sleep(debounce).await;
-                }
-                // On the task fibers, where work that waits on the network doesn't hold the page.
-                crate::task::spawn("latest", move || {
-                    if guard(&inner.slot).runs(attempt) {
-                        inner.land(attempt, Ok(work()));
-                    }
-                })
-                .ok();
-            });
             drop(old_key);
             drop(old_request);
         }
@@ -439,10 +394,10 @@ impl<T: Send + 'static> Drop for Latest<T> {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 struct LandProbe<T>(Arc<Inner<T>>);
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 impl<T> LandProbe<T> {
     fn wait(&self, target: usize) {
         let mut slot = guard(&self.0.slot);
@@ -459,7 +414,7 @@ impl<T> Inner<T> {
         let (waker, stale) = {
             let mut slot = guard(&self.slot);
             let res = slot.land(attempt, out);
-            #[cfg(all(test, not(target_arch = "wasm32")))]
+            #[cfg(test)]
             self.changed.notify_all();
             res
         };
@@ -470,17 +425,5 @@ impl<T> Inner<T> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-async fn sleep(wait: Duration) {
-    let ms = wait.as_millis().min(i32::MAX as u128) as i32;
-    let promise = js_sys::Promise::new(&mut |resolve, _| {
-        let set = web_sys::window().map(|w| w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms));
-        if !matches!(set, Some(Ok(_))) {
-            resolve.call0(&wasm_bindgen::JsValue::NULL).ok();
-        }
-    });
-    wasm_bindgen_futures::JsFuture::from(promise).await.ok();
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod tests;

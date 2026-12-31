@@ -389,6 +389,15 @@ impl Spaces {
         }
     }
 
+    /// Follow the profile's accent without changing the space's theme.
+    pub fn clear_accent(&mut self, id: SpaceId) -> bool {
+        self.list
+            .iter_mut()
+            .find(|space| space.id == id)
+            .and_then(|space| space.color.take())
+            .is_some()
+    }
+
     /// Removes a space, and refuses the last one: a window always has somewhere for its tabs.
     pub fn remove(&mut self, id: SpaceId) -> bool {
         if self.list.len() < 2 {

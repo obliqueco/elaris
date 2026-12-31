@@ -25,7 +25,7 @@ impl<S: 'static> AppHandle<S> {
     ///
     /// It is disabled by default. Enabling or pausing capture does not wake the event loop or
     /// request redraws; measurements are collected on frames the app already draws.
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     #[inline]
     pub fn performance(&self) -> &crate::performance::PerformanceRecorder {
         &self.shared.core.performance
@@ -90,17 +90,11 @@ impl<S: 'static> AppHandle<S> {
 
     /// Quit the app: every open window's `App::on_quit` runs, the window closes without
     /// `on_close`, and `run` returns.
-    ///
-    /// On web this unmounts the app: its loop stops, its GPU device is destroyed, its listeners
-    /// come off the page, the body style and title it changed go back, and the canvas Rune made
-    /// is removed, while one passed in with [`App::canvas_id`](crate::App::canvas_id) stays,
-    /// restyled as it was, for its owner. Another app may start straight away; it mounts once this
-    /// one has gone. An app quit before it mounts never does.
     #[inline]
     pub fn quit(&self) { self.shared.core.quit(); }
 
     /// Quit the app as [`AppHandle::quit`] does, then start it again with the same arguments
-    /// once this process has exited ([`Tx::relaunch`]). Web: as `quit`.
+    /// once this process has exited ([`Tx::relaunch`]).
     #[inline]
     pub fn relaunch(&self) { self.shared.core.relaunch(); }
 
@@ -117,7 +111,7 @@ impl<S: 'static> AppHandle<S> {
     /// system materials, and windows with no per-window override follow it. On Windows and Linux
     /// this applies to every window whose own color scheme is `ColorScheme::System`, including
     /// windows created or recreated later. Windows with an explicit per-window `Light` or `Dark`
-    /// override keep their own scheme. Safe to call from any thread; no-op on web and headless.
+    /// override keep their own scheme. Safe to call from any thread; no-op on headless runs.
     ///
     /// ```no_run
     /// use elaris_ui::{App, AppSpec, ColorScheme, el};
@@ -139,18 +133,6 @@ impl<S: 'static> AppHandle<S> {
     /// until a later creation succeeds. Needs `keep_running` or `windowless` to stay alive.
     #[inline]
     pub fn window_error(&self) -> Option<String> { self.shared.core.window_error() }
-
-    /// Dynamically mount an additional web island sharing this app's state `S` into
-    /// `<canvas id="…">` while the app is running (or at startup if called before `App::run`).
-    ///
-    /// Mutating `S` in any island or via [`Self::update`] marks all sibling islands dirty and
-    /// schedules their redraws. Call [`super::IslandHandle::unmount`] on the returned handle to
-    /// tear down only that island. Ignored on native.
-    pub fn mount_web_island(&self, island: super::WebIsland<S>) -> super::IslandHandle {
-        let handle = super::IslandHandle::new(island.canvas_id());
-        self.shared.push_web_island(island, handle.clone());
-        handle
-    }
 
     /// Change the state from this thread: `f` runs on the UI thread, in call order, even while no
     /// window shows, and the next frame commits it with the motion its `Tx` asks for.
@@ -181,27 +163,15 @@ impl<S: 'static> AppHandle<S> {
     /// Dropping the returned [`SessionLockHandle`](crate::SessionLockHandle), closing lock
     /// overlays, panicking, or exiting without calling [`Self::unlock_session`] or
     /// [`SessionLockHandle::unlock`](crate::SessionLockHandle::unlock) leaves the session locked
-    /// (fail-closed). On platforms without Wayland `ext_session_lock_v1` (Windows, macOS, X11,
-    /// `wasm32`) or compositors without `ext_session_lock_manager_v1`, `on_event`
+    /// (fail-closed). On platforms without Wayland `ext_session_lock_v1` (Windows, macOS, X11) or compositors without `ext_session_lock_manager_v1`, `on_event`
     /// receives [`SessionLockEvent::Unsupported`](crate::SessionLockEvent::Unsupported).
     pub fn lock_session(
         &self,
         on_event: impl FnMut(crate::SessionLockEvent) + Send + 'static,
     ) -> crate::SessionLockHandle {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut on_event = on_event;
-            on_event(crate::SessionLockEvent::Unsupported(
-                "session lock requires Wayland (ext_session_lock_v1)".into(),
-            ));
-            crate::SessionLockHandle::disconnected()
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let handle = crate::session_lock::hub().push_lock(Box::new(on_event));
-            self.shared.core.wake();
-            handle
-        }
+        let handle = crate::session_lock::hub().push_lock(Box::new(on_event));
+        self.shared.core.wake();
+        handle
     }
 
     /// Unlocks the currently held Wayland session lock (`ext_session_lock_v1.unlock_and_destroy`)
@@ -211,11 +181,8 @@ impl<S: 'static> AppHandle<S> {
     /// Has effect only while the session is confirmed `Locked`; calling it before `Locked` or
     /// when no lock is active is a no-op.
     pub fn unlock_session(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            crate::session_lock::hub().push_unlock(None);
-            self.shared.core.wake();
-        }
+        crate::session_lock::hub().push_unlock(None);
+        self.shared.core.wake();
     }
 
     /// Opens a secondary native window sharing this app's state `S` from any thread and returns
@@ -225,16 +192,12 @@ impl<S: 'static> AppHandle<S> {
     /// before [`App::run`](crate::App::run)). Requests queued on the returned handle before it
     /// starts apply once the window opens. Mutating `S` in either window or via
     /// [`AppHandle::update`] automatically marks all windows sharing `S` dirty and wakes them
-    /// for the next frame. On `wasm32` (single-canvas web), returns a handle without opening a
-    /// window.
+    /// for the next frame.
     pub fn open_shared_window(&self, spec: crate::SharedWindowSpec<S>) -> crate::WindowHandle {
         let handle = crate::WindowHandle::new(&spec.key);
-        #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = self.shared.push_shared_window(spec, handle.clone());
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = spec;
         handle
     }
 }

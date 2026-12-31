@@ -434,6 +434,7 @@ impl AppState {
         if self.browser.delete_space(delete.space.id).is_none() {
             return;
         }
+        self.close_hidden_space_menus();
         self.spaces_ui.trail = None;
         self.follow_space_profile();
         self.refresh_active_page();

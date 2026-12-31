@@ -8,7 +8,7 @@
 //! `El::on_magnify` handler under the fingers' midpoint, the first finger's pending press,
 //! hold, drag or pan cancels cleanly without a click or fling, and two-finger pinches route to
 //! `on_magnify` through [`touch_machine::step_touch`]; otherwise further fingers are ignored.
-use crate::machine::{Attempt, Effects, Seq};
+use crate::machine::Effects;
 
 use super::touch_machine::{
     Mode, SlopResolution, TouchEffect, TouchInput, TouchState, TwoFingerTargets, step_touch,
@@ -17,12 +17,6 @@ use super::*;
 /// A finger held still this long (seconds) opens the menu under it (Chromium's
 /// `long_press_time_in_ms`).
 const LONG_PRESS: f64 = 0.5;
-/// Fallback hold deadline (seconds) behind the browser's live `contextmenu` event under
-/// `TouchHoldPolicy::HostContextMenu`: clears Android's longest Touch & Hold accessibility delay
-/// (1500 ms + 100 ms tap timeout) while still guaranteeing a long press if a browser never sends
-/// `contextmenu` (spoofed UA, embedded WebView, or kiosk).
-const HOST_HOLD_FALLBACK: f64 = 1.7;
-
 /// A host's touch phase, as winit reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TouchPhase {
@@ -33,31 +27,6 @@ pub enum TouchPhase {
     Cancelled,
 }
 
-/// How a touch hold timer turns into a secondary press.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub(crate) enum TouchHoldPolicy {
-    /// Fire the secondary press directly when `clock >= due` (native hosts and headless default).
-    #[default]
-    DirectTimer,
-    /// When `clock >= due`, wait one low-priority host turn (`TouchHoldCommand::Confirm`) so any
-    /// queued release or move drains before confirming the hold (web iOS/iPadOS, Windows, macOS).
-    ConfirmingTimer,
-    /// Trust the browser's live `contextmenu` event (`HoldEvent::HostHold`) while arming a
-    /// `HOST_HOLD_FALLBACK` confirming timer behind it so a wrong platform guess still gets a
-    /// long press and no hold ever fires twice (web Android, Linux, ChromeOS).
-    HostContextMenu,
-}
-
-/// Host-side command emitted when a web touch hold enters or leaves confirmation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TouchHoldCommand {
-    /// Schedule a low-priority confirmation turn for `attempt`.
-    Confirm(Attempt),
-    /// Cancel any pending confirmation turn.
-    Cancel,
-}
-
 /// Long-press state for the active finger, stepped by [`step_hold`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(in crate::runtime) enum HoldState {
@@ -65,10 +34,7 @@ pub(in crate::runtime) enum HoldState {
     #[default]
     Idle,
     /// Finger is still within `TOUCH_SLOP`; hold is due at `due` on the runtime clock.
-    Armed { attempt: Attempt, due: f64 },
-    /// Under `ConfirmingTimer`, `due` elapsed and the host is draining queued input on a
-    /// low-priority turn before confirming `attempt`.
-    Confirming { attempt: Attempt },
+    Armed { due: f64 },
     /// A long press fired for this finger.
     Fired,
 }
@@ -78,37 +44,21 @@ impl HoldState {
     #[inline]
     pub(in crate::runtime) fn deadline(self) -> Option<f64> {
         match self {
-            HoldState::Armed { due, .. } => Some(due),
-            HoldState::Idle | HoldState::Confirming { .. } | HoldState::Fired => None,
+            HoldState::Armed { due } => Some(due),
+            HoldState::Idle | HoldState::Fired => None,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::runtime) enum HoldEvent {
-    /// A hold-eligible touch began at runtime clock `now` with event timestamp `event_time` and
-    /// configured long-press delay `delay` (seconds).
-    Start { now: f64, event_time: f64, policy: TouchHoldPolicy, delay: f64 },
+    /// A hold-eligible touch began at runtime clock `now` with configured long-press delay
+    /// `delay` (seconds).
+    Start { now: f64, delay: f64 },
     /// A frame ticked at runtime clock `now`.
-    Tick { now: f64, policy: TouchHoldPolicy },
-    /// The host's low-priority confirmation turn ran for `attempt`.
-    Confirm { attempt: Attempt },
-    /// The browser dispatched a live touch `contextmenu` event for the active finger.
-    HostHold,
+    Tick { now: f64 },
     /// The finger moved past `TOUCH_SLOP`, lifted, or was cancelled.
     Cancel,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::runtime) enum HoldEffect {
-    /// Schedule a wake at `due` on the runtime clock.
-    WakeAt(f64),
-    /// Ask the host to yield a low-priority turn and reply with `HoldEvent::Confirm { attempt }`.
-    ConfirmHold(Attempt),
-    /// Cancel any pending host confirmation turn.
-    CancelConfirm,
-    /// Fire the secondary press now.
-    Fire,
 }
 
 /// Validates a host-supplied touch long-press delay in seconds: positive finite values override
@@ -118,92 +68,21 @@ fn sanitize_long_press(secs: f64) -> Option<f64> {
     (secs.is_finite() && secs > 0.0).then_some(secs)
 }
 
-/// Hold timeout duration for `policy` and host-configured `long_press` delay (`long_press` or
-/// [`LONG_PRESS`] for direct/confirming timers, at least `HOST_HOLD_FALLBACK` behind the browser's
-/// live `contextmenu` under `HostContextMenu`).
-#[inline]
-pub(in crate::runtime) fn hold_duration(policy: TouchHoldPolicy, long_press: f64) -> f64 {
-    let base = sanitize_long_press(long_press).unwrap_or(LONG_PRESS);
-    match policy {
-        TouchHoldPolicy::DirectTimer | TouchHoldPolicy::ConfirmingTimer => base,
-        TouchHoldPolicy::HostContextMenu => HOST_HOLD_FALLBACK.max(base),
-    }
-}
-
-/// Computes the hold deadline on the runtime clock. Under web policies (`ConfirmingTimer` and
-/// `HostContextMenu`), subtracts `event_processing_delay = now - event_time` only when
-/// `0 < delay < timeout`, matching Chromium's `TimeoutGestureHandler::Start`
-/// (`kCompensateGestureDetectorTimeouts` with `kCompensateGestureTimeoutsForLongDelayedSequences = false`):
-/// a malformed/future timestamp or a press delayed by `>= timeout` arms a full `timeout` instead
-/// of firing immediately.
-pub(in crate::runtime) fn compensated_hold_due(now: f64, event_time: f64, policy: TouchHoldPolicy, long_press: f64) -> f64 {
-    let timeout = hold_duration(policy, long_press);
-    if policy == TouchHoldPolicy::DirectTimer || !event_time.is_finite() {
-        return now + timeout;
-    }
-    let delay = now - event_time;
-    if delay > 0.0 && delay < timeout {
-        now + (timeout - delay)
-    } else {
-        now + timeout
-    }
-}
-
-/// Pure transition function for touch long-press recognition.
-pub(in crate::runtime) fn step_hold(seq: &mut Seq, state: &mut HoldState, event: HoldEvent) -> Effects<HoldEffect> {
+/// Steps touch long-press recognition. Returns whether the secondary press fires now.
+pub(in crate::runtime) fn step_hold(state: &mut HoldState, event: HoldEvent) -> bool {
     match event {
-        HoldEvent::Start { now, event_time, policy, delay } => {
-            let cancel = matches!(*state, HoldState::Confirming { .. });
-            let attempt = seq.next();
-            let due = compensated_hold_due(now, event_time, policy, delay);
-            *state = HoldState::Armed { attempt, due };
-            if cancel {
-                Effects::two(HoldEffect::CancelConfirm, HoldEffect::WakeAt(due))
-            } else {
-                Effects::one(HoldEffect::WakeAt(due))
+        HoldEvent::Start { now, delay } => *state = HoldState::Armed { due: now + delay },
+        HoldEvent::Tick { now } => {
+            if let HoldState::Armed { due } = *state
+                && now >= due
+            {
+                *state = HoldState::Fired;
+                return true;
             }
         }
-        HoldEvent::Tick { now, policy } => match *state {
-            HoldState::Armed { attempt, due } if now >= due => match policy {
-                TouchHoldPolicy::DirectTimer => {
-                    *state = HoldState::Fired;
-                    Effects::one(HoldEffect::Fire)
-                }
-                TouchHoldPolicy::ConfirmingTimer | TouchHoldPolicy::HostContextMenu => {
-                    *state = HoldState::Confirming { attempt };
-                    Effects::one(HoldEffect::ConfirmHold(attempt))
-                }
-            },
-            _ => Effects::none(),
-        },
-        HoldEvent::Confirm { attempt } => match *state {
-            HoldState::Confirming { attempt: expected } if expected == attempt => {
-                *state = HoldState::Fired;
-                Effects::one(HoldEffect::Fire)
-            }
-            _ => Effects::none(),
-        },
-        HoldEvent::HostHold => match *state {
-            HoldState::Armed { .. } => {
-                *state = HoldState::Fired;
-                Effects::one(HoldEffect::Fire)
-            }
-            HoldState::Confirming { .. } => {
-                *state = HoldState::Fired;
-                Effects::two(HoldEffect::CancelConfirm, HoldEffect::Fire)
-            }
-            HoldState::Idle | HoldState::Fired => Effects::none(),
-        },
-        HoldEvent::Cancel => {
-            let cancel = matches!(*state, HoldState::Confirming { .. });
-            *state = HoldState::Idle;
-            if cancel {
-                Effects::one(HoldEffect::CancelConfirm)
-            } else {
-                Effects::none()
-            }
-        }
+        HoldEvent::Cancel => *state = HoldState::Idle,
     }
+    false
 }
 
 /// What touches are doing: the touch contact state machine, its hold timer sub-machine, and
@@ -215,12 +94,9 @@ pub(in crate::runtime) struct Touch {
     /// True while inside `touch_down` or `touch_up`, so synthetic pointer moves/leaves emitted
     /// by touch handling never start a mouse link hover.
     in_touch: bool,
-    hold_seq: Seq,
     hold: HoldState,
-    policy: TouchHoldPolicy,
     /// Host-supplied long-press delay in seconds (`None` uses [`LONG_PRESS`]).
     long_press: Option<f64>,
-    hold_command: Option<TouchHoldCommand>,
     /// [`Drag::data`] kept across an `El::on_edge_drag` gesture's phases.
     pub(in crate::runtime) edge_data: f32,
     /// Active `El::on_edge_drag` target and fallback handler, kept in lockstep with `Mode::Edge`.
@@ -290,14 +166,6 @@ impl capture::PointerState {
 }
 
 impl RuntimeCore {
-    /// Configures how touch holds turn into secondary presses (the web host selects
-    /// `ConfirmingTimer`; native and headless keep `DirectTimer`).
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-    #[inline]
-    pub(crate) fn set_touch_hold_policy(&mut self, policy: TouchHoldPolicy) {
-        self.pointer.touch.policy = policy;
-    }
-
     /// Configures the touch long-press delay in seconds. Non-positive or non-finite values fall back
     /// to [`LONG_PRESS`] (0.5 s).
     #[inline]
@@ -311,16 +179,8 @@ impl RuntimeCore {
         self.pointer.touch.long_press.unwrap_or(LONG_PRESS)
     }
 
-    /// Takes the latest host-side confirmation command produced by the touch hold state machine.
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-    #[inline]
-    pub(crate) fn take_touch_hold_command(&mut self) -> Option<TouchHoldCommand> {
-        self.pointer.touch.hold_command.take()
-    }
-
-    /// One touch event at (x, y) in window points, `time` in seconds on any steady clock (on
-    /// Web, mapped onto the runtime clock from `PointerEvent.timeStamp`). A host with touches
-    /// calls this for every one; `id` tells fingers apart.
+    /// One touch event at (x, y) in window points, `time` in seconds on any steady clock. A
+    /// host with touches calls this for every one; `id` tells fingers apart.
     pub(crate) fn touch(&mut self, app: &mut dyn AppDriver, id: u64, phase: TouchPhase, x: f32, y: f32, time: f64) {
         self.touch_with_pointer(app, id, phase, x, y, time, cx::PrimaryPointer::Touch);
     }
@@ -355,37 +215,17 @@ impl RuntimeCore {
     }
 
     /// Whether the active touch already entered `Mode::Menu` (long press), so lifting it does
-    /// nothing and must not activate DOM focus.
+    /// nothing.
+    #[cfg(test)]
     #[inline]
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
     pub(crate) fn touch_in_menu(&self) -> bool {
         self.pointer.touch.state.in_menu()
     }
 
-    fn apply_hold_effects(&mut self, effects: Effects<HoldEffect>) -> bool {
-        let mut fire = false;
-        for effect in effects {
-            match effect {
-                // `hold_deadline()` exposes `HoldState::Armed` directly to `wake_deadline()`,
-                // so cancelling or lifting a finger leaves no stale wake behind.
-                HoldEffect::WakeAt(_) => {}
-                HoldEffect::ConfirmHold(attempt) => {
-                    self.pointer.touch.hold_command = Some(TouchHoldCommand::Confirm(attempt));
-                }
-                HoldEffect::CancelConfirm => {
-                    self.pointer.touch.hold_command = Some(TouchHoldCommand::Cancel);
-                }
-                HoldEffect::Fire => fire = true,
-            }
-        }
-        fire
-    }
-
-    /// Cancels any armed hold timer or pending host confirmation without dropping an active
-    /// `Mode::Menu` touch whose finger is still down.
+    /// Cancels any armed hold timer without dropping an active `Mode::Menu` touch whose finger is
+    /// still down.
     pub(in crate::runtime) fn cancel_touch_hold(&mut self) {
-        let effects = step_hold(&mut self.pointer.touch.hold_seq, &mut self.pointer.touch.hold, HoldEvent::Cancel);
-        let _ = self.apply_hold_effects(effects);
+        step_hold(&mut self.pointer.touch.hold, HoldEvent::Cancel);
     }
 
     fn touch_down(&mut self, app: &mut dyn AppDriver, id: u64, x: f32, y: f32, time: f64) {
@@ -502,7 +342,6 @@ impl RuntimeCore {
         self.pointer_move(app, x, y);
         let tap_focus = self.press_down(app, x, y, true);
         let now = self.now_clock();
-        let policy = self.pointer.touch.policy;
         let (mode, start_hold) = if self.host.titlebar.resize.is_some() {
             self.touch_scroll_end(scroll, 0.0);
             (Mode::WindowDragging, false)
@@ -531,12 +370,11 @@ impl RuntimeCore {
             }
         };
         let hold_event = if start_hold {
-            HoldEvent::Start { now, event_time: time, policy, delay: self.touch_long_press() }
+            HoldEvent::Start { now, delay: self.touch_long_press() }
         } else {
             HoldEvent::Cancel
         };
-        let hold_effects = step_hold(&mut self.pointer.touch.hold_seq, &mut self.pointer.touch.hold, hold_event);
-        let _ = self.apply_hold_effects(hold_effects);
+        step_hold(&mut self.pointer.touch.hold, hold_event);
         let effects = step_touch(&mut self.pointer.touch.state, TouchInput::StartSingle { id, pos: (x, y), time, mode });
         self.apply_touch_effects(app, effects);
     }
@@ -568,51 +406,14 @@ impl RuntimeCore {
         self.apply_touch_effects(app, effects);
     }
 
-    /// A finger still within the slop when its long press is due: under `DirectTimer` it fires
-    /// now; under `ConfirmingTimer` it enters `Confirming` and asks the host to confirm once
-    /// waiting input has drained.
+    /// A finger still within the slop when its long press is due fires it now.
     pub(in crate::runtime) fn fire_touch_hold(&mut self, app: &dyn ViewDriver) {
         if !self.pointer.touch.state.hold_eligible() {
             return;
         }
-        let policy = self.pointer.touch.policy;
-        let effects = step_hold(&mut self.pointer.touch.hold_seq, &mut self.pointer.touch.hold, HoldEvent::Tick { now: self.clock, policy });
-        if self.apply_hold_effects(effects) {
+        if step_hold(&mut self.pointer.touch.hold, HoldEvent::Tick { now: self.clock }) {
             self.commit_touch_hold(app);
         }
-    }
-
-    /// Completes a pending `ConfirmingTimer` hold after the host drained queued input; stale or
-    /// cancelled attempts do nothing and return `false`.
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-    pub(crate) fn confirm_touch_hold(&mut self, app: &dyn ViewDriver, attempt: Attempt) -> bool {
-        if !self.pointer.touch.state.hold_eligible() {
-            let effects = step_hold(&mut self.pointer.touch.hold_seq, &mut self.pointer.touch.hold, HoldEvent::Cancel);
-            let _ = self.apply_hold_effects(effects);
-            return false;
-        }
-        let effects = step_hold(&mut self.pointer.touch.hold_seq, &mut self.pointer.touch.hold, HoldEvent::Confirm { attempt });
-        if self.apply_hold_effects(effects) {
-            self.commit_touch_hold(app);
-            return true;
-        }
-        false
-    }
-
-    /// Handles a browser-dispatched live touch `contextmenu` event for finger `id`. Fires the
-    /// hold once while the finger is still pending within `TOUCH_SLOP`, cancels any pending
-    /// fallback timer/confirmation, and ignores duplicate or post-lift events.
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-    pub(crate) fn host_touch_hold(&mut self, app: &dyn ViewDriver, id: u64) -> bool {
-        if !self.pointer.touch.state.single().is_some_and(|f| f.id == id && f.mode.hold_eligible()) || self.press_suppresses_hold() {
-            return false;
-        }
-        let effects = step_hold(&mut self.pointer.touch.hold_seq, &mut self.pointer.touch.hold, HoldEvent::HostHold);
-        if self.apply_hold_effects(effects) {
-            self.commit_touch_hold(app);
-            return true;
-        }
-        false
     }
 
     /// Turns the held press into a secondary click where it went down: the press it began lets go

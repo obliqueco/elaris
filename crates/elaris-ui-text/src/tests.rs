@@ -701,7 +701,6 @@ fn linux_symbol_fallbacks_include_noto_sans_after_dejavu() {
 
     // File-name fragments match Noto Sans's upright regular or variable file without matching
     // other Noto Sans* script families.
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let matches_symbol_files = |file: &str| {
             let name = system_fonts::font_file_name(std::path::Path::new(file)).unwrap();
@@ -751,7 +750,6 @@ fn with_sfnt_table(font: &[u8], tag: [u8; 4]) -> Vec<u8> {
 /// A colour emoji family whose name does not contain "Emoji" (such as Twemoji or JoyPixels) is
 /// recognised by its colour tables and kept at the end of `symbol_families` when non-emoji
 /// fallbacks are added later.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn non_emoji_named_color_emoji_stays_last_in_symbol_families() {
     const FONT: &[u8] = include_bytes!("../../elaris-ui/assets/IBMPlexMono-Regular.ttf");

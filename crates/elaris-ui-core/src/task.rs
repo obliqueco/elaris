@@ -1,13 +1,5 @@
-//! Work off the UI thread, the same code on every target: natively a piece runs on one of a few
-//! shared threads (`pool`), and a service ([`serve`]) on a thread of its own; on the web, which
-//! has no threads, the main thread runs it from a task after the current event, so it never runs
-//! inside a frame.
-//!
-//! On the web the work can wait without blocking the page: after `start_runners` (called from
-//! a `#[wasm_bindgen(jspi)]` export), it runs on a few JS Promise Integration fibers, and
-//! `wait` suspends the fiber on a promise (a `fetch`, a timer) while frames and input carry on.
-//! So blocking code written for a thread (a request, a [`sleep`]) runs unchanged and costs the
-//! page nothing while it waits.
+//! Work off the UI thread: a piece runs on one of a few shared threads (`pool`), and a service
+//! ([`serve`]) on a thread of its own.
 
 use std::ops::ControlFlow;
 use std::sync::OnceLock;
@@ -44,7 +36,6 @@ pub fn idle() {
 
 /// Per-thread idle-tidy schedule (`pool` and [`serve`]): explicit two-state machine so a thread
 /// never arms a timer before work or without a hook, and never purges after every close burst.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy)]
 pub(crate) enum Tidy {
     /// Waiting with no tidy timer; `last` is when this thread last ran the hook.
@@ -53,7 +44,6 @@ pub(crate) enum Tidy {
     Armed { last: Option<crate::time::Instant>, due: crate::time::Instant },
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Tidy {
     pub(crate) const fn new() -> Self {
         Self::Parked { last: None }
@@ -88,10 +78,7 @@ impl Tidy {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 mod pool;
-#[cfg(target_arch = "wasm32")]
-mod web;
 
 mod queue;
 pub use queue::{Queue, queue};
@@ -100,16 +87,7 @@ pub use queue::{Queue, queue};
 /// thread description while it runs, or a task after the current event on the web. Fails only when
 /// the system has no thread left to give.
 pub fn spawn(name: impl Into<String>, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        pool::run(name.into(), Box::new(work))
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = name;
-        web::queue(Box::new(work));
-        Ok(())
-    }
+    pool::run(name.into(), Box::new(work))
 }
 
 /// [`spawn`] after `delay`: a task thread that sleeps first, or a timer on the web.
@@ -118,19 +96,10 @@ pub fn spawn_after(
     delay: Duration,
     work: impl FnOnce() + Send + 'static,
 ) -> std::io::Result<()> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        spawn(name, move || {
-            std::thread::sleep(delay);
-            work();
-        })
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = name;
-        web::queue_after(delay, Box::new(work));
-        Ok(())
-    }
+    spawn(name, move || {
+        std::thread::sleep(delay);
+        work();
+    })
 }
 
 /// Serves `rx` off the UI thread: `each` takes every message in order until it breaks or every
@@ -141,93 +110,38 @@ pub fn serve<T: Send + 'static>(
     rx: Receiver<T>,
     mut each: impl FnMut(T) -> ControlFlow<()> + Send + 'static,
 ) -> std::io::Result<()> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || {
-                use std::sync::mpsc::RecvTimeoutError;
-                let mut tidy = Tidy::new();
-                loop {
-                    // Without a hook, or before the first message and after a tidy, wait untimed.
-                    let got = match tidy.wait(crate::time::now()) {
-                        Some(wait) => rx.recv_timeout(wait),
-                        None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                    };
-                    let message = match got {
-                        Ok(message) => message,
-                        Err(RecvTimeoutError::Timeout) => {
-                            if tidy.take_due(crate::time::now()) {
-                                idle();
-                            }
-                            continue;
-                        }
-                        Err(RecvTimeoutError::Disconnected) => return,
-                    };
-                    if each(message).is_break() {
-                        return;
-                    }
-                    tidy = tidy.on_work(crate::time::now());
-                }
-            })
-            .map(drop)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = name;
-        web::serve(Box::new(move || {
-            use std::sync::mpsc::TryRecvError;
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            use std::sync::mpsc::RecvTimeoutError;
+            let mut tidy = Tidy::new();
             loop {
-                match rx.try_recv() {
-                    Ok(message) => {
-                        if each(message).is_break() {
-                            return web::Served::Done;
+                // Without a hook, or before the first message and after a tidy, wait untimed.
+                let got = match tidy.wait(crate::time::now()) {
+                    Some(wait) => rx.recv_timeout(wait),
+                    None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                };
+                let message = match got {
+                    Ok(message) => message,
+                    Err(RecvTimeoutError::Timeout) => {
+                        if tidy.take_due(crate::time::now()) {
+                            idle();
                         }
+                        continue;
                     }
-                    Err(TryRecvError::Empty) => return web::Served::Idle,
-                    Err(TryRecvError::Disconnected) => return web::Served::Done,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
+                if each(message).is_break() {
+                    return;
                 }
+                tidy = tidy.on_work(crate::time::now());
             }
-        }));
-        Ok(())
-    }
+        })
+        .map(drop)
 }
 
 /// Sleeps `wait`: the thread natively; on the web, the task's fiber (the page carries on), or
 /// not at all outside task work, where a page can't wait.
 pub fn sleep(wait: Duration) {
-    #[cfg(not(target_arch = "wasm32"))]
     std::thread::sleep(wait);
-    #[cfg(target_arch = "wasm32")]
-    web::sleep(wait);
-}
-
-/// Starts the web's task fibers: from here on, task work runs where [`wait`] can suspend it.
-/// Call it from a `#[wasm_bindgen(jspi)]` export (an app's entry), before the app runs; outside
-/// one, nothing changes and the work runs as before, unable to wait.
-#[cfg(target_arch = "wasm32")]
-pub fn start_runners() {
-    web::start_runners();
-}
-
-/// Waits for `promise` from task work without blocking the page: the work's fiber suspends
-/// until it settles. `None` where nothing can wait (no runners, or not in task work): the caller
-/// does it the blocking way. Ask [`can_wait`] before starting what the promise stands for (a
-/// request), so code that can't wait doesn't start it and then do it again the blocking way.
-#[cfg(target_arch = "wasm32")]
-pub fn wait(promise: &js_sys::Promise) -> Option<Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>> {
-    web::wait(promise)
-}
-
-/// Runs what's waiting: the platform layer calls this after each batch of events on the web.
-#[doc(hidden)]
-#[cfg(target_arch = "wasm32")]
-pub fn pump() {
-    web::pump();
-}
-
-/// Whether [`wait`] can suspend here: task work on a fiber.
-#[cfg(target_arch = "wasm32")]
-pub fn can_wait() -> bool {
-    web::can_wait()
 }

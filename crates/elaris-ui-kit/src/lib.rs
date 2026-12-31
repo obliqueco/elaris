@@ -15,25 +15,14 @@
 #![forbid(unsafe_code)]
 
 mod budget;
-mod chart;
 pub mod code_editor;
 mod containers;
 mod controls;
-pub mod diff;
 mod feedback;
 pub mod grip;
 pub mod headless;
 pub mod image_zoom;
-pub mod line_selection;
 pub mod list_nav;
-#[cfg(feature = "markdown")]
-pub mod markdown;
-#[cfg(feature = "math")]
-pub mod math;
-#[cfg(feature = "mermaid")]
-pub mod mermaid;
-#[cfg(feature = "markdown")]
-pub mod notes;
 mod overlays;
 mod scroll_bar;
 pub mod search;
@@ -44,8 +33,6 @@ mod tokens;
 mod tree;
 pub mod zoom_pan;
 
-pub use chart::BarChart;
-pub use chart::LineChart;
 pub use code_editor::CodeEditor;
 pub use code_editor::IndentStyle;
 pub use containers::accordion::Accordion;
@@ -132,32 +119,6 @@ pub use image_zoom::ImageZoom;
 pub use image_zoom::Preview;
 pub use image_zoom::Stage;
 pub use image_zoom::StageZoom;
-#[cfg(feature = "markdown")]
-pub use markdown::Case;
-#[cfg(feature = "markdown")]
-pub use markdown::CodeFrame;
-#[cfg(feature = "mermaid")]
-pub use markdown::DiagramFrame;
-#[cfg(feature = "markdown")]
-pub use markdown::DiffFrame;
-#[cfg(feature = "markdown")]
-pub use markdown::Highlight;
-#[cfg(feature = "markdown")]
-pub use markdown::ImageFrame;
-#[cfg(feature = "markdown")]
-pub use markdown::Markdown;
-#[cfg(feature = "markdown")]
-pub use markdown::MarkdownStyle;
-#[cfg(feature = "markdown")]
-pub use markdown::MissingImage;
-#[cfg(feature = "markdown")]
-pub use markdown::QuoteFrame;
-#[cfg(feature = "markdown")]
-pub use markdown::TableShrink;
-#[cfg(feature = "markdown")]
-pub use markdown::TaskActiveMark;
-#[cfg(feature = "markdown")]
-pub use notes::Note;
 pub use overlays::combobox::Combobox;
 pub use overlays::combobox::ComboboxEffect;
 pub use overlays::combobox::ComboboxEvent;

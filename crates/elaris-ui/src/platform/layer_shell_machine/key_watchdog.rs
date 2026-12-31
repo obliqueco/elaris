@@ -24,14 +24,10 @@ use std::time::Duration;
 
 use crate::machine::Effects;
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, WaitTimeoutResult};
-#[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::runtime::Waker;
 
 /// Maximum time an overlay's event loop may stop turning while holding `KeyPolicy::Exclusive`
@@ -139,7 +135,6 @@ pub(crate) fn step(state: &mut State, event: Event) -> Effects<Effect> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct Shared {
     state: Mutex<State>,
@@ -151,7 +146,6 @@ struct Shared {
     released_pending: AtomicBool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Shared {
     fn lock_state(&self) -> MutexGuard<'_, State> {
         crate::sync::lock_unpoisoned(&self.state)
@@ -184,13 +178,11 @@ impl Shared {
 }
 
 /// Background thread driver for the exclusive-keyboard stall watchdog.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct KeyWatchdog {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl KeyWatchdog {
     /// Spawns a watchdog thread that wakes the event loop after `stall / 2` without a turn and
     /// invokes `release` under the watchdog mutex after `stall` without a turn, then disarms.
@@ -322,7 +314,6 @@ impl KeyWatchdog {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Drop for KeyWatchdog {
     /// Waits for any release in progress, signals the thread to stop, and joins it before any
     /// Wayland proxies on the owning surface are destroyed.

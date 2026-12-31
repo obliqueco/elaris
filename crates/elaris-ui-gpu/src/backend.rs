@@ -161,7 +161,6 @@ fn os_major() -> Option<u32> {
 }
 
 /// What `RUNE_GPU_LOG` calls the backend `adapter` is on.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn label(adapter: &wgpu::Adapter) -> &'static str {
     #[cfg(all(target_vendor = "apple", feature = "metal-backend"))]
     if crate::metal::owns_adapter(adapter) {

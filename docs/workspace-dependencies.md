@@ -40,13 +40,11 @@ flowchart LR
     elaris-ui-image --> elaris-ui-core
     elaris-ui-kit --> elaris-ui
     elaris-ui-kit -.-> elaris-ui-highlights
-    elaris-ui-kit -.-> elaris-ui-mermaid
     elaris-ui-kit --> elaris-ui-motion
     elaris-ui-media --> elaris-ui-core
     elaris-ui-media --> elaris-ui-gpu
     elaris-ui-media --> elaris-ui-image
     elaris-ui-media --> elaris-ui-staging
-    elaris-ui-mermaid --> elaris-ui
     elaris-ui-spell --> elaris-ui-core
     elaris-ui-text --> elaris-ui-core
     elaris-ui-text --> elaris-ui-image

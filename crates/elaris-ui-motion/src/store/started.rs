@@ -13,14 +13,16 @@ impl AnimationStore {
     /// now on where they would have `secs` sooner: motion they started holds its first pose
     /// that much longer. Each live track moves once, however often `ids` lists it.
     pub fn delay(&mut self, ids: &mut [TrackId], secs: f64) {
-        if secs <= 0.0 {
+        if !secs.is_finite() || secs <= 0.0 {
             return;
         }
         ids.sort_unstable_by_key(|id| id.index);
         let mut last = NONE;
         for id in ids.iter() {
             let t = id.index_usize();
-            let m = self.t_meta[t];
+            let Some(&m) = self.t_meta.get(t) else {
+                continue;
+            };
             if id.index == last || !m.alive || m.generation != id.generation {
                 continue;
             }
@@ -68,5 +70,26 @@ mod tests {
         steady.animate(old, X, 100.0, spring);
         steady.tick_at(0.17);
         assert!((s.get(old, X).unwrap() - steady.get(old, X).unwrap()).abs() < 1e-4, "running motion keeps real time");
+    }
+
+    #[test]
+    fn delay_ignores_out_of_bounds_ids_and_non_finite_seconds() {
+        let mut s = AnimationStore::new();
+        s.set(NodeId(1), X, 0.0);
+        let id = s.animate(NodeId(1), X, 100.0, Spring::new(0.4, 0.0));
+        s.tick_at(0.05);
+
+        let mut foreign = AnimationStore::new();
+        foreign.set(NodeId(1), X, 0.0);
+        foreign.set(NodeId(2), X, 0.0);
+        let oob = foreign.animate(NodeId(2), X, 10.0, Spring::new(0.4, 0.0));
+
+        let before = s.get(NodeId(1), X).unwrap();
+        s.delay(&mut [oob, id], f64::NAN);
+        s.delay(&mut [oob, id], f64::INFINITY);
+        s.delay(&mut [oob], 0.05);
+        s.tick_at(0.05);
+        assert_eq!(s.get(NodeId(1), X).unwrap(), before);
+        assert!(s.get(NodeId(1), X).unwrap().is_finite());
     }
 }

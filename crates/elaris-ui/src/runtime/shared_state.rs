@@ -32,11 +32,8 @@ pub(crate) struct SharedWindowDefaults {
     pub(crate) tab_visits_controls: bool,
     pub(crate) max_native_materials: usize,
     pub(crate) reveal_fps: f32,
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) prewarm_effects: crate::PrewarmEffects,
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) gpu_loss_policy: crate::GpuLossPolicy,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) gpu_loss_latch: Option<std::sync::Arc<crate::render::loss_latch::GpuLossLatch>>,
     pub(crate) recover_panics: bool,
 }
@@ -57,7 +54,6 @@ impl Default for SharedWindowDefaults {
             reveal_fps: 0.0,
             prewarm_effects: crate::PrewarmEffects::NONE,
             gpu_loss_policy: crate::GpuLossPolicy::Recover,
-            #[cfg(not(target_arch = "wasm32"))]
             gpu_loss_latch: None,
             recover_panics: false,
         }
@@ -80,7 +76,6 @@ impl SharedWindowDefaults {
             reveal_fps: app.runtime.reveal_fps,
             prewarm_effects: app.prewarm_effects,
             gpu_loss_policy: app.gpu_loss_policy,
-            #[cfg(not(target_arch = "wasm32"))]
             gpu_loss_latch: app.gpu_loss_latch.clone(),
             recover_panics: app.runtime.recover_panics,
         }
@@ -296,7 +291,6 @@ impl<S: 'static> SharedRuntime<S> {
         self.update_inner(f, false).0
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn update_if_ordered(&mut self, f: impl FnOnce(&mut S, &mut Tx) -> bool) -> (bool, Option<NonZeroU64>) {
         self.update_inner(f, true)
     }
@@ -541,7 +535,6 @@ impl<S: 'static> HostRuntime<S> {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn update_if_ordered(
         &mut self,
         f: impl FnOnce(&mut S, &mut Tx) -> bool,
@@ -564,7 +557,6 @@ impl<S: 'static> HostRuntime<S> {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn with_state_mut<R>(&mut self, f: impl FnOnce(&mut S) -> R) -> R {
         match self {
             Self::Owned(rt) => f(&mut rt.state),
@@ -576,12 +568,10 @@ impl<S: 'static> HostRuntime<S> {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn text_idle_owed(&self) -> bool {
         Tx::prepare_owed::<S>()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn text_idle_turn(&mut self) -> bool {
         if Tx::prepare_owed::<S>() {
             self.with_runtime_mut(Runtime::text_idle_turn)

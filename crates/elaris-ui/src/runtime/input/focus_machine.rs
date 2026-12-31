@@ -405,8 +405,8 @@ impl KeyboardState {
         self.last_key_consumed = consumed;
     }
 
+    #[cfg(test)]
     #[inline]
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
     pub(in crate::runtime) fn take_key_consumed(&mut self) -> bool {
         std::mem::take(&mut self.last_key_consumed)
     }

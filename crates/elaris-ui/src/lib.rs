@@ -2,9 +2,6 @@
 //! Parley/Windfoil text, native Metal and wgpu backends, overlays, AccessKit accessibility, media,
 //! and headless tooling.
 
-#[cfg(all(target_arch = "wasm32", any(feature = "hot", feature = "native-file-dialog")))]
-compile_error!("web does not support Rune's hot or native-file-dialog features; disable them for wasm32");
-
 mod a11y;
 mod app;
 mod flight;
@@ -38,7 +35,7 @@ pub mod credentials;
 pub mod drag_out;
 pub mod el;
 pub mod file_dialog;
-#[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+#[cfg(feature = "frame-profile")]
 pub mod performance {
     //! Opt-in, bounded frame diagnostics. Recording is disabled unless enabled with
     //! [`AppHandle::performance`](crate::AppHandle::performance) or `RUNE_PERF_CAPTURE`.
@@ -71,7 +68,6 @@ pub mod tooling;
 pub mod tray;
 
 pub(crate) use input::cursor;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use quit::relaunch;
 pub(crate) use elaris_ui_core::cold;
 pub(crate) use elaris_ui_gpu as gpu;
@@ -90,11 +86,7 @@ pub use app::AppHandle;
 pub use app::CloseResponse;
 #[doc(hidden)]
 pub use app::{CloseRequestHook, CloseRequestOutput};
-pub use app::GpuFallback;
-pub use app::GpuFallbackStage;
-pub use app::IslandHandle;
 pub use app::QuitResponse;
-pub use app::WebIsland;
 pub use app_drag::ActiveAppDragInfo;
 pub use app_drag::AppDragId;
 pub use app_drag::AppDragPreview;
@@ -127,7 +119,6 @@ pub use clipboard::CopyError;
 pub use clipboard::CopyImageError;
 pub use clipboard::SecretCopy;
 pub use clipboard::SecretState;
-pub use clipboard::WebFile;
 pub use color::Color;
 pub use color::oklch;
 pub use color::oklch_wide;
@@ -408,8 +399,6 @@ pub use platform::scroll_bars::current_runtime_id;
 pub use platform::scroll_bars::system_scroll_bars;
 pub use platform::scroll_bars::system_scroller_jumps;
 pub use platform::scroll_bars::system_scroller_overlay;
-#[cfg(target_arch = "wasm32")]
-pub use platform::web;
 /// Windows: raises this process's threads whose name passes the filter to a priority floor, walking
 /// only this process's threads.
 #[cfg(target_os = "windows")]
@@ -446,7 +435,6 @@ pub use print::print_pdf;
 pub use print::print_pixels;
 pub use print::print_supported;
 pub use quit::QuitReason;
-#[cfg(not(target_arch = "wasm32"))]
 pub use quit::exit_deadline;
 pub use quit::fast_exit;
 pub use quit::orderly_exit;
@@ -636,7 +624,6 @@ pub use tooling::RELAUNCH_DROPS;
 pub use tooling::extra_args;
 pub use open_url::instance::claim_launch_url;
 pub use tooling::is_headless;
-#[cfg(not(target_arch = "wasm32"))]
 pub use tooling::process_age;
 pub use tooling::run;
 pub use tooling::run_windows;
@@ -687,7 +674,6 @@ pub use window::displays::DisplayEvent;
 pub use window::displays::displays;
 pub use window::displays::primary_display_scale;
 pub use window::geometry::WindowGeometry;
-#[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub use window::heap_trim_test as __heap_trim;
 pub use window::spec as windows;

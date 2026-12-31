@@ -49,14 +49,11 @@ pub(crate) fn premul_to_straight_rgba(pixels: &mut [u8], bgra: bool, srgb_target
 
 pub(crate) struct AlphaSurface {
     pub view: wgpu::TextureView,
-    // Keeps the backing texture alive for view/bind; resize() reads its extent on non-wasm32.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    // Keeps the backing texture alive for view/bind; resize() reads its extent.
     texture: wgpu::Texture,
     pipeline: wgpu::RenderPipeline,
-    #[cfg(not(target_arch = "wasm32"))]
     layout: wgpu::BindGroupLayout,
     bind: wgpu::BindGroup,
-    #[cfg(not(target_arch = "wasm32"))]
     format: wgpu::TextureFormat,
 }
 
@@ -96,9 +93,7 @@ impl AlphaSurface {
             view,
             bind,
             pipeline,
-            #[cfg(not(target_arch = "wasm32"))]
             layout,
-            #[cfg(not(target_arch = "wasm32"))]
             format,
         }
     }
@@ -117,12 +112,10 @@ impl AlphaSurface {
         });
         (texture, view, bind)
     }
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn resize(&mut self, device: &wgpu::Device, size: (u32, u32)) {
         if (self.texture.width(), self.texture.height()) == (size.0.max(1), size.1.max(1)) { return; }
         (self.texture, self.view, self.bind) = Self::target(device, &self.layout, self.format, size);
     }
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn texture(&self) -> &wgpu::Texture { &self.texture }
     pub fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

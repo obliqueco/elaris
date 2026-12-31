@@ -50,7 +50,7 @@
 ///
 /// # Where it does nothing
 ///
-/// Ignored on macOS, Linux, web (`wasm32`), headless runs, overlays, transparent windows
+/// Ignored on macOS, Linux, headless runs, overlays, transparent windows
 /// (including `WindowBackdrop` and `El::system_material`), `WGPU_DX12_PRESENTATION_SYSTEM=hwnd`,
 /// software/WARP adapters, non-8-bit (HDR) surface formats, and windows still on CPU-first,
 /// handover, or rebinding modes.

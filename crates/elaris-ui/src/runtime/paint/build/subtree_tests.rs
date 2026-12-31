@@ -402,7 +402,6 @@ fn subtree_capture_preserves_own_opacity_and_straight_alpha() {
     });
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn gpu_renderer_capture_subtree_isolates_keyed_element() {
     use crate::render::{Gpu, OFFSCREEN_FORMAT, Renderer};

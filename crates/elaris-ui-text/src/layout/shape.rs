@@ -26,10 +26,6 @@ use super::{hash, inline_fit, line_break};
 /// better; this is the one place to change.
 const LINE_BREAK: parley::LineBreak = parley::LineBreak::Strict;
 
-/// The family every stack ends in: in a browser, the face the page draws (`platform_face`).
-#[cfg(target_arch = "wasm32")]
-const PLATFORM_FAMILY: &[&str] = crate::fonts::platform_face::FAMILY;
-#[cfg(not(target_arch = "wasm32"))]
 const PLATFORM_FAMILY: &[&str] = &[];
 
 fn variations(style: TextStyle, size: f32) -> Vec<parley::FontVariation> {

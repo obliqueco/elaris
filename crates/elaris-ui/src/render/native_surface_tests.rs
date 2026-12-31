@@ -222,7 +222,7 @@ fn video_interleaves_with_renderer_springs_and_external_timing_on(gpu: Gpu) {
     }
 }
 
-#[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+#[cfg(feature = "frame-profile")]
 #[test]
 fn an_ordinary_renderer_frame_gets_bounded_async_gpu_timing() {
     let Some(gpu) = Gpu::test_headless() else { return };
@@ -255,7 +255,7 @@ fn an_ordinary_renderer_frame_gets_bounded_async_gpu_timing() {
     }
 }
 
-#[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+#[cfg(feature = "frame-profile")]
 #[test]
 fn command_buffer_timing_stays_available_without_a_render_pass() {
     let Some(gpu) = Gpu::test_headless() else { return };

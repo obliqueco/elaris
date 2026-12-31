@@ -71,7 +71,7 @@ fn build_context_menu_covers_image_combinations_and_linked_images() {
         ("copy-image-address", "Copy Image Address", true),
     ]);
 
-    // 4. wasm32 (has_save = false) omits Save Image As… even when image is ready.
+    // 4. Without a save source (has_save = false) omits Save Image As… even when image is ready.
     let m = build_context_menu(ContextMenuTarget {
         has_link: false,
         has_on_link: false,
@@ -166,20 +166,19 @@ fn filename_sanitization_and_magic_byte_inference_cover_all_formats() {
     assert_eq!(save_filter("svg"), ("SVG Image", &["svg"][..]));
     assert_eq!(save_filter("jpg"), ("JPEG Image", &["jpg", "jpeg"][..]));
 
-    // save_bytes and save_path clear each other, and target respects can_save (wasm32 vs native).
+    // save_bytes and save_path clear each other, and target respects can_save.
     let cache = ImageCache::new(Arc::new(|| {}));
     let (img, _) = ready_image(&cache);
     let m = ImageMenu::new(&img).save_bytes(b"GIF89a".as_slice()).save_path("/a/b.gif").address("javascript:alert(1)");
     assert_eq!(m.save, Some(SaveSource::Path(PathBuf::from("/a/b.gif"))));
     assert_eq!(m.valid_address(), None, "disallowed URL scheme rejected for Copy Image Address");
     assert!(m.target(true).has_save);
-    assert!(!m.target(false).has_save, "wasm32 omits Save Image As…");
+    assert!(!m.target(false).has_save, "can_save = false omits Save Image As…");
     let m2 = m.save_bytes(b"<svg/>".as_slice()).address("https://example.com/a.svg");
     assert!(matches!(m2.save, Some(SaveSource::Bytes(_))));
     assert_eq!(m2.valid_address(), Some("https://example.com/a.svg"));
 
     // Refusing a non-regular path (directory) without writing to disk.
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let err = write_saved_image_sync(&SaveSource::Path(std::env::temp_dir()), &std::env::temp_dir().join("rune-unused.png")).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);

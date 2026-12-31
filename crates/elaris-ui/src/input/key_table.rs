@@ -144,23 +144,14 @@ pub(crate) const PUNCTUATION: &[(char, &str, &str)] = &[
 // ── Modifiers ────────────────────────────────────────────────────────────────
 
 /// Builds `Mods` from raw platform modifier keys: `cmd` follows Super on macOS, Ctrl on
-/// Windows/Linux, and either Super or Ctrl on `wasm32`.
+/// Windows/Linux.
 pub(crate) const fn mods_from_keys(shift: bool, ctrl: bool, alt: bool, logo: bool) -> Mods {
-    let cmd = if cfg!(target_arch = "wasm32") {
-        logo || ctrl
-    } else if cfg!(target_os = "macos") {
+    let cmd = if cfg!(target_os = "macos") {
         logo
     } else {
         ctrl
     };
     Mods { shift, cmd, alt, ctrl, logo }
-}
-
-/// Builds `Mods` for browser DOM bridge events, where either Meta/Super or Ctrl is `cmd`
-/// regardless of the host target running tests.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) const fn web_mods(shift: bool, ctrl: bool, alt: bool, logo: bool) -> Mods {
-    Mods { shift, cmd: logo || ctrl, alt, ctrl, logo }
 }
 
 /// Builds `Mods` for a headless script step: `"cmd"` sets the platform's primary key alongside

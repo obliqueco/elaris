@@ -63,7 +63,7 @@ pub(in crate::window) struct FrameProfile {
     pub(super) request_to_processing: Option<std::time::Duration>,
     #[cfg(feature = "frame-profile")]
     pub(super) animations: crate::frame::diagnostics::AnimationMeasurements,
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     pub(super) gpu_frame_key: Option<crate::frame::diagnostics::GpuFrameKey>,
     #[cfg(feature = "frame-profile")]
     pub(super) layer_targets: Option<crate::frame::diagnostics::LayerTargetStatistics>,
@@ -326,9 +326,9 @@ pub(super) fn prepare_window_render(
     info: &mut StepInfo,
 ) -> RenderPrep<PreparedWindowFrame> {
     let _upload = StageGuard::enter(FrameStage::Upload);
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     let performance = host.shared.performance.clone();
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     {
         profile.gpu_frame_key = performance.reserve_gpu_frame_key(
             host.native_handle.key(),
@@ -342,12 +342,12 @@ pub(super) fn prepare_window_render(
     if host.life.shown() || host.macos_window.launcher {
         l.native.embedded.prepare(&l.window, gpu, renderer, host.app.rt_mut(), host.native_action_wake.clone());
     }
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     let gpu_timing_supported = renderer.request_gpu_timing(
         &gpu.device,
         profile.gpu_frame_key.is_some(),
     );
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     if let Some(capabilities) = gpu_timing_supported {
         performance.record_gpu_timing_supported(capabilities, gpu.backend().to_str());
     }
@@ -416,7 +416,7 @@ pub(super) fn prepare_window_render(
         { info.animating |= layers_again; }
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         let _ = info;
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     if performance.is_recording() && performance.gpu_diagnostics_enabled() {
         performance.record_gpu_resources(gpu.resource_snapshot());
         let stats = renderer.layer_stats();
@@ -438,9 +438,9 @@ pub(super) fn prepare_window_render(
     }
     profile.mark_uploaded();
     let encoder = create_frame_encoder(gpu);
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     let mut encoder = encoder;
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     renderer.write_gpu_command_buffer_start(&mut encoder);
     // Only what changed is redrawn (and on Windows, presented) (`damage`): the renderer's `draw`
     // takes the armed rectangles when nothing but the instances draws there, a compositor's
@@ -637,7 +637,7 @@ pub(super) fn submit_and_present_window(
     };
     {
         let _submit = StageGuard::enter(FrameStage::Submit);
-        #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+        #[cfg(feature = "frame-profile")]
         if let Some(key) = profile.gpu_frame_key {
             let recorder = host.shared.performance.clone();
             renderer.submit_profiled(&gpu.queue, encoder, move |timing| {
@@ -646,7 +646,7 @@ pub(super) fn submit_and_present_window(
         } else {
             renderer.submit(&gpu.queue, encoder);
         }
-        #[cfg(not(all(feature = "frame-profile", not(target_arch = "wasm32"))))]
+        #[cfg(not(feature = "frame-profile"))]
         renderer.submit(&gpu.queue, encoder);
     }
     #[cfg(target_os = "macos")]

@@ -2,7 +2,7 @@
 //! selected in the system file manager ([`Tx::reveal_path`]).
 //!
 //! Only syntax is checked in the handler: empty paths return [`OpenPathError::Empty`], paths with
-//! embedded NUL bytes return [`OpenPathError::Invalid`], and non-desktop targets (`wasm32`) return [`OpenPathError::Unsupported`]. No filesystem calls run on the UI thread during
+//! embedded NUL bytes return [`OpenPathError::Invalid`], and non-desktop targets return [`OpenPathError::Unsupported`]. No filesystem calls run on the UI thread during
 //! a frame. Once the frame finishes, desktop hosts execute the request off the UI thread:
 //!
 //! - macOS: `NSWorkspace` (`openURL:configuration:completionHandler:` / `openURL:` and
@@ -29,7 +29,7 @@ pub enum OpenPathError {
     Empty,
     /// Not a valid path (for example, contains an embedded NUL byte).
     Invalid,
-    /// This platform cannot open or reveal local paths (for example, `wasm32`).
+    /// This platform cannot open or reveal local paths.
     Unsupported,
     /// The system couldn't open or reveal the path.
     Failed(String),

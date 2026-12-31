@@ -26,7 +26,7 @@ fn shadow(blur: f32) -> Shadow {
     }
 }
 
-fn swatch(mix: SpaceTheme, size: f32, theme: &Theme) -> El {
+pub(crate) fn swatch(mix: SpaceTheme, size: f32, theme: &Theme) -> El {
     let [first, mid, last] = mix.colors.map(theme::mix_color);
     let chip = el()
         .size(size, size)
@@ -40,14 +40,11 @@ fn swatch(mix: SpaceTheme, size: f32, theme: &Theme) -> El {
 }
 
 pub(super) fn presets<S: 'static>(mixer: Mixer, theme: &Theme, apply: Apply<S>) -> El {
-    let current = mixer.theme.filter(|mix| !mix.noise_only);
+    let current = mixer.theme.and_then(mixer::selected_preset);
     let mut strip = row().absolute(12.0, 284.0).gap(3.0).center_y();
     for (index, name) in mixer::PRESETS.into_iter().enumerate() {
         let preset = mixer::preset(index, ThemeMode::Auto);
-        let count = usize::from(preset.count);
-        let selected = current.is_some_and(|mix| {
-            mix.count == preset.count && mix.colors[..count] == preset.colors[..count]
-        });
+        let selected = current == Some(index);
         let button = icon_button_frame(&format!("customize-preset-{index}"), name, 30.0, theme)
             .radius(15.0)
             .role("radio")

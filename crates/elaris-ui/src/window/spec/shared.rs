@@ -36,9 +36,7 @@ pub struct SharedWindowSpec<S: 'static> {
     pub(crate) options: WindowOptions,
     pub(crate) macos_window: MacWindowOptions,
     pub(crate) windows_window: WindowsWindowOptions,
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) resize_edges: ResizeEdges,
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) transient: TransientSpec,
     pub(crate) chrome: Chrome,
     pub(crate) titlebar: Option<Titlebar>,

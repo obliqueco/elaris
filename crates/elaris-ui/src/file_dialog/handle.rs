@@ -35,7 +35,7 @@ pub trait FileHandleProvider: Send + Sync {
 /// [`FileDialogs::pick_save_file`](crate::FileDialogs::pick_save_file).
 ///
 /// Desktop hosts and headless path fixtures return path-backed handles whose [`path`](Self::path)
-/// is `Some`. Document providers and web
+/// is `Some`. Document providers
 /// pickers (`<input type="file">`, File System Access handles) return handles whose
 /// [`path`](Self::path) is `None` without copying into app cache.
 ///
@@ -55,23 +55,11 @@ struct Inner {
     backend: Backend,
 }
 
-#[cfg(target_arch = "wasm32")]
-struct WebPickedFile(u32);
-
-#[cfg(target_arch = "wasm32")]
-impl Drop for WebPickedFile {
-    fn drop(&mut self) {
-        js::release_picked_file(self.0);
-    }
-}
-
 #[derive(Clone)]
 enum Backend {
     Path(PathBuf),
     Memory(Arc<Mutex<Vec<u8>>>),
     Provider(Arc<dyn FileHandleProvider>),
-    #[cfg(target_arch = "wasm32")]
-    Web(Arc<WebPickedFile>),
 }
 
 impl FileHandle {
@@ -107,17 +95,6 @@ impl FileHandle {
             mime: None,
             size: None,
             backend: Backend::Provider(Arc::new(provider)),
-        }))
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn from_web(id: u32, name: String, mime: Option<String>, size: Option<u64>) -> Self {
-        let mime = mime.filter(|m| !m.is_empty());
-        Self(Arc::new(Inner {
-            name,
-            mime,
-            size,
-            backend: Backend::Web(Arc::new(WebPickedFile(id))),
         }))
     }
 
@@ -171,18 +148,8 @@ impl FileHandle {
             Backend::Memory(buf) => Some(buf.lock().unwrap_or_else(|e| e.into_inner()).len() as u64),
             Backend::Provider(provider) => provider.size(),
             Backend::Path(path) => {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    std::fs::metadata(path).ok().map(|m| m.len())
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    let _ = path;
-                    None
-                }
+                std::fs::metadata(path).ok().map(|m| m.len())
             }
-            #[cfg(target_arch = "wasm32")]
-            Backend::Web(_) => None,
         }
     }
 
@@ -192,100 +159,45 @@ impl FileHandle {
         match &self.0.backend {
             Backend::Path(path) => Some(path.as_path()),
             Backend::Memory(_) | Backend::Provider(_) => None,
-            #[cfg(target_arch = "wasm32")]
-            Backend::Web(_) => None,
-        }
-    }
-
-    /// On web (`wasm32`), returns the underlying browser `File` or `FileSystemFileHandle`
-    /// without copying it into Wasm memory, if this handle was created by the web file picker or
-    /// canvas file drop.
-    #[cfg(target_arch = "wasm32")]
-    pub fn js_file(&self) -> Option<wasm_bindgen::JsValue> {
-        match &self.0.backend {
-            Backend::Web(web) => Some(js::picked_file(web.0)).filter(|v| !v.is_undefined()),
-            _ => None,
         }
     }
 
     /// Opens a fresh blocking stream for reading from byte 0. Run on a worker thread
     /// ([`Latest`](crate::Latest) or [`task::spawn`](crate::task::spawn)), never on the UI thread.
-    ///
-    /// On `wasm32`, browser-picked handles require JSPI task work (`elaris_ui_core::task::can_wait`)
-    /// for blocking I/O; use async [`read`](Self::read) on non-JSPI browsers.
     pub fn reader(&self) -> io::Result<Box<dyn Read + Send>> {
         match &self.0.backend {
             Backend::Path(path) => {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    Ok(Box::new(std::fs::File::open(path)?))
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    let _ = path;
-                    Err(io::Error::new(io::ErrorKind::Unsupported, "local filesystem paths are unsupported on web"))
-                }
+                Ok(Box::new(std::fs::File::open(path)?))
             }
             Backend::Memory(buf) => {
                 let bytes = buf.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 Ok(Box::new(io::Cursor::new(bytes)))
             }
             Backend::Provider(provider) => provider.reader(),
-            #[cfg(target_arch = "wasm32")]
-            Backend::Web(web) => Ok(Box::new(io::Cursor::new(web_read_blocking(web.0)?))),
         }
     }
 
     /// Opens a fresh blocking stream that replaces the file's contents (truncating write,
     /// matching `std::fs::File::create` and
     /// `FileSystemFileHandle.createWritable()`). Run on a worker thread, never on the UI thread.
-    ///
-    /// On `wasm32`, browser save handles require JSPI task work for blocking writes; use async
-    /// [`write`](Self::write) on non-JSPI browsers.
     pub fn writer(&self) -> io::Result<Box<dyn Write + Send>> {
         match &self.0.backend {
             Backend::Path(path) => {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    Ok(Box::new(std::fs::File::create(path)?))
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    let _ = path;
-                    Err(io::Error::new(io::ErrorKind::Unsupported, "local filesystem paths are unsupported on web"))
-                }
+                Ok(Box::new(std::fs::File::create(path)?))
             }
             Backend::Memory(buf) => {
                 buf.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 Ok(Box::new(MemoryWriter(Arc::clone(buf))))
             }
             Backend::Provider(provider) => provider.writer(),
-            #[cfg(target_arch = "wasm32")]
-            Backend::Web(web) => {
-                if !elaris_ui_core::task::can_wait() {
-                    return Err(web_non_jspi_error());
-                }
-                Ok(Box::new(WebWriter { id: web.0, buf: Vec::new(), dirty: true }))
-            }
         }
     }
 
     /// Reads the entire file into memory, blocking the calling worker thread.
-    ///
-    /// On `wasm32`, browser-picked handles require JSPI task work; use async [`read`](Self::read)
-    /// when JSPI is unavailable.
     pub fn read_bytes(&self) -> io::Result<Vec<u8>> {
         match &self.0.backend {
             Backend::Path(path) => {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    std::fs::read(path)
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    let _ = path;
-                    Err(io::Error::new(io::ErrorKind::Unsupported, "local filesystem paths are unsupported on web"))
-                }
+                std::fs::read(path)
             }
             Backend::Memory(buf) => Ok(buf.lock().unwrap_or_else(|e| e.into_inner()).clone()),
             Backend::Provider(provider) => {
@@ -294,27 +206,14 @@ impl FileHandle {
                 r.read_to_end(&mut out)?;
                 Ok(out)
             }
-            #[cfg(target_arch = "wasm32")]
-            Backend::Web(web) => web_read_blocking(web.0),
         }
     }
 
     /// Replaces the file's entire contents with `bytes`, blocking the calling worker thread.
-    ///
-    /// On `wasm32`, browser save handles require JSPI task work; use async [`write`](Self::write)
-    /// when JSPI is unavailable.
     pub fn write_bytes(&self, bytes: &[u8]) -> io::Result<()> {
         match &self.0.backend {
             Backend::Path(path) => {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    std::fs::write(path, bytes)
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    let _ = (path, bytes);
-                    Err(io::Error::new(io::ErrorKind::Unsupported, "local filesystem paths are unsupported on web"))
-                }
+                std::fs::write(path, bytes)
             }
             Backend::Memory(buf) => {
                 let mut guard = buf.lock().unwrap_or_else(|e| e.into_inner());
@@ -327,50 +226,25 @@ impl FileHandle {
                 w.write_all(bytes)?;
                 w.flush()
             }
-            #[cfg(target_arch = "wasm32")]
-            Backend::Web(web) => web_write_blocking(web.0, bytes),
         }
     }
 
     /// Asynchronously reads the entire file into memory.
     ///
     /// On native targets this runs on Rune's background task pool so it does not block the caller's
-    /// thread or UI event loop. On `wasm32` it awaits the browser `File` / `FileSystemFileHandle`
-    /// directly and works both with and without JSPI.
+    /// thread or UI event loop.
     pub async fn read(&self) -> io::Result<Vec<u8>> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let handle = self.clone();
-            spawn_io(move || handle.read_bytes()).await
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            match &self.0.backend {
-                Backend::Web(web) => web_read_async(web.0).await,
-                _ => self.read_bytes(),
-            }
-        }
+        let handle = self.clone();
+        spawn_io(move || handle.read_bytes()).await
     }
 
     /// Asynchronously replaces the file's entire contents with `bytes`.
     ///
-    /// On native targets this runs on Rune's background task pool. On `wasm32` it writes to a
-    /// `FileSystemFileHandle` when available or triggers a browser download of `bytes` with
-    /// [`name`](Self::name), working both with and without JSPI.
+    /// On native targets this runs on Rune's background task pool.
     pub async fn write(&self, bytes: &[u8]) -> io::Result<()> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let handle = self.clone();
-            let owned = bytes.to_vec();
-            spawn_io(move || handle.write_bytes(&owned)).await
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            match &self.0.backend {
-                Backend::Web(web) => web_write_async(web.0, bytes).await,
-                _ => self.write_bytes(bytes),
-            }
-        }
+        let handle = self.clone();
+        let owned = bytes.to_vec();
+        spawn_io(move || handle.write_bytes(&owned)).await
     }
 }
 
@@ -409,7 +283,6 @@ impl Write for MemoryWriter {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn spawn_io<T: Send + 'static>(work: impl FnOnce() -> io::Result<T> + Send + 'static) -> Oneshot<io::Result<T>> {
     use std::task::Waker;
     #[allow(clippy::type_complexity)]
@@ -432,10 +305,8 @@ fn spawn_io<T: Send + 'static>(work: impl FnOnce() -> io::Result<T> + Send + 'st
     Oneshot(state)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct Oneshot<T>(Arc<Mutex<(Option<T>, Option<std::task::Waker>)>>);
 
-#[cfg(not(target_arch = "wasm32"))]
 impl<T> std::future::Future for Oneshot<T> {
     type Output = T;
 
@@ -450,126 +321,3 @@ impl<T> std::future::Future for Oneshot<T> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn web_non_jspi_error() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::Unsupported,
-        "blocking file handle I/O on web requires JSPI task work; use async FileHandle::read/write instead",
-    )
-}
-
-#[cfg(target_arch = "wasm32")]
-fn js_error_io(err: wasm_bindgen::JsValue) -> io::Error {
-    let msg = err
-        .as_string()
-        .or_else(|| {
-            js_sys::Reflect::get(&err, &"message".into())
-                .ok()
-                .and_then(|v| v.as_string())
-        })
-        .unwrap_or_else(|| format!("{err:?}"));
-    io::Error::other(msg)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn bytes_from_js(val: wasm_bindgen::JsValue) -> io::Result<Vec<u8>> {
-    use wasm_bindgen::JsCast;
-    val.dyn_into::<js_sys::Uint8Array>()
-        .map(|arr| arr.to_vec())
-        .map_err(|_| io::Error::new(io::ErrorKind::NotFound, "browser file handle is no longer available"))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn web_read_blocking(id: u32) -> io::Result<Vec<u8>> {
-    if !elaris_ui_core::task::can_wait() {
-        return Err(web_non_jspi_error());
-    }
-    let promise = js::read_picked_file(id);
-    match elaris_ui_core::task::wait(&promise) {
-        Some(Ok(val)) => bytes_from_js(val),
-        Some(Err(err)) => Err(js_error_io(err)),
-        None => Err(web_non_jspi_error()),
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn web_write_blocking(id: u32, bytes: &[u8]) -> io::Result<()> {
-    if !elaris_ui_core::task::can_wait() {
-        return Err(web_non_jspi_error());
-    }
-    let arr = js_sys::Uint8Array::from(bytes);
-    let promise = js::write_picked_file(id, &arr);
-    match elaris_ui_core::task::wait(&promise) {
-        Some(Ok(_)) => Ok(()),
-        Some(Err(err)) => Err(js_error_io(err)),
-        None => Err(web_non_jspi_error()),
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn web_read_async(id: u32) -> io::Result<Vec<u8>> {
-    let promise = js::read_picked_file(id);
-    let val = wasm_bindgen_futures::JsFuture::from(promise).await.map_err(js_error_io)?;
-    bytes_from_js(val)
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn web_write_async(id: u32, bytes: &[u8]) -> io::Result<()> {
-    let arr = js_sys::Uint8Array::from(bytes);
-    let promise = js::write_picked_file(id, &arr);
-    wasm_bindgen_futures::JsFuture::from(promise).await.map_err(js_error_io)?;
-    Ok(())
-}
-
-#[cfg(target_arch = "wasm32")]
-struct WebWriter {
-    id: u32,
-    buf: Vec<u8>,
-    dirty: bool,
-}
-
-#[cfg(target_arch = "wasm32")]
-impl Write for WebWriter {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.buf.extend_from_slice(buf);
-        self.dirty = true;
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        if self.dirty {
-            web_write_blocking(self.id, &self.buf)?;
-            self.dirty = false;
-        }
-        Ok(())
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-impl Drop for WebWriter {
-    fn drop(&mut self) {
-        if self.dirty {
-            web_write_blocking(self.id, &self.buf).ok();
-            self.dirty = false;
-        }
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) mod js {
-    use wasm_bindgen::prelude::*;
-
-    #[wasm_bindgen(module = "/src/platform/web/bridge.js")]
-    extern "C" {
-        #[wasm_bindgen(js_name = claimPickedFile)]
-        pub(crate) fn claim_picked_file(id: u32) -> bool;
-        #[wasm_bindgen(js_name = pickedFile)]
-        pub(super) fn picked_file(id: u32) -> JsValue;
-        #[wasm_bindgen(js_name = releasePickedFile)]
-        pub(super) fn release_picked_file(id: u32);
-        #[wasm_bindgen(js_name = readPickedFile)]
-        pub(super) fn read_picked_file(id: u32) -> js_sys::Promise;
-        #[wasm_bindgen(js_name = writePickedFile)]
-        pub(super) fn write_picked_file(id: u32, bytes: &js_sys::Uint8Array) -> js_sys::Promise;
-    }
-}

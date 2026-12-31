@@ -136,7 +136,6 @@ impl TransientOutcome {
         matches!(self, Self::Applied)
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) const fn to_raw(outcome: Option<Self>) -> u8 {
         match outcome {
             None => 0,

@@ -278,7 +278,6 @@ fn script_focus_key_parses_defaults_ring_true_and_focuses_without_tab_counts() {
     assert_eq!(find_el(&tm, "row-2")["focused"], false);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn headless_scene_snap_and_script_focus_key_end_to_end() {
     if !crate::render::Gpu::test_adapter_available() { return; }

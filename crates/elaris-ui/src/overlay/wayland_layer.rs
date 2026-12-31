@@ -2,7 +2,6 @@
 //! full-edge spanning, and per-axis compositor-sizing helpers.
 
 use crate::overlay::options::ConfiguredOverlay;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::overlay::Placement;
 use crate::{OverlayPlacement, ScreenEdge};
 
@@ -109,14 +108,12 @@ pub(crate) struct WaylandLayerConfig {
 
 /// Which logical axes the compositor sizes (via `set_size(0, h)`, `set_size(w, 0)`, or
 /// `set_size(0, 0)`) instead of the client's spec size or content sizing.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CompositorSizedAxes {
     pub width: bool,
     pub height: bool,
 }
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 impl CompositorSizedAxes {
     pub(crate) const NONE: Self = Self { width: false, height: false };
     pub(crate) const BOTH: Self = Self { width: true, height: true };
@@ -153,7 +150,6 @@ impl CompositorSizedAxes {
 
 /// Side inset in logical points for an edge placement (used as both perpendicular margins when
 /// `span_edge` stretches an overlay along its edge).
-#[cfg(not(target_arch = "wasm32"))]
 #[inline]
 pub(crate) fn inset_for_placement(at: Placement, placement: Option<OverlayPlacement>) -> f32 {
     match placement {
@@ -167,7 +163,6 @@ pub(crate) fn inset_for_placement(at: Placement, placement: Option<OverlayPlacem
 /// compositor-stretched axes take `live_size` once configured (or the output's span
 /// `area - 2 * inset` before the first configure) rather than the spec's `canvas_size`, so
 /// wrapped text measures against the stretched width instead of a guessed spec width.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn stretched_base_size(
     stretched: CompositorSizedAxes,
     canvas_size: (f32, f32),
@@ -256,7 +251,6 @@ impl<T: 'static> ConfiguredOverlay<T> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl super::OverlayCore {
     /// Which axes are currently sized by the compositor (`FullScreen` or `span_edge`).
     pub(super) fn compositor_sized_axes(&self) -> CompositorSizedAxes {
@@ -306,6 +300,6 @@ impl super::OverlayCore {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[path = "wayland_layer_tests.rs"]
 mod tests;

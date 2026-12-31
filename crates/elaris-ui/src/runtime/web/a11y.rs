@@ -2,7 +2,6 @@
 //! links, links, images and buttons positioned over the canvas so assistive tech, the keyboard
 //! and browser Find-in-page see the scene. In a page (`App::web_document`) the rects are in
 //! document coordinates and the mirror carries the page's scroll, selection and anchors.
-#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 use serde_json::Value;
 
@@ -10,35 +9,26 @@ use super::*;
 use crate::a11y::roles;
 
 mod actions;
+#[cfg(test)]
 mod focus;
 pub(crate) mod patch;
-pub(crate) mod schedule;
+#[cfg(test)]
 mod sync;
 mod text;
 mod tree;
 
 pub(crate) use text::clean_slice;
 
-/// Per-frame scroll/commit snapshot used to detect whether scroll or virtual-window movement
-/// happened on the current frame rather than comparing against the last flushed mirror.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FrameStamp {
-    commits: u64,
-    non_virtual_commits: u64,
-    scroll_digest: u64,
-}
-
+/// What tests last read of the semantic items, so they can see what each frame changed.
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct A11yMirror {
     commits: u64,
-    non_virtual_commits: u64,
     live_text_gen: u64,
     viewport: (u32, u32),
     zoom: u32,
     scroll_digest: u64,
     positioned_digest: u64,
-    /// Scroll/commit stamp observed on the previous frame (`web_a11y_frame_event`).
-    last_frame: Option<FrameStamp>,
     /// Whether motion ran at the last build, and when (clock seconds) it was.
     moving: bool,
     built_at: f64,

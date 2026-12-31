@@ -14,7 +14,7 @@ mod dxbc;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod gpu_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod importer_tests;
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -39,7 +39,6 @@ pub use pipeline::Building;
 pub use pipeline::ImportedSurface;
 pub use pipeline::SurfaceImporter;
 pub use pipeline::SurfaceRenderer;
-#[cfg(not(target_arch = "wasm32"))]
 pub use pipeline::{GpuTimestampFrame, GpuTimestampTimer, GpuTimingCapabilities, GpuTimingResult};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -88,18 +87,6 @@ pub struct ByteFrame {
     pub planes: [Vec<u8>; 2],
 }
 
-/// A browser `<video>` element whose current decoded frame is copied into a pooled `Rgba8Unorm`
-/// texture by `SurfaceImporter` on `wasm32` when `web-video` is enabled.
-#[cfg(all(target_arch = "wasm32", feature = "web-video"))]
-pub(crate) struct WebVideoFrame(web_sys::HtmlVideoElement);
-
-#[cfg(all(target_arch = "wasm32", feature = "web-video"))]
-impl WebVideoFrame {
-    pub(crate) fn video(&self) -> &web_sys::HtmlVideoElement {
-        &self.0
-    }
-}
-
 pub(crate) enum Source {
     Bytes(ByteFrame),
     Preview(ByteFrame),
@@ -112,9 +99,6 @@ pub(crate) enum Source {
     Decoded(Arc<windows::DecodedPlanes>, u64),
     #[cfg(target_os = "linux")]
     Dmabuf(linux::Dmabuf),
-    /// A browser `<video>` frame copied via `Queue::copy_external_image_to_texture`.
-    #[cfg(all(target_arch = "wasm32", feature = "web-video"))]
-    WebVideo(WebVideoFrame),
 }
 #[doc(hidden)]
 pub struct Frame {
@@ -468,28 +452,6 @@ impl NativeSurface {
         let size = planes.size;
         self.replace(Frame { id: frame_id, size, format, color, orient, source: Source::Decoded(planes, value) });
     }
-    /// Shows the current decoded frame of a browser `<video>` element (`video::web`), copied into
-    /// a pooled `Rgba8Unorm` GPU texture when imported.
-    #[cfg(all(target_arch = "wasm32", feature = "web-video"))]
-    pub(crate) fn push_web_video(
-        &self,
-        video: web_sys::HtmlVideoElement,
-        size: [u32; 2],
-        frame_id: u64,
-    ) -> Result<Option<elaris_ui_core::Waker>, String> {
-        if size.contains(&0) || size.iter().any(|v| *v > 16384) {
-            return Err("video size must be 1..16384".into());
-        }
-        // The player calls the waker after releasing its locks.
-        Ok(self.publish(Frame {
-            id: frame_id,
-            size,
-            format: Format::Bgra,
-            color: ColorInfo::default(),
-            orient: Orient::UP,
-            source: Source::WebVideo(WebVideoFrame(video)),
-        }))
-    }
     fn replace(&self, frame: Frame) {
         if let Some(wake) = self.publish(frame) {
             wake();
@@ -508,7 +470,6 @@ impl NativeSurface {
     pub fn latest(&self) -> Option<Arc<Frame>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).latest.clone()
     }
-    #[cfg(any(not(target_arch = "wasm32"), feature = "web-video"))]
     fn latest_mirrored(&self) -> Option<(Arc<Frame>, bool)> {
         let s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         s.latest.clone().map(|f| (f, s.mirrored))
@@ -530,7 +491,6 @@ impl NativeSurface {
     pub fn revision(&self) -> u64 {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).revision
     }
-    #[cfg(any(not(target_arch = "wasm32"), feature = "web-video"))]
     fn report(&self, timing: FrameTiming) {
         let observer = {
             // Called from wgpu's work-done callbacks, where a panic could abort the process.

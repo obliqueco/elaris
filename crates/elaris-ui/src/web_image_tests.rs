@@ -242,15 +242,4 @@ fn html_export_and_bridge_json_emit_expected_attributes() {
     assert!(img.decls.contains(&("object-fit", "contain".into())), "{:?}", img.decls);
     assert!(img.decls.contains(&("object-position", "100% 0%".into())), "{:?}", img.decls);
     assert!(img.decls.contains(&("image-rendering", "pixelated".into())), "{:?}", img.decls);
-
-    // Bridge JSON omits defaults and encodes non-defaults cleanly.
-    let raw = super::to_json(rt.web_images());
-    let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    let item = &parsed.as_array().unwrap()[0];
-    assert_eq!(item["u"], "https://cdn.example.com/photo.jpg");
-    assert_eq!(item["f"], "contain");
-    assert_eq!(item["p"], "100% 0%");
-    assert_eq!(item["n"], true);
-    assert!(item.get("o").is_none(), "opaque image should omit opacity");
-    assert!(item.get("c").is_none(), "unclipped image should omit clip");
 }

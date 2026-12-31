@@ -37,7 +37,6 @@
 //!   presentation (and on unchanged frames for boundary bumps). Hidden, covered or prewarming
 //!   windows discard pending haptics. AppKit has no notification patterns, so `Notify(_)` is a
 //!   silent no-op matching SwiftUI on macOS.
-//! - **Web**: always a no-op.
 
 /// Requests kept for the host before the oldest is dropped.
 pub(crate) const MAX_PENDING: usize = 32;

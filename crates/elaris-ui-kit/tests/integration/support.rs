@@ -27,11 +27,6 @@ pub fn press<S>(rt: &mut Runtime<S>, key: Key) {
     rt.frame(1.0 / 60.0);
 }
 
-/// Runs one 60 Hz frame.
-pub fn tick<S>(rt: &mut Runtime<S>) {
-    rt.frame(1.0 / 60.0);
-}
-
 /// Runs frames of `dt` until the runtime goes idle, at most `max_frames`.
 ///
 /// Idle means what lets a real window sleep: the frame asked for no further frame and no timer

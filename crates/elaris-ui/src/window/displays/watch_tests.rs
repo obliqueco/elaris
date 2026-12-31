@@ -58,7 +58,6 @@ fn diff_displays_detects_scale_size_position_and_primary_changes() {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn display_watch_updates_remembered_displays_before_invoking_hooks() {
     use std::cell::RefCell;
@@ -93,7 +92,6 @@ fn display_watch_updates_remembered_displays_before_invoking_hooks() {
     crate::window::displays::reset();
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn startup_first_read_reports_removed_and_added_from_initial_list() {
     use std::cell::RefCell;
@@ -147,7 +145,6 @@ fn startup_first_read_reports_removed_and_added_from_initial_list() {
     crate::window::displays::reset();
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn startup_first_read_reports_changes_and_sole_output_removal_when_authoritative() {
     use std::cell::RefCell;
@@ -184,7 +181,6 @@ fn startup_first_read_reports_changes_and_sole_output_removal_when_authoritative
     crate::window::displays::reset();
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn startup_empty_optional_first_read_keeps_initial_until_watch_reads() {
     use std::cell::RefCell;
@@ -216,7 +212,6 @@ fn startup_empty_optional_first_read_keeps_initial_until_watch_reads() {
     crate::window::displays::reset();
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn startup_without_initial_seeds_snapshot_without_firing_hooks() {
     use std::cell::RefCell;

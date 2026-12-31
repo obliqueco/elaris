@@ -41,7 +41,7 @@
 ///
 /// # Where it does nothing
 ///
-/// Ignored on web (`wasm32`), headless hosts, and overlays with
+/// Ignored on headless hosts, and overlays with
 /// [`KeyPolicy::None`](crate::KeyPolicy::None).
 ///
 /// ```no_run
@@ -63,7 +63,6 @@ pub enum KeyboardDispatch {
 }
 
 /// Parses an `immediate` (`Some(true)`) or `batched` (`Some(false)`) environment override value.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn parse_immediate_or_batched(raw: &str) -> Option<bool> {
     let trimmed = raw.trim();
     if trimmed.eq_ignore_ascii_case("immediate")
@@ -90,30 +89,25 @@ impl KeyboardDispatch {
     /// [`WindowSpec::keyboard_dispatch`](crate::WindowSpec::keyboard_dispatch), and
     /// [`ConfiguredOverlay::keyboard_dispatch`](crate::ConfiguredOverlay::keyboard_dispatch)
     /// without a rebuild.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) const ENV_VAR: &str = "RUNE_KEYBOARD_DISPATCH";
 
     /// Parses a `RUNE_KEYBOARD_DISPATCH` environment value.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn parse_env(raw: &str) -> Option<Self> {
         parse_immediate_or_batched(raw).map(|imm| if imm { Self::Immediate } else { Self::Batched })
     }
 
     /// Resolves the effective policy from this builder value and an optional
     /// `RUNE_KEYBOARD_DISPATCH` override. A recognized override wins over `self`.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn resolve(self, env: Option<&str>) -> Self {
         env.and_then(Self::parse_env).unwrap_or(self)
     }
 
     /// Effective policy for this host, resolving `RUNE_KEYBOARD_DISPATCH` over `self`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn effective(self) -> Self {
         self.resolve(crate::env::var(Self::ENV_VAR).as_deref())
     }
 
     /// Whether immediate keyboard dispatch is enabled for this effective policy.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) const fn is_immediate(self) -> bool {
         matches!(self, Self::Immediate)
     }
@@ -131,7 +125,6 @@ impl KeyboardDispatch {
 ///
 /// Returns `true` when queued input was drained, or `false` when `policy` is batched or no user
 /// input is waiting in `rt`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn step_immediate_input_core(
     immediate: bool,
     rt: &mut crate::runtime::RuntimeCore,
@@ -153,7 +146,7 @@ pub(crate) fn step_immediate_input_core(
     true
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(crate) fn step_immediate_core(
     policy: KeyboardDispatch,
     rt: &mut crate::runtime::RuntimeCore,

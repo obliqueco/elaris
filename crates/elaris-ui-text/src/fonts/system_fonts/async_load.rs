@@ -11,7 +11,6 @@
 //! them in memory, drops stale shaped layouts, and redraws cleanly.
 
 use std::path::PathBuf;
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -83,7 +82,6 @@ impl TextSystem {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 use super::{SYSTEM_MONO_FAMILIES, blobs, platform};
 
 /// Wake callback invoked from the background fallback worker when preloaded font blobs arrive.
@@ -102,7 +100,6 @@ pub(super) enum SlotLoadState {
 #[cfg(windows)]
 pub(super) const WINDOWS_TEXT_SYMBOLS: [&str; 4] = ["Segoe UI", "Arial", "Times New Roman", "Segoe UI Symbol"];
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(super) enum FallbackJob {
     #[cfg(not(windows))]
@@ -137,7 +134,6 @@ pub(super) enum FallbackJob {
 
 pub(super) type PreloadedFont = (PathBuf, Blob<u8>);
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(super) enum FallbackResult {
     #[cfg(not(windows))]
     Symbols {
@@ -185,7 +181,6 @@ impl Inbox {
         Self { ready: AtomicBool::new(false), results: Mutex::new(Vec::new()) }
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn push(&self, result: FallbackResult) {
         self.results.lock().unwrap_or_else(|e| e.into_inner()).push(result);
         self.ready.store(true, Ordering::Release);
@@ -231,14 +226,7 @@ impl AsyncFallbacks {
 
     #[inline]
     pub(super) fn is_enabled(&self) -> bool {
-        #[cfg(target_arch = "wasm32")]
-        {
-            false
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.waker.is_some()
-        }
+        self.waker.is_some()
     }
 
     #[inline]
@@ -256,7 +244,6 @@ impl AsyncFallbacks {
     }
 
     #[cfg(not(windows))]
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(super) fn mark_symbols_pending(&mut self, emoji_wanted: bool) -> bool {
         self.emoji_wanted_with_symbols |= emoji_wanted;
         if self.symbols != SlotLoadState::Idle {
@@ -304,7 +291,6 @@ impl AsyncFallbacks {
         self.math == SlotLoadState::Pending
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(super) fn mark_math_pending(&mut self) -> bool {
         if self.math != SlotLoadState::Idle {
             return false;
@@ -317,7 +303,6 @@ impl AsyncFallbacks {
         self.math = SlotLoadState::Loaded;
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(super) fn mark_mono_scripts_pending(&mut self) -> bool {
         if self.mono_scripts != SlotLoadState::Idle {
             return false;
@@ -330,7 +315,6 @@ impl AsyncFallbacks {
         self.mono_scripts = SlotLoadState::Loaded;
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(super) fn mark_system_mono_pending(&mut self) -> bool {
         if self.system_mono != SlotLoadState::Idle {
             return false;
@@ -343,7 +327,6 @@ impl AsyncFallbacks {
         self.system_mono = SlotLoadState::Loaded;
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn enqueue(&mut self, job: FallbackJob) -> bool {
         if !system_fonts_enabled() {
             return false;
@@ -365,18 +348,15 @@ impl AsyncFallbacks {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct WorkItem {
     job: FallbackJob,
     inbox: Weak<Inbox>,
     waker: AsyncWaker,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 static FALLBACK_WORKER: super::worker::OnDemandWorker<WorkItem> =
     super::worker::OnDemandWorker::new("rune-font-fallback");
 
-#[cfg(not(target_arch = "wasm32"))]
 fn run_work_item(item: WorkItem) {
     if !system_fonts_enabled() {
         return;
@@ -388,17 +368,15 @@ fn run_work_item(item: WorkItem) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn dispatch_job(item: WorkItem) -> bool {
     FALLBACK_WORKER.enqueue(item, run_work_item)
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(super) fn fallback_worker_running() -> bool {
     FALLBACK_WORKER.is_running()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn run_job(job: FallbackJob) -> FallbackResult {
     match job {
         #[cfg(not(windows))]
@@ -678,6 +656,6 @@ impl TextSystem {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[path = "async_load_tests.rs"]
 mod tests;

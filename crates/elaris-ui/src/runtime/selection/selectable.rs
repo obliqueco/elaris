@@ -555,7 +555,7 @@ impl RuntimeCore {
 
     /// What copying the selection puts on the clipboard: the nearest [`El::selection_copy`]
     /// around it says, else the text as drawn.
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     pub(crate) fn copy_text(&self, app: &dyn ViewDriver) -> Option<String> {
         self.copy_content(app).map(|(text, _)| text)
     }

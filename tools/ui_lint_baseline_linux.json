@@ -1,6 +1,6 @@
 {
   "elaris-ui": {
-    "expect_used": 82,
+    "expect_used": 81,
     "unwrap_used": 318
   },
   "elaris-ui-core": {
@@ -11,6 +11,7 @@
     "expect_used": 1,
     "unwrap_used": 3
   },
+  "elaris-ui-glass": {},
   "elaris-ui-gpu": {
     "expect_used": 1
   },
@@ -20,16 +21,12 @@
     "unwrap_used": 9
   },
   "elaris-ui-kit": {
-    "expect_used": 6,
-    "unwrap_used": 20
+    "expect_used": 2,
+    "unwrap_used": 6
   },
   "elaris-ui-media": {
     "expect_used": 3,
     "unwrap_used": 4
-  },
-  "elaris-ui-mermaid": {
-    "expect_used": 6,
-    "unwrap_used": 1
   },
   "elaris-ui-motion": {
     "expect_used": 3,

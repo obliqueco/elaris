@@ -15,15 +15,12 @@
 //! commit.
 #![cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 
-#[cfg(not(target_arch = "wasm32"))]
 use winit::dpi::{LogicalSize, PhysicalSize, Size};
 #[cfg(all(unix, not(target_os = "macos")))]
 use winit::window::Window;
-#[cfg(not(target_arch = "wasm32"))]
 use winit::window::WindowAttributes;
 
 use crate::machine::Effects;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::windows::WindowOptions;
 
 #[cfg(test)]
@@ -95,7 +92,6 @@ pub(in crate::window) fn step(state: &mut State, event: Event) -> Effects<Effect
 }
 
 /// `attrs` with the window's size as both its minimum and its maximum.
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) fn fixed(attrs: WindowAttributes, options: &WindowOptions, size: (f32, f32)) -> WindowAttributes {
     let fixed: Size = attrs.inner_size.unwrap_or_else(|| match options.physical_size {
         Some((w, h)) => PhysicalSize::new(w, h).into(),

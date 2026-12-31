@@ -120,7 +120,7 @@ impl paint_state::PaintState {
         reduced_motion: bool,
         i: usize,
     ) -> bool {
-        if cfg!(target_arch = "wasm32") || reduced_motion { return false; }
+        if reduced_motion { return false; }
         let n = &nodes[i];
         if !slides(n.looping.as_deref()) || !motion.has_loop(n.id) { return false; }
         Self::slide_pair(nodes, motion, i) || n.parent.is_some_and(|p| p + 1 == i && Self::slide_pair(nodes, motion, p))

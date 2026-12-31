@@ -33,7 +33,6 @@ fn decoded_pixels_wake_windows_only_once_the_image_reports_ready() {
     assert_eq!(*seen.lock().unwrap(), [(true, Some([2, 1]), (2, 1))]);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn image_wait_and_is_ready_see_decoded_pixels_already_stored() {
     // Hold the pixels' frame lock while a worker finishes decoding: `is_ready` must stay false
@@ -59,7 +58,6 @@ fn image_wait_and_is_ready_see_decoded_pixels_already_stored() {
     assert!(atlas.place(image.pixels(), [2.0, 1.0]).is_some(), "decoded pixels place immediately after wait");
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_small_image_queued_behind_a_large_one_decodes_without_waiting_for_it() {
     if std::thread::available_parallelism().map_or(1, |n| n.get()) < 2 {
@@ -116,7 +114,6 @@ fn a_fetch_is_wanted_while_a_handle_or_its_drawn_pixels_live() {
     assert!(!wanted(&weak), "a guess replaced before its fetch runs fetches nothing");
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn drawn_pixels_keep_their_image_cached_after_the_handle_drops() {
     let (tx, rx) = mpsc::channel();
@@ -146,11 +143,6 @@ fn png_jpeg_and_icns_decode_and_malformed_containers_fail() {
         let mut encoded = std::io::Cursor::new(Vec::new());
         source.write_to(&mut encoded, format).unwrap();
         let bytes = encoded.into_inner();
-        assert_eq!(
-            browser_decodes(&bytes),
-            format == image::ImageFormat::Jpeg,
-            "web decodes JPEG in the browser, PNG itself"
-        );
         let d = decode(&bytes).unwrap();
         assert_eq!((d.mips[0].width, d.mips[0].height), (8, 4));
         assert_eq!((d.mips.last().unwrap().width, d.mips.last().unwrap().height), (1, 1));
@@ -160,7 +152,6 @@ fn png_jpeg_and_icns_decode_and_malformed_containers_fail() {
             icns.extend_from_slice(b"icp4");
             icns.extend_from_slice(&((bytes.len() + 8) as u32).to_be_bytes());
             icns.extend_from_slice(&bytes);
-            assert!(!browser_decodes(&icns));
             assert_eq!(decode(&icns).unwrap().mips[0].pixels, d.mips[0].pixels);
             icns[12..16].copy_from_slice(&0u32.to_be_bytes());
             assert!(decode(&icns).is_err());
@@ -302,7 +293,6 @@ fn desktop_entries_resolve_the_closest_theme_size_then_scalable_then_pixmaps() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn rgba_into_builds_mips_off_thread_and_atlas_selects_downscaled_level() {
     let (tx, rx) = mpsc::channel();
@@ -359,7 +349,6 @@ fn rgba_into_builds_mips_off_thread_and_atlas_selects_downscaled_level() {
     assert_eq!((raw_placed.rect[2], raw_placed.rect[3]), (256, 256));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn rgba_into_inline_fast_path_and_edge_inputs() {
     let (tx, rx) = mpsc::channel();
@@ -391,7 +380,6 @@ fn rgba_into_inline_fast_path_and_edge_inputs() {
     assert_eq!(atlas.place(&px, [4.0, 4.0]), None);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn rgba_into_is_latest_wins_against_set_replace_and_newer_rgba_into() {
     let wait_dropped = |weak: &Weak<[u8]>| {
@@ -559,7 +547,6 @@ fn intrinsic_size_exposes_svg_css_dimensions_independently_of_raster_size() {
     let cache = ImageCache::new(Arc::new(|| {}));
 
     // Pending image returns None until decoding finishes.
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let (release, gate) = mpsc::channel();
         let pending =
@@ -731,7 +718,6 @@ fn load_scaled_downsamples_rasters_bounds_memory_and_never_upscales() {
     assert_eq!(invalid.intrinsic_size(), None);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn load_scaled_decodes_only_first_frame_of_animated_gif_and_apng() {
     let cache = ImageCache::new(Arc::new(|| {}));
@@ -1021,7 +1007,7 @@ fn to_rgba_roundtrips_every_supported_format() {
     }
 
     // 5. AVIF still (under avif feature)
-    #[cfg(all(feature = "avif", not(target_arch = "wasm32")))]
+    #[cfg(feature = "avif")]
     {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../www/public/img/hello-320.avif");
         let bytes = std::fs::read(&path).unwrap();

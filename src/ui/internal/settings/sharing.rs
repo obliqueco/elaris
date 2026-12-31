@@ -137,7 +137,7 @@ fn dialog(cx: &mut PageContext) {
         // The rows' hover reaches past the text, which stays on the dialog's edge.
         .child(col().w_full().children(choices))
         .child(note(
-            "Containers, bookmarks, history, privacy settings and accent colours stay separate."
+            "Containers, bookmarks, history, privacy settings and Space colours stay separate."
                 .to_owned(),
         ));
     let buttons = widgets::dialog_actions(

@@ -420,8 +420,7 @@ pub(crate) enum SinkError {
 /// Internal platform audio sink seam implemented by `silent`, OS backends (such as Linux
 /// PulseAudio/ALSA), and deterministic test fakes.
 ///
-/// Methods are invoked from a single dedicated worker thread on native targets (or inline under
-/// the device mutex on `wasm32`). Implementations must never call blocking drain APIs; the
+/// Methods are invoked from a single dedicated worker thread. Implementations must never call blocking drain APIs; the
 /// shared worker polls [`latency_frames`](Self::latency_frames) in ~10 ms quanta so `pause`,
 /// `flush`, and `drop` remain responsive.
 pub(crate) trait SinkDevice: Send {
@@ -522,7 +521,7 @@ impl AudioOutput {
         Self::from_device(validated, device, Arc::new(elaris_ui_core::time::now))
     }
 
-    /// Opens a silent clock-paced virtual output that works on every platform (including `wasm32`)
+    /// Opens a silent clock-paced virtual output that works on every platform
     /// without opening any OS audio device or producing sound.
     ///
     /// ```

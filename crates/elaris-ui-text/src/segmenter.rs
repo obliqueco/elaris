@@ -2,8 +2,6 @@
 //! boundaries: `icu.dll` on Windows (unless `segmenter-dictionaries` is enabled), `Intl.Segmenter`
 //! on web, and ICU4X's compiled dictionaries on macOS and Linux.
 
-#[cfg(target_arch = "wasm32")]
-mod web;
 #[cfg(all(target_os = "windows", not(feature = "segmenter-dictionaries")))]
 mod win32;
 
@@ -21,13 +19,6 @@ pub fn first_frame_presented() {
     win32::first_frame_presented();
 }
 
-/// Installs the browser's `Intl.Segmenter` word segmenter into Parley.
-#[cfg(target_arch = "wasm32")]
-#[doc(hidden)]
-pub fn install() {
-    web::install();
-}
-
 /// Where each of `text`'s words ends, in order, the last at `text.len()`: ICU4X's dictionaries
 /// natively, the browser's (`Intl.Segmenter`) in a page and Windows' own (`icu.dll`) on Windows,
 /// which link none.
@@ -37,11 +28,7 @@ pub fn words(text: &str) -> Vec<usize> {
     {
         win32::words(text)
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        web::words(text)
-    }
-    #[cfg(not(any(target_arch = "wasm32", all(target_os = "windows", not(feature = "segmenter-dictionaries")))))]
+    #[cfg(not(all(target_os = "windows", not(feature = "segmenter-dictionaries"))))]
     {
         use icu_segmenter::{WordSegmenter, options::WordBreakInvariantOptions};
         WordSegmenter::new_dictionary(WordBreakInvariantOptions::default())

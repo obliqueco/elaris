@@ -2,7 +2,6 @@
 //! each frame's queued fills, and the outline records they read, to `<dir>/fills-<n>.bin`;
 //! [`FillSet`] reads one back and fills, times or counts it. A measurement, not a fill.
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::fill::{Fill, QueuedFill};
@@ -73,7 +72,6 @@ impl FillSet {
     /// Fills every mask, the biggest groups of masks that share rows first, on `threads` threads
     /// that are already running and spin until told to start (so no wake or spawn is timed): the
     /// wall time, ns. The grouping is timed too.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn time(&self, threads: usize, lanes: FillLanes) -> u64 {
         let (next, done, go) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false));
         let order = std::sync::OnceLock::new();
@@ -143,7 +141,7 @@ fn fill(
     }
 }
 /// The recording of `fills` over `store`.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(debug_assertions)]
 fn encode(store: &OutlineStore, fills: &[QueuedFill]) -> Vec<u8> {
     let texels = store.used_texels();
     let mut out = MAGIC.to_vec();
@@ -162,7 +160,7 @@ fn encode(store: &OutlineStore, fills: &[QueuedFill]) -> Vec<u8> {
 }
 
 /// Writes a frame's fills to `RUNE_FILL_RECORD`'s folder, numbered in turn, when it's set.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(debug_assertions)]
 pub(super) fn record(store: &OutlineStore, fills: &[(usize, Vec<QueuedFill>)]) {
     static DIR: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
     static COUNT: AtomicUsize = AtomicUsize::new(0);

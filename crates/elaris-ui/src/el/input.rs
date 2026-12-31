@@ -5,10 +5,7 @@ use super::*;
 /// Virtual keyboard layout and text-input mode hint ([`El::input_mode`]), following HTML's
 /// `inputmode` attribute.
 ///
-/// Defaults to [`InputMode::Text`]. On the web this configures the hidden editing input's
-/// `inputMode`, `type` (where selection-safe), `autocapitalize`, `autocorrect`, `spellcheck`,
-/// and `enterKeyHint`; mobile and desktop IME hosts can map it directly to native soft-keyboard
-/// types or content purposes.
+/// Defaults to [`InputMode::Text`].
 ///
 /// ```
 /// # use elaris_ui::{InputMode, TextEdit, TextStyle, text_input};
@@ -57,12 +54,6 @@ impl InputMode {
 /// Browser and OS autofill hint for a text field ([`El::autofill`]), following HTML's
 /// `autocomplete` autofill tokens (distinct from ARIA's [`AutoComplete`], which describes
 /// inline/popup completion behaviour via `aria-autocomplete`).
-///
-/// On the web, pairing a username or email field ([`Autofill::Username`] / [`Autofill::Email`])
-/// with a [`secure`](El::secure) password field ([`Autofill::CurrentPassword`] /
-/// [`Autofill::NewPassword`]) exposes both inside a hidden `<form>` so Safari AutoFill, Chrome
-/// Password Manager, Firefox Lockwise, and third-party password managers can offer and fill
-/// credentials into both fields simultaneously.
 ///
 /// ```
 /// # use elaris_ui::{Autofill, InputMode, TextEdit, TextStyle, text_input};

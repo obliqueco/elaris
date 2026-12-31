@@ -86,7 +86,6 @@ impl Member for Window {
                 WakeEvent::Position(_, p) => self.move_to(desktop.to_points(p)),
                 WakeEvent::LogicalPosition(_, (x, y)) => self.move_to((x as f32, y as f32)),
                 WakeEvent::Focus(_) if self.life.shown() => { changes.front = true; changes.keys = true; }
-                #[cfg(not(target_arch = "wasm32"))]
                 WakeEvent::Level(_, on) => self.on_top = on,
                 WakeEvent::ResizeAnchor(_, anchor) => { self.resize_anchor = anchor; self.app.rt_mut().host.set_resize_anchor(anchor); }
                 WakeEvent::SizeLimits(_, limits) => self.limits = limits.as_tuple(),
@@ -401,5 +400,4 @@ impl FrameHost for DesktopFrame<'_> {
         self.window.reports.drawn(self.encoded_stamp, None, self.frame_start, info.update_ms);
     }
 }
-
 

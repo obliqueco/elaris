@@ -27,14 +27,6 @@ pub fn set_face_weights(faces: &'static [FaceWeights]) {
     }
 }
 
-/// The range declared for the face of `family` with its own `weight` (a browser's page fonts
-/// declare it too).
-#[cfg(target_arch = "wasm32")]
-#[doc(hidden)]
-pub fn declared(family: &str, weight: f32) -> Option<(f32, f32)> {
-    range_in(*DECLARED.lock().ok()?, family, weight)
-}
-
 fn range_in(faces: &[FaceWeights], family: &str, weight: f32) -> Option<(f32, f32)> {
     faces.iter().find(|f| f.family.eq_ignore_ascii_case(family) && f.weight == weight).map(|f| f.range)
 }

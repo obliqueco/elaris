@@ -1,6 +1,6 @@
 //! A page's static first frame (`--html`): the laid-out scene as HTML elements with CSS taken
 //! from each element's flexbox style, paint and text, so the browser draws the same page before
-//! the wasm arrives, and readers, crawlers and link previews see real text, headings and links.
+//! any script runs, and readers, crawlers and link previews see real text, headings and links.
 //! The layout stays the browser's (flex, percentages, wrapping), so it holds between the widths
 //! it was taken at; `page` folds several widths into `@media` rules.
 
@@ -64,7 +64,7 @@ impl RuntimeCore {
             }
             let inline = stack.iter().any(|&(_, t)| matches!(t, "a" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "span" | "p"));
             let mut node = self.export_node(i, stack.len(), inline);
-            // A page's text selects as the live mirror's will, once the wasm takes over: not
+            // A page's text selects as the accessibility mirror's does: not
             // inside a control, unless it's `El::selectable`.
             if let Some(&on) = selects.get(i) {
                 let parent = n.parent.is_none_or(|p| selects[p]);

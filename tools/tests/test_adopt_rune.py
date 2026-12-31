@@ -51,6 +51,11 @@ class AdoptRuneTests(unittest.TestCase):
         for path in ("www/app/b.ts", "site/index.html", "examples/todo/main.rs", "research/x.md"):
             self.assertEqual(map_path(path), "")
 
+    def test_removed_components_are_dropped(self):
+        for path in ("crates/rune-mermaid/src/lib.rs", "crates/rune-kit/src/markdown/style.rs", "crates/rune-kit/src/diff/mod.rs"):
+            self.assertEqual(map_path(path), "")
+        self.assertEqual(map_path("crates/rune-kit/src/syntax.rs"), "crates/elaris-ui-kit/src/syntax.rs")
+
     def test_identifiers_are_renamed_but_data_names_are_kept(self):
         self.assertEqual(rewrite_text("use rune_core::X; rune::go(); rune-kit"), "use elaris_ui_core::X; elaris_ui::go(); elaris-ui-kit")
         self.assertEqual(rewrite_text("RUNE_ENV rune_compositor"), "RUNE_ENV rune_compositor")
@@ -65,6 +70,29 @@ class AdoptRuneTests(unittest.TestCase):
         self.assertNotIn("diff --git a/www/app", result)
         self.assertTrue(result.endswith("-- \n2.43.0\n\n"))
         self.assertTrue(result.startswith("From abc"))
+
+    def test_mixed_patch_skips_removed_examples_and_tests_only(self):
+        def section(path: str) -> str:
+            return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+new\n"
+
+        removed = (
+            "crates/rune/examples/slow_click.json",
+            "crates/rune/examples/cpu_vs_software_gpu_bench/main.rs",
+            "crates/rune-kit/examples/markdown_math.rs",
+            "crates/rune-kit/examples/layout_text_cost/probe.rs",
+            "crates/rune-kit/tests/rest_memory.rs",
+            "crates/rune-kit/tests/a11y/golden/charts.json",
+        )
+        kept = (
+            "crates/rune-core/src/color.rs",
+            "crates/rune/examples/hud_probe/mod.rs",
+            "crates/rune-kit/examples/table.rs",
+            "crates/rune-kit/examples/diffusion.rs",
+            "crates/rune-kit/tests/a11y/golden/table.json",
+        )
+        patch = "".join(section(path) for path in removed + kept)
+        expected = "".join(section(path.replace("crates/rune", "crates/elaris-ui")) for path in kept)
+        self.assertEqual(rewrite_patch(patch), expected)
 
     def test_patch_without_carried_files_is_empty(self):
         self.assertEqual(rewrite_patch("Subject: x\n\ndiff --git a/www/a b/www/a\n--- a/www/a\n+++ b/www/a\n"), "")

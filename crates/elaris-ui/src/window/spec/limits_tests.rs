@@ -34,7 +34,6 @@ fn normalizes_valid_cleared_and_invalid_size_limits() {
     assert_eq!(clamped_both.max, Some((300.0, 350.0)));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn apply_to_options_persists_through_size_limits_and_recreate_attributes() {
     use winit::dpi::{LogicalSize, Size};
@@ -65,7 +64,6 @@ fn apply_to_options_persists_through_size_limits_and_recreate_attributes() {
     assert_eq!(attrs.max_inner_size, None);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn plan_size_limit_ops_keeps_min_le_max_at_every_step() {
     let check = |prev: ((f32, f32), Option<(f32, f32)>), next: ((f32, f32), Option<(f32, f32)>)| {

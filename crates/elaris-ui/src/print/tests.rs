@@ -1,7 +1,6 @@
 use super::linux;
 use super::macos;
 use super::pdf;
-use super::web;
 use super::windows;
 use super::*;
 
@@ -393,23 +392,3 @@ fn linux_portal_and_cli_builders() {
     );
 }
 
-#[test]
-fn web_page_css_and_html_wrapping() {
-    let opts = PrintOptions::new()
-        .job_name("Codes <A & B>")
-        .paper_size(PaperSize::Letter)
-        .orientation(PageOrientation::Landscape)
-        .margins(PrintMargins::uniform(18.0));
-
-    let css = web::build_page_css(&opts);
-    assert!(css.contains("@page { size: 792.00pt 612.00pt; margin: 18.00pt 18.00pt 18.00pt 18.00pt; }"));
-
-    let wrapped_fragment = web::build_html_document("<p>Hi</p>", &opts);
-    assert!(wrapped_fragment.contains("<title>Codes &lt;A &amp; B&gt;</title>"));
-    assert!(wrapped_fragment.contains("<style data-rune-print>"));
-    assert!(wrapped_fragment.contains("<body><p>Hi</p></body>"));
-
-    let wrapped_doc = web::build_html_document("<html><head><title>X</title></head><body>Y</body></html>", &opts);
-    assert!(wrapped_doc.contains("<style data-rune-print>"));
-    assert!(wrapped_doc.contains("</head><body>Y</body>"));
-}

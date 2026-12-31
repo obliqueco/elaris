@@ -40,6 +40,14 @@ class MacBundleIcons(unittest.TestCase):
                         self.assertEqual((contents / name).read_text(), channel)
 
 
+class LadybirdPin(unittest.TestCase):
+    def test_pinned_engine_has_been_audited(self):
+        pin = subprocess.check_output(
+            ["git", "rev-parse", "HEAD:vendor/ladybird"], cwd=native.ROOT, text=True,
+        ).strip()
+        self.assertEqual(pin, native.AUDITED_PIN, "Audit mutable Ladybird inputs as described in docs/release.md")
+
+
 class ExactReleaseEngine(unittest.TestCase):
     def setUp(self):
         self.context = contextlib.ExitStack()

@@ -13,7 +13,6 @@ use super::{FocusAsk, FullScreenRequest, SelectRequest, Shell, SubtreeCaptureReq
 pub(crate) struct SharedWindowRequest(Rc<Cell<Option<Box<dyn std::any::Any>>>>);
 
 impl SharedWindowRequest {
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn new<S: 'static>(spec: crate::SharedWindowSpec<S>, handle: crate::WindowHandle) -> Self {
         Self(Rc::new(Cell::new(Some(Box::new((spec, handle))))))
     }

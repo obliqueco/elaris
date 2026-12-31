@@ -32,7 +32,6 @@ fn rune_text_installed_families_round_trip_with_tx_set_font_families() {
     let families: &'static [InstalledFamily] = installed_families();
     assert_eq!(families.as_ptr(), installed_families().as_ptr());
 
-    #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(move || {
         let _guard = elaris_ui::text::with_families("Inter", "ui-monospace");
         #[cfg(any(windows, target_os = "macos"))]

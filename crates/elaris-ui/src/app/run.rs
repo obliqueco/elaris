@@ -44,31 +44,16 @@ impl<S: 'static> App<S> {
     /// headless instead: the window requests are ignored there, and updates apply each frame.
     /// Prints the error to stderr and exits 1 when the app can't start (no display, or the first
     /// window can't be created) or loses its display connection, or exits 2 when a headless
-    /// tooling run (`--snap`, `--tree`, ...) fails (panics on wasm32); use [`App::try_run`] to
+    /// tooling run (`--snap`, `--tree`, ...) fails; use [`App::try_run`] to
     /// receive the error instead of exiting. See `keep_running`.
     pub fn run(self) {
-        #[cfg(target_arch = "wasm32")]
-        crate::tooling::started(self.try_run());
-        #[cfg(not(target_arch = "wasm32"))]
         crate::tooling::finish_start(self.try_run_start());
     }
 
-    /// `run`, returning an error instead of exiting when the event loop can't start or fails, or
-    /// the first window can't be created (unless `keep_running` or `windowless` is set).
-    #[cfg(target_arch = "wasm32")]
-    pub fn try_run(mut self) -> Result<(), String> {
-        if let Some(argv) = self.argv.take() {
-            crate::tooling::set_extra_args(argv);
-        }
-        crate::platform::web::run(self)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn try_run(self) -> Result<(), String> {
         self.try_run_start().map_err(crate::tooling::StartError::message)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn try_run_start(mut self) -> Result<(), crate::tooling::StartError> {
         // Windows' word dictionaries start loading now, on their own thread (`elaris_ui_text::segmenter`).
         #[cfg(all(target_os = "windows", not(feature = "segmenter-dictionaries")))]
@@ -94,13 +79,6 @@ impl<S: 'static> App<S> {
 impl<S: 'static> App<S> {
     pub(crate) fn resolve_args(&mut self, inherited: Args) -> Args {
         self.argv.take().map_or(inherited, Args::parse_from)
-    }
-
-    /// On web: the canvas sits inline in the page (`canvas_id` without `full_viewport`, or with
-    /// `fit_content_height`) rather than covering the viewport.
-    #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
-    pub(crate) fn web_inline(&self) -> bool {
-        self.canvas_id.is_some() && (self.fit_content_height || !self.full_viewport)
     }
 
     pub(crate) fn into_parts(mut self, scene: Option<&str>) -> (AppSpec<S>, S, Arc<Shared<S>>, RuntimeConfig<S>) {

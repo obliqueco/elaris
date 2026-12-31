@@ -123,14 +123,12 @@ impl<S: 'static> Runtime<S> {
         core.rest();
     }
 
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn cycle_paint(&self) -> (u64, Vec<u32>) { self.core().cycle_paint() }
 
     #[inline(always)]
     pub(crate) fn paint_count(&self) -> u64 { self.core().paint_count() }
 
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn paint_cycle_tick(&mut self) -> bool { self.core_mut().paint_cycle_tick() }
 

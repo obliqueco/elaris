@@ -9,34 +9,25 @@
 //! `{"type": "file-dialog", "paths": […]}` or `{"type": "file-dialog-cancel"}` answers it.
 use std::cell::RefCell;
 use std::collections::VecDeque;
-#[cfg(not(target_arch = "wasm32"))]
 use std::future::Future;
 use std::path::PathBuf;
-#[cfg(not(target_arch = "wasm32"))]
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-#[cfg(not(target_arch = "wasm32"))]
 use std::task::{Context, Poll};
 
 use crate::Tx;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::runtime::Waker;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod filter;
 mod handle;
 #[cfg(test)]
 mod handle_tests;
 pub use handle::{FileHandle, FileHandleProvider};
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn claim_web_picked_file(id: u32) -> bool {
-    handle::js::claim_picked_file(id)
-}
 
 #[cfg(all(feature = "native-file-dialog", target_os = "linux"))]
 mod portal;
-#[cfg(all(not(target_arch = "wasm32"), any(all(feature = "native-file-dialog", target_os = "linux"), test)))]
+#[cfg(any(all(feature = "native-file-dialog", target_os = "linux"), test))]
 mod portal_format;
 #[cfg(all(feature = "native-file-dialog", target_os = "linux"))]
 pub(crate) use portal::{window_focus, window_hidden};
@@ -585,7 +576,6 @@ impl Tx {
     }
 
     /// State-independent Save dialog for Rune's built-in image context menu.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn save_file_any(&mut self, options: FileDialogOptions, on_answer: impl FnOnce(FileDialogResult, &mut Tx) + 'static) {
         let on_answer: AnswerFn = Box::new(move |_, result, tx| on_answer(result.map(DialogAnswer::into_single), tx));
         self.cold_mut().file_dialogs.push(Call(Rc::new(RefCell::new(Some(Request {
@@ -605,7 +595,7 @@ impl Tx {
     }
 
     /// Show an Open dialog that delivers a platform-neutral [`FileHandle`] instead of a
-    /// `PathBuf`, so the same code works on desktop hosts and web (`<input type="file">`).
+    /// `PathBuf`, so the same code works on desktop hosts (`<input type="file">`).
     pub fn pick_file<S: 'static>(&mut self, options: FileDialogOptions, on_answer: impl FnOnce(&mut S, FileHandleResult, &mut Tx) + 'static) {
         self.file_handle_dialog(FileDialogKind::Open, options, on_answer);
     }
@@ -662,7 +652,6 @@ impl Tx {
 /// One window's native file dialog: shows what its runtime asks for, and queues the answer
 /// after `wake` brings the host back to poll it. The dialog's future owns copies of the
 /// options and the window's handle, never the app's state or the runtime.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct Presenter {
     #[allow(clippy::type_complexity)]
     showing: Option<(u64, Pin<Box<dyn Future<Output = DialogOutcome>>>)>,
@@ -671,15 +660,12 @@ pub(crate) struct Presenter {
     wake: std::task::Waker,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct Wake(Waker);
-#[cfg(not(target_arch = "wasm32"))]
 impl std::task::Wake for Wake {
     fn wake(self: Arc<Self>) { (self.0)() }
     fn wake_by_ref(self: &Arc<Self>) { (self.0)() }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Presenter {
     pub(crate) fn new(wake: Waker) -> Self {
         Self {
@@ -736,12 +722,10 @@ impl Presenter {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Presenter {
     fn drop(&mut self) { self.stop(); }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn show_over(kind: FileDialogKind, multiple: bool, options: FileDialogOptions, window: &winit::window::Window) -> Pin<Box<dyn Future<Output = DialogOutcome>>> {
     #[cfg(all(feature = "native-file-dialog", target_os = "macos"))]
     return if multiple && kind == FileDialogKind::Open {

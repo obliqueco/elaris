@@ -210,3 +210,100 @@ fn releasing_a_press_does_not_accept_the_next_request_from_the_same_tab() {
     ui.frame(0.);
     assert!(ui.state.browser.tab(tab).unwrap().page_dialog.is_none());
 }
+
+#[test]
+fn page_dialog_hides_the_permission_prompt_until_it_closes() {
+    let mut state = AppState::new(Some("https://one.example/"));
+    let tab = state.browser.active_tab().unwrap().id();
+    state.browser.tab_mut(tab).unwrap().permission_prompt =
+        Some(std::sync::Arc::new(elaris::engine_api::PermissionPrompt {
+            request_id: 1,
+            origin: "https://one.example".into(),
+            requesting_origin: "https://one.example".into(),
+            key: "camera".into(),
+            os_denied: false,
+        }));
+    let mut ui = scene(state, theme::WINDOW_MIN_SIZE);
+    assert!(ui.presented("website-permission").is_some());
+
+    ui.update(|state, _| {
+        state
+            .browser
+            .tab_mut(tab)
+            .unwrap()
+            .update(TabUpdate::PageDialog(Some(
+                elaris::engine_api::PageDialog {
+                    request_id: 2,
+                    kind: PageDialogKind::Confirm,
+                    message: "Leave this page?".into(),
+                    default_text: String::new(),
+                },
+            )));
+    });
+    ui.frame(0.0);
+    ui.frame(1.0);
+    ui.frame(0.0);
+    assert!(
+        ui.presented("website-permission").is_none(),
+        "permission prompt stayed above the page dialog"
+    );
+
+    ui.update(|state, _| {
+        state
+            .browser
+            .tab_mut(tab)
+            .unwrap()
+            .update(TabUpdate::PageDialog(None));
+    });
+    ui.frame(0.0);
+    ui.frame(1.0);
+    ui.frame(0.0);
+    assert!(
+        ui.presented("website-permission").is_some(),
+        "permission prompt did not return after the dialog closed"
+    );
+}
+
+#[test]
+fn extension_prompt_hides_the_permission_prompt_until_it_closes() {
+    use elaris::ladybird::{ExtensionPrompt, ExtensionPromptKind};
+
+    let mut state = AppState::new(Some("https://one.example/"));
+    let tab = state.browser.active_tab().unwrap().id();
+    state.browser.tab_mut(tab).unwrap().permission_prompt =
+        Some(std::sync::Arc::new(elaris::engine_api::PermissionPrompt {
+            request_id: 1,
+            origin: "https://one.example".into(),
+            requesting_origin: "https://one.example".into(),
+            key: "camera".into(),
+            os_denied: false,
+        }));
+    let mut ui = scene(state, theme::WINDOW_MIN_SIZE);
+    assert!(ui.presented("website-permission").is_some());
+
+    ui.update(|state, _| {
+        state.browser.tab_mut(tab).unwrap().extension_prompt = Some(ExtensionPrompt {
+            token: 2,
+            kind: ExtensionPromptKind::Permission,
+            message: "Allow access?".into(),
+        });
+    });
+    ui.frame(0.0);
+    ui.frame(1.0);
+    ui.frame(0.0);
+    assert!(
+        ui.presented("website-permission").is_none(),
+        "permission prompt stayed above the extension prompt"
+    );
+
+    ui.update(|state, _| {
+        state.browser.tab_mut(tab).unwrap().extension_prompt = None;
+    });
+    ui.frame(0.0);
+    ui.frame(1.0);
+    ui.frame(0.0);
+    assert!(
+        ui.presented("website-permission").is_some(),
+        "permission prompt did not return after the extension prompt closed"
+    );
+}

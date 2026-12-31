@@ -38,7 +38,6 @@ pub(crate) struct WindowRequests {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub dock: Option<bool>,
     /// `AppHandle::set_color_scheme`: app-wide light/dark appearance override; last-wins.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub color_scheme: Option<crate::ColorScheme>,
     /// `AppHandle::focus` or `AppHandle::minimize`; last-wins (`cancel_minimize`).
     pub activation: Option<Activation>,
@@ -50,7 +49,6 @@ pub(crate) struct WindowRequests {
     /// `AppHandle::wake` asked for `poll`.
     pub woken: bool,
     /// `AppHandle::wake_urgent` asked for one-shot urgent frame admission on macOS.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub urgent: bool,
 }
 
@@ -73,7 +71,6 @@ impl WindowRequests {
     }
 
     /// Nothing but updates: no wake for `poll`, no window, focus or geometry request.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn only_updates(&self) -> bool {
         !self.woken && !self.urgent && !self.asks_window()
     }
@@ -102,13 +99,11 @@ impl<S> std::ops::Deref for Requests<S> {
 }
 
 /// Deferred overlay builders queued by `AppHandle::overlay`, closed once the owning host ends.
-#[cfg(not(target_arch = "wasm32"))]
 enum OverlayQueue {
     Open(Vec<crate::overlay::OverlayBuilder>),
     Closed,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Default for OverlayQueue {
     fn default() -> Self {
         Self::Open(Vec::new())
@@ -126,20 +121,16 @@ pub(crate) struct SharedCore {
     pub(crate) quitting: AtomicBool,
     pub(crate) window_error: Mutex<Option<String>>,
     /// Shared bounded runtime frame recorder, enabled explicitly or by `RUNE_PERF_CAPTURE`.
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     pub(crate) performance: Arc<crate::frame::diagnostics::PerformanceRecorder>,
     /// Shared terminal GPU-loss latch synced from `App::gpu_loss_policy` so any `AppHandle`
     /// cloned before or after `.gpu_loss_policy(...)` sees the app's latch.
-    #[cfg(not(target_arch = "wasm32"))]
     gpu_loss_latch: Mutex<Option<Arc<crate::render::loss_latch::GpuLossLatch>>>,
     /// Overlays queued dynamically through `AppHandle::overlay`.
-    #[cfg(not(target_arch = "wasm32"))]
     overlays: Mutex<OverlayQueue>,
     /// Secondary-instance launch payloads queued for `App::on_open_args`.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     open_args: Mutex<Vec<crate::LaunchArgs>>,
     /// CoreSpotlight item identifiers queued for `App::on_spotlight_open`.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     spotlight_opens: Mutex<Vec<String>>,
 }
 
@@ -229,7 +220,6 @@ impl SharedCore {
         self.request(|q| q.color_scheme = Some(scheme));
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn take_color_scheme(&self) -> Option<crate::ColorScheme> {
         self.requests.lock().unwrap().color_scheme.take()
     }
@@ -238,7 +228,6 @@ impl SharedCore {
     /// `Host::resume` can pass it into initial `create_window` (`with_activation_token`) without
     /// running a redundant post-map `Host::open` in `drain()`. Leaves `Open(None)`, `Show`,
     /// `Hide`, `Close`, and all other queued requests untouched.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn take_activation_token(&self) -> Option<String> {
         let mut requests = self.requests.lock().unwrap();
         if matches!(requests.window, Some(WindowRequest::Open(Some(_))))
@@ -261,7 +250,6 @@ impl SharedCore {
         self.window_error.lock().unwrap().clone()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn set_gpu_loss_latch(
         &self,
         latch: Option<Arc<crate::render::loss_latch::GpuLossLatch>>,
@@ -269,7 +257,6 @@ impl SharedCore {
         *self.gpu_loss_latch.lock().unwrap_or_else(|e| e.into_inner()) = latch;
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     #[allow(dead_code, reason = "read back by the desktop warm path and the GPU-loss tests, neither on every platform")]
     pub(crate) fn gpu_loss_latch(&self) -> Option<Arc<crate::render::loss_latch::GpuLossLatch>> {
         self.gpu_loss_latch.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -283,7 +270,6 @@ impl SharedCore {
         std::mem::take(&mut self.requests.lock().unwrap())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn finish_drain_window(&self, rt: &mut crate::runtime::RuntimeCore, minimize: Option<NonZeroU64>) -> WindowRequests {
         let batch = self.take_window();
         if minimize > batch.last_cancel {
@@ -300,7 +286,6 @@ impl SharedCore {
         self.requests.lock().unwrap().place.take()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn push_overlay(&self, builder: crate::overlay::OverlayBuilder) -> bool {
         let rejected = match &mut *self.overlays.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             OverlayQueue::Open(pending) => {
@@ -318,7 +303,6 @@ impl SharedCore {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn has_overlays(&self) -> bool {
         match &*self.overlays.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             OverlayQueue::Open(pending) => !pending.is_empty(),
@@ -326,7 +310,6 @@ impl SharedCore {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn take_overlays(&self) -> Vec<crate::overlay::OverlayBuilder> {
         match &mut *self.overlays.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             OverlayQueue::Open(pending) => std::mem::take(pending),
@@ -334,7 +317,6 @@ impl SharedCore {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn close_overlays(&self) {
         let dropped = std::mem::replace(
             &mut *self.overlays.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
@@ -343,34 +325,28 @@ impl SharedCore {
         drop(dropped);
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn push_open_args(&self, launch: crate::LaunchArgs) {
         self.open_args.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(launch);
         self.wake();
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn take_open_args(&self) -> Vec<crate::LaunchArgs> {
         std::mem::take(&mut *self.open_args.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn has_open_args(&self) -> bool {
         !self.open_args.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn push_spotlight_open(&self, id: String) {
         self.spotlight_opens.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(id);
         self.wake();
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn take_spotlight_opens(&self) -> Vec<String> {
         std::mem::take(&mut *self.spotlight_opens.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn has_spotlight_opens(&self) -> bool {
         !self.spotlight_opens.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
     }
@@ -378,7 +354,6 @@ impl SharedCore {
 
 enum SharedWindowQueue<S: 'static> {
     Open(Vec<(crate::SharedWindowSpec<S>, crate::WindowHandle)>),
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Closed,
 }
 
@@ -393,10 +368,7 @@ pub(crate) struct Shared<S: 'static> {
     pub(crate) menus: crate::native_menu::Hub<S>,
     pub(crate) shortcuts: crate::shortcuts::Hub<S>,
     updates: Mutex<Vec<Update<S>>>,
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     shared_windows: Mutex<SharedWindowQueue<S>>,
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-    web_islands: Mutex<Vec<(WebIsland<S>, IslandHandle)>>,
 }
 
 impl<S: 'static> Default for Shared<S> {
@@ -407,7 +379,6 @@ impl<S: 'static> Default for Shared<S> {
             shortcuts: crate::shortcuts::Hub::default(),
             updates: Mutex::default(),
             shared_windows: Mutex::default(),
-            web_islands: Mutex::default(),
         }
     }
 }
@@ -440,7 +411,6 @@ impl<S: 'static> Shared<S> {
 
     /// Drain a native window's updates and any queued `App::on_open_args` or
     /// `App::on_spotlight_open` payloads, running `after` (menu callbacks) after each update.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn drain_window_with_args(
         &self,
         rt: &mut impl DrainRuntime<S>,
@@ -481,7 +451,6 @@ impl<S: 'static> Shared<S> {
     }
 
     /// Drain a native window's updates, running `after` (menu callbacks) after each update.
-    #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn drain_window(&self, rt: &mut impl DrainRuntime<S>, after: impl FnMut(bool)) -> WindowRequests
     where S: 'static {
@@ -499,26 +468,6 @@ impl<S: 'static> Shared<S> {
         self.core.wake();
     }
 
-    /// Queues a dynamically mounted shared-state web island and wakes the event loop.
-    pub(crate) fn push_web_island(&self, island: WebIsland<S>, handle: IslandHandle) {
-        self.web_islands
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push((island, handle));
-        self.core.wake();
-    }
-
-    /// Drains queued shared-state web islands requested through `AppHandle::mount_web_island`.
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-    pub(crate) fn take_web_islands(&self) -> Vec<(WebIsland<S>, IslandHandle)> {
-        std::mem::take(
-            &mut *self
-                .web_islands
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
-    }
-
     /// Whether any typed updates, `App::on_open_args`, or `App::on_spotlight_open` payloads wait
     /// to be drained.
     pub(crate) fn has_updates(&self) -> bool {
@@ -527,7 +476,6 @@ impl<S: 'static> Shared<S> {
             || self.core.has_spotlight_opens()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn push_shared_window(
         &self,
         spec: crate::SharedWindowSpec<S>,
@@ -546,7 +494,6 @@ impl<S: 'static> Shared<S> {
         accepted
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn has_shared_windows(&self) -> bool {
         match &*self.shared_windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             SharedWindowQueue::Open(pending) => !pending.is_empty(),
@@ -554,7 +501,6 @@ impl<S: 'static> Shared<S> {
         }
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn take_shared_windows(&self) -> Vec<(crate::SharedWindowSpec<S>, crate::WindowHandle)> {
         match &mut *self.shared_windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             SharedWindowQueue::Open(pending) => std::mem::take(pending),
@@ -562,7 +508,6 @@ impl<S: 'static> Shared<S> {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn close_shared_windows(&self) {
         let dropped = std::mem::replace(
             &mut *self.shared_windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
@@ -606,36 +551,26 @@ impl<S: 'static> AppHandle<S> {
     /// the returned handle before `build` runs (such as `show`, `update`, or `close`) apply as
     /// soon as the overlay connects. Inherits this app's fonts, font families, font smoothing
     /// (unless overridden on [`ConfiguredOverlay`](crate::ConfiguredOverlay)), emoji family,
-    /// prewarmed effects, and GPU-loss policy. Headless runs and web (`wasm32`) return a
+    /// prewarmed effects, and GPU-loss policy. Headless runs return a
     /// disconnected handle.
     pub fn overlay<T: 'static, C: Into<crate::ConfiguredOverlay<T>>>(
         &self,
         build: impl FnOnce() -> (C, T) + Send + 'static,
     ) -> crate::overlay::OverlayHandle<T> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let (builder, handle) = crate::overlay::make_pending_overlay(build);
-            if self.shared.core.push_overlay(builder) {
-                handle
-            } else {
-                crate::overlay::OverlayHandle::disconnected()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = build;
+        let (builder, handle) = crate::overlay::make_pending_overlay(build);
+        if self.shared.core.push_overlay(builder) {
+            handle
+        } else {
             crate::overlay::OverlayHandle::disconnected()
         }
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) trait DrainRuntime<S: 'static> {
     fn update_if_ordered_drain(&mut self, f: impl FnOnce(&mut S, &mut Tx) -> bool) -> (bool, Option<NonZeroU64>);
     fn core_mut_drain(&mut self) -> &mut crate::runtime::RuntimeCore;
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl<S: 'static> DrainRuntime<S> for crate::runtime::Runtime<S> {
     fn update_if_ordered_drain(&mut self, f: impl FnOnce(&mut S, &mut Tx) -> bool) -> (bool, Option<NonZeroU64>) {
         self.update_if_ordered(f)
@@ -645,7 +580,6 @@ impl<S: 'static> DrainRuntime<S> for crate::runtime::Runtime<S> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl<S: 'static> DrainRuntime<S> for crate::runtime::HostRuntime<S> {
     fn update_if_ordered_drain(&mut self, f: impl FnOnce(&mut S, &mut Tx) -> bool) -> (bool, Option<NonZeroU64>) {
         self.update_if_ordered(f)

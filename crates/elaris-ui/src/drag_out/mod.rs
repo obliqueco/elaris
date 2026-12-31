@@ -21,7 +21,6 @@
 //! overlay that takes input only on its hit regions).
 
 use crate::color::Color;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::color::{srgb_decode, srgb_encode};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,14 +29,11 @@ use std::sync::Arc;
 mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
-#[cfg(not(target_arch = "wasm32"))]
 mod start;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use start::{SnapshotSource, begin_from};
 
 /// Whether a host window on this platform starts OS drag sessions (`wayland` selects Linux
 /// Wayland `wl_data_source`; non-Wayland desktop Unix uses X11 XDND v5 when built with `x11`).
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const fn supported(wayland: bool) -> bool {
     cfg!(any(target_os = "macos", target_os = "windows"))
         || (cfg!(all(unix, not(target_os = "macos")))
@@ -46,7 +42,6 @@ pub(crate) const fn supported(wayland: bool) -> bool {
 
 /// Whether a native overlay starts OS drag sessions (macOS panels and Windows overlays; Linux
 /// Wayland layer-shell overlays have no winit drag window).
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const fn supported_overlay() -> bool {
     cfg!(any(target_os = "macos", target_os = "windows"))
 }
@@ -216,7 +211,6 @@ impl DragItem {
 
     /// Hands [`DragItem::on_image`] the picture the session shows: the item's own, else
     /// `snapshot`.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn image_shown(&self, snapshot: Option<&DragImage>) {
         if let (Some(f), Some(image)) = (&self.on_image.0, self.image.as_ref().or(snapshot)) {
             f(image);
@@ -447,7 +441,6 @@ enum Placement {
     /// Positioned so `(x, y)` in image-local points sits under the press.
     Hotspot(f32, f32),
     /// Top-left at this point, at the image's own size (the snapshot's pixel-aligned crop).
-    #[cfg(not(target_arch = "wasm32"))]
     At(f32, f32),
 }
 
@@ -515,14 +508,12 @@ impl DragImage {
                 [bounds[0], bounds[1], w.max(1.0), h.max(1.0)]
             }
             Placement::Hotspot(hx, hy) => [press.0 - hx, press.1 - hy, w, h],
-            #[cfg(not(target_arch = "wasm32"))]
             Placement::At(x, y) => [x, y, w, h],
         }
     }
 
     /// The image composited over an opaque `backing`, blended in linear light as the window
     /// blends. `None` if the PNG doesn't decode.
-    #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
     pub(crate) fn over(&self, backing: Color) -> Option<Self> {
         let mut rgba = crate::image::png_rgba8(&self.png).ok()?;
@@ -561,7 +552,6 @@ pub enum DragOutcome {
 pub(crate) struct DragOutStart {
     pub path: String,
     // Read by desktop drag_out::begin on macOS/Windows; constructed by shared runtime pointer handling.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub item: DragItem,
     /// The element's visible drawn rect in window points: x, y, w, h.
     pub rect: [f32; 4],
@@ -580,7 +570,6 @@ pub(crate) fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>
         .ok()
         .and_then(|w| usize::try_from(height).ok().and_then(|h| w.checked_mul(h)?.checked_mul(4)))?;
     if width == 0 || height == 0 || rgba.len() != expected { return None; }
-    #[cfg(any(not(target_arch = "wasm32"), feature = "png"))]
     {
         let mut out = Vec::new();
         let mut enc = png::Encoder::new(&mut out, width, height);
@@ -592,90 +581,10 @@ pub(crate) fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>
         w.finish().ok()?;
         Some(out)
     }
-    #[cfg(all(target_arch = "wasm32", not(feature = "png")))]
-    {
-        encode_png_stored(width, height, rgba)
-    }
-}
-
-/// Minimal dependency-free RGBA8 PNG encoder (uncompressed RFC 1950/1951 stored deflate blocks
-/// with an sRGB Perceptual chunk), used on `wasm32` when the `png` feature is off so
-/// `ClipboardImage::from_rgba` and `DragImage::from_rgba` keep working without linking `png`,
-/// `fdeflate`, or `miniz_oxide`.
-#[cfg(any(test, all(target_arch = "wasm32", not(feature = "png"))))]
-pub(crate) fn encode_png_stored(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
-    let row_bytes = usize::try_from(width).ok()?.checked_mul(4)?;
-    let h = usize::try_from(height).ok()?;
-    let raw_len = row_bytes.checked_add(1)?.checked_mul(h)?;
-    if width == 0 || height == 0 || rgba.len() != row_bytes.checked_mul(h)? {
-        return None;
-    }
-    let crc32 = |data: &[u8]| -> u32 {
-        let mut crc = 0xffff_ffffu32;
-        for &b in data {
-            crc ^= u32::from(b);
-            for _ in 0..8 {
-                crc = if (crc & 1) != 0 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
-            }
-        }
-        !crc
-    };
-    let push_chunk = |out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]| {
-        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-        let start = out.len();
-        out.extend_from_slice(&kind);
-        out.extend_from_slice(data);
-        let crc = crc32(&out[start..]);
-        out.extend_from_slice(&crc.to_be_bytes());
-    };
-
-    let mut filtered = Vec::with_capacity(raw_len);
-    let (mut s1, mut s2) = (1u32, 0u32);
-    for row in rgba.chunks_exact(row_bytes) {
-        filtered.push(0);
-        s2 += s1;
-        if s2 >= 65521 { s2 -= 65521; }
-        filtered.extend_from_slice(row);
-        for &b in row {
-            s1 += u32::from(b);
-            if s1 >= 65521 { s1 -= 65521; }
-            s2 += s1;
-            if s2 >= 65521 { s2 -= 65521; }
-        }
-    }
-    let blocks = filtered.len().div_ceil(65535).max(1);
-    let mut zlib = Vec::with_capacity(2 + filtered.len() + blocks * 5 + 4);
-    zlib.extend_from_slice(&[0x78, 0x01]);
-    let mut off = 0;
-    while off < filtered.len() {
-        let chunk = (filtered.len() - off).min(65535);
-        let last = u8::from(off + chunk == filtered.len());
-        let len = chunk as u16;
-        zlib.push(last);
-        zlib.extend_from_slice(&len.to_le_bytes());
-        zlib.extend_from_slice(&(!len).to_le_bytes());
-        zlib.extend_from_slice(&filtered[off..off + chunk]);
-        off += chunk;
-    }
-    zlib.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
-
-    let mut out = Vec::with_capacity(8 + 25 + 13 + 12 + zlib.len() + 12);
-    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
-    let mut ihdr = [0u8; 13];
-    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
-    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
-    ihdr[8] = 8; // bit depth
-    ihdr[9] = 6; // RGBA
-    push_chunk(&mut out, *b"IHDR", &ihdr);
-    push_chunk(&mut out, *b"sRGB", &[0]); // Perceptual
-    push_chunk(&mut out, *b"IDAT", &zlib);
-    push_chunk(&mut out, *b"IEND", &[]);
-    Some(out)
 }
 
 /// Draws the last frame's instances again offscreen and reads back `rect` (window points), so
 /// the drag shows what the user grabbed. `None` for formats it can't read back.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn snapshot(gpu: &crate::render::Gpu, renderer: &crate::render::Renderer, size: (u32, u32), scale: f32, clear: [f32; 4], rect: [f32; 4]) -> Option<DragImage> {
     let format = renderer.format();
     let bgra = match format {
@@ -712,7 +621,6 @@ pub(crate) fn snapshot(gpu: &crate::render::Gpu, renderer: &crate::render::Rende
 }
 
 /// `rect` (points) in device pixels, clamped to the frame: x, y, w, h. `None` when empty.
-#[cfg(not(target_arch = "wasm32"))]
 fn crop(rect: [f32; 4], scale: f32, size: (u32, u32)) -> Option<[u32; 4]> {
     let x0 = (rect[0] * scale).floor().clamp(0.0, size.0 as f32) as u32;
     let y0 = (rect[1] * scale).floor().clamp(0.0, size.1 as f32) as u32;
@@ -724,7 +632,6 @@ fn crop(rect: [f32; 4], scale: f32, size: (u32, u32)) -> Option<[u32; 4]> {
 /// Frame pixels are premultiplied, in the surface's channel order. On `*Srgb` targets the bytes
 /// hold `srgb_encode(linear_rgb * a)` and must be un-premultiplied in linear light; on non-sRGB
 /// targets (`srgb_blend`) they hold `srgb_encode(linear_rgb) * a` and divide directly.
-#[cfg(not(target_arch = "wasm32"))]
 fn to_straight_rgba(pixels: &mut [u8], bgra: bool, srgb_target: bool) {
     if bgra {
         for p in pixels.as_chunks_mut::<4>().0 {
@@ -749,7 +656,6 @@ fn to_straight_rgba(pixels: &mut [u8], bgra: bool, srgb_target: bool) {
 
 /// Starts the OS drag session for `start` from inside the pointer event that crossed the
 /// threshold. `done` runs once with how it ended (also when it couldn't start: `Cancelled`).
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(any(unix, windows)), allow(unused_variables))]
 pub(crate) fn begin(
     window: &winit::window::Window,
@@ -794,7 +700,6 @@ pub(crate) fn begin(
 }
 
 /// The item's own image, else the snapshot, over the item's backing colour if it has one.
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 fn picture(item: &DragItem, snapshot: Option<DragImage>) -> Option<DragImage> {
     let picture = item.drag_image().cloned().or(snapshot)?;

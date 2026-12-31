@@ -9,17 +9,6 @@ fn spec() -> AppSpec<u32> {
 }
 
 #[test]
-fn a_named_web_canvas_sits_inline_unless_it_covers_the_viewport() {
-    assert!(!App::new(spec()).web_inline(), "Rune's own canvas covers the viewport");
-    assert!(!App::new(spec()).full_viewport().web_inline());
-    assert!(App::new(spec()).canvas_id("view").web_inline(), "canvas_id alone stays inline");
-    assert!(App::new(spec()).canvas_id("view").fit_content_height().web_inline());
-    assert!(!App::new(spec()).canvas_id("route").full_viewport().web_inline());
-    assert!(App::new(spec()).canvas_id("view").full_viewport().fit_content_height().web_inline(),
-        "sizing to content wins over covering the viewport");
-}
-
-#[test]
 fn window_panel_placement_and_pixel_position_are_last_request_wins() {
     let app = App::new(spec());
     let handle = app.handle();

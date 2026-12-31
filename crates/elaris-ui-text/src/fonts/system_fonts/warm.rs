@@ -3,7 +3,6 @@
 //! the UI thread without ever starting a duplicate build.
 
 use std::sync::atomic::AtomicBool;
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
 
@@ -37,7 +36,6 @@ impl<T: Send + 'static> WarmSlot<T> {
     ///
     /// Returns immediately without blocking the calling thread. Calling again after warm-up has
     /// started (or once the value is already initialized) does nothing.
-    #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn prewarm(&'static self, thread_name: &str, enabled: fn() -> bool, init: fn() -> T) {
         self.prewarm_and_then(thread_name, enabled, init, || {});
@@ -47,7 +45,6 @@ impl<T: Send + 'static> WarmSlot<T> {
     /// shared value is initialized (so common follow-up queries warm without spawning a second
     /// thread). Still runs when the value was already initialized lazily on another thread if
     /// `prewarm_and_then` has not yet run.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn prewarm_and_then(
         &'static self,
         thread_name: &str,

@@ -259,9 +259,6 @@ pub use measure::font_epoch;
 pub use measure::ink;
 #[doc(hidden)]
 pub use measure::lend;
-#[cfg(target_arch = "wasm32")]
-#[doc(hidden)]
-pub use measure::line_starts;
 pub use measure::measure;
 pub use measure::measure_inline;
 pub use measure::measure_inline_with;
@@ -316,14 +313,10 @@ use atlas::{AtlasGlyph, COLOR_GLYPH_BUDGET, ColorGlyph, GlyphKey, GlyphMap, Icon
 #[cfg(test)]
 use atlas::{MAX_OVERFLOW_PAGES, MAX_STEADY_PAGES};
 use atlas::{glyph_cache, glyph_emit};
-#[cfg(all(target_arch = "wasm32", feature = "embedded-fonts"))]
-use fonts::default_fonts;
 use fonts::default_fonts::DEFAULT_FONTS;
 #[cfg(test)]
 use fonts::fallback::Route;
 use fonts::hidden_axes::hidden_axes;
-#[cfg(target_arch = "wasm32")]
-use fonts::platform_face;
 #[cfg(test)]
 use fonts::system_fonts::{CJK_FONT_FILES, system_font_files};
 use fonts::system_fonts::{LoadedFiles, family_list, named_list, names_system_mono};

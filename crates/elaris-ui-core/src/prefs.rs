@@ -18,12 +18,7 @@
 //! nothing watches the file: a second process's changes show up at the next `open`. A file that
 //! doesn't parse is moved to `prefs.json.bad` and the store starts empty.
 //!
-//! On the web the settings are the same JSON in the page's `localStorage`, under the key
-//! `rune.prefs.<app id>`, rewritten whole by every `set` and `remove`; an entry that doesn't
-//! parse is kept under `rune.prefs.<app id>.bad` and the store starts empty. Where there is no
-//! storage (a worker, storage turned off) or no config directory can be found, the store is in
-//! memory and `is_persistent` says so.
-#[cfg(not(target_arch = "wasm32"))]
+//! Where no config directory can be found, the store is in memory and `is_persistent` says so.
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     collections::BTreeMap,
@@ -34,12 +29,7 @@ use std::{
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-mod store;
-
-pub(crate) use store::StringStore;
-
 const FILE: &str = "prefs.json";
-#[cfg(not(target_arch = "wasm32"))]
 static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
 
 /// Why a change couldn't be saved. The value is still set in memory.
@@ -75,31 +65,16 @@ enum Backend {
     Memory,
     /// A JSON file, rewritten whole on each change.
     File(PathBuf),
-    /// A key in a string store: the page's `localStorage` on the web.
-    Store(store::Keyed),
 }
 
 impl Prefs {
     /// The settings of the app with this id (a reverse-DNS name is conventional), loaded from
     /// its config directory. Slashes and other characters a folder name can't hold become `_`.
-    /// On the web they're kept in the page's `localStorage` instead (see the [module docs](self)).
     pub fn open(app_id: &str) -> Prefs {
-        #[cfg(target_arch = "wasm32")]
-        if let Some(storage) = store::LocalStorage::available() {
-            return Prefs::in_store(Box::new(storage), app_id);
-        }
         match config_dir(|k| std::env::var_os(k)) {
             Some(dir) => Prefs::at(dir.join(sanitize(app_id)).join(FILE)),
             None => Prefs::memory(),
         }
-    }
-
-    /// The settings of the app with this id kept in `store` under `rune.prefs.<app id>`: the
-    /// web's `localStorage`, or a stand-in for one in tests.
-    #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
-    pub(crate) fn in_store(store: Box<dyn StringStore + Send + Sync>, app_id: &str) -> Prefs {
-        let keyed = store::Keyed::new(store, app_id);
-        Prefs { values: keyed.load(), backend: Backend::Store(keyed) }
     }
 
     /// Settings kept in this file, which need not exist yet; its folder is made on the first save.
@@ -118,11 +93,11 @@ impl Prefs {
     pub fn path(&self) -> Option<&Path> {
         match &self.backend {
             Backend::File(path) => Some(path),
-            Backend::Memory | Backend::Store(_) => None,
+            Backend::Memory => None,
         }
     }
 
-    /// Whether changes reach a file, or on the web the page's storage.
+    /// Whether changes reach a file.
     pub fn is_persistent(&self) -> bool {
         !matches!(self.backend, Backend::Memory)
     }
@@ -156,19 +131,10 @@ impl Prefs {
     fn save(&self) -> Result<(), PrefsError> {
         let path = match &self.backend {
             Backend::Memory => return Ok(()),
-            Backend::Store(keyed) => return keyed.save(&self.values),
             Backend::File(path) => path,
         };
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = path;
-            Err(PrefsError::Io(io::Error::new(io::ErrorKind::Unsupported, "prefs files are unsupported on web")))
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let json = serde_json::to_vec_pretty(&self.values).map_err(|e| PrefsError::Serialize(e.to_string()))?;
-            write_atomic(path, &json).map_err(PrefsError::Io)
-        }
+        let json = serde_json::to_vec_pretty(&self.values).map_err(|e| PrefsError::Serialize(e.to_string()))?;
+        write_atomic(path, &json).map_err(PrefsError::Io)
     }
 }
 
@@ -188,7 +154,6 @@ fn load(path: &Path) -> BTreeMap<String, Value> {
     BTreeMap::new()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use io::Write;
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -238,7 +203,7 @@ fn rename_replace(tmp: &Path, path: &Path) -> io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
-#[cfg(all(not(windows), not(target_arch = "wasm32")))]
+#[cfg(not(windows))]
 fn rename_replace(tmp: &Path, path: &Path) -> io::Result<()> {
     std::fs::rename(tmp, path)
 }

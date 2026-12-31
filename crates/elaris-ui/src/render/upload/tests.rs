@@ -443,7 +443,6 @@ fn patched_glyph_rotation_keeps_batches() {
 /// Patching a rotating glyph's angle inside an open opacity layer marks that layer reached,
 /// re-plans the layer's bounds for the turned quad without rebatching, and completes a partial
 /// `arm_loop` draw.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn arm_loop_replans_rotating_glyph_inside_open_opacity_layer() {
     let Some(gpu) = Gpu::test_headless_or_noop() else { return };
@@ -979,7 +978,6 @@ fn write_rows_handles_multi_aspect_format_without_panicking() {
     assert!(cap >= 3);
     assert_eq!(renderer.prepare_lists(&gpu.device, &gpu.queue, &mut atlas, &[&b, &a], SIZE), vec![0..1, 1..3]);
     assert_eq!(renderer.uploads.lists.as_ptr(), ptr, "prepare_lists reuses concatenated scratch allocation");
-    #[cfg(not(target_arch = "wasm32"))]
     {
         renderer.uploads.give_back_rect();
         assert_eq!(renderer.uploads.lists.capacity(), 0);

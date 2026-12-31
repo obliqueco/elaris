@@ -122,7 +122,6 @@ fn env_rows_cover_every_case_of_every_variable() {
 }
 
 /// `(Batched.effective(), Immediate.effective())` for a keyboard or pointer case.
-#[cfg(not(target_arch = "wasm32"))]
 fn dispatch_expected<T: Copy>(case: &str, batched: T, immediate: T) -> (T, T) {
     match case {
         "unset" | "bogus" => (batched, immediate),
@@ -132,7 +131,6 @@ fn dispatch_expected<T: Copy>(case: &str, batched: T, immediate: T) -> (T, T) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "invoked by effective_reads_process_env_override_without_mutating_parent"]
 fn effective_env_child() {
@@ -173,7 +171,6 @@ fn effective_env_child() {
     assert_eq!(CpuFirst::Off.effective(), expected.2, "cpu_first case={cpu}");
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn effective_reads_process_env_override_without_mutating_parent() {
     let exe = std::env::current_exe().expect("test binary path");

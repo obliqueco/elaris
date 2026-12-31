@@ -133,7 +133,6 @@ impl Tx {
     }
 
     /// Takes `prepare_text`'s request if it is for a window of state `S`.
-    #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::type_complexity)]
     pub(crate) fn take_prepared<S: 'static>() -> Option<(fn(&S, &mut crate::Cx<S>) -> crate::El, Option<(f32, f32)>)> {
         if !Self::prepare_owed::<S>() { return None; }
@@ -142,7 +141,6 @@ impl Tx {
     }
 
     /// Whether `prepare_text` holds a request for a window of state `S`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prepare_owed<S: 'static>() -> bool {
         PREPARE.with_borrow(|a| a.as_ref().is_some_and(|(view, _)| view.is::<fn(&S, &mut crate::Cx<S>) -> crate::El>()))
     }

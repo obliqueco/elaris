@@ -125,7 +125,6 @@ impl RuntimeCore {
         if tx.take_cold(|cold| &mut cold.clear_secret) {
             if self.copy_request.as_ref().is_some_and(crate::ClipboardWrite::is_secret) { self.copy_request = None; }
             self.edit.clear_secret_request = true;
-            self.edit.pill_copy = None;
         }
         for superseded in tx.take_cold(|cold| &mut cold.superseded_copy_images).into_iter().filter_map(|cb| cb.take()) {
             self.edit.next_clipboard_read += 1;
@@ -146,18 +145,6 @@ impl RuntimeCore {
                 self.edit.copy_image_callbacks.push((id, cb));
                 copy.set_copy_image_id(id);
             }
-            self.edit.pill_copy = (!copy.is_secret())
-                .then(|| copy.content().html())
-                .flatten()
-                .filter(|h| h.contains("<span data-pill="))
-                .map(|h| {
-                    let frag = crate::TextEdit::from_html(h);
-                    (
-                        zeroize::Zeroizing::new(copy.content().text().to_owned()),
-                        frag.pills().map(|(r, id)| (r, id.to_owned())).collect::<Vec<_>>(),
-                    )
-                })
-                .filter(|(_, pills)| !pills.is_empty());
             self.copy_request = Some(copy);
         }
         if tx.take_cold(|cold| &mut cold.paste) { self.edit.paste_request = Some(self.paste_target()); }
@@ -288,7 +275,7 @@ impl RuntimeCore {
             field_edit_revision: self.edit.field_edit_revision, screen_reader: self.host.system_screen_reader,
             viewport_changed: self.commit.relayout && self.commit.viewport_changed(self.cx_window_size(), self.env.scale),
             file_dialog_open: self.host.file_dialog.is_open(),
-            assistive: self.host.a11y.is_some() || cfg!(target_arch = "wasm32"), window_hidden: !self.live_visible(), window_maximized: self.host.maximized, pointer_mode: self.pointer_mode(), raw_pointer: self.share_raw_pointer(), ..Tx::default() };
+            assistive: self.host.a11y.is_some() || false, window_hidden: !self.live_visible(), window_maximized: self.host.maximized, pointer_mode: self.pointer_mode(), raw_pointer: self.share_raw_pointer(), ..Tx::default() };
         if self.tracing() { tx.cold_mut().trace = Some(crate::el::TraceCalls::default()); }
         tx
     }

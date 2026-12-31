@@ -481,7 +481,8 @@ pub(crate) fn popup_modal(role: Role) -> bool {
     matches!(role, Role::Menu | Role::ListBox | Role::Tree | Role::Grid | Role::TreeGrid)
 }
 
-/// The ARIA role a browser's reader knows for an AccessKit role, for the web focus proxy.
+/// The ARIA role a browser's reader knows for an AccessKit role.
+#[cfg(test)]
 pub(crate) fn focus_role(role: Role) -> &'static str {
     ak_meta(role).focus_role
 }

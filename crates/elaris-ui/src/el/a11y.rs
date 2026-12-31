@@ -285,10 +285,9 @@ impl A11y {
 impl El {
     /// Make this element a link to `url`, as an HTML `<a href>` is: its role is `"link"`, a
     /// press opens absolute URLs with [`Tx::open_url`](crate::Tx::open_url) and relative URLs
-    /// (`/docs`, `#install`) with [`Tx::open_url_same_tab`](crate::Tx::open_url_same_tab) (so
-    /// [`App::same_tab_router`](crate::App::same_tab_router) can route them on web; natively
-    /// relative URLs don't open). On web the semantic mirror puts a real `<a href>` over it, so
-    /// middle-click, ⌘-click, "Copy Link", the keyboard and crawlers treat it as one. A static
+    /// (`/docs`, `#install`) with [`Tx::open_url_same_tab`](crate::Tx::open_url_same_tab); relative
+    /// URLs don't open. The semantic mirror puts a real `<a href>` over it, so middle-click, ⌘-click,
+    /// "Copy Link", the keyboard and crawlers treat it as one. A static
     /// page export (`--html`) writes it as one too. Its label is its text unless [`El::label`]
     /// sets one.
     pub fn href(mut self, url: impl Into<String>) -> Self {
@@ -484,7 +483,7 @@ impl El {
         range.step = Some(step);
         self
     }
-    /// Whether a toggleable or selectable control is on across native AccessKit and the web
+    /// Whether a toggleable or selectable control is on across native AccessKit
     /// accessibility mirror:
     ///
     /// - `checkbox`, `switch`, `radio`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, and

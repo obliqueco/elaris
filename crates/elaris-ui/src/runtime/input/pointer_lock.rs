@@ -1,12 +1,12 @@
 //! Unified pointer lock and programmatic pointer mode state machine (`El::pointer_lock` and
-//! `Tx::set_pointer_mode`) for desktop windows and web browsers.
+//! `Tx::set_pointer_mode`) for desktop windows.
 //!
 //! Both declarative `El::pointer_lock` (`LockState`) and programmatic per-window `PointerMode`
 //! (`ProgrammaticState`) live inside `PointerLock` (owned by `PointerState`) so one state
 //! machine owns `set_cursor_grab` and cursor hiding (`Cursor::Hidden`) without fighting over
 //! the OS cursor:
-//! - **Declarative `El::pointer_lock`**: press-triggered, desktop + web (`LockPolicy::Immediate`
-//!   / `LockPolicy::Async`), consumes Escape, drops on focus loss without re-acquiring, routes
+//! - **Declarative `El::pointer_lock`**: press-triggered (`LockPolicy::Immediate`),
+//!   consumes Escape, drops on focus loss without re-acquiring, routes
 //!   relative motion to `Action::PointerLockMotion`.
 //! - **Programmatic `PointerMode`** (`Tx::set_pointer_mode`): desktop windows
 //!   (`LockPolicy::Immediate`), supports `None` / `Confined` / `Locked` + `hidden`, passes
@@ -23,8 +23,6 @@ use crate::machine::Effects;
 use crate::{PointerButton, PointerButtonEvent, PointerGrab, PointerMode};
 
 /// Host grant policy for declarative pointer lock.
-// All three host policies exist on every target so desktop tests exercise browser and overlay transitions.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LockPolicy {
     /// Host does not support pointer lock ( native overlays, embedded): never captures.
@@ -32,20 +30,12 @@ pub(crate) enum LockPolicy {
     /// Desktop / headless host: declarative primary press transitions `Ready -> Locked` immediately;
     /// programmatic `PointerMode` is enabled once a window host confirms it.
     Immediate,
-    /// Browser host (W3C Pointer Lock API): declarative primary press transitions `Ready -> Pending`
-    /// and awaits `LockEvent::Granted` (`pointerlockchange`) or `LockEvent::PlatformReleased`
-    /// (`pointerlockerror` / rejected promise). Programmatic grab without a user gesture is
-    /// unsupported by browsers and stays `PointerMode::FREE`.
-    Async,
 }
 
 impl LockPolicy {
     #[inline]
     pub(crate) const fn default_for_target() -> Self {
-        #[cfg(target_arch = "wasm32")]
-        { Self::Async }
-        #[cfg(not(target_arch = "wasm32"))]
-        { Self::Immediate }
+        Self::Immediate
     }
 }
 
@@ -57,9 +47,6 @@ pub(crate) enum LockState {
     Off,
     /// An eligible drawn element asks for pointer lock; a primary press on it captures.
     Ready,
-    /// Browser host requested pointer lock inside a user gesture; awaiting `pointerlockchange`
-    /// (`Granted`) or refusal (`PlatformReleased`). `pointer_locked()` stays `false` until granted.
-    Pending,
     /// Pointer lock is active; raw relative motion routes to the asking element.
     Locked,
 }
@@ -71,28 +58,23 @@ pub(crate) enum LockEvent {
     Asked(bool),
     /// A primary mouse press landed on the asking element.
     Pressed,
-    /// The platform asynchronously confirmed a pending lock (`pointerlockchange` -> canvas).
-    Granted,
     /// Escape, focus loss, or pointer cancellation released the lock from Rune's side.
     Released,
-    /// The platform itself exited or refused the lock (`pointerlockchange` -> null,
-    /// `pointerlockerror`, or rejected `requestPointerLock` promise): no `Ungrab` is owed.
-    PlatformReleased,
 }
 
-/// Cursor-grab transition owed to the web host (and mirrored for declarative lock tests).
+/// Cursor-grab transition of the declarative lock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LockEffect {
-    /// Grab the OS cursor (`CursorGrabMode::Locked`, fallback `Confined`, or web `requestPointerLock`).
+    /// Grab the OS cursor (`CursorGrabMode::Locked`, fallback `Confined`).
     Grab,
-    /// Release the OS cursor grab (`CursorGrabMode::None` or web `document.exitPointerLock`).
+    /// Release the OS cursor grab (`CursorGrabMode::None`).
     Ungrab,
 }
 
 /// Pure state transition for declarative pointer lock under `policy`.
 pub(crate) fn step_with(state: &mut LockState, policy: LockPolicy, event: LockEvent) -> Effects<LockEffect> {
     if policy == LockPolicy::Unsupported {
-        let was_active = matches!(*state, LockState::Pending | LockState::Locked);
+        let was_active = *state == LockState::Locked;
         *state = LockState::Off;
         return if was_active { Effects::one(LockEffect::Ungrab) } else { Effects::none() };
     }
@@ -106,28 +88,8 @@ pub(crate) fn step_with(state: &mut LockState, policy: LockPolicy, event: LockEv
             Effects::none()
         }
         (LockState::Ready, LockEvent::Pressed) => {
-            *state = match policy {
-                LockPolicy::Immediate => LockState::Locked,
-                LockPolicy::Async => LockState::Pending,
-                LockPolicy::Unsupported => unreachable!(),
-            };
-            Effects::one(LockEffect::Grab)
-        }
-        (LockState::Pending, LockEvent::Granted) => {
             *state = LockState::Locked;
-            Effects::none()
-        }
-        (LockState::Pending, LockEvent::Asked(false)) => {
-            *state = LockState::Off;
-            Effects::one(LockEffect::Ungrab)
-        }
-        (LockState::Pending, LockEvent::Released) => {
-            *state = LockState::Ready;
-            Effects::one(LockEffect::Ungrab)
-        }
-        (LockState::Pending, LockEvent::PlatformReleased) => {
-            *state = LockState::Ready;
-            Effects::none()
+            Effects::one(LockEffect::Grab)
         }
         (LockState::Locked, LockEvent::Asked(false)) => {
             *state = LockState::Off;
@@ -137,11 +99,6 @@ pub(crate) fn step_with(state: &mut LockState, policy: LockPolicy, event: LockEv
             *state = LockState::Ready;
             Effects::one(LockEffect::Ungrab)
         }
-        (LockState::Locked, LockEvent::PlatformReleased) => {
-            *state = LockState::Ready;
-            Effects::none()
-        }
-        (LockState::Off | LockState::Ready, LockEvent::Granted) => Effects::one(LockEffect::Ungrab),
         _ => Effects::none(),
     }
 }
@@ -186,7 +143,6 @@ pub(crate) enum ProgrammaticEvent {
     /// Window focus changed (`WindowEvent::Focused`, hide, close, or GPU loss).
     Focus { focused: bool, supported: bool },
     /// Desktop window host applied the mode and reported what the OS actually granted.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Applied(PointerMode),
     /// Host does not support programmatic pointer mode (web, overlays, embedded).
     Unsupported,
@@ -281,7 +237,6 @@ pub(crate) fn step_programmatic(
 }
 
 /// Unified effective pointer grab and active programmatic mode handed to desktop window hosts.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PointerDesire {
     /// Effective OS cursor grab (`Locked` > `Confined` > `None`), coordinating `El::pointer_lock`
@@ -341,8 +296,7 @@ impl PointerLock {
         self.policy == LockPolicy::Immediate
     }
 
-    /// Sets the host grant policy (`Immediate` on desktop, `Async` on web, `Unsupported` on
-    /// overlays/embed). Returns whether visible state (`is_locked()` or `applied_mode()`)
+    /// Sets the host grant policy (`Immediate` on desktop, `Unsupported` on overlays/embed). Returns whether visible state (`is_locked()` or `applied_mode()`)
     /// changed.
     #[inline]
     pub(in crate::runtime) fn set_policy(&mut self, policy: LockPolicy) -> bool {
@@ -362,7 +316,6 @@ impl PointerLock {
     #[cfg(test)] #[inline] pub(crate) fn state(&self) -> LockState { self.state }
     #[cfg(test)] #[inline] pub(crate) fn programmatic_state(&self) -> ProgrammaticState { self.programmatic }
     #[inline] pub(in crate::runtime) fn is_locked(&self) -> bool { self.state == LockState::Locked }
-    #[inline] pub(in crate::runtime) fn is_pending(&self) -> bool { self.state == LockState::Pending }
     #[inline] pub(in crate::runtime) fn is_off(&self) -> bool { self.state == LockState::Off }
     #[inline] pub(in crate::runtime) fn requested_mode(&self) -> PointerMode { self.programmatic.requested() }
     #[inline] pub(in crate::runtime) fn applied_mode(&self) -> PointerMode { self.programmatic.applied() }
@@ -391,9 +344,6 @@ impl PointerLock {
     /// Returns `true` when `is_locked()` flipped.
     pub(in crate::runtime) fn step(&mut self, event: LockEvent) -> bool {
         let before = self.is_locked();
-        if matches!(event, LockEvent::PlatformReleased) && self.owed == Some(LockEffect::Grab) {
-            self.owed = None;
-        }
         for effect in step_with(&mut self.state, self.policy, event) {
             self.owed = match (self.owed, effect) {
                 (Some(LockEffect::Grab), LockEffect::Ungrab)
@@ -404,7 +354,7 @@ impl PointerLock {
         self.is_locked() != before
     }
 
-    /// Takes any pending declarative grab or release effect owed to the web host.
+    /// Takes any pending declarative grab or release effect.
     #[inline]
     pub(in crate::runtime) fn take_effect(&mut self) -> Option<LockEffect> {
         self.owed.take()
@@ -441,7 +391,6 @@ impl PointerLock {
 
     /// Records the OS-confirmed programmatic pointer mode reported by the desktop window host.
     /// Returns `true` when `applied_mode()` changed.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(in crate::runtime) fn report_applied(&mut self, applied: PointerMode) -> bool {
         let before = self.applied_mode();
         let _ = step_programmatic(&mut self.programmatic, ProgrammaticEvent::Applied(applied));
@@ -449,7 +398,6 @@ impl PointerLock {
     }
 
     /// Unified effective grab and active programmatic mode for desktop hosts.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(in crate::runtime) fn desire(&self, focused: bool) -> PointerDesire {
         if !focused || self.policy == LockPolicy::Unsupported {
             return PointerDesire { grab: PointerGrab::None, programmatic: None };
@@ -460,7 +408,7 @@ impl PointerLock {
             }
             _ => None,
         };
-        let grab = if self.is_locked() || self.is_pending() {
+        let grab = if self.is_locked() {
             PointerGrab::Locked
         } else if let Some(req) = programmatic {
             req.grab
@@ -544,7 +492,6 @@ impl RuntimeCore {
     /// Reports the OS-applied programmatic pointer mode back from the desktop window host.
     /// Marks the view dirty when the applied mode changed and clears any active element press/hover
     /// when entering programmatic `Locked` input diversion.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn report_applied_pointer_mode(&mut self, applied: PointerMode) {
         let diverted_before = self.diverts_pointer_input();
         if self.pointer.pointer_lock.report_applied(applied) {
@@ -566,7 +513,6 @@ impl RuntimeCore {
 
     /// Whether the cursor should be hidden by either `El::pointer_lock` or programmatic
     /// `PointerMode`.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     #[inline]
     pub(crate) fn hides_cursor(&self) -> bool {
         self.pointer.pointer_lock.hides_cursor()
@@ -574,7 +520,6 @@ impl RuntimeCore {
 
     /// Whether this window wants raw `DeviceEvent::MouseMotion` deltas (either `El::pointer_lock`
     /// or programmatic grabbed/hidden mode).
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     #[inline]
     pub(crate) fn wants_raw_pointer_motion(&self) -> bool {
         self.pointer.pointer_lock.wants_raw_motion()
@@ -624,7 +569,7 @@ impl RuntimeCore {
         self.pointer.pointer_lock.take_raw_buttons()
     }
 
-    /// Sets the host's pointer-lock grant policy (`Immediate`, `Async`, or `Unsupported`).
+    /// Sets the host's pointer-lock grant policy (`Immediate` or `Unsupported`).
     #[inline]
     pub(crate) fn set_pointer_lock_policy(&mut self, policy: LockPolicy) {
         if self.pointer.pointer_lock.set_policy(policy) {
@@ -704,7 +649,6 @@ impl RuntimeCore {
     ) {
         if touch
             || self.pointer_locked()
-            || self.pointer.pointer_lock.is_pending()
             || !self.pointer.pointer_lock.supported()
         {
             return;
@@ -715,32 +659,15 @@ impl RuntimeCore {
         }
     }
 
-    /// Releases an active or pending declarative pointer lock (Escape, window focus loss, or
+    /// Releases an active declarative pointer lock (Escape, window focus loss, or
     /// pointer cancellation). Returns `true` when the declarative lock was active (`Locked`) and
     /// released. Programmatic `PointerMode` is not released by Escape.
     pub(in crate::runtime) fn release_pointer_lock(&mut self) -> bool {
         self.step_pointer_lock(LockEvent::Released)
     }
 
-    /// Called by an async host (web `pointerlockchange` -> canvas) when the browser grants
-    /// pointer lock. Returns `true` when `pointer_locked()` flipped to `true`.
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-    pub(crate) fn pointer_lock_granted(&mut self) -> bool {
-        self.sync_pointer_lock();
-        self.step_pointer_lock(LockEvent::Granted)
-    }
-
-    /// Called by an async host (web `pointerlockchange` -> null, `pointerlockerror`, or rejected
-    /// promise) when the browser exits or refuses pointer lock. Returns `true` when
-    /// `pointer_locked()` flipped to `false`.
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-    pub(crate) fn pointer_lock_lost(&mut self) -> bool {
-        self.step_pointer_lock(LockEvent::PlatformReleased)
-    }
-
-    /// Takes any declarative grab/ungrab effect owed to the web host, syncing against the latest
-    /// tree first.
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+    /// Takes any declarative grab/ungrab effect, syncing against the latest tree first.
+    #[cfg(test)]
     pub(crate) fn take_pointer_lock_effect(&mut self) -> Option<LockEffect> {
         self.sync_pointer_lock();
         self.pointer.pointer_lock.take_effect()
@@ -748,7 +675,6 @@ impl RuntimeCore {
 
     /// Unified effective grab and active programmatic mode for desktop hosts, syncing declarative
     /// lock against the latest tree and draining any redundant declarative effect.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn pointer_grab_desire(&mut self, focused: bool) -> PointerDesire {
         self.sync_pointer_lock();
         let _ = self.pointer.pointer_lock.take_effect();

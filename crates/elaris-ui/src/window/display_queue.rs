@@ -11,7 +11,6 @@
 use std::fmt;
 use std::marker::PhantomData;
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::cell::RefCell;
 
 /// Registers a secondary Wayland event queue on winit's display for UI-thread dispatch, returning
@@ -52,7 +51,7 @@ use std::cell::RefCell;
 ///
 /// # Platforms
 ///
-/// Active on Linux Wayland only. On X11, macOS, Windows, and web (`wasm32`), this function exists
+/// Active on Linux Wayland only. On X11, macOS and Windows, this function exists
 /// and returns a valid [`DisplayQueueWatch`] whose callbacks never fire.
 ///
 /// ```no_run
@@ -95,13 +94,7 @@ pub fn watch_display_queue(
     pending: impl FnMut() -> bool + 'static,
     dispatch: impl FnMut() + 'static,
 ) -> DisplayQueueWatch {
-    #[cfg(not(target_arch = "wasm32"))]
     let id = register(Box::new(pending), Box::new(dispatch));
-    #[cfg(target_arch = "wasm32")]
-    let id = {
-        let _ = (pending, dispatch);
-        0
-    };
     DisplayQueueWatch { id, _not_send_sync: PhantomData }
 }
 
@@ -120,7 +113,6 @@ pub fn watch_display_queue(
 /// ```
 #[must_use = "dropping DisplayQueueWatch immediately unregisters the display queue"]
 pub struct DisplayQueueWatch {
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     id: u64,
     _not_send_sync: PhantomData<*const ()>,
 }
@@ -133,25 +125,21 @@ impl fmt::Debug for DisplayQueueWatch {
 
 impl Drop for DisplayQueueWatch {
     fn drop(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         unregister(self.id);
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct Callbacks {
     pending: Box<dyn FnMut() -> bool>,
     dispatch: Box<dyn FnMut()>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct Entry {
     id: u64,
     /// `None` while this watch's `pending` or `dispatch` closure is currently running.
     callbacks: Option<Callbacks>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct Registry {
     next_id: u64,
@@ -159,12 +147,10 @@ struct Registry {
     entries: Vec<Entry>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 thread_local! {
     static REGISTRY: RefCell<Registry> = RefCell::new(Registry::default());
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn register(pending: Box<dyn FnMut() -> bool>, dispatch: Box<dyn FnMut()>) -> u64 {
     let mut dropped = None;
     let id = REGISTRY.with(|cell| {
@@ -182,7 +168,6 @@ fn register(pending: Box<dyn FnMut() -> bool>, dispatch: Box<dyn FnMut()>) -> u6
     id
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn unregister(id: u64) {
     if id == 0 {
         return;
@@ -200,7 +185,6 @@ fn unregister(id: u64) {
     drop(removed);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn take_callbacks(id: u64) -> Option<Callbacks> {
     REGISTRY.with(|cell| {
         let mut reg = cell.borrow_mut();
@@ -211,7 +195,6 @@ fn take_callbacks(id: u64) -> Option<Callbacks> {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn is_live(id: u64) -> bool {
     REGISTRY.with(|cell| {
         let reg = cell.borrow();
@@ -219,7 +202,6 @@ fn is_live(id: u64) -> bool {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn restore_or_drop(id: u64, callbacks: Callbacks) {
     let leftover = REGISTRY.with(|cell| {
         let mut reg = cell.borrow_mut();
@@ -237,13 +219,11 @@ fn restore_or_drop(id: u64, callbacks: Callbacks) {
 }
 
 /// Removes an in-flight entry if its closure unwinds so no zombie `callbacks: None` slot remains.
-#[cfg(not(target_arch = "wasm32"))]
 struct InFlightGuard {
     id: u64,
     armed: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl InFlightGuard {
     fn new(id: u64) -> Self {
         Self { id, armed: true }
@@ -254,7 +234,6 @@ impl InFlightGuard {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
         if self.armed {
@@ -267,7 +246,6 @@ impl Drop for InFlightGuard {
 ///
 /// Watches registered during a callback take effect on the next turn; watches dropped during a
 /// callback (including their own) are not reinserted.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dispatch_pending() {
     let ids: Vec<u64> = REGISTRY.with(|cell| {
         let reg = cell.borrow();
@@ -291,7 +269,6 @@ pub(crate) fn dispatch_pending() {
 }
 
 /// Whether at least one display-queue watch is currently registered on the UI thread.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn has_watches() -> bool {
     REGISTRY.with(|cell| {
         let reg = cell.borrow();
@@ -300,7 +277,6 @@ pub(crate) fn has_watches() -> bool {
 }
 
 /// Whether any registered display-queue watch currently reports pending events.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn has_pending() -> bool {
     let ids: Vec<u64> = REGISTRY.with(|cell| {
         let reg = cell.borrow();
@@ -327,7 +303,6 @@ pub(crate) fn has_pending() -> bool {
 /// Marks the UI-thread registry closed and immediately drains and drops all registered watch
 /// closures. Invoked strictly before `App::on_display_close` on every exit path so no callback
 /// can touch foreign display proxies during or after teardown.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn stop_all() {
     let drained = REGISTRY.with(|cell| {
         let mut reg = cell.borrow_mut();
@@ -339,13 +314,12 @@ pub(crate) fn stop_all() {
 
 /// Re-opens the UI-thread registry at the start of `run_configured` without clearing watches
 /// registered before `App::run`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn reset_closed() {
     REGISTRY.with(|cell| {
         cell.borrow_mut().closed = false;
     });
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[path = "display_queue_tests.rs"]
 mod tests;

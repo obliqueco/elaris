@@ -7,7 +7,6 @@
 //! software/WARP last; a named adapter is never replaced).
 
 use super::Gpu;
-#[cfg(not(target_arch = "wasm32"))]
 use super::{Renderer, gpu_events, prewarm};
 
 /// Failure from configuring or setting up a surface on a candidate GPU (`Gpu::for_surface_setup`).
@@ -18,17 +17,14 @@ pub(crate) struct SurfaceSetupError {
 }
 
 impl SurfaceSetupError {
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn unsupported(message: impl Into<String>) -> Self {
         Self { kind: elaris_ui_gpu::fallback::Failure::SurfaceUnsupported, message: message.into() }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn device_lost(message: impl Into<String>) -> Self {
         Self { kind: elaris_ui_gpu::fallback::Failure::DeviceLost, message: message.into() }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_configure(prefix: &str, error: crate::window::ConfigureError) -> Self {
         let message = if prefix.is_empty() {
             error.message
@@ -74,7 +70,6 @@ pub(crate) fn with_wine_hwnd_hint(message: String) -> String {
 
 /// Formats a `SurfaceSetupError` for a window error path, appending the Wine HWND hint only when
 /// `Surface::configure` was refused on `DxgiFromVisual` under Wine/Proton.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn format_window_setup_error(err: SurfaceSetupError) -> String {
     #[cfg(target_os = "windows")]
     if err.kind == crate::gpu::fallback::Failure::SurfaceRefused {
@@ -84,7 +79,6 @@ pub(crate) fn format_window_setup_error(err: SurfaceSetupError) -> String {
 }
 
 /// How GPU setup recovers when the initial `wgpu::Instance` has no working adapter.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) enum InstanceFallback {
     /// Linux single-driver Vulkan widened to all installed drivers: keep `tried` so the failed
     /// driver is skipped.
@@ -98,7 +92,6 @@ pub(super) enum InstanceFallback {
 impl Gpu {
     /// Latches direct Linux Vulkan driver loading as bypassed, logs once for this switch, and
     /// returns the cached unlimited `wgpu::Instance` with all installed drivers.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn widen_to_unlimited_instance(reason: &str) -> wgpu::Instance {
         Self::mark_direct_vulkan_bypassed();
         eprintln!(
@@ -109,13 +102,11 @@ impl Gpu {
 
     /// Latches Rune's native Metal backend unavailable on this host, logs once, and returns the
     /// cached wgpu `wgpu::Instance`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn fallback_from_native_metal(reason: &str) -> wgpu::Instance {
         crate::gpu::backend::mark_metal_unavailable(reason);
         Self::wgpu_instance()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn next_instance_fallback(
         can_switch_backend: bool,
         can_widen: bool,
@@ -140,7 +131,6 @@ impl Gpu {
         None
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn instance_fallback(
         instance: &wgpu::Instance,
     ) -> impl FnMut(crate::gpu::fallback::Failure, bool, &str) -> Option<InstanceFallback> + use<> {
@@ -158,7 +148,6 @@ impl Gpu {
     ///
     /// Launch speed: when the prewarmed GPU or first picked adapter succeeds, no other adapters
     /// are enumerated, `make_surface` is called once, and no fallback instance is created.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn for_surface_setup<'w, T>(
         wanted: wgpu::Features,
         translucent: bool,
@@ -172,7 +161,6 @@ impl Gpu {
     /// immediately if already failed, checks the latch again right after `prewarm::take()` (so a
     /// parked warm device that died while waiting trips the owner's latch and never falls back to
     /// creating a replacement device), and disables adapter fallback under `Terminal`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn for_surface_setup_with_latch<'w, T>(
         latch: Option<&std::sync::Arc<super::loss_latch::GpuLossLatch>>,
         wanted: wgpu::Features,
@@ -198,7 +186,6 @@ impl Gpu {
     /// Picks a headless GPU and runs `setup` (typically building a `Renderer`), walking remaining
     /// adapters (other hardware first, software/WARP last) when `setup` fails with a
     /// fallback-eligible failure such as `Failure::ShaderRejected`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn for_headless_setup<T>(
         wanted: wgpu::Features,
         mut setup: impl FnMut(&Gpu) -> Result<T, SurfaceSetupError>,
@@ -222,7 +209,6 @@ impl Gpu {
     /// Picks a software adapter (`DeviceType::Cpu`, e.g. DX12 WARP on Windows) for repeated
     /// hardware device-loss fallback, creates a surface via `make_surface`, and runs `setup`.
     /// Never uses a prewarmed hardware GPU and never falls back to a hardware adapter.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn for_surface_setup_software<'w, T>(
         wanted: wgpu::Features,
         mut make_surface: impl FnMut(&wgpu::Instance) -> Result<wgpu::Surface<'w>, String>,
@@ -246,7 +232,6 @@ impl Gpu {
 
     /// Parameterized software-adapter setup helper so offscreen GPU tests can verify software
     /// fallback without opening a native window.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn try_software_setup_on<S, T>(
         instance: wgpu::Instance,
         surface: S,
@@ -273,7 +258,6 @@ impl Gpu {
 
     /// Enters the fallback chain directly after an already-open or pooled GPU failed `setup` with
     /// `Decision::MoveOn`, excluding `excluded` so the failed adapter is not tried again.
-    #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn for_surface_setup_excluding<'w, T>(
         instance: wgpu::Instance,
@@ -319,7 +303,6 @@ impl Gpu {
         Self::for_surface_setup_from_policy(early, true, wanted, translucent, make_surface, setup)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn for_surface_setup_from_policy<'w, T>(
         early: Option<(Gpu, Renderer)>,
         allow_fallback: bool,
@@ -404,7 +387,6 @@ impl Gpu {
     /// Runs the first adapter pick + `setup`, walking remaining adapters on `MoveOn` failures and
     /// invoking `fallback_instance` once when the initial instance leaves no working adapter
     /// (Linux direct-driver Vulkan widening or Apple native Metal -> wgpu backend fallback).
-    #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn try_setup_on_with_fallback<S, T>(
         mut instance: wgpu::Instance,
@@ -520,7 +502,6 @@ impl Gpu {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_arguments)]
     fn run_fallback_chain<S, T>(
         mut instance: wgpu::Instance,
@@ -664,25 +645,14 @@ impl Gpu {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn log_surface_gpu(gpu: &Gpu) {
         if std::env::var_os("RUNE_GPU_LOG").is_some_and(|v| v != "0") {
             eprintln!("rune: a surface draws with {}", crate::gpu::backend::describe(&gpu.device));
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn for_headless_setup<T>(
-        _: wgpu::Features,
-        _: impl FnMut(&Gpu) -> Result<T, SurfaceSetupError>,
-    ) -> Result<(Gpu, T), SurfaceSetupError> {
-        Err(SurfaceSetupError {
-            kind: elaris_ui_gpu::fallback::Failure::DeviceCreate,
-            message: "synchronous GPU initialization is unsupported on web; use App::run".into(),
-        })
-    }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[path = "surface_setup_tests.rs"]
 mod tests;

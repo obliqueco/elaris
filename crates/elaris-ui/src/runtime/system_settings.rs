@@ -315,7 +315,6 @@ impl RuntimeCore {
 
     /// Updates [`Cx::keep_awake`] and marks the view dirty when it changes; returns `true`
     /// when the state changed.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn set_keep_awake(&mut self, keep_awake: bool) -> bool {
         if self.host.keep_awake == keep_awake { return false; }
         self.host.keep_awake = keep_awake;
@@ -430,13 +429,6 @@ impl RuntimeCore {
         self.host.system_contrast
     }
 
-    /// What [`Cx::system_increased_contrast`] currently reports.
-    #[cfg(test)]
-    #[inline]
-    pub(crate) fn system_increased_contrast(&self) -> bool {
-        self.host.system_increased_contrast
-    }
-
     /// What [`Cx::system_contrast`] reports. Native Windows windows set it from the system's
     /// contrast theme as they open and when it changes; headless runs keep None.
     /// Returns whether the stored contrast changed.
@@ -543,7 +535,7 @@ impl RuntimeCore {
     }
 
     /// Current safe-area insets `[top, right, bottom, left]` in logical points: the host override
-    /// set via [`Self::set_safe_area`], else browser insets on `wasm32`, else `[0.0; 4]`.
+    /// set via [`Self::set_safe_area`], else `[0.0; 4]`.
     #[inline]
     pub(crate) fn safe_area(&self) -> [f32; 4] {
         self.host.safe_area()

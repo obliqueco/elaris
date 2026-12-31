@@ -436,7 +436,6 @@ impl RuntimeCore {
 }
 
 /// Whether Shift turns the wheel on this platform (macOS does it before the app sees the event).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) const SHIFT_TURNS_WHEEL: bool = !cfg!(target_os = "macos");
 
 /// Scroll delta after Chromium's Shift + vertical wheel horizontal turn

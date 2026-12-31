@@ -207,6 +207,7 @@ impl TouchState {
         !matches!(self, Self::Idle)
     }
 
+    #[cfg(test)]
     #[inline]
     pub(super) fn single(&self) -> Option<&Finger> {
         match self {
@@ -215,6 +216,7 @@ impl TouchState {
         }
     }
 
+    #[cfg(test)]
     #[inline]
     pub(super) fn in_menu(&self) -> bool {
         matches!(self, Self::Single(f) if f.mode == Mode::Menu)

@@ -182,7 +182,6 @@ fn prewarm_system_fonts_is_idempotent_and_nonblocking() {
     assert!(elaris_ui_core::time::now().duration_since(start) < Duration::from_secs(1));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn canonical_script_cache_key_groups_zh_variants_and_preserves_distinct_cjk_locales() {
     use super::super::coverage::canonical_script_cache_key;

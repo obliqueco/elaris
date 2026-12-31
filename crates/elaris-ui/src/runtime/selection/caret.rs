@@ -94,12 +94,8 @@ pub(crate) struct TextInputState {
     pub(in crate::runtime) clipboard_formats_reads: Vec<(u64, crate::el::FormatsFn)>,
     /// Pending `Tx::read_clipboard_format` and `Tx::read_primary_selection_format` callbacks.
     pub(in crate::runtime) clipboard_format_reads: Vec<(u64, crate::el::FormatReadFn)>,
-    /// Pending `Tx::copy_image_then` callbacks, until the clipboard worker or browser settles.
+    /// Pending `Tx::copy_image_then` callbacks, until the clipboard worker settles.
     pub(in crate::runtime) copy_image_callbacks: Vec<(u64, crate::el::CopyImageFn)>,
-    /// The plain text and pill ranges of this runtime's last copy that held pills, for web
-    /// clipboard pastes where the OS worker does not own the pasteboard.
-    #[allow(clippy::type_complexity)]
-    pub(in crate::runtime) pill_copy: Option<(zeroize::Zeroizing<String>, Vec<(std::ops::Range<usize>, String)>)>,
     pub(in crate::runtime) next_clipboard_read: u64,
     pub(crate) clear_secret_request: bool,
     /// `Runtime::use_clipboard`: a test clipboard that replaces the OS one.
@@ -144,7 +140,6 @@ impl TextInputState {
             clipboard_formats_reads: Vec::new(),
             clipboard_format_reads: Vec::new(),
             copy_image_callbacks: Vec::new(),
-            pill_copy: None,
             next_clipboard_read: 0,
             clear_secret_request: false,
             clipboard: None,
@@ -226,17 +221,6 @@ impl TextInputState {
     pub(in crate::runtime) fn take_copy_image_callback(&mut self, id: u64) -> Option<crate::el::CopyImageFn> {
         let i = self.copy_image_callbacks.iter().position(|(k, _)| *k == id)?;
         Some(self.copy_image_callbacks.remove(i).1)
-    }
-
-    #[inline]
-    pub(in crate::runtime) fn has_pill_copy_matching(&self, text: &str, html: &str) -> bool {
-        self.pill_copy.as_ref().is_some_and(|(t, pills)| {
-            t.as_str() == text && {
-                let frag = crate::TextEdit::from_html(html);
-                frag.pills().count() == pills.len()
-                    && frag.pills().zip(pills).all(|((r1, id1), (r2, id2))| r1 == *r2 && id1 == id2)
-            }
-        })
     }
 
     #[inline]
@@ -417,14 +401,14 @@ impl RuntimeCore {
     /// Updates the visible vertical band of the host's visual viewport in window points (or `None`
     /// when the full layout viewport is visible) so `follow_caret` reveals focused fields above an
     /// on-screen keyboard without resizing the layout viewport.
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(test)]
     pub(crate) fn set_visual_viewport_y(&mut self, band: Option<(f32, f32)>) {
         self.host.visual_viewport_y = band;
     }
 
     /// Requests `follow_caret` on the next frame so an already-focused field scrolls into the
     /// visible band after an on-screen keyboard shrinks the visual viewport.
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(test)]
     pub(crate) fn request_caret_follow(&mut self) {
         self.edit.caret_follow = true;
     }

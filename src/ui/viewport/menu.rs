@@ -591,6 +591,7 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
         }
         if let Some((query, quoted)) = search_text(&info.selection) {
             let engine = state.page_search_label(id);
+            let engine = elaris_core::address::name_after_search(&engine);
             menu = menu.item(
                 item(
                     id,

@@ -85,20 +85,15 @@ impl AnyWindowSpec {
         self.0.desktop(args, selected, scale)
     }
 
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     pub(crate) fn has_dev_state(&self) -> bool {
         self.0.has_dev_state()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn start(self, inherited: crate::tooling::Args, cx: crate::window::Start<'_>) -> Option<Box<dyn crate::window::AnyHost>> {
         self.0.start(inherited, cx)
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn into_web_island(self) -> Result<crate::platform::web::PendingIsland, String> {
-        self.0.into_web_island()
-    }
 }
 
 impl<S: 'static> From<WindowSpec<S>> for AnyWindowSpec {
@@ -121,19 +116,14 @@ trait ErasedWindow {
         wake: crate::tooling::HeadlessWake,
     ) -> crate::tooling::HostedWindow;
     fn desktop(self: Box<Self>, args: &crate::tooling::Args, selected: bool, scale: f32) -> Box<dyn crate::desktop::Member>;
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     fn has_dev_state(&self) -> bool;
-    #[cfg(not(target_arch = "wasm32"))]
     fn start(self: Box<Self>, inherited: crate::tooling::Args, cx: crate::window::Start<'_>) -> Option<Box<dyn crate::window::AnyHost>>;
-    #[cfg(target_arch = "wasm32")]
-    fn into_web_island(self: Box<Self>) -> Result<crate::platform::web::PendingIsland, String>;
 }
 
 struct Erased<S: 'static> {
     spec: WindowSpec<S>,
-    #[cfg_attr(all(target_arch = "wasm32", not(any(feature = "tooling", debug_assertions))), allow(dead_code))]
     handle: Option<crate::WindowHandle>,
-    #[cfg_attr(all(target_arch = "wasm32", not(any(feature = "tooling", debug_assertions))), allow(dead_code))]
     secondary: bool,
 }
 
@@ -174,30 +164,17 @@ impl<S: 'static> ErasedWindow for Erased<S> {
         let Erased { spec, handle, secondary } = *self;
         Box::new(crate::desktop::Window::new(spec, handle, args, selected, !secondary, scale))
     }
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     fn has_dev_state(&self) -> bool { self.spec.app.dev_state.is_some() }
-    #[cfg(not(target_arch = "wasm32"))]
     fn start(self: Box<Self>, inherited: crate::tooling::Args, cx: crate::window::Start<'_>) -> Option<Box<dyn crate::window::AnyHost>> {
         let inherited = secondary_args(self.secondary, &self.spec.key, inherited);
         crate::window::start(self.spec, self.handle, !self.secondary, inherited, cx)
-    }
-    #[cfg(target_arch = "wasm32")]
-    fn into_web_island(self: Box<Self>) -> Result<crate::platform::web::PendingIsland, String> {
-        let Erased { mut spec, .. } = *self;
-        let Some(canvas_id) = spec.app.canvas_id.clone() else {
-            return Err("web extra windows require WindowSpec::canvas_id; in-canvas windows are unsupported".into());
-        };
-        spec.app.window_options = spec.options;
-        let control = crate::app::IslandControl::new(canvas_id.clone());
-        crate::platform::web::pending_island_from_app(canvas_id, spec.key, spec.app, control, false)
     }
 }
 
 struct ErasedShared<S: 'static> {
     spec: super::SharedWindowSpec<S>,
-    #[cfg_attr(all(target_arch = "wasm32", not(any(feature = "tooling", debug_assertions))), allow(dead_code))]
     shared_state: std::rc::Rc<crate::runtime::SharedState<S>>,
-    #[cfg_attr(all(target_arch = "wasm32", not(any(feature = "tooling", debug_assertions))), allow(dead_code))]
     handle: crate::WindowHandle,
 }
 
@@ -239,20 +216,14 @@ impl<S: 'static> ErasedWindow for ErasedShared<S> {
         let ErasedShared { spec, shared_state, handle } = *self;
         Box::new(crate::desktop::Window::new_shared(spec, shared_state, handle, args, selected, scale))
     }
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     fn has_dev_state(&self) -> bool { false }
-    #[cfg(not(target_arch = "wasm32"))]
     fn start(self: Box<Self>, inherited: crate::tooling::Args, cx: crate::window::Start<'_>) -> Option<Box<dyn crate::window::AnyHost>> {
         let inherited = secondary_args(true, &self.spec.key, inherited);
         crate::window::start_shared(self.spec, self.shared_state, self.handle, inherited, cx)
     }
-    #[cfg(target_arch = "wasm32")]
-    fn into_web_island(self: Box<Self>) -> Result<crate::platform::web::PendingIsland, String> {
-        Err("shared native windows are unsupported on web; use App::web_island or WebIsland".into())
-    }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn secondary_args(secondary: bool, key: &str, mut inherited: crate::tooling::Args) -> crate::tooling::Args {
     // A secondary window is not what --scene or --size describe unless --window selects it.
     if secondary && inherited.window.as_deref() != Some(key) {

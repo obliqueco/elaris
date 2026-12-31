@@ -26,7 +26,6 @@ pub enum WheelDelta {
 }
 
 impl WheelDelta {
-    #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     pub(crate) fn is_finite(self) -> bool {
         match self {
@@ -114,7 +113,6 @@ impl PointerInput {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     pub(crate) fn is_finite(self) -> bool {
         match self {

@@ -247,7 +247,6 @@ fn virtual_desktop_window_scales_input_by_zoom_and_releases_keys_on_hide() {
     assert_eq!(w.rt_mut::<S>().state.focus_lost, 1, "hiding a virtual desktop window must emit keys_lost");
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn uniform_layout_matches_wgsl() {
     use std::mem::{offset_of, size_of};

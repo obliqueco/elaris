@@ -7,7 +7,6 @@ use super::*;
 /// remains alive. When another loop-keeping host stays alive or one has already created a window,
 /// a finished host's startup error is logged to stderr; otherwise the first error is stored in
 /// `startup_error` so `run` / `try_run` returns it.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn collect_startup_errors(
     hosts: &mut [Option<Box<dyn AnyHost>>],
     any_shown: &mut bool,
@@ -29,7 +28,6 @@ pub(super) fn collect_startup_errors(
 
 /// Builds every host, attaching its shortcut and menu guards, before any resumes: a window's
 /// first updates drain on resume and may register on a later window.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn start_all<T, H>(items: Vec<T>, mut build: impl FnMut(usize, T) -> Option<H>, resume: impl FnMut(&mut H)) -> Vec<Option<H>> {
     let mut hosts: Vec<_> = items.into_iter().enumerate().map(|(slot, item)| build(slot, item)).collect();
     hosts.iter_mut().flatten().for_each(resume);
@@ -38,7 +36,6 @@ pub(super) fn start_all<T, H>(items: Vec<T>, mut build: impl FnMut(usize, T) -> 
 
 pub(super) type Factory = Box<dyn FnOnce(&[Display]) -> Vec<AnyWindowSpec>>;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) struct Windows {
     pub(super) factory: Option<Factory>,
     pub(super) args: Args,
@@ -73,7 +70,6 @@ pub(super) struct Windows {
     #[cfg(debug_assertions)]
     pub(super) dev_state: Option<dev_state::DevStateBridge>,
 }
-#[cfg(not(target_arch = "wasm32"))]
 impl Windows {
     /// On macOS, catches panics before they cross winit's `extern "C"` AppKit delegate or view
     /// boundary, skips subsequent callbacks, and requests loop exit so `run` re-raises the
@@ -189,10 +185,7 @@ impl Windows {
         }
         let _ = collect_startup_errors(&mut self.hosts, &mut self.any_shown, &mut self.startup_error);
         let ok = self.startup_error.is_none();
-        #[cfg(not(target_arch = "wasm32"))]
         let fast_exit = ok && crate::quit::fast_exit_hook().is_some();
-        #[cfg(target_arch = "wasm32")]
-        let fast_exit = false;
         let exiting = event_loop.exiting();
         let no_main = !self.hosts.iter().flatten().any(|h| h.keeps_loop() && !h.finished());
         if no_main && !exiting {
@@ -268,7 +261,6 @@ impl Windows {
 }
 
 /// What a window needs from the shell to start, whatever its state type.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct Start<'a> {
     pub(super) proxy: EventLoopProxy<WakeEvent>,
     pub(super) slot: usize,
@@ -283,7 +275,6 @@ pub(crate) struct Start<'a> {
     pub(super) dev_states: &'a mut std::collections::HashMap<String, Vec<u8>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Start<'_> {
     fn inherit_args(&self, mut inherited: Args) -> Args {
         if inherited.native && !self.traced {
@@ -295,7 +286,6 @@ impl Start<'_> {
 }
 
 /// Starts one window's host, or renders it headless when its own arguments ask for that.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn start<S: 'static>(mut spec: WindowSpec<S>, handle: Option<WindowHandle>, keeps_loop: bool, inherited: Args, cx: Start<'_>) -> Option<Box<dyn AnyHost>> {
     let args = spec.app.resolve_args(cx.inherit_args(inherited));
     #[cfg(not(any(feature = "tooling", debug_assertions)))]
@@ -311,7 +301,6 @@ pub(crate) fn start<S: 'static>(mut spec: WindowSpec<S>, handle: Option<WindowHa
 }
 
 /// Starts a secondary native window sharing `shared_state` with its primary window.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn start_shared<S: 'static>(
     spec: crate::SharedWindowSpec<S>,
     shared_state: Rc<crate::runtime::SharedState<S>>,

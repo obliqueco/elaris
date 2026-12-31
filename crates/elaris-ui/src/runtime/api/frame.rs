@@ -184,7 +184,7 @@ impl<S: 'static> Runtime<S> {
         core.content_height(&app)
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     pub(crate) fn measure_content(&mut self) -> (f32, f32) {
         let (core, app) = self.split_mut();
         core.measure_content(&app)

@@ -4,7 +4,7 @@
 //! turning icon leaf (`LoopKind::Rotation`, outside any cached, turned or self-isolated layer),
 //! and a shimmer's sliding window (`slide.rs`). A step samples the loops into those instances, and
 //! nothing else runs. Every paint starts the record again. The host draws only what changed
-//! (`Renderer::arm_cycle` on the web, `Renderer::arm_loop` in a window).
+//! (`Renderer::arm_loop`).
 
 use super::*;
 
@@ -186,7 +186,6 @@ pub(crate) fn checking() -> bool {
 
 impl RuntimeCore {
     /// The paint the instances come from, and the instances a loop-only step changes (ascending).
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn cycle_paint(&self) -> (u64, Vec<u32>) {
         let c = &self.paint.keep.cycles;
         (c.paint, c.slots.iter().map(|s| s.at as u32).collect())
@@ -200,7 +199,6 @@ impl RuntimeCore {
     /// A loop's wake on a window that otherwise rests: samples the cycles into their slots of
     /// the last paint, and nothing else runs. False, for an ordinary frame, when anything else
     /// is due: another deadline, the app's timer, input, a commit, a changed scene.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn paint_cycle_tick(&mut self) -> bool {
         let Some((due, _)) = self.motion.loop_wake() else { return false };
         let wall = self.now_clock();

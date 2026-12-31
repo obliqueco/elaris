@@ -342,7 +342,6 @@ fn svg_refuses_use_fanout_and_deep_nesting_including_comments_and_entities() {
         .unwrap();
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn svg_refuses_local_file_references_and_file_loader_rejects_non_regular_paths() {
     let dir = std::env::temp_dir().join(format!("rune-svg-local-{}", std::process::id()));

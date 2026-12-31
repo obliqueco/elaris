@@ -5,11 +5,9 @@
 //! device has taken it. One it refused is dropped and not built again, and frames draw without
 //! it: an isolated group straight into its parent, a dissolve as source-over, a blur unblurred.
 //!
-//! A native device answers at once. A browser's error scopes answer a little later, so on the
-//! web a frame or two draw that fallback while the answer comes (`Renderer::checking_gpu`).
+//! The device answers at once.
 
-use std::sync::{Arc, Mutex};
-use crate::machine::{Attempt, Effects, Seq};
+use crate::machine::Effects;
 use super::{Blend, Renderer, layer_blur, layers::FORMAT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,25 +20,11 @@ pub(super) enum Feature {
     LayerBlur,
 }
 
-/// A browser's answer to a check, once it comes: the error it caught, or none.
-pub(super) type Answer = Arc<Mutex<Option<Option<String>>>>;
-
-/// What the device said about a build.
-pub(super) enum Verdict {
-    /// It answered at once: the error it caught, or none.
-    Now(Option<String>),
-    /// It will answer here.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    Later(Answer),
-}
-
 #[derive(Default)]
 pub(super) enum Health {
     /// Not built.
     #[default]
     Untried,
-    /// Built; waiting on the browser to say whether the device took it.
-    Checking { attempt: Attempt, answer: Answer },
     /// The device took it.
     Working,
     /// The device refused it: dropped, and not built again for this shader.
@@ -50,10 +34,8 @@ pub(super) enum Health {
 pub(super) enum Event {
     /// A frame needs it.
     Wanted,
-    /// It was built, with what the device said.
-    Built(Verdict),
-    /// The browser answered the check `attempt`.
-    Answered { attempt: Attempt, error: Option<String> },
+    /// It was built, with the error the device's scopes caught, or none.
+    Built(Option<String>),
     /// The uber shader changed (`variant::Uber`); what was built from the old one goes.
     ShaderChanged,
 }
@@ -69,15 +51,10 @@ pub(super) enum Effect {
 }
 
 impl Health {
-    pub(super) fn step(&mut self, seq: &mut Seq, event: Event) -> Effects<Effect> {
+    pub(super) fn step(&mut self, event: Event) -> Effects<Effect> {
         match (&*self, event) {
             (Health::Untried, Event::Wanted) => Effects::one(Effect::Build),
-            (Health::Untried, Event::Built(Verdict::Later(answer))) => {
-                *self = Health::Checking { attempt: seq.next(), answer };
-                Effects::none()
-            }
-            (Health::Untried, Event::Built(Verdict::Now(error))) => self.settle(error),
-            (Health::Checking { attempt, .. }, Event::Answered { attempt: answered, error }) if *attempt == answered => self.settle(error),
+            (Health::Untried, Event::Built(error)) => self.settle(error),
             (Health::Untried, Event::ShaderChanged) => Effects::none(),
             (_, Event::ShaderChanged) => {
                 *self = Health::Untried;
@@ -95,19 +72,11 @@ impl Health {
     }
 
     pub(super) fn working(&self) -> bool { matches!(self, Health::Working) }
-
-    /// The browser's answer to the check under way, if it has come.
-    fn answered(&self) -> Option<Event> {
-        let Health::Checking { attempt, answer } = self else { return None };
-        let error = answer.lock().unwrap_or_else(|e| e.into_inner()).take()?;
-        Some(Event::Answered { attempt: *attempt, error })
-    }
 }
 
 /// The renderer's breakers, one per lazily built feature.
 #[derive(Default)]
 pub(super) struct Breakers {
-    seq: Seq,
     isolation: Health,
     plus_lighter: Health,
     layer_blur: Health,
@@ -131,56 +100,16 @@ impl Breakers {
             Feature::PlusLighter => &mut self.plus_lighter,
             Feature::LayerBlur => &mut self.layer_blur,
         };
-        health.step(&mut self.seq, event)
-    }
-
-    /// Whether a check is waiting on the browser, which wakes the web host when answered.
-    pub(super) fn checking(&self) -> bool {
-        [&self.isolation, &self.plus_lighter, &self.layer_blur].iter().any(|h| matches!(h, Health::Checking { .. }))
-    }
-
-    /// Non-destructive check for whether any pending browser check already has an answer.
-    #[cfg(target_arch = "wasm32")]
-    pub(super) fn has_answer(&self) -> bool {
-        [&self.isolation, &self.plus_lighter, &self.layer_blur].iter().any(|h| {
-            matches!(h, Health::Checking { answer, .. } if answer.lock().unwrap_or_else(|e| e.into_inner()).is_some())
-        })
+        health.step(event)
     }
 }
 
 const FEATURES: [Feature; 3] = [Feature::Isolation, Feature::PlusLighter, Feature::LayerBlur];
 
 impl Renderer {
-    /// Whether an async browser error-scope check (primary uber shader or lazy feature breaker)
-    /// is still waiting for `popErrorScope()` to resolve.
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-    pub(crate) fn checking_gpu(&self) -> bool {
-        self.breakers.checking()
-            || self.uber_check.checking()
-            || self.layers.element_shaders.as_ref().is_some_and(super::element_shader::Cache::checking)
-    }
-
-    /// Advances any lazy feature breakers whose async browser error-scope check has answered,
-    /// without encoding a GPU frame. Returns `true` when at least one breaker settled.
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-    pub(crate) fn poll_breaker_checks(&mut self, device: &wgpu::Device) -> bool {
-        let mut settled = false;
-        for feature in FEATURES {
-            if let Some(answer) = self.breakers.health(feature).answered() {
-                self.run_breaker(device, feature, answer);
-                settled = true;
-            }
-        }
-        if let Some(cache) = &mut self.layers.element_shaders {
-            settled |= cache.poll_checks();
-        }
-        settled
-    }
-
-    /// Takes the answers that came since the last frame, then builds what `wanted` needs.
+    /// Builds and checks what `wanted` needs.
     pub(super) fn check_features(&mut self, device: &wgpu::Device, wanted: impl Fn(Feature) -> bool) {
         for feature in FEATURES {
-            if let Some(answer) = self.breakers.health(feature).answered() { self.run_breaker(device, feature, answer); }
             if wanted(feature) { self.run_breaker(device, feature, Event::Wanted); }
         }
     }
@@ -198,16 +127,11 @@ impl Renderer {
         while let Some(effect) = queue.pop_front() {
             match effect {
                 Effect::Build => {
-                    #[cfg(target_arch = "wasm32")]
-                    let wake = self.uber_check_wake.clone();
-                    let verdict = self.harvest_warmed_feature(device, feature)
+                    let error = self.harvest_warmed_feature(device, feature)
                         .unwrap_or_else(|| {
-                            #[cfg(target_arch = "wasm32")]
-                            { checked(device, &wake, || self.build_feature(device, feature)) }
-                            #[cfg(not(target_arch = "wasm32"))]
-                            { checked(device, || self.build_feature(device, feature)) }
+                            checked(device, || self.build_feature(device, feature))
                         });
-                    queue.extend(self.breakers.step(feature, Event::Built(verdict)));
+                    queue.extend(self.breakers.step(feature, Event::Built(error)));
                 }
                 Effect::Drop => self.drop_feature(feature),
                 Effect::Report(why) => report(device, feature, &why),
@@ -257,31 +181,11 @@ impl Renderer {
     }
 }
 
-/// Runs `build` inside synchronous error scopes (`wgpu-core`, shared by native and WebGL2),
-/// unconditionally popping all three scopes in reverse order.
-fn checked_sync_scopes(device: &wgpu::Device, build: impl FnOnce()) -> Verdict {
+/// Runs `build` inside error scopes for validation, out-of-memory and internal errors, and
+/// returns the error they caught, if any.
+fn checked(device: &wgpu::Device, build: impl FnOnce()) -> Option<String> {
     let ((), errors) = elaris_ui_gpu::health::with_error_scopes(device, build);
-    let error = errors.internal.or(errors.memory).or(errors.validation);
-    Verdict::Now(error.map(|e| e.to_string()))
-}
-
-/// Runs `build` inside error scopes for validation, out-of-memory and internal errors.
-#[cfg(not(target_arch = "wasm32"))]
-fn checked(device: &wgpu::Device, build: impl FnOnce()) -> Verdict {
-    checked_sync_scopes(device, build)
-}
-
-/// Runs `build` inside the browser's error scopes, which answer later. wgpu's own scopes would
-/// panic on an internal error (`platform::web::health`). On WebGL2 (`wgpu-core`, no JS
-/// `GPUDevice`), wgpu's thread-local scopes resolve synchronously so refused optional pipelines
-/// (such as `Rgba16Float` layers where half-float render targets are absent) still fall back.
-#[cfg(target_arch = "wasm32")]
-fn checked(device: &wgpu::Device, wake: &super::shader_check::WakeSlot, build: impl FnOnce()) -> Verdict {
-    let Some(scopes) = crate::platform::web::health::Scopes::push(device) else {
-        return checked_sync_scopes(device, build);
-    };
-    build();
-    Verdict::Later(super::shader_check::pop_scope_answer(scopes, wake))
+    errors.internal.or(errors.memory).or(errors.validation).map(|e| e.to_string())
 }
 
 fn report(device: &wgpu::Device, feature: Feature, why: &str) {
@@ -290,9 +194,6 @@ fn report(device: &wgpu::Device, feature: Feature, why: &str) {
         Feature::PlusLighter => "plus-lighter layers draw source-over",
         Feature::LayerBlur => "layers draw unblurred",
     };
-    #[cfg(target_arch = "wasm32")]
-    web_sys::console::error_1(&format!("rune: a pipeline the GPU refused ({why}) on {}; {fallback}", crate::platform::web::health::summary(device)).into());
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = device;
         eprintln!("rune: a pipeline the GPU refused ({why}); {fallback}");

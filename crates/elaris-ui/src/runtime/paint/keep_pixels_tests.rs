@@ -207,7 +207,6 @@ fn pixels_update_size_change_clear_and_reload_repaint_cleanly() {
 #[test]
 fn empty_and_animated_pixels_stay_uncopyable_until_still() {
     // Minimal 1x1 2-frame infinite-loop GIF (red 100ms, green 100ms).
-    #[cfg(not(target_arch = "wasm32"))]
     const TWO_FRAME_GIF: &[u8] = &[
         0x47, 0x49, 0x46, 0x38, 0x39, 0x61, // GIF89a
         0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, // 1x1, GCT size 2
@@ -245,15 +244,12 @@ fn empty_and_animated_pixels_stay_uncopyable_until_still() {
 
     let loading = Pixels::new();
     let still = solid_pixels(4, 4, [10, 20, 30, 255]);
-    #[cfg(not(target_arch = "wasm32"))]
     let anim = {
         let cache = crate::ImageCache::new(std::sync::Arc::new(|| {}));
         let img = cache.load(TWO_FRAME_GIF.to_vec());
         img.wait().expect("2-frame GIF decodes");
         img.pixels().clone()
     };
-    #[cfg(target_arch = "wasm32")]
-    let anim = Pixels::new();
 
     let mut rt = Runtime::new(
         State { loading: loading.clone(), still, anim },
@@ -269,11 +265,9 @@ fn empty_and_animated_pixels_stay_uncopyable_until_still() {
     assert!(!rt.core().paint.keep.recs[idx(&rt, "anim")].keep, "animated pixels stays unkeepable");
 
     rt.core_mut().paint.keep.force_copy = true;
-    #[cfg(not(target_arch = "wasm32"))]
     let copies_before_anim = rt.core().images.copies;
     // Advance past frame 0's 100ms delay so frame 1 of the animation copies in.
     rt.frame(0.15);
-    #[cfg(not(target_arch = "wasm32"))]
     assert!(rt.core().images.copies > copies_before_anim, "animation must advance even with force_copy");
 
     // Once loading finishes, the image appears and becomes keepable.
@@ -586,7 +580,6 @@ fn scroll_shifted_check_suppresses_pixels_toctou_and_keeps_genuine_mismatch() {
     assert_eq!(rt.core().paint.keep.verify_mismatches, 1);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn threaded_pixels_updates_produce_zero_paint_keep_mismatches() {
     use std::sync::{

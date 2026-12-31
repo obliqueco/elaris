@@ -23,7 +23,6 @@ fn fallback_instance_descriptor_allows_noncompliant_adapters() {
     assert!(!desc.flags.contains(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn required_device_limits_falls_back_to_downlevel_for_16k_uniform_buffer_adapters() {
     let mut gles_like = wgpu::Limits::default();
@@ -44,7 +43,6 @@ fn required_device_limits_falls_back_to_downlevel_for_16k_uniform_buffer_adapter
     assert!(desktop.max_non_sampler_bindings <= 65_536);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn required_device_limits_uses_adapter_buffer_sizes_within_adapter_caps() {
     const MIB: u64 = 1 << 20;
@@ -75,34 +73,6 @@ fn required_device_limits_uses_adapter_buffer_sizes_within_adapter_caps() {
 }
 
 #[test]
-fn web_required_limits_use_adapter_buffer_sizes_within_adapter_caps() {
-    const MIB: u64 = 1 << 20;
-    const GIB: u64 = 1 << 30;
-
-    let mut webgpu = wgpu::Limits::default();
-    #[allow(clippy::field_reassign_with_default, reason = "wgpu::Limits is non_exhaustive: it can't be a literal")]
-    {
-        webgpu.max_buffer_size = GIB;
-    }
-    webgpu.max_storage_buffer_binding_size = 512 * MIB;
-    let requested = Gpu::webgpu_required_limits(&webgpu);
-    assert_eq!(requested.max_buffer_size, GIB);
-    assert_eq!(requested.max_storage_buffer_binding_size, 512 * MIB);
-    assert!(requested.check_limits(&webgpu));
-
-    for buf in [128 * MIB, 2 * GIB] {
-        let mut webgl2 = wgpu::Limits::downlevel_webgl2_defaults();
-        webgl2.max_buffer_size = buf;
-        webgl2.max_storage_buffer_binding_size = 0;
-        let requested = Gpu::webgl2_required_limits(&webgl2);
-        assert_eq!(requested.max_buffer_size, buf);
-        assert_eq!(requested.max_storage_buffer_binding_size, 0);
-        assert!(requested.check_limits(&webgl2));
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
 fn headless_device_exposes_adapter_buffer_size_limits() {
     let Some(gpu) = Gpu::test_headless() else { return };
     let adapter = gpu.adapter.limits();
@@ -111,7 +81,6 @@ fn headless_device_exposes_adapter_buffer_size_limits() {
     assert_eq!(device.max_storage_buffer_binding_size, adapter.max_storage_buffer_binding_size);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore]
 fn dx12_presentation_system_env_child() {
@@ -141,7 +110,6 @@ fn dx12_presentation_system_env_child() {
 /// to DirectComposition (`DxgiFromVisual`), `hwnd` selects a plain HWND swap chain
 /// (`DxgiFromHwnd`) and enumerates DX12 adapters offscreen on Windows, and `visual` selects
 /// DirectComposition explicitly.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn dx12_presentation_system_env_override_selects_hwnd_or_visual() {
     let exe = std::env::current_exe().expect("test binary path");
@@ -218,7 +186,6 @@ fn select_wgpu_instance_keeps_compliant_when_neither_has_adapters() {
 /// Real offscreen multi-adapter fallback test (no native window): refusing every hardware
 /// adapter with `SurfaceRefused` walks remaining hardware adapters before WARP (`DeviceType::Cpu`)
 /// and drops/recreates the surface between attempts.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn surface_refused_falls_back_across_real_adapters_hardware_before_software() {
     use crate::gpu::fallback::{Failure, Policy};
@@ -271,7 +238,6 @@ fn surface_refused_falls_back_across_real_adapters_hardware_before_software() {
 /// Launch-speed guarantee on real Windows: when the first adapter succeeds, no fallback adapters
 /// are tried, `make_surface` is never called a second time, and the default swap-chain kind stays
 /// DirectComposition (`DxgiFromVisual`).
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn happy_path_first_adapter_does_no_fallback_work() {
     use crate::gpu::fallback::Policy;
@@ -298,7 +264,6 @@ fn happy_path_first_adapter_does_no_fallback_work() {
 
 /// Transient OOM, device loss, and pinned (named) adapter failures never switch to another
 /// adapter.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn transient_and_pinned_failures_do_not_switch_real_adapters() {
     use crate::gpu::fallback::{Failure, Policy};
@@ -332,7 +297,6 @@ fn transient_and_pinned_failures_do_not_switch_real_adapters() {
 /// switch), the chain walks every adapter, preserves `Failure::SurfaceRefused` and the first
 /// error, and `Host::create` hands it (with the Wine hint when under Wine) to `Life::fail_create`
 /// / `run()` (PR #1762) with no blank window and no panic.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn exhausting_every_real_adapter_returns_first_error() {
     use crate::gpu::fallback::{Failure, Policy};
@@ -451,7 +415,6 @@ fn configure_error_classification_separates_oom_from_refusal() {
 /// Real `wgpu-core` device check for the shared `elaris_ui_gpu::health::with_error_scopes` helper:
 /// captures a validation error without panicking on pop order and leaves no open scope on the
 /// device afterwards.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn with_error_scopes_captures_error_and_leaves_real_device_stack_clean() {
     let Some(gpu) = Gpu::test_headless_or_noop() else { return };
@@ -486,7 +449,6 @@ fn window_redirection_bitmap_omitted_on_plain_hwnd_swapchain() {
 /// Real offscreen multi-adapter fallback test: when the first hardware adapter(s) reject Rune's
 /// last-resort Classic shader, the chain moves on across remaining hardware adapters before
 /// software rendering (WARP / CPU), and the fallback adapter builds a working renderer.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn rejected_classic_shader_falls_back_across_real_adapters_hardware_before_software() {
     use crate::gpu::fallback::Policy;
@@ -534,7 +496,6 @@ fn rejected_classic_shader_falls_back_across_real_adapters_hardware_before_softw
 
 /// A named (`Policy::Pinned`) adapter that rejects the last-resort shader is never replaced: its
 /// failure goes straight to the error without enumerating other adapters.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn pinned_adapter_rejected_shader_is_not_replaced() {
     use crate::gpu::fallback::{Failure, Policy};
@@ -566,7 +527,6 @@ fn pinned_adapter_rejected_shader_is_not_replaced() {
 
 /// When every adapter rejects the last-resort shader, the chain returns the first error so
 /// `Host::create` records `AppHandle::window_error` and ends `App::try_run` with the error.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn exhausting_every_adapter_on_rejected_shader_reaches_window_error_and_try_run() {
     use crate::gpu::fallback::{Failure, Policy};
@@ -606,7 +566,6 @@ fn exhausting_every_adapter_on_rejected_shader_reaches_window_error_and_try_run(
     assert_eq!(run_result, Err(startup_error));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore]
 fn headless_run_rejected_shader_child() {
@@ -624,7 +583,6 @@ fn headless_run_rejected_shader_child() {
 
 /// Fallible headless entry points (`App::try_run`, `try_run_windows_with_args`) return `Err`
 /// instead of ending the test process when GPU/shader setup fails.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn try_run_headless_returns_error_instead_of_exiting_process() {
     use super::super::shader_check;
@@ -651,7 +609,6 @@ fn try_run_headless_returns_error_instead_of_exiting_process() {
 
 /// A headless run whose every adapter rejects the last-resort shader exits non-zero with the
 /// shader error on stderr instead of writing a blank image or panicking.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn headless_run_exits_nonzero_when_every_adapter_rejects_classic_shader() {
     if !Gpu::test_adapter_available() { return; }
@@ -687,7 +644,6 @@ fn headless_run_exits_nonzero_when_every_adapter_rejects_classic_shader() {
 /// Simulates a Linux direct-driver instance whose single driver cannot serve a surface: when
 /// `pick_first_adapter` finds no usable adapter on the restricted instance, the fallback chain
 /// widens once to the unlimited instance, recreates the surface, and succeeds.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn direct_driver_pick_failure_widens_once_to_unlimited_instance() {
     use crate::gpu::fallback::Policy;
@@ -717,7 +673,6 @@ fn direct_driver_pick_failure_widens_once_to_unlimited_instance() {
 /// When all adapters on a direct-driver instance refuse configuration with `SurfaceRefused`,
 /// the fallback chain widens once to the unlimited instance (skipping already-tried adapters),
 /// and never loops or widens on transient (`OutOfMemory`/`DeviceLost`) or `Pinned` failures.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn direct_driver_surface_refused_widens_once_and_never_widens_on_stop_or_happy_path() {
     use crate::gpu::fallback::{Failure, Policy};
@@ -837,7 +792,6 @@ fn apply_gpu_memory_policy_chooses_before_invalidating_and_skips_when_unchanged(
 /// CPU-only or unified-memory Vulkan adapters (such as Mesa llvmpipe), `DEVICE_LOCAL` memory
 /// types are also `HOST_VISIBLE`, so `gpu-allocator` allocates from the host block size (half
 /// the device block size, clamped to 4 MiB..=256 MiB).
-#[cfg(not(target_arch = "wasm32"))]
 fn expected_memory_block_matches(
     backend: wgpu::Backend,
     device_type: wgpu::DeviceType,
@@ -851,7 +805,6 @@ fn expected_memory_block_matches(
             && actual == host_block)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn expected_memory_block_matches_allows_host_block_only_on_non_discrete_vulkan() {
     use wgpu::{Backend, DeviceType};
@@ -877,7 +830,6 @@ fn expected_memory_block_matches_allows_host_block_only_on_non_discrete_vulkan()
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore]
 fn gpu_memory_policy_child() {
@@ -963,7 +915,6 @@ fn gpu_memory_policy_child() {
 /// `set_gpu_memory_policy` and `App::gpu_memory_policy` apply `Manual` (4..8 MiB, with larger
 /// dedicated resources still succeeding) and `Performance` to created devices, and changing the
 /// policy discards a parked warm-up device.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn gpu_memory_policy_reaches_offscreen_device_and_invalidates_parked_gpu() {
     let exe = std::env::current_exe().expect("test binary path");

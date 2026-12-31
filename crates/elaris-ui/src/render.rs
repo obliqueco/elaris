@@ -24,40 +24,29 @@ mod pass;
 mod pipelines;
 mod renderer_kind;
 // The kept frame it checks exists on every desktop target (`damaged`).
-#[cfg(not(target_arch = "wasm32"))]
 mod pixel_check;
 #[cfg(target_os = "macos")]
 mod prewarm;
-#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+#[cfg(not(target_os = "macos"))]
 #[path = "render/warm.rs"]
 mod prewarm;
-#[cfg(target_arch = "wasm32")]
-mod prewarm {
-    pub(super) fn start() {}
-    pub(super) fn discard() {}
-}
 mod shader_check;
 mod surface_setup;
 mod uber_wgsl;
 mod upload;
 mod variant;
-#[cfg(any(target_os = "linux", all(test, not(target_arch = "wasm32"))))]
+#[cfg(any(target_os = "linux", test))]
 mod vulkan_icd;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod warm_machine;
 pub(crate) mod warmup;
-#[cfg(test)]
-mod wgsl_minify;
 #[cfg(target_os = "macos")]
 mod windfoil_metallib;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod csd_corners;
 pub(crate) mod gpu_events;
 pub(crate) mod layer_blur;
 pub(crate) mod subtree_readback;
 pub(crate) mod surface_alpha;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod translucency;
 
 pub mod cpu_boot;
@@ -79,7 +68,7 @@ mod image_tests;
 mod native_surface;
 #[cfg(test)]
 mod opacity_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod paint_order_tests;
 #[cfg(test)]
 mod prewarm_tests;
@@ -88,29 +77,21 @@ pub(crate) use prewarm_tests::lock_prewarm_for_test;
 #[cfg(test)]
 #[path = "render/warm_tests.rs"]
 mod warm_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod webgl_shader_tests;
 
 use pass::{ActivePass, Backdrop};
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use damaged::KeptDraw;
 pub(crate) use damaged::{MAX_RECTS, supports_clear};
 pub(crate) use shader_check::ShaderError;
 pub(crate) use surface_setup::SurfaceSetupError;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use surface_setup::format_window_setup_error;
 #[cfg(target_os = "windows")]
 pub(crate) use surface_setup::with_wine_hwnd_hint;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use device::cancel_prewarm;
 pub(crate) use device::choose_gpu_backend;
 pub(crate) use device::discard_prewarm;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use device::reopen_prewarm;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use device::shutdown_prewarm;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use warm_machine::ShutdownOutcome;
 pub(crate) use instance::Globals;
 pub(crate) use instance::INSTANCE_WORDS;
@@ -123,9 +104,7 @@ pub(crate) use instance::unpack_u64_f32;
 pub(crate) use instance::word;
 pub(crate) use element_shader::{ElementShaderDraw, LAYER_SHADER_PARAM};
 pub(crate) use layers::MAX_CACHE_DIM;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use warmup::park_gpu;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use warmup::surface_gpu;
 #[cfg(target_os = "linux")]
 pub(crate) use warmup::{warm_gpu_made, warm_gpu_then};
@@ -183,7 +162,6 @@ pub(crate) const ATLAS_START_ROWS: u32 = 256;
 
 /// `RUNE_LOOP_CHECK=2` found a picture that differed from the whole frame's (`pixel_check`), so the
 /// process's exit code is 3.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn loop_pixel_check_failed() -> bool {
     pixel_check::failed()
 }
@@ -336,11 +314,11 @@ pub struct Renderer {
     effect_warm: effect_warm::EffectWarm,
     first_frame_submitted: std::sync::atomic::AtomicBool,
     surfaces: Option<crate::native_surface::SurfaceRenderer>,
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     gpu_timestamp_timer: Option<crate::native_surface::GpuTimestampTimer>,
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     gpu_timestamp_attempted: bool,
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     gpu_timestamp_frame: Option<crate::native_surface::GpuTimestampFrame>,
     /// Per-device native surface texture importer for compositors (`surface_texture`), adopted
     /// into `surfaces` if a view also draws `El::native_surface`.
@@ -403,10 +381,6 @@ pub struct Renderer {
     breakers: breaker::Breakers,
     /// Health of the primary uber shader and pipeline (`shader_check`), tracking async WebGPU
     /// error scopes on the web.
-    uber_check: shader_check::UberCheck,
-    uber_check_seq: crate::machine::Seq,
-    #[cfg(target_arch = "wasm32")]
-    uber_check_wake: shader_check::WakeSlot,
     uploads: upload::Uploads,
     /// Atlas fills `prepare` staged, recorded into the frame's encoder with the uploads.
     fills: std::sync::Mutex<Option<fill::PendingFills>>,
@@ -422,7 +396,7 @@ pub struct Renderer {
     /// The kept frame and the rectangles the next `draw` may redraw alone (`damaged`).
     damage: std::sync::Mutex<damaged::DamageState>,
     /// Current frame wants the native surface renderer's bounded render-pass timestamp slot.
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     gpu_timing_requested: bool,
 }
 

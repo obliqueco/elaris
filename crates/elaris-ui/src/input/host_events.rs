@@ -1,8 +1,6 @@
-//! Shared event translation used by desktop windows (`window::host`), window-backed overlays
-//! (`overlay`) and the web host (`platform::web`), so input units, modifiers, gestures, IME and
-//! keyboard routing stay identical across hosts. Host-neutral `*_core` functions operate on plain
-//! Rune values so both winit and DOM-bridge callers share one translation and unit tests run
-//! natively.
+//! Shared event translation used by desktop windows (`window::host`) and window-backed overlays
+//! (`overlay`), so input units, modifiers, gestures, IME and keyboard routing stay identical across
+//! hosts. The `*_core` functions operate on plain Rune values so unit tests run without a window.
 
 use std::ops::Range;
 
@@ -61,173 +59,6 @@ pub(crate) enum WheelOutcome {
     Ignored,
 }
 
-/// Host-neutral mouse button input at view point `(x, y)`.
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub(crate) struct MouseButtonInput {
-    pub x: f32,
-    pub y: f32,
-    pub button: crate::PointerButton,
-    pub pressed: bool,
-    pub mods: crate::Mods,
-    pub ctrl_click_is_secondary: bool,
-    pub queue_mods_on_primary_down: bool,
-}
-
-/// Resolved mouse button action after macOS Ctrl+click mapping.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub(crate) enum ButtonAction {
-    PrimaryDown,
-    PrimaryUp,
-    SecondaryDown,
-    SecondaryUp,
-    OtherDown(crate::PointerButton),
-    OtherUp(crate::PointerButton),
-}
-
-/// Converts physical surface pixels into view points (dividing by `rt.input_scale()` = scale × zoom).
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub(crate) fn physical_point(rt: &RuntimeCore, x: f64, y: f64) -> (f32, f32) {
-    let scale = rt.input_scale();
-    (x as f32 / scale, y as f32 / scale)
-}
-
-/// Converts logical window points (CSS pixels on web) into view points (dividing by `rt.zoom()`).
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub(crate) fn window_point(rt: &RuntimeCore, x: f32, y: f32) -> (f32, f32) {
-    let zoom = rt.zoom();
-    (x / zoom, y / zoom)
-}
-
-/// Classifies a mouse button press/release, turning primary Ctrl+click into a secondary click
-/// when `ctrl_click_is_secondary` is true (macOS) and pairing its release via `control_click`.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub(crate) fn mouse_button_action(
-    button: crate::PointerButton,
-    pressed: bool,
-    ctrl_held: bool,
-    ctrl_click_is_secondary: bool,
-    control_click: &mut bool,
-) -> ButtonAction {
-    match button {
-        crate::PointerButton::Primary => {
-            if pressed {
-                *control_click = ctrl_click_is_secondary && ctrl_held;
-            }
-            let secondary = *control_click;
-            if !pressed {
-                *control_click = false;
-            }
-            match (pressed, secondary) {
-                (true, true) => ButtonAction::SecondaryDown,
-                (false, true) => ButtonAction::SecondaryUp,
-                (true, false) => ButtonAction::PrimaryDown,
-                (false, false) => ButtonAction::PrimaryUp,
-            }
-        }
-        crate::PointerButton::Secondary => {
-            if pressed { ButtonAction::SecondaryDown } else { ButtonAction::SecondaryUp }
-        }
-        other => {
-            if pressed { ButtonAction::OtherDown(other) } else { ButtonAction::OtherUp(other) }
-        }
-    }
-}
-
-/// Dispatches a host-neutral mouse button event through the runtime, returning the resolved
-/// [`ButtonAction`] so callers can run host-specific side effects.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub(crate) fn mouse_button_core(
-    rt: &mut RuntimeCore,
-    app: &mut dyn AppDriver,
-    input: MouseButtonInput,
-    control_click: &mut bool,
-) -> ButtonAction {
-    let action = mouse_button_action(
-        input.button,
-        input.pressed,
-        input.mods.ctrl,
-        input.ctrl_click_is_secondary,
-        control_click,
-    );
-    match action {
-        ButtonAction::PrimaryDown => {
-            rt.pointer_down(app, input.x, input.y);
-            if input.queue_mods_on_primary_down {
-                rt.physical_input(crate::PhysicalInput::Modifiers(input.mods));
-            }
-        }
-        ButtonAction::PrimaryUp => rt.pointer_up(app, input.x, input.y),
-        ButtonAction::SecondaryDown => rt.secondary_down(input.x, input.y),
-        ButtonAction::SecondaryUp => rt.secondary_up(app, input.x, input.y),
-        ButtonAction::OtherDown(b) => rt.button_down(app, input.x, input.y, b),
-        ButtonAction::OtherUp(b) => rt.button_up(app, input.x, input.y, b),
-    }
-    action
-}
-
-/// When a web input event should activate the browser's editing proxy (`bridge.js::activate`)
-/// after its immediate frame commits.
-#[cfg(any(target_arch = "wasm32", test))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WebActivate {
-    /// Leave DOM focus alone.
-    Never,
-    /// Activate the editing proxy (or the canvas outside document mode when no field is focused).
-    Always,
-    /// Activate only when the committed frame has an editable text field focused, so a mouse
-    /// release handler that calls `Tx::focus` moves DOM focus to the proxy without disturbing
-    /// DOM focus on ordinary releases.
-    IfFieldFocused,
-}
-
-#[cfg(any(target_arch = "wasm32", test))]
-impl WebActivate {
-    /// Resolves whether `sync_input` should call `activate()` for the post-frame runtime state.
-    /// Never steals DOM focus while a pop-up menu is open.
-    pub(crate) fn should_activate(self, rt: &RuntimeCore) -> bool {
-        if rt.popup_menu().is_some() {
-            return false;
-        }
-        match self {
-            Self::Never => false,
-            Self::Always => true,
-            Self::IfFieldFocused => rt.web_has_editable_focus(),
-        }
-    }
-}
-
-/// Returns how a web mouse button action should activate DOM focus after its immediate frame.
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) fn web_mouse_activate(action: ButtonAction) -> WebActivate {
-    match action {
-        ButtonAction::PrimaryDown => WebActivate::Always,
-        ButtonAction::PrimaryUp => WebActivate::IfFieldFocused,
-        ButtonAction::SecondaryDown
-        | ButtonAction::SecondaryUp
-        | ButtonAction::OtherDown(_)
-        | ButtonAction::OtherUp(_) => WebActivate::Never,
-    }
-}
-
-/// Returns how a web touch release (`TouchPhase::Ended`) should activate DOM focus after its
-/// immediate frame. Lifting a finger after a long press (`ended_in_menu`) or while a pop-up menu
-/// is open leaves DOM focus alone so `[data-rune-menu]` keeps focus.
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) fn web_touch_end_activate(rt: &RuntimeCore, document: bool, ended_in_menu: bool) -> WebActivate {
-    if ended_in_menu || rt.popup_menu().is_some() {
-        return WebActivate::Never;
-    }
-    if !document || rt.has_focus() {
-        WebActivate::Always
-    } else {
-        // Focus now lands on tap-up rather than touch-down, so in document mode check after the
-        // tap's frame commits whether it focused an editable field.
-        WebActivate::IfFieldFocused
-    }
-}
-
 /// Maps a winit touch/gesture phase to Rune's `GesturePhase`.
 pub(crate) fn gesture_phase(phase: TouchPhase) -> crate::GesturePhase {
     match phase {
@@ -240,7 +71,6 @@ pub(crate) fn gesture_phase(phase: TouchPhase) -> crate::GesturePhase {
 /// Returns `(drop, dirty)` for a legacy mouse event: drops it while a finger is active or when
 /// Windows promoted it from touch/pen (`MI_WP_SIGNATURE`). Pen promotion leaves touch mode when
 /// `switch_on_pen` is true without double-firing the mouse event.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn drop_touch_promoted_mouse(rt: &mut RuntimeCore, switch_on_pen: bool) -> (bool, bool) {
     if rt.touching() { return (true, false); }
     #[cfg(target_os = "windows")]
@@ -255,36 +85,13 @@ pub(crate) fn drop_touch_promoted_mouse(rt: &mut RuntimeCore, switch_on_pen: boo
 }
 
 /// Builds a `ModifiersState` from individual shift/ctrl/alt/meta flags.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 pub(crate) fn modifiers_from_flags(shift: bool, ctrl: bool, alt: bool, meta: bool) -> ModifiersState {
     let mut state = ModifiersState::empty();
     if shift { state |= ModifiersState::SHIFT; }
     if ctrl { state |= ModifiersState::CONTROL; }
     if alt { state |= ModifiersState::ALT; }
     if meta { state |= ModifiersState::SUPER; }
-    state
-}
-
-/// Builds a `ModifiersState` from browser DOM modifier and lock flags (`getModifierState`).
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn modifiers_from_web_flags(
-    shift: bool,
-    ctrl: bool,
-    alt: bool,
-    meta: bool,
-    caps_lock: bool,
-    num_lock: bool,
-    scroll_lock: bool,
-    alt_graph: bool,
-    hyper: bool,
-) -> ModifiersState {
-    let mut state = modifiers_from_flags(shift, ctrl, alt, meta);
-    if caps_lock { state |= ModifiersState::CAPS_LOCK; }
-    if num_lock { state |= ModifiersState::NUM_LOCK; }
-    if scroll_lock { state |= ModifiersState::SCROLL_LOCK; }
-    if alt_graph { state |= ModifiersState::ALT_GRAPH; }
-    if hyper { state |= ModifiersState::HYPER; }
     state
 }
 
@@ -350,19 +157,6 @@ pub(crate) fn modifiers(
     *mods = next;
     rt.set_key_modifier_state(map_key_modifier_state(next));
     modifiers_core(rt, app, map_mods(*mods))
-}
-
-/// Updates tracked modifiers and notifies the runtime only when `next` differs from `*mods`.
-/// Used where both DOM capture refresh and winit's `ModifiersChanged` report the same transition.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub(crate) fn sync_modifiers(
-    rt: &mut RuntimeCore,
-    app: &mut dyn AppDriver,
-    mods: &mut ModifiersState,
-    next: ModifiersState,
-) -> bool {
-    if *mods == next { return false; }
-    modifiers(rt, app, mods, next)
 }
 
 /// Translates a host-neutral key input into runtime physical/logical key calls. Returns whether a
@@ -466,7 +260,6 @@ pub(crate) fn keyboard(
 }
 
 /// Translates a host-neutral IME event (with any reconversion selection range) into the runtime.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn ime_core(rt: &mut RuntimeCore, select: Option<Range<usize>>, ime: Ime) {
     // A reconversion the input method confirmed comes first: the composition it starts replaces
     // that range.
@@ -477,7 +270,6 @@ pub(crate) fn ime_core(rt: &mut RuntimeCore, select: Option<Range<usize>>, ime: 
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 enum ImeAllowed {
     #[default]
     Disabled,
@@ -486,7 +278,6 @@ enum ImeAllowed {
 
 /// Native IME work for the window after routing one event.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) struct ImeOutcome {
     pub(crate) redraw: bool,
     /// The platform just enabled IME and needs the candidate-window position resent.
@@ -496,7 +287,6 @@ pub(crate) struct ImeOutcome {
 /// Host-side IME sync state (avoiding redundant Wayland `zwp_text_input_v3` commits) and
 /// pending dead-key tracking for one window or overlay.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) struct ImeSync {
     allowed: ImeAllowed,
     /// Last availability reported by the platform, independent of the host's allowance.
@@ -514,7 +304,6 @@ impl Default for ImeSync {
 
 /// Native window IME calls needed for one frame or focus sync.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) struct ImeStep {
     pub(crate) cancel: bool,
     pub(crate) set_allowed: Option<bool>,
@@ -523,16 +312,13 @@ pub(crate) struct ImeStep {
 }
 
 impl ImeSync {
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn is_enabled(self) -> bool { matches!(self.allowed, ImeAllowed::Enabled { .. }) }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn clear(&mut self) {
         let purpose = (self.purpose == Some(crate::ImePurpose::Normal)).then_some(crate::ImePurpose::Normal);
         *self = Self { purpose, ..Self::default() };
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn step_dead_key(&mut self, event: &winit::event::KeyEvent) -> bool {
         self.dead_key.step_winit(event)
     }
@@ -544,17 +330,14 @@ impl ImeSync {
         super::dead_key::step(&mut self.dead_key, ev).into_iter().any(|e| e == super::dead_key::Effect::SwallowEscape)
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn reset_dead_key(&mut self) { self.dead_key.reset(); }
 
     /// Drops the last-sent cursor area while keeping the current enabled state.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn invalidate_area(&mut self) {
         if let ImeAllowed::Enabled { sent } = &mut self.allowed { *sent = None; }
     }
 
     /// Advances host IME state for one sync and returns the window calls to issue.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn step(&mut self, reset: bool, area: Option<[f32; 4]>, purpose: crate::ImePurpose, secure_focus: bool, focused: bool, scale: f32) -> ImeStep {
         let allowed = area.is_some() && !secure_focus && focused;
         let changed = reset || allowed != self.is_enabled();
@@ -575,7 +358,6 @@ impl ImeSync {
 }
 
 /// Queues native IME work without letting idle empty events lift frame pacing or reset dead keys.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn ime_event_core(
     rt: &mut RuntimeCore,
     app: &mut dyn AppDriver,
@@ -614,7 +396,6 @@ pub(crate) fn ime_event_core(
 }
 
 /// Translates a winit event, retaining native reconversion and preedit-clause handling.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn ime(
     rt: &mut RuntimeCore,
     app: &mut dyn AppDriver,
@@ -654,49 +435,13 @@ pub(crate) fn ime_sync_state(rt: &mut RuntimeCore) -> (bool, Option<[f32; 4]>) {
     (reset, area)
 }
 
-/// Releases held keys, cancels active pointer/drag capture, finishes open IME composition,
-/// and clears host modifier/control-click tracking when a host hides without a blur.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub(crate) fn hide_reset(
-    rt: &mut RuntimeCore,
-    mods: &mut ModifiersState,
-    control_click: &mut bool,
-) {
-    *mods = ModifiersState::empty();
-    *control_click = false;
-    rt.set_key_modifier_state(crate::KeyModifierState::default());
-    rt.cancel_pointer();
-    rt.finish_composition();
-    rt.keys_lost();
-}
-
-/// Cancels active pointer/drag/secondary capture on pointer cancel or abnormal capture loss.
-/// When `only_if_captured` is true (e.g. `lostpointercapture`, which also fires after a
-/// normal `pointerup`), does nothing if no pointer capture is currently held, so hover is
-/// preserved. Returns whether anything was cancelled and needs a frame.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub(crate) fn pointer_cancel(
-    rt: &mut RuntimeCore,
-    control_click: &mut bool,
-    only_if_captured: bool,
-) -> bool {
-    if only_if_captured && !rt.pointer_captured() && !*control_click {
-        return false;
-    }
-    *control_click = false;
-    rt.cancel_pointer();
-    true
-}
-
 /// Computes the IME sync step for `rt` and advances `ime_state`.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn ime_sync_step(rt: &mut RuntimeCore, ime_state: &mut ImeSync, focused: bool) -> ImeStep {
     let (reset, area) = ime_sync_state(rt);
     ime_state.step(reset, area, rt.edit.ime_purpose, rt.has_secure_focus(), focused, rt.window_scale())
 }
 
 /// Maps Rune's [`ImePurpose`](crate::ImePurpose) to winit's `ImePurpose`.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn winit_ime_purpose(purpose: crate::ImePurpose) -> winit::window::ImePurpose {
     match purpose {
         crate::ImePurpose::Normal => winit::window::ImePurpose::Normal,
@@ -725,7 +470,6 @@ pub(crate) fn winit_option_as_alt(
 
 /// Ordered native window IME calls produced by [`sync_ime`] for one [`ImeStep`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) enum ImeOp {
     Cancel,
     SetAllowed(bool),
@@ -737,7 +481,6 @@ pub(crate) enum ImeOp {
 /// before `step`. Enabling from a disabled state skips a redundant `set_ime_allowed(false)`,
 /// while resetting an already-enabled session (for example switching between editable fields)
 /// still toggles `false -> true` to drop any prior composition.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn ime_ops(was_enabled: bool, step: ImeStep) -> crate::machine::Effects<ImeOp> {
     let mut ops = crate::machine::Effects::none();
     if step.cancel { ops.push(ImeOp::Cancel); }
@@ -755,7 +498,6 @@ pub(crate) fn ime_ops(was_enabled: bool, step: ImeStep) -> crate::machine::Effec
 }
 
 /// Synchronizes a window's OS IME allowance, cursor area, and published text with the runtime.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn sync_ime(window: &Window, rt: &mut RuntimeCore, ime_state: &mut ImeSync, focused: bool) {
     let was_enabled = ime_state.is_enabled();
     let step = ime_sync_step(rt, ime_state, focused);
@@ -792,7 +534,6 @@ pub(crate) fn sync_ime(window: &Window, rt: &mut RuntimeCore, ime_state: &mut Im
 /// Called on window and overlay construction and before reveal so non-activating hosts—which never
 /// receive `WindowEvent::Focused` and have no native handle to hear `WM_SETTINGCHANGE` before
 /// creation or while parked—reflect current preferences on their first draw.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn refresh_accessibility_preferences(rt: &mut RuntimeCore) {
     rt.set_system_reduced_motion(crate::platform::preferences::reduced_motion());
     rt.set_system_caret_blink(crate::platform::caret_blink::current());
@@ -809,7 +550,6 @@ pub(crate) fn refresh_accessibility_preferences(rt: &mut RuntimeCore) {
 }
 
 /// Refreshes OS accessibility and appearance preferences sampled on window/overlay focus changes.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn refresh_focus_preferences(
     rt: &mut RuntimeCore,
     scroll_bars_override: Option<crate::platform::scroll_bars::ScrollBars>,

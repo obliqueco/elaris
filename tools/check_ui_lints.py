@@ -18,8 +18,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LINTS = ("unwrap_used", "expect_used", "todo")
-# Kit features that gate code; checked with them on so the counts cover what they add.
-FEATURES = ("elaris-ui-kit/markdown", "elaris-ui-kit/mermaid")
 
 
 def baseline_path(platform: str) -> Path:
@@ -64,7 +62,7 @@ def count(messages: str, packages: list) -> dict:
 def measure() -> dict:
     """Keep this pass's build scripts separate from workspace Clippy, which uses different CLIPPY_ARGS."""
     packages = framework_packages()
-    command = ["cargo", "clippy", "--locked", "--message-format=json", "--features", ",".join(FEATURES)]
+    command = ["cargo", "clippy", "--locked", "--message-format=json"]
     for name in packages:
         command += ["-p", name]
         if (ROOT / "crates" / name / "build.rs").is_file():

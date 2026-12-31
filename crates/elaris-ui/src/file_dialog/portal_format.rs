@@ -1,5 +1,5 @@
 //! The FileChooser portal's argument and reply formats, kept free of D-Bus so filter formatting is
-//! tested on every non-wasm host and raw-byte Unix path codecs are tested on every Unix host.
+//! tested on every host and raw-byte Unix path codecs are tested on every Unix host.
 use super::filter::{FilterPattern, parse_filter_pattern};
 use super::FileDialogOptions;
 #[cfg(unix)]

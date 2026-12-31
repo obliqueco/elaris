@@ -1,4 +1,4 @@
-//! Web (`wasm32`) and unsupported platform fallback for live audio input.
+//! Unsupported platform fallback for live audio input.
 
 use super::{AudioInputDevice, AudioInputError, SharedInput};
 use std::sync::Arc;

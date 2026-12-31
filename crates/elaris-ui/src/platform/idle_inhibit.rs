@@ -8,7 +8,6 @@
 //!   with per-thread refcounting across multiple windows
 //! - **Linux Wayland:** `zwp_idle_inhibit_manager_v1.create_inhibitor(wl_surface)` via `SharedGlobals`
 //! - **Linux X11:** D-Bus `org.freedesktop.ScreenSaver.Inhibit` / `UnInhibit` (when `dbus` is enabled)
-//! - **Web (`wasm32`):** handled in `platform::web` via the Screen Wake Lock API
 
 pub(crate) mod machine;
 #[cfg(target_os = "macos")]
@@ -20,10 +19,8 @@ pub(crate) mod win32;
 #[cfg(all(target_os = "linux", feature = "dbus", x11))]
 mod x11;
 
-#[cfg(not(target_arch = "wasm32"))]
 use machine::{Effect, Event, State, step};
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 #[allow(dead_code)] // Variants hold RAII platform guards for their Drop impls.
 enum PlatformGuard {
@@ -43,7 +40,6 @@ enum PlatformGuard {
 ///
 /// Declared before `Host::win` so dropping `Host` always releases the platform hold (and
 /// destroys any Wayland `zwp_idle_inhibitor_v1`) strictly before the native window drops.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct IdleInhibit {
     state: State,
     guard: PlatformGuard,
@@ -51,7 +47,6 @@ pub(crate) struct IdleInhibit {
     reason: String,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl IdleInhibit {
     pub(crate) fn new(requested: bool, reason: impl Into<String>) -> Self {
         Self {
@@ -121,7 +116,6 @@ impl IdleInhibit {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Drop for IdleInhibit {
     fn drop(&mut self) {
         for effect in step(&mut self.state, Event::Drop) {
@@ -132,7 +126,6 @@ impl Drop for IdleInhibit {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::needless_return)]
 fn acquire_platform(
     window: Option<&winit::window::Window>,

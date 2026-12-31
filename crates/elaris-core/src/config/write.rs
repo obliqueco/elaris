@@ -664,9 +664,6 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         SettingsChange::GlassStyle(value) => {
             ("appearance", "glass_style", value.config_key().to_owned())
         }
-        SettingsChange::AccentColor(value) => {
-            ("appearance", "accent", value.config_key().to_owned())
-        }
         SettingsChange::TintOpacity(value) => ("appearance", "tint_opacity", value.to_string()),
         SettingsChange::GrainEnabled(value) => ("appearance", "grain_enabled", value.to_string()),
         SettingsChange::Grain(value) => ("appearance", "grain", value.to_string()),

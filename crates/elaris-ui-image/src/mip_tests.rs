@@ -240,7 +240,6 @@ fn downsample_rgb_to_rgba_and_decode_scaled_avoid_full_size_rgba_allocation() {
         "direct RGB->RGBA downsample peaked at {direct_peak} bytes (full RGBA would be {full_rgba_bytes})",
     );
 
-    #[cfg(not(target_arch = "wasm32"))]
     {
         use image::ImageEncoder;
         // Encode a 1024x1024 opaque RGB8 JPEG (3 MiB RGB8; expanding to RGBA8 alongside it would

@@ -48,7 +48,7 @@ impl InstalledFamily {
 ///
 /// Populated lazily on first call and cached for the lifetime of the process, so apps that do
 /// not call it pay nothing at launch. Queries the platform's own font registry (CoreText on
-/// Apple platforms, DirectWrite on Windows, and fontconfig on Linux/Unix) without walking font directories; returns an empty slice on `wasm32`.
+/// Apple platforms, DirectWrite on Windows, and fontconfig on Linux/Unix) without walking font directories.
 /// System-private families whose names start with `.` are omitted.
 ///
 /// ```
@@ -65,7 +65,6 @@ pub fn installed_families() -> &'static [InstalledFamily] {
 }
 
 /// Raw family record collected by a platform backend before filtering, merging, and sorting.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(super) struct RawFamily {
     pub(super) name: String,
     pub(super) monospace: bool,
@@ -73,7 +72,7 @@ pub(super) struct RawFamily {
 }
 
 /// Clamps an OpenType/CSS numeric weight into `100..=900`, defaulting non-finite values to `400`.
-#[cfg_attr(any(target_arch = "wasm32", target_vendor = "apple"), allow(dead_code))]
+#[cfg_attr(target_vendor = "apple", allow(dead_code))]
 pub(super) fn clamp_weight(weight: f32) -> u16 {
     if !weight.is_finite() {
         return 400;
@@ -82,7 +81,6 @@ pub(super) fn clamp_weight(weight: f32) -> u16 {
 }
 
 /// Adds every hundred-step weight (`100..=900`) covered by a variable `wght` axis range `[min, max]`.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(super) fn push_weight_range(weights: &mut Vec<u16>, min: f32, max: f32) {
     if !min.is_finite() || !max.is_finite() || max <= min {
         return;

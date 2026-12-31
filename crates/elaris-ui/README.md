@@ -109,7 +109,7 @@ layout width unless `.border_layout()` is set.
 
 Parley shapes and wraps text (two-tier shape + line-break cache so width resizes re-break without
 reshaping). Default `FontSmoothing` is `On` (CoreGraphics pipeline port with ppem-dependent
-subpixel steps and dilation) on macOS and Mac browsers, and `WindfoilChromium` (GPU outline box
+subpixel steps and dilation) on macOS, and `WindfoilChromium` (GPU outline box
 coverage with Skia text gamma) elsewhere; `Off`, `DirectWrite`, `Windfoil`, `Slug`, `HintedGpu`,
 `Hinted`, `WindfoilRgb`, and `ClearType` are selectable via `App::font_smoothing` or
 `Tx::set_font_smoothing`.
@@ -117,8 +117,7 @@ coverage with Skia text gamma) elsewhere; `Off`, `DirectWrite`, `Windfoil`, `Slu
 `TextEdit` (`crates/elaris-ui-edit`) provides single-line, multi-line, and rich text editing (inline
 `Mark`s, `Mark::Pill` chips, paragraph blocks, multi-caret, bounded undo, HTML clipboard
 import/export), paired with native IME bridges on macOS (`NSTextInputClient`), Windows (IMM32
-clauses and reconversion), Wayland (`zwp_text_input_v3`), and web
-(sliding-window `<textarea>`), plus platform spellchecking (`elaris-ui-spell`), cross-block
+clauses and reconversion) and Wayland (`zwp_text_input_v3`), plus platform spellchecking (`elaris-ui-spell`), cross-block
 `selectable(true)` text, and `positioned_text(&PositionedText)` for glyph-less selectable and
 accessible text layers over externally rendered pages (such as PDF bitmaps).
 
@@ -190,8 +189,7 @@ consumes them:
 
 Every window and overlay exposes its tree through [AccessKit](https://accesskit.dev) (macOS
 `NSAccessibility` / VoiceOver, Windows UI Automation / Narrator & NVDA, Linux AT-SPI / Orca) via
-the default `accessibility` feature (`crates/elaris-ui/src/a11y/`), and browser builds maintain a
-semantic DOM mirror (`WEB.md`).
+the default `accessibility` feature (`crates/elaris-ui/src/a11y/`).
 
 - **Lazy and incremental:** nothing builds until an assistive client queries the surface;
   subsequent frames diff and send only changed nodes.
@@ -213,8 +211,8 @@ Run `scripts/app-audit <repo>` to scan an app for common startup and frame-budge
   ships precompiled `.metallib` shaders on macOS native Metal (refresh with
   `scripts/precompile-metal-shaders.sh` after editing WGSL) and precompiled DXBC uber shaders on
   Windows. Opt into background effect compilation after first present with `App::prewarm_effects`.
-- **CPU-first startup (`CpuFirst`):** on Windows, Linux, and full-window web pages, opaque windows
-  paint frame 1 immediately on `CpuPainter` / 2D canvas and hand over to the GPU in the background
+- **CPU-first startup (`CpuFirst`):** on Windows and Linux, opaque windows
+  paint frame 1 immediately on `CpuPainter` and hand over to the GPU in the background
   (`CpuFirst::Auto`, overridable via `RUNE_CPU_FIRST`), staying on `CpuPainter` at idle when only
   software adapters (WARP, lavapipe) exist.
 - **Defer non-visual startup to `on_ready`:** network, indexing, tray icons, and secondary windows

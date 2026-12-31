@@ -158,7 +158,6 @@ impl RuntimeCore {
     }
 
     /// The last focus change the window reported was a gain.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn window_has_focus(&self) -> bool { self.host.window_focused == Some(true) }
 
     /// The window gets no more keys: it lost focus or hid, which may never report a blur. The
@@ -253,7 +252,6 @@ impl RuntimeCore {
 
     /// The next frame motion asks for at its own cadence (a loop's next step, a video's next
     /// picture), on `wake_deadline`'s clock.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn motion_wake_deadline(&self) -> Option<f64> {
         self.motion.loop_wake().map(|w| w.0)
     }

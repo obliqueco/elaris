@@ -1,6 +1,5 @@
 //! Runtime window content size-limit normalization and native update ordering.
 
-#[cfg(not(target_arch = "wasm32"))]
 use super::WindowOptions;
 
 /// Normalized runtime content size limits requested via [`crate::Tx::set_window_size_limits`] or
@@ -38,7 +37,6 @@ impl WindowSizeLimits {
     /// Stores the limits in `options` so `WindowOptions::size_limits`, `float_on_open::release`,
     /// and recreated windows observe them (even when `min` is `(0.0, 0.0)`, overriding
     /// `AppSpec::min_size` and `DEFAULT_MIN_SIZE`).
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn apply_to_options(self, options: &mut WindowOptions) {
         options.min_size = Some(self.min);
         options.max_size = self.max;
@@ -46,7 +44,6 @@ impl WindowSizeLimits {
 }
 
 /// Ordered OS window size-limit update step emitted by [`plan_size_limit_ops`].
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SizeLimitOp {
     Min((f32, f32)),
@@ -55,7 +52,6 @@ pub(crate) enum SizeLimitOp {
 
 /// Plans the minimal ordered sequence of `set_min_inner_size` / `set_max_inner_size` calls to
 /// transition from `prev` to `next` without ever leaving `min > max` on any axis in between.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn plan_size_limit_ops(
     prev: ((f32, f32), Option<(f32, f32)>),
     next: ((f32, f32), Option<(f32, f32)>),

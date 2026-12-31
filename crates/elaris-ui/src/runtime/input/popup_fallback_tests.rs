@@ -367,8 +367,8 @@ fn platform_gating_opt_in_and_overlay_wiring() {
         assert!(rt.popup_menu().is_some(), "native menu stays queued for native Presenter");
     }
 
-    // On Linux (where !popup_menu_supported() && !wasm32), on_popup_menu activates WITHOUT test seam.
-    if !crate::popup_menu_supported() && !cfg!(target_arch = "wasm32") {
+    // On Linux (where !popup_menu_supported()), on_popup_menu activates WITHOUT test seam.
+    if !crate::popup_menu_supported() {
         let mut rt = App::new(AppSpec::new("linux-real", (200.0, 100.0), S::default, view))
             .on_popup_menu(|s: &mut S, _, tx| {
                 s.requests += 1;

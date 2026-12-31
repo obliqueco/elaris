@@ -11,13 +11,12 @@
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
-#[cfg(any(test, not(target_arch = "wasm32")))]
 use std::sync::OnceLock;
 use std::time::Duration;
 use crate::time::Instant;
 use zeroize::Zeroizing;
 use crate::machine::Seq;
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::Runtime;
 use crate::Waker;
 
@@ -37,15 +36,11 @@ mod windows;
 mod x11;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(target_os = "linux")]
 mod primary;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod wayland;
-#[cfg(target_arch = "wasm32")]
-mod web;
-pub(crate) mod web_file;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::tiff_to_png;
 pub use content::{ClipboardContent, ClipboardImage, CopyError, CopyImageError, MAX_IMAGE_BYTES};
@@ -58,18 +53,11 @@ pub use offer::{ClipboardOffer, MAX_FORMAT_BYTES, is_valid_mime};
 pub(crate) use offer::is_plain_text_mime;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) use offer::{MIME_PASSWORD_HINT, match_mime, normalize_offered_types};
-#[cfg(not(target_arch = "wasm32"))]
 pub use native::{
     clipboard_available_formats, clipboard_read_format, clipboard_read_primary,
     clipboard_read_primary_format, clipboard_write_formats,
 };
-#[cfg(target_arch = "wasm32")]
-pub use web::{
-    clipboard_available_formats, clipboard_read_format, clipboard_read_primary,
-    clipboard_read_primary_format, clipboard_write_formats,
-};
 pub use secret::{SecretCopy, SecretState};
-pub use web_file::{MAX_WEB_FILES, WebFile};
 use offer::LostNotice;
 use secret::{Alarm, Hold, HoldEffect, HoldEvent, Slot, Unwritten, step_hold};
 
@@ -152,41 +140,11 @@ impl ClipboardWrite {
     pub(crate) fn pixels(pixels: crate::Pixels) -> Self {
         Self { image: Some(PendingImage::Pixels(pixels)), ..Self::new(ClipboardContent::default()) }
     }
-    #[cfg(target_arch = "wasm32")]
-    fn has_pending_image(&self) -> bool { self.image.is_some() }
-    /// Copies mip-0 or straight RGBA bytes directly into a `Uint8Array` for off-main-thread
-    /// un-premultiplication and PNG encoding in a Web Worker, avoiding per-pixel work on the UI thread.
-    #[cfg(target_arch = "wasm32")]
-    fn extract_web_pixels(&mut self) -> Result<(u32, u32, js_sys::Uint8Array, bool), CopyImageError> {
-        let Some(pending) = self.image.take() else {
-            return Err(CopyImageError::NotReady);
-        };
-        let pack = |cp: elaris_ui_image::CopyPixels<'_>| -> Result<(u32, u32, js_sys::Uint8Array, bool), CopyImageError> {
-            let (w, h, slice, premul) = match &cp {
-                elaris_ui_image::CopyPixels::Straight { width, height, bytes } => (*width, *height, bytes.as_ref(), false),
-                elaris_ui_image::CopyPixels::PremulMip0 { width, height, bytes } => (*width, *height, *bytes, true),
-            };
-            if !valid_image_size(w, h) { return Err(CopyImageError::TooLarge); }
-            Ok((w, h, js_sys::Uint8Array::from(slice), premul))
-        };
-        match pending {
-            PendingImage::Image(image) => {
-                if let Some(err) = image.error() { return Err(CopyImageError::DecodeFailed(err.clone())); }
-                if !image.is_ready() { return Err(CopyImageError::NotReady); }
-                image.with_copy_pixels(pack).unwrap_or(Err(CopyImageError::NotReady))
-            }
-            PendingImage::Pixels(pixels) => {
-                pixels.with_copy_pixels(pack).unwrap_or(Err(CopyImageError::NotReady))
-            }
-        }
-    }
     pub(crate) fn set_copy_image_id(&mut self, id: u64) { self.copy_image_id = Some(id); }
     pub(crate) fn take_copy_image_id(&mut self) -> Option<u64> { self.copy_image_id.take() }
     fn copy_image_id(&self) -> Option<u64> { self.copy_image_id }
     fn attach_copy_reply(&mut self, reply: CopyReply) { self.copy_reply = Some(reply); }
-    #[cfg(not(target_arch = "wasm32"))]
     fn take_copy_reply(&mut self) -> Option<CopyReply> { self.copy_reply.take() }
-    #[cfg(not(target_arch = "wasm32"))]
     fn stamp(&mut self, generation: u64, latest: Arc<AtomicU64>, revision_before: Option<u64>) {
         self.stamp = Some(WriteStamp { generation, latest, revision_before });
     }
@@ -255,14 +213,12 @@ impl std::fmt::Debug for ClipboardWrite {
 
 #[derive(Clone)]
 enum Route {
-    #[cfg(not(target_arch = "wasm32"))]
     System(mpsc::Sender<Request>),
     Memory(MemoryClipboard),
 }
 impl Route {
     fn send(&self, request: Request) {
         match self {
-            #[cfg(not(target_arch = "wasm32"))]
             Route::System(worker) => { worker.send(request).ok(); }
             Route::Memory(m) => m.handle(request),
         }
@@ -310,22 +266,15 @@ impl Notify {
 }
 #[allow(clippy::large_enum_variant, reason = "one request at a time, made and consumed on the clipboard thread")]
 enum Request {
-    #[cfg(not(target_arch = "wasm32"))]
     Shutdown,
     Write(ClipboardWrite, Option<Notify>),
-    #[cfg(not(target_arch = "wasm32"))]
     WriteDirect { offer: ClipboardOffer, reply: mpsc::Sender<Result<(), CopyError>> },
     /// Clear this secret, or whichever secret is held, if the clipboard still holds it.
     Clear(Option<Arc<Slot>>),
-    #[cfg(not(target_arch = "wasm32"))]
     Read { purpose: Purpose, reply: mpsc::Sender<Reply>, wake: Waker },
-    #[cfg(not(target_arch = "wasm32"))]
     Formats { id: u64, reply: mpsc::Sender<Reply>, wake: Waker },
-    #[cfg(not(target_arch = "wasm32"))]
     FormatsDirect { reply: mpsc::Sender<Vec<String>> },
-    #[cfg(not(target_arch = "wasm32"))]
     ReadFormat { id: u64, mime: String, reply: mpsc::Sender<Reply>, wake: Waker },
-    #[cfg(not(target_arch = "wasm32"))]
     ReadFormatDirect { mime: String, reply: mpsc::Sender<Option<Vec<u8>>> },
     #[cfg(any(target_os = "linux", test))]
     ReadPrimary { id: u64, reply: mpsc::Sender<Reply>, wake: Waker },
@@ -368,9 +317,6 @@ pub(crate) struct Client {
     wake: Waker,
     /// A secret copy's state changed on the worker: run a frame so the app's poll sees it.
     changed: Arc<AtomicBool>,
-    /// Monotonic web clipboard write generation for superseding pending async image encodes.
-    #[cfg(target_arch = "wasm32")]
-    latest_write: std::rc::Rc<std::cell::Cell<u64>>,
     #[cfg(test)]
     memory: Option<MemoryClipboard>,
 }
@@ -382,8 +328,6 @@ impl Default for Client {
             replies,
             wake: std::sync::Arc::new(|| {}),
             changed: Arc::default(),
-            #[cfg(target_arch = "wasm32")]
-            latest_write: std::rc::Rc::new(std::cell::Cell::new(0)),
             #[cfg(test)]
             memory: None,
         }
@@ -477,7 +421,7 @@ impl crate::runtime::RuntimeCore {
 /// the clipboard's contents.
 ///
 /// Returns `Some(n)` on macOS (`NSPasteboard.changeCount`) and Windows
-/// (`GetClipboardSequenceNumber`). Linux and web expose no portable generation counter.
+/// (`GetClipboardSequenceNumber`). Linux exposes no portable generation counter.
 ///
 /// Reading the counter never opens or reads the clipboard's contents and starts no background
 /// work. Compare two readings for inequality (`!=`) rather than ordering, as the Windows
@@ -490,10 +434,7 @@ impl crate::runtime::RuntimeCore {
 /// }
 /// ```
 pub fn revision() -> Option<u64> {
-    #[cfg(not(target_arch = "wasm32"))]
-    { native::revision() }
-    #[cfg(target_arch = "wasm32")]
-    { None }
+    native::revision()
 }
 
 /// Wipes the secret Rune copied last, if the clipboard still holds it, from outside any handler
@@ -504,7 +445,6 @@ pub(crate) fn clear_secret_now() {
 }
 
 /// Called by the shared event-loop exit path, including overlay-only applications.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn shutdown() {
     native::shutdown();
 }
@@ -534,7 +474,6 @@ trait Backend {
 }
 /// How often the worker checks that a held secret is still on the clipboard. Where there is no
 /// change count (Linux) it compares the text's fingerprint, so it checks less often.
-#[cfg(not(target_arch = "wasm32"))]
 const WATCH: Duration = if cfg!(any(target_os = "macos", target_os = "windows")) {
     Duration::from_millis(250)
 } else {
@@ -572,7 +511,6 @@ struct Core {
     active_lost: Option<(Option<u64>, LostNotice)>,
 }
 impl Core {
-    #[cfg(not(target_arch = "wasm32"))]
     fn next_check(&self) -> Option<Instant> {
         let watch = crate::time::now() + WATCH;
         let hold = self.hold.next_check(watch);
@@ -590,7 +528,6 @@ impl Core {
     fn handle<B: Backend>(&mut self, cb: &mut B, request: Request) {
         match request {
             Request::Write(copy, notify) => self.write(cb, copy, notify, &RealTime),
-            #[cfg(not(target_arch = "wasm32"))]
             Request::WriteDirect { mut offer, reply } => {
                 let notice = (!cb.handles_own_lost_notice()).then(|| offer.take_lost_notice()).flatten();
                 self.fire_active_lost();
@@ -611,21 +548,16 @@ impl Core {
                 }
             }
             Request::Clear(which) => self.clear(cb, which.as_ref()),
-            #[cfg(not(target_arch = "wasm32"))]
             Request::Read { purpose, reply, wake } => {
                 if let Some(answer) = self.answer(cb, purpose) && reply.send(answer).is_ok() { wake(); }
             }
-            #[cfg(not(target_arch = "wasm32"))]
             Request::Formats { id, reply, wake } => {
                 if reply.send(Reply::Formats { id, formats: cb.available_formats() }).is_ok() { wake(); }
             }
-            #[cfg(not(target_arch = "wasm32"))]
             Request::FormatsDirect { reply } => { reply.send(cb.available_formats()).ok(); }
-            #[cfg(not(target_arch = "wasm32"))]
             Request::ReadFormat { id, mime, reply, wake } => {
                 if reply.send(Reply::FormatData { id, data: cb.read_format(&mime) }).is_ok() { wake(); }
             }
-            #[cfg(not(target_arch = "wasm32"))]
             Request::ReadFormatDirect { mime, reply } => { reply.send(cb.read_format(&mime)).ok(); }
             #[cfg(any(target_os = "linux", test))]
             Request::ReadPrimary { id, reply, wake } => {
@@ -639,7 +571,6 @@ impl Core {
             }
             #[cfg(any(target_os = "linux", test))]
             Request::ReadPrimaryFormatDirect { mime, reply } => { reply.send(cb.read_primary_format(&mime)).ok(); }
-            #[cfg(not(target_arch = "wasm32"))]
             Request::Shutdown => self.fire_active_lost(),
         }
     }

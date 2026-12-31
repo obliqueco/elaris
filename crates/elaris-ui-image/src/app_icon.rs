@@ -2,7 +2,6 @@
 
 #![allow(unsafe_code)]
 
-#[cfg(not(target_arch = "wasm32"))]
 use super::{DecodeFailure, Decoded};
 use super::{Image, ImageCache, ImageError, Input};
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -78,7 +77,6 @@ pub fn app_icon_rgba(path: &std::path::Path, px: u32) -> Result<(u32, u32, Vec<u
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn app_icon_decoded(
     path: &std::path::Path,
     nominal_px: u32,

@@ -145,21 +145,77 @@ fn glass_controls_and_search_follow_compositor_support_without_losing_settings()
 }
 
 #[test]
-fn appearance_keeps_accent_and_glass_without_window_colours_or_themes() {
+fn customize_describes_the_colours_shown_in_settings() {
+    use super::super::{CATEGORIES, search::search};
+    use crate::ui::customize::preset;
+    use elaris_session::spaces::ThemeMode;
+
+    let mut ui = appearance(1280., false);
+    let hits = search("blue", &ui.state, CATEGORIES);
+    assert!(hits.iter().any(|hit| hit.target == "setting-space-colours"));
+    let check = |ui: &mut Runtime<AppState>, expected: &str| {
+        ui.frame(0.016);
+        let tree = ui.accessibility_tree();
+        let (_, button) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.author_id() == Some("space-colours-customize"))
+            .unwrap();
+        assert!(button.description().unwrap().contains(expected));
+    };
+    #[cfg(target_os = "linux")]
+    {
+        ui.update(|state, _| state.settings.desktop_accent = Some([12, 34, 56]));
+        check(&mut ui, "desktop accent");
+    }
+    let space = ui.state.browser.active_space();
+    ui.update(|state, _| {
+        state.browser.set_space_color(space, Some("pink".into()));
+        state.set_space_theme(themed(30, true));
+    });
+    check(&mut ui, "Pink accent");
+    let mut mix = preset(0, ThemeMode::Auto);
+    mix.colors[1].hue = 101;
+    ui.update(|state, _| state.set_space_theme(Some(mix)));
+    check(&mut ui, "Cloud");
+    mix.count = 2;
+    ui.update(|state, _| state.set_space_theme(Some(mix)));
+    check(&mut ui, "custom mix");
+}
+
+#[test]
+fn appearance_offers_space_colours_and_glass_without_an_accent_or_themes() {
     for width in [720., 1280.] {
         let mut ui = appearance(width, false);
         ui.set_window_backdrop_supported(elaris_ui::WindowBackdrop::Blur, true);
         ui.frame(0.016);
         assert!(ui.find("setting-glass").is_some());
-        assert!(ui.find("setting-accent-colour").is_some());
+        assert!(ui.find("setting-space-colours").is_some());
         if width > 1000. {
-            click(&mut ui, "accent-colour-pink");
-            assert_eq!(
-                ui.state.settings.accent_color,
-                elaris_core::appearance::AccentColor::Pink
-            );
+            let space = ui.state.browser.active_space();
+            assert!(ui.find("space-accent-remove").is_none());
+            // An accent picked before this row can still be removed.
+            ui.update(|state, _| state.browser.set_space_color(space, Some("pink".into())));
+            // The Space's own colours, or the page's, are drawn instead of it.
+            ui.update(|state, _| state.set_space_theme(Some(SpaceTheme::default())));
+            ui.frame(0.016);
+            assert!(ui.find("space-accent-remove").is_none());
+            ui.update(|state, _| {
+                state.set_space_theme(None);
+                state.settings.webpage_themes = true;
+            });
+            ui.frame(0.016);
+            assert!(ui.find("space-accent-remove").is_none());
+            ui.update(|state, _| state.settings.webpage_themes = false);
+            ui.frame(0.016);
+            click(&mut ui, "space-accent-remove");
+            assert_eq!(ui.state.browser.spaces().get(space).unwrap().color, None);
+            assert!(ui.state.customize.is_none());
+            click(&mut ui, "space-colours-customize");
+            assert!(ui.state.customize.is_some());
         }
         for key in [
+            "setting-accent-colour",
             "setting-theme",
             "setting-theme-file",
             "setting-window-colour",

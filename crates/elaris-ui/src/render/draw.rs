@@ -1,7 +1,7 @@
 use super::*;
 
 impl Renderer {
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     pub(crate) fn request_gpu_timing(
         &mut self,
         device: &wgpu::Device,
@@ -28,7 +28,7 @@ impl Renderer {
         ))
     }
 
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     pub(crate) fn write_gpu_command_buffer_start(&self, encoder: &mut wgpu::CommandEncoder) {
         if let Some(surfaces) = &self.surfaces {
             surfaces.write_gpu_command_buffer_start(encoder);
@@ -254,7 +254,7 @@ impl Renderer {
         self.submit_encoded(queue, encoder)
     }
 
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     pub(crate) fn submit_profiled(
         &mut self,
         queue: &wgpu::Queue,
@@ -331,7 +331,7 @@ impl Renderer {
 
     fn draw_load(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>, timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>) {
         let timestamps = timestamps.or_else(|| self.surfaces.as_ref().and_then(|s| s.timestamp_writes()));
-        #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+        #[cfg(feature = "frame-profile")]
         let timestamps = timestamps.or_else(|| {
             self.gpu_timestamp_timer
                 .as_ref()

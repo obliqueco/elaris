@@ -97,7 +97,7 @@ impl Tx {
     /// asks for the selection, on the UI thread with the app's state as it is then, so a large
     /// selection costs nothing until it's pasted; empty text gives nothing. On X11, whose
     /// fallback takes the text up front, it runs once when the selection is taken. The
-    /// clipboard is left alone, and macOS, Windows and the web, which have no primary
+    /// clipboard is left alone, and macOS and Windows, which have no primary
     /// selection, ignore it.
     ///
     /// ```

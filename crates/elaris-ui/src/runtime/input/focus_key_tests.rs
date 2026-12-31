@@ -867,7 +867,6 @@ fn disabled_text_inputs_cannot_take_focus_edit_or_show_text_cursor() {
     rt.update(|_, tx| tx.focus("aria-field", true));
     rt.frame(0.0);
     assert_eq!(focused_key(&rt).as_deref(), Some("aria-field"), "aria_disabled field stays focusable");
-    assert!(!rt.core().web_has_editable_focus(), "aria_disabled field must not activate web DOM editor");
     let mut mirror = crate::runtime::web_a11y::A11yMirror::default();
     let focus_json = rt.core().web_a11y_focus(&mut mirror).expect("web focus proxy for aria_disabled");
     assert!(focus_json.contains(r#""dis":true"#), "focus proxy reports aria-disabled: {focus_json}");

@@ -591,7 +591,7 @@ impl Host {
             track_presented || observability.wants_stages() || cfg!(feature = "frame-profile"),
             Some(native_handle.key()),
         );
-        #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+        #[cfg(feature = "frame-profile")]
         if shared.performance.is_recording() {
             let key = native_handle.key().to_owned();
             let observer_key = key.clone();

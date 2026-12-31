@@ -25,36 +25,21 @@ mod fontconfig;
 mod installed;
 mod switch;
 mod warm;
-#[cfg(not(target_arch = "wasm32"))]
 mod worker;
 #[cfg(target_vendor = "apple")]
 use core_text as platform;
 #[cfg(windows)]
 use direct_write as platform;
+pub use dirs::system_font_files;
 #[cfg(all(unix, not(target_vendor = "apple")))]
 use fontconfig as platform;
-/// Web: no system fonts to ask.
-#[cfg(target_arch = "wasm32")]
-mod platform {
-    pub(crate) fn family_files(_: &[&str]) -> Vec<std::path::PathBuf> {
-        Vec::new()
-    }
-    pub(crate) fn fallback_family_files(_: &[char], _: Option<&str>) -> Vec<std::path::PathBuf> {
-        Vec::new()
-    }
-    pub(super) fn installed_families() -> Vec<super::installed::RawFamily> {
-        Vec::new()
-    }
-    pub(super) fn prewarm() {}
-}
-pub use dirs::system_font_files;
 pub use installed::{InstalledFamily, installed_families};
 pub use switch::{set_system_fonts, system_fonts_enabled};
 
 use color_table::family_has_color_table;
 #[cfg_attr(not(all(unix, not(target_vendor = "apple"))), allow(unused_imports))]
 pub(crate) use color_table::{first_color_emoji_family, reader_has_color_table};
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(crate) use dirs::font_file_name;
 
 /// Starts initializing the process-wide system font registry and preloading common fallback
@@ -68,7 +53,7 @@ pub(crate) use dirs::font_file_name;
 ///
 /// Does nothing when system fonts are disabled (`RUNE_SYSTEM_FONTS=off` or
 /// [`set_system_fonts`]`(false)`), or on platforms whose system font registry needs no eager
-/// process-wide build (Apple platforms, Windows, and `wasm32`).
+/// process-wide build (Apple platforms and Windows).
 pub fn prewarm_system_fonts() {
     if !system_fonts_enabled() {
         return;
@@ -109,7 +94,7 @@ pub(crate) const LINUX_SYMBOL_FAMILIES: &[&str] = &[
 ];
 #[cfg(not(any(target_vendor = "apple", windows)))]
 pub(crate) const SYMBOL_FAMILIES: &[&str] = LINUX_SYMBOL_FAMILIES;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(crate) const LINUX_SYMBOL_FONT_FILES: &[&str] =
     &["dejavusans", "notosans-regular", "notosans[", "notosanssymbols", "notocoloremoji"];
 

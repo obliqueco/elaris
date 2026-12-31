@@ -1,6 +1,5 @@
 //! Web accessibility focus proxy projection (focused control, active descendant, inline links,
 //! and caret browsing selection).
-#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 use std::hash::{Hash, Hasher};
 

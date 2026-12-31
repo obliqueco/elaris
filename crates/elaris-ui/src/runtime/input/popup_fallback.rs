@@ -137,8 +137,7 @@ pub(crate) fn step(
 
 impl RuntimeCore {
     /// Whether the opt-in in-window pop-up menu fallback (`App::on_popup_menu`) is active for
-    /// this runtime: only when native pop-up menus are unavailable, NOT on `wasm32` (where
-    /// `bridge.js:showMenu` renders `take_popup()`), and the app registered `on_popup_menu`.
+    /// this runtime: only when native pop-up menus are unavailable and the app registered `on_popup_menu`.
     pub(crate) fn popup_menu_fallback_active(&self, app: &dyn AppDriver) -> bool {
         if !app.has_on_popup_menu() {
             return false;
@@ -147,7 +146,7 @@ impl RuntimeCore {
         if self.host.force_popup_menu_fallback {
             return true;
         }
-        !crate::popup_menu_supported() && !cfg!(target_arch = "wasm32")
+        !crate::popup_menu_supported()
     }
 
     /// Latches `Tx::resolve_popup_menu` during request latching.
@@ -313,7 +312,6 @@ impl RuntimeCore {
     /// Called by `popup_menu::Presenter::open_core` when `on_popup_menu` handles pop-ups on this
     /// platform (e.g. a pop-up queued via `AppHandle::update` between frames). Returns `true`
     /// when the host should request a redraw.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn deliver_popup_menu_fallback_from_host(&mut self, app: &mut dyn AppDriver) -> bool {
         let mut redraw = false;
         for _ in 0..MAX_FALLBACK_DELIVERIES {

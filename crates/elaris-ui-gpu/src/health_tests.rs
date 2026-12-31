@@ -27,7 +27,6 @@ fn different_errors_are_logged_until_the_limit() {
 
 /// wgpu-core panics with "Mismatched pop_error_scope call: error scopes must be popped in reverse
 /// order" if scopes are popped out of LIFO order, and leaks open scopes if popping short-circuits.
-/// Both native and wasm32 WebGL2 share `with_error_scopes_using`, so this test guards both.
 #[test]
 fn error_scopes_are_pushed_and_popped_in_strict_reverse_order_without_short_circuit() {
     use std::cell::RefCell;

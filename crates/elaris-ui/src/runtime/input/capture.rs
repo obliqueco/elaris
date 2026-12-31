@@ -686,7 +686,6 @@ impl PointerState {
     #[inline]
     pub(in crate::runtime) fn secondary_held(&self) -> bool { self.secondary.is_held() }
 
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     #[inline]
     pub(super) fn secondary(&self) -> &Secondary { &self.secondary }
 
@@ -743,7 +742,6 @@ impl PointerState {
         &mut self.touch.scroll
     }
 
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
     #[inline]
     pub(in crate::runtime) fn touch_scroll(&self) -> Option<crate::runtime::scroll_touch::TouchScroll> {
         self.touch.scroll

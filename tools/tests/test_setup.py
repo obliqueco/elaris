@@ -4,6 +4,7 @@ from contextlib import redirect_stderr
 import io
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -14,6 +15,37 @@ from elaris_cli import dependencies, project
 
 
 class SetupTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        root = patch.object(project, "ROOT", self.root)
+        root.start()
+        self.addCleanup(root.stop)
+
+    def test_setup_defaults_to_recursive_submodules_without_overriding_preferences(self):
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, check=True)
+
+        key = "submodule.recurse"
+        config = self.root / "global"
+        with (
+            patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(config), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="0"),
+            patch.object(project, "dependencies"),
+        ):
+            git("init", "-q")
+            self.invoke(["--ui", "--skip-system-deps", "--dry-run"])
+            self.assertNotIn(key, git("config", "--local", "--list", "--name-only").stdout)
+            git("config", "--global", key, "false")
+            self.invoke(["--ui", "--skip-system-deps"])
+            git("config", "--global", "--unset", key)
+            self.assertNotIn(key, git("config", "--local", "--list", "--name-only").stdout)
+            self.invoke(["--ui", "--skip-system-deps"])
+            self.assertEqual(git("config", "--local", key).stdout.strip(), "true")
+            git("config", "--local", key, "false")
+            self.invoke(["--ui", "--skip-system-deps"])
+            self.assertEqual(git("config", "--local", key).stdout.strip(), "false")
+
     @staticmethod
     def invoke(argv):
         args = parser().parse_args(["setup", *argv])

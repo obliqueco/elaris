@@ -811,8 +811,8 @@ impl RuntimeCore {
     }
 
     /// Returns and clears whether the most recently dispatched key press was consumed by Rune.
+    #[cfg(test)]
     #[inline]
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
     pub(crate) fn take_key_consumed(&mut self) -> bool {
         self.kbd.take_key_consumed()
     }

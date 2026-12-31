@@ -34,7 +34,6 @@ impl Default for State {
 
 impl State {
     /// Initial state for a window built with `App::keep_awake(requested)`.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) const fn new(requested: bool) -> Self {
         Self::Hidden { requested }
     }
@@ -63,7 +62,6 @@ impl State {
 
 /// Inputs driving [`step`] for one window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) enum Event {
     /// Caller updated `keep_awake` via `Tx::set_keep_awake` or `WindowHandle::set_keep_awake`.
     SetRequested(bool),
@@ -79,7 +77,6 @@ pub(crate) enum Event {
 
 /// Side effect emitted by [`step`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) enum Effect {
     /// Acquire a platform idle-inhibit hold for this window.
     Acquire,
@@ -88,7 +85,6 @@ pub(crate) enum Effect {
 }
 
 /// Advances `state` on `event` and returns the platform effect to carry out, if any.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn step(state: &mut State, event: Event) -> Effects<Effect> {
     match (*state, event) {
         (State::Hidden { .. }, Event::SetRequested(requested)) => {

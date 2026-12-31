@@ -101,12 +101,13 @@ pub(crate) fn for_mix(settings: &Settings, mix: SpaceTheme, system_dark: bool) -
         web_page: super::page_color(system_dark),
     });
     let radius = f32::from(first.saturation) / 100.0;
-    let tint = radius * strength;
+    // The slider also sets transparency, so a low value must not drain solid surfaces of colour.
+    let tint = radius * (0.5 + 0.5 * strength);
     let surface = |s, d, l| hsl(first.hue, s, if dark { d } else { l });
     theme.internal_page = surface(tint * 34.0, 11.0, 98.0);
     theme.settings_surface = surface(6.0 + tint * 42.0, 15.0, 95.0);
     theme.settings_panel = surface(10.0 + tint * 52.0, 14.0, 93.0);
-    // Every menu, panel and dialog sits on this colour, tinted as strongly as the space is.
+    // Every menu, panel and dialog sits on this colour.
     theme.overlay_panel = surface(10.0 + tint * 30.0, 17.0, 97.0);
     theme.overlay_glass = theme.overlay_panel.alpha(super::OVERLAY_GLASS_ALPHA);
     theme.overlay_header = theme.settings_panel;

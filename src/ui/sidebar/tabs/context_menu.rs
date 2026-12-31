@@ -623,10 +623,10 @@ fn folder_items(
 /// "Move to Space", listing every space with the tab's own checked, for a window with more than
 /// one.
 fn space_submenu(state: &AppState, menu: Menu, tab: TabId) -> Menu {
-    let spaces = state.browser.spaces();
-    if !state.has_spaces() || spaces.len() < 2 {
+    if !state.shows_spaces() {
         return menu;
     }
+    let spaces = state.browser.spaces();
     let current = state.browser.tab(tab).map(Tab::space);
     let mut list = Submenu::new("Move to Space");
     for space in spaces.all() {

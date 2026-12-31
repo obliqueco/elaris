@@ -605,7 +605,7 @@ impl<S: 'static> Table<S> {
         self
     }
     /// Scroll the header and rows sideways together when the visible columns' minimum or resized
-    /// widths exceed the viewport width (off by default, matching `Markdown::scroll_wide`).
+    /// widths exceed the viewport width (off by default).
     ///
     /// When the columns fit inside the viewport, flex columns still expand to fill the available
     /// width. While scrolling vertically, the header stays sticky at the top with an opaque
@@ -632,8 +632,7 @@ impl<S: 'static> Table<S> {
     /// Draws kit scroll bars on the table's internal viewport using [`ScrollBarStyle::from_kit`]
     /// when `on` is true, following [`elaris_ui::system_scroll_bars`]. With [`Self::scroll_wide`]`(true)`,
     /// attaches both vertical (offset below the sticky header) and horizontal bars; otherwise
-    /// attaches a vertical bar only. Off by default (matching `Tree::scroll_bar` and
-    /// `DiffView::scroll_bar`).
+    /// attaches a vertical bar only. Off by default (matching `Tree::scroll_bar`).
     pub fn scroll_bar(mut self, on: bool) -> Self {
         self.core.scroll_bar = if on { TableScrollBar::Kit } else { TableScrollBar::None };
         self

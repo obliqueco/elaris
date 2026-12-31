@@ -93,12 +93,11 @@ pub(crate) enum Plan {
     /// Everything, and why.
     All(&'static str),
     /// Redraw `draw` (`[x, y, width, height]` each), present `present` (`[x0, y0, x1, y1]` each).
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Part { draw: Vec<[u32; 4]>, present: Vec<[i32; 4]> },
 }
 
 impl Damage {
-    /// Whether a loop-only frame (`Renderer::arm_loop` / `Renderer::arm_cycle`) may patch only
+    /// Whether a loop-only frame (`Renderer::arm_loop`) may patch only
     /// `patched` instead of going through `plan`: the swap chain, size and clear colour still
     /// match, the glyph atlas has had no eviction, new rasterization or pending GPU fill since
     /// the last frame, and if CPU glyph rows are dirty (an animated icon's in-place slot write),
@@ -235,7 +234,7 @@ impl Damage {
     }
 
     /// A loop-only frame changed only `patched` (ascending) and drew them where they were and
-    /// are (`Renderer::arm_loop` / `Renderer::arm_cycle`): the next frame compares with them.
+    /// are (`Renderer::arm_loop`): the next frame compares with them.
     pub(crate) fn patched(&mut self, instances: &[Instance], patched: &[u32]) {
         if self.last.len() != instances.len() { self.shape = None; return; }
         for &i in patched { self.last[i as usize] = instances[i as usize]; }
@@ -266,7 +265,6 @@ fn classify_and_record(
     (out, why, seen)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PresentShape {
     size: (u32, u32),
@@ -277,7 +275,6 @@ struct PresentShape {
 
 /// Per-frame state needed by [`PresentDamage`] to decide whether a whole-drawn surface (such as a
 /// transparent Wayland layer-shell overlay) can present only changed rectangles.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(not(any(test, all(unix, not(target_vendor = "apple")))), allow(dead_code))]
 pub(crate) struct PresentInput {
@@ -293,7 +290,6 @@ pub(crate) struct PresentInput {
 /// Present-only damage planner for Wayland layer-shell overlays whose swap chain advertises
 /// `VK_KHR_incremental_present`. Frames are still drawn whole; this compares each presented frame
 /// against the last presented frame whose pixels were described purely by its instances.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 #[cfg_attr(not(any(test, all(unix, not(target_vendor = "apple")))), allow(dead_code))]
 pub(crate) struct PresentDamage {
@@ -303,7 +299,6 @@ pub(crate) struct PresentDamage {
     scratch: Scratch,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(any(test, all(unix, not(target_vendor = "apple")))), allow(dead_code))]
 impl PresentDamage {
     /// Plans the dirty rectangles (`[left, top, right, bottom]` each) for the frame about to
@@ -359,13 +354,11 @@ impl PresentDamage {
 
 /// Automatically builds a [`PresentDamage`] planner for a Wayland layer-shell overlay when its
 /// swap chain advertises `VK_KHR_incremental_present` and `RUNE_WHOLE_FRAMES=1` is not set.
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(all(unix, not(target_vendor = "apple"))), allow(dead_code))]
 pub(crate) fn overlay_present_damage(is_layer: bool, surface_presents_rects: bool) -> Option<PresentDamage> {
     overlay_present_damage_with(is_layer, surface_presents_rects, whole_frames())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(any(test, all(unix, not(target_vendor = "apple")))), allow(dead_code))]
 pub(crate) fn overlay_present_damage_with(
     is_layer: bool,

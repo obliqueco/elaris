@@ -17,7 +17,7 @@ fn validates_path_syntax_without_touching_filesystem() {
     assert_eq!(check_for_platform(Path::new("a\0b"), true), Err(OpenPathError::Invalid));
     assert_eq!(check_for_platform(Path::new("\0"), true), Err(OpenPathError::Invalid));
 
-    // Unsupported platforms (wasm32) refuse every path up front.
+    // Unsupported platforms refuse every path up front.
     assert_eq!(check_for_platform(Path::new("/tmp/a.txt"), false), Err(OpenPathError::Unsupported));
     assert_eq!(check_for_platform(Path::new(""), false), Err(OpenPathError::Unsupported));
 }

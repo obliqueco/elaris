@@ -24,7 +24,6 @@ const CLAIM_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 /// Starts this app again, to go on once this process has exited. Errors are logged: the app
 /// is quitting either way.
 pub(crate) fn spawn() {
-    #[cfg(not(target_arch = "wasm32"))]
     if let Err(e) = start(crate::tooling::without_relaunch_drops(std::env::args_os().skip(1).collect()), None, AFTER, None) {
         eprintln!("rune: couldn't start the app again: {e}");
     }
@@ -48,7 +47,6 @@ pub(crate) fn handed_from() -> Option<u32> {
     std::env::var_os(HANDED).and_then(|v| v.to_str().and_then(|v| v.parse::<u32>().ok())).filter(|pid| *pid != std::process::id())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn start(args: Vec<std::ffi::OsString>, cwd: Option<std::path::PathBuf>, wait_var: &str, token: Option<&str>) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
     let exe = std::env::current_exe()?;
@@ -115,20 +113,17 @@ pub(crate) fn wait_for_previous_release() {
 }
 
 fn wait_once(_claim: bool) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            let Some(pid) = std::env::var_os(AFTER).and_then(|v| v.to_str().and_then(|v| v.parse::<u32>().ok())) else { return };
-            if pid == std::process::id() {
-                return;
-            }
-            #[cfg(target_os = "windows")]
-            wait(pid, _claim);
-            #[cfg(not(target_os = "windows"))]
-            wait(pid);
-        });
-    }
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let Some(pid) = std::env::var_os(AFTER).and_then(|v| v.to_str().and_then(|v| v.parse::<u32>().ok())) else { return };
+        if pid == std::process::id() {
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        wait(pid, _claim);
+        #[cfg(not(target_os = "windows"))]
+        wait(pid);
+    });
 }
 
 #[cfg(target_os = "windows")]
@@ -195,7 +190,7 @@ fn process(pid: u32) -> Option<(bool, bool)> {
     }
 }
 
-#[cfg(all(not(target_os = "windows"), not(target_arch = "wasm32")))]
+#[cfg(not(target_os = "windows"))]
 fn wait(pid: u32) {
     let deadline = crate::time::now() + WAIT;
     while alive(pid) && crate::time::now() < deadline {

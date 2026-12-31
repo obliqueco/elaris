@@ -91,7 +91,6 @@ impl Layers {
         })
     }
 
-
     /// Kept textures get the budget left after this frame's visible caches.
     fn trim_retained(&mut self, active_bytes: u64) {
         let available = self.cache_budget.saturating_sub(active_bytes);
@@ -134,14 +133,13 @@ impl Layers {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn clear_images(&mut self) {
         for t in self.targets.iter_mut().flatten().chain(&mut self.retained).chain(&mut self.spare) {
             t.images.clear();
         }
     }
 
-    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(target_os = "macos"))]
     pub(super) fn clear_all(&mut self) {
         self.plan.clear();
         self.targets.clear();
@@ -309,7 +307,7 @@ impl Renderer {
 
     /// With `alloc-sites` (a measuring build), the heap dump's `elaris-ui-gpu` section lists what this
     /// renderer's pools hold after its latest frame or rest, as `<pool> <count> <bytes>`.
-    #[cfg(all(feature = "alloc-sites", not(target_arch = "wasm32")))]
+    #[cfg(feature = "alloc-sites")]
     pub(super) fn report_pools(&self) {
         static POOLS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
         static ONCE: std::sync::Once = std::sync::Once::new();
@@ -347,7 +345,6 @@ impl Renderer {
     /// textures of caches on screen, which the last frame's instances name instead of their
     /// contents, and takes the ones it drops out of `resident`, so their next frame paints them.
     /// What no submission still uses is freed here; the rest when the device next polls.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn give_back(&mut self, all: bool, resident: &mut std::collections::HashMap<u64, u64>, images: &ImageAtlas) {
         for t in self.layers.retained.drain(..) {
             if let Some((node, _)) = t.cache { resident.remove(&node); }
@@ -383,19 +380,17 @@ impl Renderer {
         if !all {
             self.uploads.trim_oversized();
         }
-        #[cfg(all(feature = "alloc-sites", not(target_arch = "wasm32")))]
+        #[cfg(feature = "alloc-sites")]
         self.report_pools();
     }
 
     /// Frees the staging chunks kept for reuse (`window::rest`, out of sight only: the next
     /// frame's uploads would make new ones).
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn trim_uploads(&self) {
         self.uploads.trim();
     }
 
     /// Whether any recyclable oversized (> 4 MiB) upload chunks are in flight on the GPU.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn has_oversized_uploads_in_flight(&self) -> bool {
         self.uploads.has_oversized_in_flight()
     }
@@ -743,10 +738,10 @@ impl Renderer {
 
     /// Pre-checks the lazy layer pipelines (`Isolation`, `PlusLighter`, `LayerBlur`) that
     /// `instances` require without acquiring a canvas texture or encoding a GPU frame.
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(test)]
     pub(crate) fn precheck_layer_features(&mut self, device: &wgpu::Device, instances: &[Instance]) {
         let (isolation, plus_lighter, blur) = needed_layer_features(instances);
-        if !isolation && !plus_lighter && !blur && !self.breakers.checking() { return; }
+        if !isolation && !plus_lighter && !blur { return; }
         self.check_features(device, |feature| match feature {
             breaker::Feature::Isolation => isolation,
             breaker::Feature::PlusLighter => plus_lighter,
@@ -755,33 +750,29 @@ impl Renderer {
     }
 
     /// Builds and checks the pipelines this frame's layers need (`breaker`), and plans the frame
-    /// without the ones the device refused or hasn't taken yet: a dissolve as source-over, a blur
+    /// without the ones the device refused: a dissolve as source-over, a blur
     /// unblurred. Whether layers can isolate; when they can't, each group draws in its parent.
     fn check_layer_features(&mut self, device: &wgpu::Device) -> bool {
-        // Validate/compile any custom element shaders first; invalid or pending shaders clear
+        // Validate/compile any custom element shaders first; invalid shaders clear
         // `l.shader` so the layer falls back to drawing unshaded cleanly.
         let has_shaders = self.layers.plan.iter().any(|l| l.planned != Planned::Hidden && l.shader.is_some());
         if has_shaders {
-            #[cfg(target_arch = "wasm32")]
-            let wake = self.uber_check_wake.clone();
             let cache = self.layers.element_shaders.get_or_insert_with(|| element_shader::Cache::new(device));
             for l in &mut self.layers.plan {
                 if l.planned == Planned::Hidden { continue; }
                 let Some(idx) = l.shader else { continue };
                 let spec = &self.layers.pending_shaders[idx].spec;
-                if cache.prepare_pipeline(device, spec, #[cfg(target_arch = "wasm32")] &wake).is_none() {
+                if cache.prepare_pipeline(device, spec).is_none() {
                     l.shader = None;
                 }
             }
-        } else if let Some(cache) = &mut self.layers.element_shaders {
-            cache.poll_checks();
         }
         // A layer a cache covers counts: the cache can still miss and draw it this frame.
         let shown = || self.layers.plan.iter().enumerate().filter(|(_, l)| l.planned != Planned::Hidden);
         let isolation = shown().any(|(index, _)| self.isolates(index));
         let plus_lighter = shown().any(|(_, l)| l.blend == Blend::PlusLighter);
         let blur = shown().any(|(_, l)| l.blur > 0.0);
-        if !isolation && !plus_lighter && !blur && !self.breakers.checking() { return false; }
+        if !isolation && !plus_lighter && !blur { return false; }
         self.check_features(device, |feature| match feature {
             breaker::Feature::Isolation => isolation,
             breaker::Feature::PlusLighter => plus_lighter,
@@ -909,7 +900,7 @@ impl Renderer {
 
 /// Scans `instances` for visible layer scopes that require `Feature::Isolation`,
 /// `Feature::PlusLighter`, or `Feature::LayerBlur`, matching `prepare_layers` / `isolates`.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(test)]
 pub(super) fn needed_layer_features(instances: &[Instance]) -> (bool, bool, bool) {
     let (mut isolation, mut plus_lighter, mut blur) = (false, false, false);
     let mut stack: Vec<(bool, bool)> = Vec::new();

@@ -17,7 +17,6 @@ pub(crate) use windows::{sync, take_clauses, take_select};
 /// Text an input method inserted directly without marked text during the current key press,
 /// when the platform drops it and emits the raw key instead (macOS).
 #[cfg(not(target_os = "macos"))]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn take_direct_commit(_window: &winit::window::Window) -> Option<String> { None }
 
 /// macOS device-dependent modifier masks from IOKit's `IOLLEvent.h` (`NX_DEVICELALTKEYMASK` and

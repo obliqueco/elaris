@@ -105,14 +105,14 @@ The `--ladybird` build uses the pinned sources with the bridge patches. The laun
 
 ### Updating an existing checkout
 
-`git pull` moves the pinned Ladybird revision but not the files in `vendor/ladybird`, so a plain pull leaves the engine behind the Elaris code and the bridge can fail to compile. After pulling, bring the submodule to the pin:
+In a Git clone, `./elaris setup` sets `submodule.recurse=true` locally unless you already configured it. This keeps initialized submodules such as Ladybird at the pinned revision on pulls and branch switches. UI-only setup leaves Ladybird uninitialized. To opt out, run `git config --local submodule.recurse false`.
+
+If you set up before this change or disabled automatic updates, sync Ladybird explicitly after pulling. A stale checkout can cause bridge compilation errors.
 
 ```sh
 git pull --recurse-submodules
 ./elaris setup --skip-system-deps
 ```
-
-Run `git config submodule.recurse true` once to make every pull and checkout update submodules. `git status` shows `modified: vendor/ladybird (new commits)` while the checkout is behind.
 
 ### Already have the system packages?
 

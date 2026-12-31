@@ -22,114 +22,78 @@
 //!   one is made without `WS_EX_NOACTIVATE`, so a click or `request_keys` activates it.
 //! - With `release_gpu_when_hidden`, hidden means destroyed on Windows and macOS too.
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::cell::RefCell;
-#[cfg(not(target_arch = "wasm32"))]
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Weak;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::time::Instant;
 
-#[cfg(not(target_arch = "wasm32"))]
 use winit::dpi::LogicalSize;
-#[cfg(not(target_arch = "wasm32"))]
 use winit::event::{StartCause, WindowEvent};
-#[cfg(not(target_arch = "wasm32"))]
 use winit::event_loop::ActiveEventLoop;
-#[cfg(not(target_arch = "wasm32"))]
 use winit::window::{Window, WindowId, WindowLevel};
 
 use crate::el::{Align, El, Tx};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::frame::clock::FrameClock;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::render::{Gpu, Renderer};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::runtime::RuntimeCore;
 use crate::runtime::{Cx, Waker};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::window::{AnyHost, WakeEvent};
 #[cfg(target_os = "windows")]
 use crate::window::slot::{Slot, Take};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::{KeyPolicy, OverlayOptions};
 use crate::{DisplayTarget, OverlayInput, OverlayPlacement, OverlaySupport};
 
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/after_hidden.rs"]
 mod after_hidden;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/any_host.rs"]
 mod any_host;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/app.rs"]
 mod app;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/cpu.rs"]
 mod cpu;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/draw/mod.rs"]
 mod draw;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/frame.rs"]
 mod frame;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/gpu_loss.rs"]
 mod gpu_loss;
 mod handle;
-#[cfg(not(target_arch = "wasm32"))]
 use frame::{OverlayRenderArgs, idle_after, render_frame};
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/input/mod.rs"]
 mod input;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod keys;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/layer_configure.rs"]
 mod layer_configure;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/lifetime.rs"]
 mod lifetime;
 pub(crate) mod options;
 pub(crate) mod sizing;
 pub(crate) mod wayland_layer;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/placement.rs"]
 mod placement;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/pointer_inject.rs"]
 mod pointer_inject;
-#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+#[cfg(not(target_os = "macos"))]
 pub(crate) use placement::{monitor_at, pointer_in_work_area};
-#[cfg(not(target_arch = "wasm32"))]
 use placement::{monitor, position};
-#[cfg(not(target_arch = "wasm32"))]
 mod presence;
-#[cfg(not(target_arch = "wasm32"))]
 use presence::{Presence, Release};
 mod requests;
 use requests::{KeyRequest, Requests, Visibility};
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod retire_tests;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::window::retire::Retire;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/surface.rs"]
 pub(crate) mod surface;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/toplevel.rs"]
 mod toplevel;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "overlay/xwayland.rs"]
 pub(crate) mod xwayland;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use app::{AppOverlayDefaults, OverlayBuilder, OverlayDefaults, OverlayHost, make_pending_overlay};
-#[cfg(not(target_arch = "wasm32"))]
 use app::OverlayApp;
 pub use handle::OverlayHandle;
 #[allow(unused_imports)]
@@ -193,7 +157,6 @@ pub(crate) struct Placement {
 }
 
 /// An overlay before the event loop runs: the shell gives it a wake-up and the GPU pool.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) trait PendingOverlay: AnyHost {
     fn set_app_wake_gate(&mut self, gate: crate::window::WakeGate);
     fn connect(&mut self, wake: Waker, frame_wake: Waker, slot_wake: Waker, gpu: Rc<RefCell<Weak<Gpu>>>);
@@ -215,7 +178,6 @@ pub(crate) trait PendingOverlay: AnyHost {
     fn gpu_loss_latch(&self) -> Option<Arc<crate::render::loss_latch::GpuLossLatch>>;
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 enum Backing {
     Window(Arc<Window>),
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -227,7 +189,6 @@ enum Backing {
     Xwayland(Box<crate::platform::x11::xwayland::XwaylandSurface>),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Backing {
     fn window(&self) -> Option<&Arc<Window>> {
         match self {
@@ -241,7 +202,6 @@ impl Backing {
 }
 
 /// A shown overlay. The wgpu surface drops before what it draws into.
-#[cfg(not(target_arch = "wasm32"))]
 struct Live {
     /// The OS accessibility adapter for this surface.
     a11y: Option<crate::a11y::Adapter>,
@@ -296,7 +256,6 @@ struct Live {
 }
 
 /// All non-generic state of an overlay host, compiled once.
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::overlay) struct OverlayCore {
     on_created: Option<Box<dyn FnMut(crate::OverlayCreated)>>,
     pending_input: Option<OverlayInput>,
@@ -451,7 +410,6 @@ pub(in crate::overlay) struct OverlayCore {
     pub(in crate::overlay) test_activation_source: Option<Box<dyn FnMut() -> Option<requests::TokenSource>>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl OverlayCore {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(

@@ -3,14 +3,14 @@
 //! when the app's parts pass 100 ms: they are what `on_ready` can take off the first frame.
 //! Rune's own time doesn't count toward it, so a debug build's slow GPU setup stays quiet.
 
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(debug_assertions)]
 use std::{sync::Mutex, time::{Duration, Instant}};
 
 /// The app's share of the first frame, in ms, before it warns.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(debug_assertions)]
 const APP_MS: f64 = 100.0;
 
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(debug_assertions)]
 #[derive(Default)]
 struct Launch {
     /// When `run` started, and how long the process had run by then.
@@ -20,14 +20,13 @@ struct Launch {
     done: bool,
 }
 
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(debug_assertions)]
 static LAUNCH: Mutex<Launch> = Mutex::new(Launch { run: None, init: None, view: None, done: false });
 
 /// `App::run` starts a window.
 #[inline(always)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn run_starts() {
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     {
         super::warm();
         let age = process_age();
@@ -38,10 +37,10 @@ pub(crate) fn run_starts() {
 /// Runs the app's `init`.
 #[inline(always)]
 pub(crate) fn init<T>(f: impl FnOnce() -> T) -> T {
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     let start = crate::time::now();
     let out = super::timed("init", f);
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     {
         let mut launch = LAUNCH.lock().unwrap();
         if launch.run.is_some() && launch.init.is_none() { launch.init = Some(start.elapsed()); }
@@ -51,22 +50,22 @@ pub(crate) fn init<T>(f: impl FnOnce() -> T) -> T {
 
 /// Times a commit while it lives; the first after `run` starts is the first view build.
 pub(crate) struct FirstView {
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     start: Option<Instant>,
 }
 
 impl FirstView {
     #[inline(always)]
-    #[cfg_attr(not(all(debug_assertions, not(target_arch = "wasm32"))), allow(unused_variables))]
+    #[cfg_attr(not(debug_assertions), allow(unused_variables))]
     pub(crate) fn start(first: bool) -> Self {
         FirstView {
-            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+            #[cfg(debug_assertions)]
             start: first.then(crate::time::now),
         }
     }
 }
 
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(debug_assertions)]
 impl Drop for FirstView {
     fn drop(&mut self) {
         let Some(start) = self.start else { return };
@@ -77,9 +76,8 @@ impl Drop for FirstView {
 
 /// The first window's first frame is ready.
 #[inline(always)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn first_frame() {
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     {
         let mut launch = LAUNCH.lock().unwrap();
         let Some((run, age)) = launch.run.filter(|_| !launch.done) else { return };
@@ -95,7 +93,7 @@ pub(crate) fn first_frame() {
 /// The warning for a first frame `total` ms after the process started, `setup` ms of it in
 /// `main` before `run`, `init` in `init` and `view` in the first view build; none while the
 /// app's parts stay under `APP_MS`.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(debug_assertions)]
 pub(crate) fn report(setup: f64, init: f64, view: f64, total: f64) -> Option<String> {
     if setup + init + view <= APP_MS { return None }
     let rune = (total - setup - init - view).max(0.0);
@@ -109,7 +107,6 @@ pub(crate) fn report(setup: f64, init: f64, view: f64, total: f64) -> Option<Str
 
 /// How long this process has run, from the system's record of its start: with [marks](crate::marks),
 /// what places a launch's steps from the process's start, the time before `main` included.
-#[cfg(not(target_arch = "wasm32"))]
 #[allow(unsafe_code)]
 pub fn process_age() -> Option<std::time::Duration> {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]

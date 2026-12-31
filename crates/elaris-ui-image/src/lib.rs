@@ -14,14 +14,13 @@ mod decode;
 #[cfg(test)]
 mod decode_tests;
 mod freedesktop;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod freedesktop_tests;
 mod from_url;
 #[cfg(feature = "svg")]
 mod gzip;
-#[cfg_attr(not(any(test, target_arch = "wasm32", feature = "svg")), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "svg")), allow(dead_code))]
 mod header;
-#[cfg(any(not(target_arch = "wasm32"), feature = "png"))]
 mod icc;
 #[cfg(test)]
 mod icc_tests;
@@ -43,13 +42,10 @@ mod tests;
 
 pub use app_icon::app_icon_rgba;
 pub use cache::ImageCache;
-#[cfg(any(not(target_arch = "wasm32"), feature = "png"))]
 #[doc(hidden)]
 pub use decode::png_rgba_bytes;
-#[cfg(any(not(target_arch = "wasm32"), feature = "png"))]
 pub use decode::png_rgba8;
 pub use freedesktop::themed_icon_rgba;
-#[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub use from_url::font_file;
 pub use image::Image;
@@ -71,17 +67,16 @@ pub use svg::svg_rgba_cover;
 
 // Sibling modules and the crate's tests still reach these through the crate root.
 pub(crate) use decode::icon_pixels;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use decode::read_regular_file;
 #[cfg(test)]
-pub(crate) use decode::{DECODERS, browser_decodes, decode, decode_scaled, wanted};
+pub(crate) use decode::{DECODERS, decode, decode_scaled, wanted};
 pub(crate) use image::Input;
 #[cfg(test)]
 use mips::byte;
 #[cfg(test)]
 use mips::mip_chain;
 
-/// Largest image side Rune decodes or accepts on native and web: 8192 pixels, so 8-bit RGBA
+/// Largest image side Rune decodes or accepts on native: 8192 pixels, so 8-bit RGBA
 /// stays within [`MAX_ALLOC`] before mips.
 pub(crate) const MAX_SIDE: u32 = 8192;
 /// Largest total pixel count Rune decodes by default (`8192 × 8192`, 256 MiB as RGBA8).

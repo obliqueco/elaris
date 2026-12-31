@@ -45,10 +45,7 @@ pub(crate) struct FrameTiming {
 
 /// Where the trace's lines go. Off the web a thread owns the file; the web has no threads and
 /// no disk to wait on.
-#[cfg(not(target_arch = "wasm32"))]
 type Out = TraceOut;
-#[cfg(target_arch = "wasm32")]
-type Out = std::io::BufWriter<std::fs::File>;
 
 /// The trace file's writer: each finished line goes over a channel to a thread that owns the
 /// file and writes it as it arrives, so the thread that draws never waits on the disk. Written
@@ -56,7 +53,6 @@ type Out = std::io::BufWriter<std::fs::File>;
 /// runs (about 5 KiB a frame through an 8 KiB buffer: a write call every frame or two), and the
 /// trace then showed a frame gap that the app did not have. A process that dies loses only the
 /// lines the thread had not written yet; `flush` waits until the file holds every line.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) struct TraceOut {
     /// The line being built: `writeln!` arrives in pieces.
     line: Vec<u8>,
@@ -64,14 +60,12 @@ pub(super) struct TraceOut {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 enum TraceMsg {
     Lines(Vec<u8>),
     /// Answered when every line sent before it is written.
     Flush(std::sync::mpsc::SyncSender<()>),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl TraceOut {
     pub(super) fn new(mut sink: impl Write + Send + 'static) -> TraceOut {
         let (lines, rx) = std::sync::mpsc::channel();
@@ -102,7 +96,6 @@ impl TraceOut {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Write for TraceOut {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.line.extend_from_slice(buf);
@@ -118,7 +111,6 @@ impl Write for TraceOut {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Drop for TraceOut {
     fn drop(&mut self) {
         self.send_line();
@@ -170,7 +162,6 @@ impl Trace {
     }
 
     /// Prints the surface's frame counts, and the app's own, when the trace closes.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn record_surface(&mut self, stats: std::sync::Arc<std::sync::Mutex<crate::SurfaceStats>>, app: Option<fn() -> String>) {
         self.surface = Some((stats, app));
     }
@@ -179,10 +170,7 @@ impl Trace {
     /// waits until the file holds every line written so far: a run that ends by a fast exit
     /// drops nothing, so this is where its last frames reach the file.
     pub(crate) fn settle_presents(&mut self, wait: std::time::Duration) {
-        #[cfg(target_arch = "wasm32")]
-        let _ = wait;
         if let Some(presents) = self.presents.as_mut() {
-            #[cfg(not(target_arch = "wasm32"))]
             {
                 let until = crate::time::now() + wait;
                 while presents.waiting() && crate::time::now() < until {

@@ -236,9 +236,6 @@ impl Staging {
             return;
         }
         let mut s = self.lock();
-        if cfg!(target_arch = "wasm32") {
-            return s.queue.write_buffer(buffer, offset, data);
-        }
         let size = data.len() as u64;
         let (src, at) = s.stage(size, wgpu::MAP_ALIGNMENT, self, |view| view.slice(..data.len()).copy_from_slice(data));
         s.pending.push(Pending { src, offset: at, size, dst: Dst::Buffer(buffer.clone(), offset) });
@@ -314,19 +311,6 @@ impl Staging {
             }
         }
         let mut s = self.lock();
-        if cfg!(target_arch = "wasm32") {
-            return s.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d { x, y, z: 0 },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                data,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
-                wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            );
-        }
         let padded = u64::from(row).next_multiple_of(ROW_ALIGN);
         let size = padded * u64::from(height);
         let (src, at) = s.stage(size, ROW_ALIGN, self, |view| {

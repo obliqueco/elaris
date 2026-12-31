@@ -1,5 +1,4 @@
 use super::super::*;
-#[cfg(not(target_arch = "wasm32"))]
 use super::completion::{CompletionWorker, Parked};
 use std::collections::HashMap;
 use std::sync::Weak;
@@ -16,7 +15,6 @@ pub(crate) struct Imported {
     /// Whether `textures` come from a bounded pool or decoder ring that may be returned again,
     /// so caching their bind group in `Prepared::binds` avoids per-frame reallocation without
     /// retaining one-shot textures.
-    #[cfg_attr(all(target_arch = "wasm32", not(feature = "web-video")), allow(dead_code))]
     pub(super) reusable: bool,
     /// Keeps a pooled copy target reserved while this `Imported` is live (in `cache`,
     /// `Prepared`, `ImportedSurface`, or an in-flight submission callback).
@@ -53,7 +51,7 @@ impl std::fmt::Debug for ImportedSurface {
 
 impl ImportedSurface {
     /// The imported GPU texture plane(s):
-    /// - [`Format::Bgra`]: 1 RGB plane (`Bgra8Unorm` natively or `Rgba8Unorm` with `web-video`).
+    /// - [`Format::Bgra`]: 1 RGB plane (`Bgra8Unorm`).
     /// - [`Format::Nv12Video`] / [`Format::Nv12Full`]: 2 planes: plane 0 is luma (`R8Unorm`,
     ///   `size()`) and plane 1 is interleaved chroma (`Rg8Unorm`, half width and height).
     pub fn planes(&self) -> &[wgpu::Texture] {
@@ -124,9 +122,6 @@ struct CachedImport {
     imported: Arc<Imported>,
     /// True while direct [`SurfaceImporter::import`] calls are keeping this entry alive.
     direct: bool,
-    // Once handed to a compositor, its pixels must stay intact if the caller keeps the frame.
-    #[cfg(all(target_arch = "wasm32", feature = "web-video"))]
-    exported: bool,
     /// `frame_gen` when direct [`SurfaceImporter::import`] last touched this entry.
     last_direct_gen: u64,
 }
@@ -145,7 +140,6 @@ pub struct SurfaceImporter {
     frame_gen: AtomicU64,
     last_prune_gen: u64,
     pending_submit: Mutex<Vec<Arc<Imported>>>,
-    #[cfg(not(target_arch = "wasm32"))]
     completion: Mutex<Option<CompletionWorker>>,
     #[cfg(target_os = "macos")]
     macos: Option<macos::Importer>,
@@ -157,7 +151,6 @@ pub struct SurfaceImporter {
 
 impl Drop for SurfaceImporter {
     fn drop(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(worker) = self.completion.get_mut().unwrap_or_else(|e| e.into_inner()).as_mut() {
             worker.stop();
         }
@@ -180,7 +173,6 @@ impl SurfaceImporter {
             frame_gen: AtomicU64::new(0),
             last_prune_gen: 0,
             pending_submit: Mutex::new(Vec::new()),
-            #[cfg(not(target_arch = "wasm32"))]
             completion: Mutex::new(None),
             #[cfg(target_os = "macos")]
             macos: None,
@@ -201,11 +193,7 @@ impl SurfaceImporter {
     /// Samples the surface's already-pushed frame mailbox; it does not pull a
     /// [`Player`](crate::Player)-backed surface.
     pub fn import(&mut self, queue: &wgpu::Queue, surface: &NativeSurface) -> Result<Option<ImportedSurface>, String> {
-        #[cfg(not(target_arch = "wasm32"))]
-        let res = self.import_with(queue, surface, None);
-        #[cfg(target_arch = "wasm32")]
-        let res = self.import_with(queue, surface);
-        res
+        self.import_with(queue, surface, None)
     }
 
     /// Drops all cached frame textures and releases cached platform handles and copy pools.
@@ -213,7 +201,6 @@ impl SurfaceImporter {
         self.cache.clear();
         self.byte_pools.clear();
         self.pending_submit.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        #[cfg(not(target_arch = "wasm32"))]
         let _ = self.finish_prepare(None, None);
     }
 
@@ -223,18 +210,6 @@ impl SurfaceImporter {
     ///
     /// For macOS `PixelBuffer` and portable `ByteFrame` surfaces, textures are self-retaining and
     /// plain `Queue::submit` is also safe.
-    #[cfg(target_arch = "wasm32")]
-    pub fn submit(&self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) -> wgpu::SubmissionIndex {
-        self.submit_leased(queue, encoder, Vec::new())
-    }
-
-    /// Submits `encoder` on `queue`, retaining any pooled copy leases until GPU completion,
-    /// signaling Windows hardware-decoder release fences, and advancing the frame generation so
-    /// surfaces that are no longer sampled are evicted on the next import.
-    ///
-    /// For macOS `PixelBuffer` and portable `ByteFrame` surfaces, textures are self-retaining and
-    /// plain `Queue::submit` is also safe.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn submit(&self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) -> wgpu::SubmissionIndex {
         let in_flight = self.take_pending_submit();
         self.submit_in_flight(queue, encoder, in_flight, None)
@@ -243,10 +218,7 @@ impl SurfaceImporter {
     /// Evicts cached entries for surfaces that were not sampled during the last submitted frame.
     #[doc(hidden)]
     pub fn prune_stale(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         self.prune_stale_with(None);
-        #[cfg(target_arch = "wasm32")]
-        self.prune_stale_inner();
     }
 
     /// Advances the frame generation after a plain submission that bypassed [`Self::submit`].
@@ -266,17 +238,13 @@ impl SurfaceImporter {
         &mut self,
         queue: &wgpu::Queue,
         surface: &NativeSurface,
-        #[cfg(not(target_arch = "wasm32"))] completion: Option<&CompletionWorker>,
+        completion: Option<&CompletionWorker>,
     ) -> Result<Option<ImportedSurface>, String> {
-        #[cfg(not(target_arch = "wasm32"))]
         self.prune_stale_with(completion);
-        #[cfg(target_arch = "wasm32")]
-        self.prune_stale_inner();
 
         let key = surface.key();
         let Some((frame, mirrored, revision)) = surface.latest_snapshot() else {
             if self.cache.remove(&key).is_some() {
-                #[cfg(not(target_arch = "wasm32"))]
                 let _ = self.finish_prepare(Some(queue), completion);
             }
             return Ok(None);
@@ -287,10 +255,6 @@ impl SurfaceImporter {
             && Arc::ptr_eq(&entry.imported.frame, &frame)
         {
             entry.direct = true;
-            #[cfg(all(target_arch = "wasm32", feature = "web-video"))]
-            {
-                entry.exported = true;
-            }
             entry.last_direct_gen = current_gen;
             let imported = entry.imported.clone();
             self.record_pending(&imported);
@@ -302,13 +266,7 @@ impl SurfaceImporter {
                 let imported = Arc::new(imported);
                 self.cache.insert(
                     key,
-                    CachedImport {
-                        imported: imported.clone(),
-                        direct: true,
-                        #[cfg(all(target_arch = "wasm32", feature = "web-video"))]
-                        exported: true,
-                        last_direct_gen: current_gen,
-                    },
+                    CachedImport { imported: imported.clone(), direct: true, last_direct_gen: current_gen },
                 );
                 surface.set_error(None);
                 self.flush_macos();
@@ -318,7 +276,6 @@ impl SurfaceImporter {
             Err(e) => {
                 surface.set_error(Some(e.clone()));
                 if self.cache.remove(&key).is_some() {
-                    #[cfg(not(target_arch = "wasm32"))]
                     let _ = self.finish_prepare(Some(queue), completion);
                 }
                 Err(e)
@@ -326,7 +283,6 @@ impl SurfaceImporter {
         }
     }
 
-    #[cfg(any(not(target_arch = "wasm32"), feature = "web-video"))]
     pub(super) fn prepare_retain(&mut self, draws: &[SurfaceDraw]) {
         let current_gen = *self.frame_gen.get_mut();
         self.last_prune_gen = current_gen;
@@ -339,7 +295,6 @@ impl SurfaceImporter {
         self.forget_gone_bytes();
     }
 
-    #[cfg(any(not(target_arch = "wasm32"), feature = "web-video"))]
     pub(super) fn import_for_draw(
         &mut self,
         queue: &wgpu::Queue,
@@ -357,16 +312,7 @@ impl SurfaceImporter {
             Ok(imported) => {
                 let imported = Arc::new(imported);
                 let (direct, last_direct_gen) = prev.unwrap_or((false, 0));
-                self.cache.insert(
-                    key,
-                    CachedImport {
-                        imported: imported.clone(),
-                        direct,
-                        #[cfg(all(target_arch = "wasm32", feature = "web-video"))]
-                        exported: false,
-                        last_direct_gen,
-                    },
-                );
+                self.cache.insert(key, CachedImport { imported: imported.clone(), direct, last_direct_gen });
                 surface.set_error(None);
                 Ok(imported)
             }
@@ -378,12 +324,10 @@ impl SurfaceImporter {
         }
     }
 
-    #[cfg(any(not(target_arch = "wasm32"), feature = "web-video"))]
     pub(super) fn remove_for_draw(&mut self, key: usize) {
         self.cache.remove(&key);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn finish_prepare(
         &mut self,
         queue: Option<&wgpu::Queue>,
@@ -430,9 +374,8 @@ impl SurfaceImporter {
     }
 
     /// Submits `encoder`, keeping the pooled textures behind `leases` and direct imports reserved
-    /// until the GPU is done with them. Only leases move into the callback, which must be `Send`:
-    /// a wasm `Imported` may hold a `<video>` element, which isn't.
-    #[cfg(any(test, target_arch = "wasm32"))]
+    /// until the GPU is done with them. Only leases move into the callback, which must be `Send`.
+    #[cfg(test)]
     pub(super) fn submit_leased(
         &self,
         queue: &wgpu::Queue,
@@ -455,7 +398,6 @@ impl SurfaceImporter {
         self.frame_gen.fetch_add(1, Ordering::Relaxed);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn submit_in_flight(
         &self,
         queue: &wgpu::Queue,
@@ -485,14 +427,12 @@ impl SurfaceImporter {
         index
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn stop_own_completion(&mut self) {
         if let Some(mut worker) = self.completion.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
             worker.stop();
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn prune_stale_with(&mut self, completion: Option<&CompletionWorker>) {
         let current_gen = *self.frame_gen.get_mut();
         if current_gen == self.last_prune_gen {
@@ -504,17 +444,6 @@ impl SurfaceImporter {
         if self.cache.len() < before {
             let _ = self.finish_prepare(None, completion);
         }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn prune_stale_inner(&mut self) {
-        let current_gen = *self.frame_gen.get_mut();
-        if current_gen == self.last_prune_gen {
-            return;
-        }
-        self.last_prune_gen = current_gen;
-        self.cache.retain(|_, entry| !entry.direct || entry.last_direct_gen.saturating_add(1) >= current_gen);
-        self.forget_gone_bytes();
     }
 
     /// Drops the byte textures of surfaces that are gone or now send another kind of frame.
@@ -553,7 +482,6 @@ impl SurfaceImporter {
         pending.push(imported.clone());
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn wake_completion(&self, external: Option<&CompletionWorker>) {
         if let Some(worker) = external {
             worker.wake();
@@ -591,19 +519,6 @@ impl SurfaceImporter {
                 } else {
                     (byte_textures(device, b), None)
                 };
-                // WebGL2 lacks GL_BGRA in texSubImage2D; swizzle into Rgba8Unorm so
-                // placeholders and ByteFrames work identically on WebGPU and WebGL2.
-                #[cfg(all(target_arch = "wasm32", feature = "web-video"))]
-                let rgba = (b.format == Format::Bgra).then(|| {
-                    let mut rgba = b.planes[0].clone();
-                    for px in rgba.as_chunks_mut::<4>().0 {
-                        px.swap(0, 2);
-                    }
-                    rgba
-                });
-                #[cfg(all(target_arch = "wasm32", feature = "web-video"))]
-                let first = rgba.as_ref().unwrap_or(&b.planes[0]);
-                #[cfg(not(all(target_arch = "wasm32", feature = "web-video")))]
                 let first = &b.planes[0];
                 write_plane(queue, &textures[0], first);
                 if b.format != Format::Bgra {
@@ -611,46 +526,6 @@ impl SurfaceImporter {
                 }
                 let reusable = lease.is_some();
                 (textures, reusable, lease)
-            }
-            #[cfg(all(target_arch = "wasm32", feature = "web-video"))]
-            Source::WebVideo(wv) => {
-                let video = wv.video();
-                if video.ready_state() < 2 {
-                    return Err("video frame is not yet decoded".into());
-                }
-                let [width, height] = frame.size;
-                if [video.video_width(), video.video_height()] != frame.size {
-                    return Err("video dimensions changed before upload".into());
-                }
-                let reusable_tex = self.cache.get(&surface).and_then(|entry| {
-                    (!entry.exported && matches!(entry.imported.frame.source, Source::WebVideo(_)))
-                        .then(|| &entry.imported.textures[0])
-                        .filter(|tex| tex.width() == width && tex.height() == height)
-                        .cloned()
-                });
-                let tex = reusable_tex.unwrap_or_else(|| {
-                    let mut desc = super::descriptor(width, height, wgpu::TextureFormat::Rgba8Unorm);
-                    // WebGPU requires RENDER_ATTACHMENT alongside COPY_DST for copyExternalImageToTexture.
-                    desc.usage |= wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT;
-                    device.create_texture(&desc)
-                });
-                queue.copy_external_image_to_texture(
-                    &wgpu::CopyExternalImageSourceInfo {
-                        source: wgpu::ExternalImageSource::HTMLVideoElement(video.clone()),
-                        origin: wgpu::Origin2d::ZERO,
-                        flip_y: false,
-                    },
-                    wgpu::CopyExternalImageDestInfo {
-                        texture: &tex,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                        color_space: wgpu::PredefinedColorSpace::Srgb,
-                        premultiplied_alpha: false,
-                    },
-                    wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                );
-                ([tex.clone(), tex], true, None)
             }
             #[cfg(target_os = "macos")]
             Source::PixelBuffer(b) => {
@@ -774,9 +649,6 @@ fn byte_textures(device: &wgpu::Device, frame: &ByteFrame) -> [wgpu::Texture; 2]
     };
     let (width, height) = (frame.width, frame.height);
     if frame.format == Format::Bgra {
-        #[cfg(all(target_arch = "wasm32", feature = "web-video"))]
-        let format = wgpu::TextureFormat::Rgba8Unorm;
-        #[cfg(not(all(target_arch = "wasm32", feature = "web-video")))]
         let format = wgpu::TextureFormat::Bgra8Unorm;
         let texture = create(width, height, format);
         [texture.clone(), texture]
@@ -801,7 +673,7 @@ fn write_plane(queue: &wgpu::Queue, texture: &wgpu::Texture, bytes: &[u8]) {
     );
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod tests {
     use super::super::super::gpu_tests::Gpu;
     use super::*;

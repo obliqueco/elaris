@@ -179,3 +179,49 @@ fn activating_a_tab_in_a_closed_folder_opens_the_folder() {
     assert!(!runtime.state.browser.folder(folder).unwrap().collapsed);
     assert!(shown(&runtime, tabs[1]) && shown(&runtime, tabs[2]));
 }
+
+#[test]
+fn horizontal_folder_panel_fits_a_short_window() {
+    let mut state = AppState::new(Some("elaris://about"));
+    state.set_tab_layout(TabLayout::Horizontal);
+    state.settings.bookmarks_bar = elaris_core::settings::BookmarksBar::Hidden;
+    state.set_compact_tabs(false);
+    let mut tabs = Vec::new();
+    for url in [
+        "elaris://history",
+        "elaris://bookmarks",
+        "elaris://downloads",
+        "elaris://settings",
+        "elaris://extensions",
+        "elaris://about",
+        "elaris://history",
+        "elaris://bookmarks",
+    ] {
+        tabs.push(state.browser.open_tab(url).unwrap());
+    }
+    let folder = state
+        .browser
+        .create_folder(&tabs, "Research")
+        .expect("folder created");
+    state.browser.set_folder_collapsed(folder, true);
+    let mut runtime = Runtime::new(state, crate::ui::view, (640.0, 360.0), Env::new(false, 1.0));
+    runtime.poll = Some(crate::app::poll);
+    settle(&mut runtime);
+    let chip = rect(&runtime, &folder_key(folder)).expect("folder chip shows");
+    runtime.pointer_move(chip[0] + chip[2] / 2.0, chip[1] + chip[3] / 2.0);
+    for _ in 0..60 {
+        runtime.frame(0.016);
+        runtime.update(|state, tx| {
+            crate::ui::poll_folder_panel(state, tx.clock(), tx);
+        });
+    }
+    let [_, py, _, ph] = runtime
+        .presented("folder-panel")
+        .expect("folder panel opens")
+        .0;
+    assert!(
+        py + ph <= 360.0,
+        "folder panel bottom ({}) passed the 360 px window",
+        py + ph
+    );
+}

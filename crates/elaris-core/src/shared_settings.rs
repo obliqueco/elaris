@@ -126,9 +126,6 @@ macro_rules! groups {
                     Self::SiteZoom(origin, None) => {
                         latest.site_zoom.remove(origin);
                     }
-                    Self::AccentColor(value) => {
-                        latest.set_accent_color(*value);
-                    }
                     Self::ExtensionWarningAcknowledged => {
                         latest.extension_warning_acknowledged = true;
                     }
@@ -402,7 +399,6 @@ mod tests {
             }
         }
         for change in [
-            SettingsChange::AccentColor(AccentColor::Purple),
             SettingsChange::SiteZoom("https://a.test".into(), None),
             SettingsChange::KeepAwakeSites(Vec::new()),
             SettingsChange::LinkRoutes(Vec::new()),

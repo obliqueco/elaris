@@ -22,11 +22,9 @@ static ENDPOINT: OnceLock<Option<SocketAddr>> = OnceLock::new();
 
 #[inline(always)]
 pub(crate) fn on() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    return false;
-    #[cfg(all(not(target_arch = "wasm32"), test))]
+    #[cfg(test)]
     return FORCED.get();
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    #[cfg(not(test))]
     match STATE.load(Ordering::Relaxed) {
         ON => true,
         OFF => false,
@@ -44,7 +42,7 @@ fn decide(headless: bool) -> bool {
     let otel = (ambient || perf.as_deref().map(str::trim) == Some("1"))
         .then(|| elaris_ui_core::env::var("OTEL_EXPORTER_OTLP_ENDPOINT"))
         .flatten();
-    let on = !cfg!(test) && !cfg!(target_arch = "wasm32") && wanted(perf.as_deref(), otel.as_deref(), headless, ambient);
+    let on = !cfg!(test) && wanted(perf.as_deref(), otel.as_deref(), headless, ambient);
     if on { ENDPOINT.set(endpoint(otel.as_deref())).ok(); }
     STATE.store(if on { ON } else { OFF }, Ordering::Relaxed);
     on
@@ -73,7 +71,6 @@ pub(crate) fn loopback(setting: &str) -> Option<SocketAddr> {
 }
 
 /// The collector, once timing is on.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn collector() -> Option<SocketAddr> { ENDPOINT.get().copied().flatten() }
 
 #[cfg(test)]

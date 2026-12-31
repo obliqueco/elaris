@@ -28,7 +28,7 @@
 ///   active, and opt-in Windows 11 `windows-system-material`; draws its fallback fill elsewhere).
 /// - **In-window blur ([`El::backdrop_blur`](crate::El::backdrop_blur) / `rune-fx`)**: blurs
 ///   Rune's own content already drawn behind an element inside the same window; works identically
-///   on every platform including web and headless renders.
+///   on every platform including headless renders.
 ///
 /// # Platform notes
 ///
@@ -118,7 +118,7 @@ pub enum WindowBackdrop {
     Acrylic,
     /// Untinted compositor blur behind a translucent surface on Wayland (`ext_background_effect_v1`
     /// or `org_kde_kwin_blur_manager`) and KWin-compatible X11 windows. Maps to
-    /// [`WindowBackdrop::None`] on unsupported compositors, Windows, macOS, and web.
+    /// [`WindowBackdrop::None`] on unsupported compositors, Windows and macOS.
     Blur,
 }
 

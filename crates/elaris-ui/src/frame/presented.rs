@@ -10,11 +10,8 @@ use std::rc::Rc;
 
 use crate::time::Instant;
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 use std::collections::VecDeque;
-#[cfg(any(test, not(target_arch = "wasm32")))]
 use std::sync::Arc;
-#[cfg(any(test, not(target_arch = "wasm32")))]
 use crate::machine::Effects;
 
 /// `App::on_frame_presented`'s hook.
@@ -25,7 +22,6 @@ pub(crate) type OnFramePresented = Box<dyn FnMut(&FramePresented)>;
 /// Presentation runs a few frames behind submission; if a frame never reports (for example after a
 /// stalled or lost surface), the oldest entry is evicted so memory stays bounded and newer landed
 /// frames are never blocked indefinitely.
-#[cfg(any(test, not(target_arch = "wasm32")))]
 pub(crate) const MAX_PENDING: usize = 64;
 
 /// When a drawn frame actually reached the screen, as
@@ -86,7 +82,6 @@ impl FramePresented {
 
 /// Source of drawable presentation completions (Metal's `MTLDrawable::addPresentedHandler` on
 /// macOS; fakes in headless tests).
-#[cfg(any(test, not(target_arch = "wasm32")))]
 pub(crate) trait PresentSource: Send + Sync {
     /// Drains completed `(drawable_seq, presented_at)` pairs into `out` and updates whether
     /// future completions should wake the UI thread (`watch`).
@@ -97,7 +92,6 @@ pub(crate) trait PresentSource: Send + Sync {
 }
 
 /// Whether the present source is currently asked to wake the UI thread on drawable completion.
-#[cfg(any(test, not(target_arch = "wasm32")))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum WatchState {
     #[default]
@@ -105,20 +99,17 @@ enum WatchState {
     Watching,
 }
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WatchEvent {
     Pending,
     Drained,
 }
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WatchEffect {
     SetWatch(bool),
 }
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 fn step_watch(state: &mut WatchState, event: WatchEvent) -> Effects<WatchEffect> {
     match (*state, event) {
         (WatchState::Idle, WatchEvent::Pending) => {
@@ -133,21 +124,18 @@ fn step_watch(state: &mut WatchState, event: WatchEvent) -> Effects<WatchEffect>
     }
 }
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Status {
     Waiting,
     Ready(Option<Instant>),
 }
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 struct Pending {
     drawable_seq: u64,
     frame_seq: u64,
     status: Status,
 }
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 struct Tracker {
     hook: Option<OnFramePresented>,
     observer: Option<OnFramePresented>,
@@ -163,11 +151,9 @@ struct Tracker {
 ///
 /// Without a hook every method is one `Option` check and does no locking, allocation, or wake
 /// management.
-#[cfg(any(test, not(target_arch = "wasm32")))]
 #[derive(Default)]
 pub(crate) struct FramePresentReports(Option<Tracker>);
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 impl FramePresentReports {
     pub(crate) fn new(hook: Option<OnFramePresented>, window: Option<&str>) -> Self {
         Self(hook.map(|hook| Tracker {
@@ -186,7 +172,7 @@ impl FramePresentReports {
     pub(crate) fn wanted(&self) -> bool { self.0.is_some() }
 
     /// Adds an internal observer without changing the app's public callback.
-    #[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+    #[cfg(feature = "frame-profile")]
     pub(crate) fn set_observer(&mut self, window: &str, observer: OnFramePresented) {
         if self.0.is_none() {
             self.0 = Some(Tracker {
@@ -347,12 +333,10 @@ impl FramePresentReports {
     }
 }
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 fn record_first_on_display(at: Instant) {
     crate::marks::on_display(|| at);
 }
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 fn deliver_ready(t: &mut Tracker) {
     t.ready.clear();

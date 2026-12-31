@@ -319,13 +319,8 @@ impl Tx {
     ///
     /// Multiple non-zero calls in the same dispatch keep the shortest `max`, clamped to one
     /// second. No-op for `Duration::ZERO`, during active animations or normal batched draws, and
-    /// on web (`wasm32`) and headless hosts.
+    /// on headless hosts.
     pub fn hold_frame(&mut self, max: std::time::Duration) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = max;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
         if !max.is_zero() {
             let cold = self.cold_mut();
             cold.hold_frame = crate::window::frame_hold::merge_hold_duration(cold.hold_frame, max);

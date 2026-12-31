@@ -7,16 +7,11 @@
 //! full-screen state flip can keep the same size. Sampling at idle catches both. An app that
 //! doesn't set the hook samples nothing.
 
-#[cfg(not(target_arch = "wasm32"))]
 use winit::event_loop::ActiveEventLoop;
 
-#[cfg(not(target_arch = "wasm32"))]
 use super::chrome::sync_chrome_core;
-#[cfg(not(target_arch = "wasm32"))]
 use super::host::Host;
-#[cfg(not(target_arch = "wasm32"))]
 use super::host::app::WindowApp;
-#[cfg(not(target_arch = "wasm32"))]
 use super::surface::Win;
 use crate::el::Tx;
 
@@ -55,7 +50,6 @@ pub struct WindowGeometry {
     pub full_screen: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl WindowGeometry {
     /// Reads the native window now. On X11 the size is a blocking round trip to the server.
     pub(in crate::window) fn sample(w: &mut Win) -> Self {
@@ -105,7 +99,6 @@ impl WindowGeometry {
 }
 
 /// `App::on_window_geometry`'s hook.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type OnWindowGeometry<S> = fn(&mut S, WindowGeometry, &mut Tx) -> bool;
 
 impl<S: 'static> crate::App<S> {
@@ -137,24 +130,18 @@ impl<S: 'static> crate::App<S> {
     ///     })
     ///     .run();
     /// ```
-    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     pub fn on_window_geometry(mut self, f: fn(&mut S, WindowGeometry, &mut Tx) -> bool) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
         { self.on_window_geometry = Some(f); }
-        #[cfg(target_arch = "wasm32")]
-        let _ = f;
         self
     }
 }
 
 /// The last sample `App::on_window_geometry` heard, so an unchanged one runs nothing.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub(in crate::window) struct GeometryWatch {
     last: Option<WindowGeometry>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl GeometryWatch {
     /// Winit updates the current mode on `wl_output.done` without emitting a window event.
     /// A live window with an initial sample needs an idle turn on that display read.
@@ -174,7 +161,6 @@ impl GeometryWatch {
 
 /// Queries `sample` only when the app opted into `App::on_window_geometry`, ensuring apps without
 /// the hook perform zero native window queries (avoiding X11 server round trips).
-#[cfg(not(target_arch = "wasm32"))]
 #[inline]
 pub(in crate::window) fn sample_if_watched(
     watches: bool,
@@ -196,7 +182,6 @@ pub(crate) fn select_live_output<T: Copy + PartialEq>(entered: &[T], live: &[T])
 /// Delivers the initial creation `WindowGeometry` sample to `app` when opted in, syncing the
 /// runtime's confirmed maximized and full-screen flags before running the hook so
 /// `Tx::window_maximized()` and `WindowGeometry` always agree on the very first sample.
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) fn deliver_creation_geometry(
     app: &mut dyn WindowApp,
     watch: &mut GeometryWatch,
@@ -214,7 +199,6 @@ pub(in crate::window) fn deliver_creation_geometry(
 /// Queues an idle `WindowGeometry` update when opted in and the sample changed, syncing the
 /// runtime's confirmed maximized and full-screen flags first so state-only flips update
 /// `Tx::window_maximized()` and `Cx::is_maximized()` / `Cx::is_full_screen()` in lockstep.
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) fn queue_idle_geometry(
     app: &mut dyn WindowApp,
     watch: &mut GeometryWatch,
@@ -232,7 +216,6 @@ pub(in crate::window) fn queue_idle_geometry(
 
 /// Per-window native lifecycle hooks (`on_created`, `on_window`, `on_window_released`, `on_ready`)
 /// and the live-announcement flag that keeps `on_window` and `on_window_released` strictly 1:1.
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) struct WindowHooks {
     pub(in crate::window) on_created: Option<Box<dyn FnOnce(crate::WindowHandle)>>,
     pub(in crate::window) on_window: Option<crate::app::OnWindow>,
@@ -241,7 +224,6 @@ pub(in crate::window) struct WindowHooks {
     announced: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl WindowHooks {
     pub(in crate::window) fn new(
         on_created: Option<Box<dyn FnOnce(crate::WindowHandle)>>,
@@ -283,7 +265,6 @@ impl WindowHooks {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Host {
     /// Marks the native window created and runs the creation callbacks in order: `on_created`,
     /// `on_window`, host chrome/window state sync, and the initial `App::on_window_geometry`

@@ -745,6 +745,39 @@ fn a_shared_named_site_is_never_erased_or_changed() {
 }
 
 #[test]
+fn deleting_down_to_one_space_closes_only_the_space_menus() {
+    use crate::shortcuts::{Shortcut, dispatch};
+
+    let mut state = AppState::new(Some(MAIL));
+    for (menu, remaining) in [
+        ("space-actions", None),
+        ("toolbar-spaces", None),
+        ("toolbar-menu", Some("toolbar-menu")),
+    ] {
+        let work = state
+            .browser
+            .create_space("Work", None, None, HOME)
+            .unwrap();
+        state.browser.focus_space(work);
+        if menu == "space-actions" {
+            state.spaces_ui.menu_open = true;
+        } else {
+            state.open_keyed_dropdown(menu);
+        }
+
+        let tx = &mut Tx::default();
+        dispatch(&mut state, Shortcut::EditSpace, tx);
+        state.ask_delete_space(tx);
+        state.delete_space_confirmed(tx);
+
+        assert_eq!(state.browser.spaces().len(), 1);
+        assert!(!state.spaces_ui.menu_open);
+        assert_eq!(state.open_dropdown, remaining);
+    }
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn the_dialog_focuses_keep_and_requires_a_live_confirmation() {
     let mut state = AppState::new(Some("https://home.example/"));
     let id = state

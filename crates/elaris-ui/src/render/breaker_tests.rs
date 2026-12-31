@@ -2,52 +2,26 @@ use super::*;
 use crate::render::{Gpu, Instance, KIND_RECT, LayerSpec, NO_CLIP, OFFSCREEN_FORMAT_LINEAR, Offscreen};
 use bytemuck::Zeroable;
 
-fn step(health: &mut Health, seq: &mut Seq, event: Event) -> Vec<Effect> {
-    health.step(seq, event).into_iter().collect()
+fn step(health: &mut Health, event: Event) -> Vec<Effect> {
+    health.step(event).into_iter().collect()
 }
 
 #[test]
 fn a_build_the_device_takes_works_and_one_it_refuses_is_dropped_for_good() {
-    let mut seq = Seq::default();
     let mut health = Health::Untried;
-    assert_eq!(step(&mut health, &mut seq, Event::Wanted), [Effect::Build]);
-    assert!(step(&mut health, &mut seq, Event::Built(Verdict::Now(None))).is_empty());
+    assert_eq!(step(&mut health, Event::Wanted), [Effect::Build]);
+    assert!(step(&mut health, Event::Built(None)).is_empty());
     assert!(health.working());
-    assert!(step(&mut health, &mut seq, Event::Wanted).is_empty(), "built once");
+    assert!(step(&mut health, Event::Wanted).is_empty(), "built once");
 
     let mut health = Health::Untried;
-    let effects = step(&mut health, &mut seq, Event::Built(Verdict::Now(Some("invalid".into()))));
+    let effects = step(&mut health, Event::Built(Some("invalid".into())));
     assert_eq!(effects, [Effect::Drop, Effect::Report("invalid".into())]);
     assert!(matches!(health, Health::Broken));
-    assert!(step(&mut health, &mut seq, Event::Wanted).is_empty(), "never built again");
+    assert!(step(&mut health, Event::Wanted).is_empty(), "never built again");
     // A new shader gets one more try.
-    assert_eq!(step(&mut health, &mut seq, Event::ShaderChanged), [Effect::Drop]);
-    assert_eq!(step(&mut health, &mut seq, Event::Wanted), [Effect::Build]);
-}
-
-/// The web's answer comes later; until it does the pipeline isn't used, and an answer to a check
-/// the state no longer holds changes nothing.
-#[test]
-fn a_late_answer_settles_only_its_own_check() {
-    let mut seq = Seq::default();
-    let mut health = Health::Untried;
-    let answer = Answer::default();
-    assert!(step(&mut health, &mut seq, Event::Built(Verdict::Later(answer.clone()))).is_empty());
-    assert!(!health.working());
-    assert!(health.answered().is_none(), "no answer yet");
-    *answer.lock().unwrap() = Some(Some("GPUInternalError: compile failed".into()));
-    let Some(Event::Answered { attempt, error }) = health.answered() else { panic!("the answer") };
-
-    assert_eq!(step(&mut health, &mut seq, Event::ShaderChanged), [Effect::Drop]);
-    assert!(step(&mut health, &mut seq, Event::Answered { attempt, error: error.clone() }).is_empty(), "stale");
-    assert!(matches!(health, Health::Untried));
-
-    let answer = Answer::default();
-    step(&mut health, &mut seq, Event::Built(Verdict::Later(answer.clone())));
-    *answer.lock().unwrap() = Some(error);
-    let answered = health.answered().expect("the answer");
-    assert_eq!(step(&mut health, &mut seq, answered), [Effect::Drop, Effect::Report("GPUInternalError: compile failed".into())]);
-    assert!(matches!(health, Health::Broken));
+    assert_eq!(step(&mut health, Event::ShaderChanged), [Effect::Drop]);
+    assert_eq!(step(&mut health, Event::Wanted), [Effect::Build]);
 }
 
 fn rect(bounds: [f32; 4]) -> Instance {
@@ -131,23 +105,6 @@ fn needed_layer_features_detects_visible_isolation_plus_lighter_and_blur_only() 
     // Clipped layer isolates.
     let clipped = vec![Instance::begin_layer(bounds, [0.0, 0.0, 16.0, 16.0], LayerSpec::default()), rect(bounds), Instance::end_layer()];
     assert_eq!(needed_layer_features(&clipped), (true, false, false));
-}
-
-#[test]
-fn poll_breaker_checks_settles_async_answer_without_encoding_a_frame() {
-    let Some(gpu) = Gpu::test_headless_wgpu() else { return };
-    let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT_LINEAR);
-    let answer = Answer::default();
-    let _ = renderer.breakers.step(Feature::Isolation, Event::Built(Verdict::Later(answer.clone())));
-    assert!(renderer.checking_gpu());
-    assert!(!renderer.poll_breaker_checks(&gpu.device));
-    assert!(renderer.checking_gpu());
-
-    *answer.lock().unwrap() = Some(None);
-    assert!(renderer.poll_breaker_checks(&gpu.device));
-    assert!(!renderer.checking_gpu());
-    assert!(renderer.breakers.health(Feature::Isolation).working());
-    assert!(!renderer.poll_breaker_checks(&gpu.device));
 }
 
 #[test]

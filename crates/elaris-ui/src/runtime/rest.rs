@@ -179,7 +179,6 @@ impl RuntimeCore {
     pub(crate) fn rest(&mut self) {
         self.text.rest();
         self.images.rest();
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(rewind) = self.motion.rewind() {
             rewind.rest();
         }

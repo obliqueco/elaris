@@ -152,7 +152,7 @@ impl AnimationStore {
         let mut at = self.time_of(t) + kf.delay as f64;
         let mut prev = init;
         let frames = &kf.frames;
-        for _ in 0..kf.repeat {
+        for rep in 0..kf.repeat {
             for (k, frame) in frames.iter().enumerate() {
                 let v = lanes(&frame.value());
                 let dur = frame.duration();
@@ -163,7 +163,7 @@ impl AnimationStore {
                         Keyframe::Move { .. } => (Curve::Instant, None),
                         Keyframe::Cubic { duration, .. } => {
                             // Catmull-Rom tangent at this keyframe's end, if the next one is cubic too.
-                            let next = frames.get(k + 1).or(if kf.repeat > 1 { frames.first() } else { None });
+                            let next = frames.get(k + 1).or(if rep + 1 < kf.repeat { frames.first() } else { None });
                             let m = match next {
                                 Some(Keyframe::Cubic { value, duration: d2 }) => {
                                     let nv = lanes(value);
@@ -183,5 +183,30 @@ impl AnimationStore {
         // Final segment: a spring keyframe may not have arrived when its slot ends; let it finish.
         self.commit_scheduled(t, at, 0);
         Some(self.id_of(t))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{AnimationStore, Keyframes, NodeId, Prop, PropClass};
+
+    const X: Prop<f32> = Prop::custom(65, PropClass::Spatial);
+
+    #[test]
+    fn repeated_cubic_keyframes_end_with_zero_velocity_on_final_pass() {
+        let mut s = AnimationStore::new();
+        s.set(NodeId(1), X, 0.0);
+        let kf = Keyframes::new().cubic(0.0, 0.5).cubic(50.0, 0.5).cubic(100.0, 0.5).repeat(2);
+        s.play_keyframes(NodeId(1), X, &kf);
+
+        // At completion the store reports zero velocity even if the curve ended in motion.
+        let mut velocity_before = |end: f64| {
+            s.tick_at(end - 1e-4);
+            s.velocity(NodeId(1), X).unwrap()
+        };
+        let wrap = velocity_before(1.5);
+        let finish = velocity_before(3.0);
+        assert!((wrap + 50.0).abs() < 0.5, "expected a turn toward the first keyframe, got {wrap}");
+        assert!(finish.abs() < 0.5, "expected a smooth stop, got {finish}");
     }
 }

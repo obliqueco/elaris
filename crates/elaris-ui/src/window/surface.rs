@@ -1,52 +1,36 @@
 //! Window GPU surface configuration, pacing, backoff, presentation tracking and platform handles.
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::render::Gpu;
 use crate::render::Renderer;
 use crate::runtime::RuntimeCore;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) mod backoff;
 pub(in crate::window) mod configure;
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) mod corners;
 pub(crate) mod damage;
-#[cfg(all(not(target_arch = "wasm32"), any(test, target_os = "macos")))]
+#[cfg(any(test, target_os = "macos"))]
 pub(in crate::window) mod hidden_drawable;
 #[cfg(target_os = "macos")]
 pub(in crate::window) mod launch_drawables;
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) mod loop_frame;
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) mod native;
 pub(in crate::window) mod pacing;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod poll_pace;
 pub(in crate::window) mod presented;
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) mod redraw;
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) mod setup;
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) mod win;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use backoff::{Backoff, BackoffEffect, BackoffEvent};
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use configure::{ConfigureError, configure, configure_checked, generation as surface_generation};
 #[cfg(test)]
 pub(crate) use configure::{ConfigureErrorKind, classify_scope_error};
-#[cfg(target_arch = "wasm32")]
-pub(crate) use configure::configure_then;
 #[cfg(target_os = "macos")]
 pub(crate) use hidden_drawable::{HiddenDrawable, HiddenDrawableEffect, HiddenDrawableEvent};
 #[cfg(target_os = "macos")]
 pub(crate) use launch_drawables::LaunchDrawables;
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) use loop_frame::{LoopFrame, LoopGate};
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) use native::Native;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use pacing::{
     HiddenPace, TimerFrame, acquire, acquire_checked, poll_timer_deadline_core_with_floor,
     timer_deadline_core, timer_deadline_core_with_floor, timer_wants_frame_core,
@@ -54,7 +38,6 @@ pub(crate) use pacing::{
 pub(crate) use pacing::{Missed, TIMER_FRAME};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) use pacing::period_for_refresh_millihertz;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use pacing::{motion_wake_wall_core, poll_wake_wall_core};
 #[cfg(test)]
 pub(crate) use pacing::{
@@ -62,13 +45,10 @@ pub(crate) use pacing::{
     timer_wants_frame, wall_wake_deadline,
 };
 pub(crate) use presented::Presented;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use setup::{SurfaceParams, alpha_pass, build_renderer, configure_surface};
 #[cfg(test)]
 pub(in crate::window) use presented::composing;
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) use redraw::{Redraw, RedrawEffect, RedrawEvent};
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) use win::{SurfaceRetries, SurfaceStep, SURFACE_TRIES, Win};
 
 #[cfg(test)]
@@ -77,24 +57,22 @@ mod backoff_tests;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "surface/occluded_surface_tests.rs"]
 mod occluded_surface_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[path = "surface/present_mode_tests.rs"]
 mod present_mode_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[path = "surface/wide_color_tests.rs"]
 mod wide_color_tests;
 
 /// Frames a window's swap chain may hold that the compositor hasn't shown. Windows: one, so a
 /// frame shows at the first composition after it's done, and the window waits for room itself
 /// (`slot`) rather than in `acquire`. Elsewhere two.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const FRAME_LATENCY: u32 = if cfg!(target_os = "windows") { 1 } else { 2 };
 
 /// Resolves an optional `frame_latency` request for a platform whose default is
 /// `default_latency`: only macOS honours `requested` (clamped to `1..=2`, where `1` = 2
 /// drawables and `2` = 3 drawables); Windows, Linux, and the web ignore it and keep
 /// `default_latency`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const fn effective_frame_latency(
     requested: Option<u32>,
     is_macos: bool,
@@ -113,7 +91,6 @@ pub(crate) const fn effective_frame_latency(
 /// The frame latency a surface asked for `requested` gets on the current platform:
 /// macOS clamps `requested` to `1..=2` (default `2`); Windows and Linux ignore it and keep
 /// `FRAME_LATENCY`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const fn frame_latency(requested: Option<u32>) -> u32 {
     effective_frame_latency(requested, cfg!(target_os = "macos"), FRAME_LATENCY)
 }
@@ -121,12 +98,10 @@ pub(crate) const fn frame_latency(requested: Option<u32>) -> u32 {
 /// The largest 2D surface side accepted while no GPU device is attached yet (Windows CPU boot, or
 /// between surfaces): matches D3D12 and Metal's 2D texture limit, large enough for multi-monitor
 /// desktops while rejecting wrapped negative Windows client sizes (such as `65527` for `-9`).
-#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::window) const CPU_MAX_SURFACE_DIM: u32 = 16_384;
 
 /// The largest 2D surface side the active GPU accepts, or `CPU_MAX_SURFACE_DIM` while no GPU is
 /// attached yet.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn max_surface_dim(gpu: Option<&Gpu>) -> u32 {
     gpu.map_or(CPU_MAX_SURFACE_DIM, |gpu| gpu.device.limits().max_texture_dimension_2d.max(1))
 }
@@ -138,7 +113,6 @@ pub(crate) fn max_surface_dim(gpu: Option<&Gpu>) -> u32 {
 /// a window already has a drawable (`Some(prev)`), a zero or out-of-range size is ignored so the
 /// surface, viewport and CPU buffer keep the previous size until a valid resize arrives; when
 /// creating a surface (`None`), each edge is clamped to `1..=max_dim`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn drawable_size(current: Option<(u32, u32)>, reported: (u32, u32), max_dim: u32) -> (u32, u32) {
     let max_dim = max_dim.max(1);
     if reported.0 > 0 && reported.1 > 0 && reported.0 <= max_dim && reported.1 <= max_dim {
@@ -152,7 +126,6 @@ pub(crate) fn drawable_size(current: Option<(u32, u32)>, reported: (u32, u32), m
 
 /// Whether the current target is a desktop platform that honours `vsync(false)`
 /// ([`wgpu::PresentMode::AutoNoVsync`]): macOS, Windows, and desktop Unix (Linux/BSD). The web ignores it.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ALLOW_NO_VSYNC: bool = cfg!(any(unix, windows));
 
 /// What paces a non-display-link surface's frames for [`crate::SurfaceStats`].
@@ -160,7 +133,6 @@ pub(crate) const ALLOW_NO_VSYNC: bool = cfg!(any(unix, windows));
 /// An idle surface always reports [`crate::Pacing::Idle`] (it draws nothing). A moving surface
 /// configured with [`wgpu::PresentMode::AutoNoVsync`] or [`wgpu::PresentMode::Immediate`] reports
 /// [`crate::Pacing::Unpaced`] instead of [`crate::Pacing::Vsync`].
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) const fn pacing_for_present_mode(
     moving: bool,
@@ -182,12 +154,11 @@ pub(crate) const fn pacing_for_present_mode(
 /// When `!vsync && allow_no_vsync`, selects [`wgpu::PresentMode::AutoNoVsync`], which `wgpu`
 /// resolves against `modes` in `Immediate -> Mailbox -> Fifo` order (and disables
 /// `CAMetalLayer.displaySyncEnabled` on both Rune's native Metal backend and `wgpu-hal`'s Metal
-/// backend). On the web or when `vsync` is true, keeps the default policy:
+/// backend). When `vsync` is true, keeps the default policy:
 /// surfaces that pace every commit on Wayland's `wl_surface.frame` callback
 /// (`frame_callback_paced == true`) prefer [`wgpu::PresentMode::Mailbox`] when offered (so the
 /// Vulkan WSI driver does not stack a `wp_fifo_v1` FIFO barrier on top of the frame callback),
 /// and all others keep [`wgpu::PresentMode::AutoVsync`].
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn present_mode_with(
     modes: &[wgpu::PresentMode],
     frame_callback_paced: bool,
@@ -206,7 +177,6 @@ pub(crate) fn present_mode_with(
 /// Picks the default (vsync-enabled) swap-chain presentation mode from the surface's advertised
 /// `modes`: [`wgpu::PresentMode::Mailbox`] on Wayland frame-callback-paced surfaces when offered,
 /// otherwise [`wgpu::PresentMode::AutoVsync`].
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn present_mode(
     modes: &[wgpu::PresentMode],
@@ -217,7 +187,6 @@ pub(crate) fn present_mode(
 
 /// Whether `config` is an active wide-color extended-range linear sRGB surface
 /// (`Rgba16Float` + `ExtendedSrgbLinear`, blending in linear light).
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const fn is_wide_color_config(config: &wgpu::SurfaceConfiguration) -> bool {
     matches!(config.format, wgpu::TextureFormat::Rgba16Float)
         && matches!(config.color_space, wgpu::SurfaceColorSpace::ExtendedSrgbLinear)
@@ -230,7 +199,6 @@ pub(crate) const fn is_wide_color_config(config: &wgpu::SurfaceConfiguration) ->
 /// `Rgba16Float` (macOS Metal / wgpu-hal Metal), chooses `Rgba16Float` with
 /// `SurfaceColorSpace::ExtendedSrgbLinear` so out-of-sRGB-gamut Display P3 colours render in
 /// linear light without clamping. Otherwise keeps the standard 8-bit sRGB / non-sRGB choice.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn select_surface_format(
     caps: &wgpu::SurfaceCapabilities,
     srgb_blend: bool,
@@ -269,7 +237,6 @@ pub(crate) fn select_surface_format(
 /// when the surface paces every frame on Wayland's `wl_surface.frame` callback so
 /// [`present_mode`] can pick `Mailbox` when offered instead of stacking a `wp_fifo_v1` barrier on
 /// top of it.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn surface_config(
     surface: &wgpu::Surface,
     adapter: &wgpu::Adapter,
@@ -286,7 +253,6 @@ pub(crate) fn surface_config(
 /// Windows, and desktop Unix/Linux), `vsync == false` selects `PresentMode::AutoNoVsync`
 /// (resolving `Immediate -> Mailbox -> Fifo` per surface capabilities, and disabling
 /// `CAMetalLayer.displaySyncEnabled` on macOS). Mobile platforms and the web keep their defaults.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn surface_config_with(
     surface: &wgpu::Surface,
     adapter: &wgpu::Adapter,
@@ -332,7 +298,6 @@ pub(crate) fn surface_config_with(
 /// The format Rune renders into on a surface configured as `format`: its non-sRGB view when the
 /// window blends in sRGB space (`srgb_blend`), so blending happens on gamma-encoded values, else
 /// the surface's own format, which encodes linear results.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn blend_target(format: wgpu::TextureFormat, srgb_blend: bool) -> wgpu::TextureFormat {
     if srgb_blend { format.remove_srgb_suffix() } else { format }
 }
@@ -341,7 +306,6 @@ pub(crate) fn blend_target(format: wgpu::TextureFormat, srgb_blend: bool) -> wgp
 /// `rt`'s mode at its size and alpha mode, rebuilds `renderer` when its target format changes,
 /// and rebuilds the `alpha` pass (when there is one) for the new format. Returns false when the
 /// surface can't be configured.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn reblend_core(surface: &wgpu::Surface, gpu: &Gpu, config: &mut wgpu::SurfaceConfiguration,
     renderer: &mut Renderer, alpha: &mut Option<crate::render::surface_alpha::AlphaSurface>, rt: &mut RuntimeCore) -> bool {
     // Wide-color `Rgba16Float` + `ExtendedSrgbLinear` surfaces always blend in linear light so
@@ -393,7 +357,7 @@ pub(crate) fn rebuild_renderer_core(device: &wgpu::Device, renderer: &mut Render
 /// try's renderer, whose textures start empty, gets every placed row and image again; the text
 /// system queues masks for the CPU fill again, and any mask the GPU filled (its CPU copy holds
 /// zeros) goes back in the CPU's queue.
-#[cfg_attr(not(any(test, target_os = "windows", target_os = "linux", target_arch = "wasm32")), allow(dead_code))]
+#[cfg_attr(not(any(test, target_os = "windows", target_os = "linux")), allow(dead_code))]
 pub(crate) fn cpu_takes_atlases_back(rt: &mut RuntimeCore) {
     let atlas = &mut rt.text.atlas;
     crate::render::cpu_boot::attach_text(atlas);

@@ -237,6 +237,16 @@ def _development_engine(args: argparse.Namespace) -> tuple[Path | None, bool]:
     return runtime, False
 
 
+def _configure_submodule_updates() -> None:
+    if not (ROOT / ".git").exists() or not shutil.which("git"):
+        return
+    key = "submodule.recurse"
+    result = subprocess.run(["git", "config", "--get", key], cwd=ROOT, stdout=subprocess.DEVNULL)
+    if result.returncode == 1:
+        if subprocess.run(["git", "config", "--local", key, "true"], cwd=ROOT).returncode == 0:
+            ui.info("Enabled automatic submodule updates in this checkout.")
+
+
 def setup(args: argparse.Namespace) -> None:
     if args.dry_run:
         setup_plan.show(args)
@@ -258,6 +268,7 @@ def setup(args: argparse.Namespace) -> None:
         dependencies.verify_ladybird_compiler()
         dependencies.install_ladybird_toolchain()
 
+    _configure_submodule_updates()
     ui.success("UI setup is complete" if args.ui else "Browser setup is complete")
     if args.ui:
         ui.muted("The UI-only build does not load web pages.")
@@ -727,7 +738,7 @@ UNFORMATTED = ("elaris-ui",)
 # Debug builds paint what a frame would copy from the last one and compare the two. This fails the test that drew a
 # difference, which is otherwise only printed.
 STRICT_PAINT = ("--config", 'env.RUNE_PAINT_KEEP_STRICT="1"')
-UI_FEATURES = "elaris-ui/test-gpu-counters,elaris-ui-gpu/test-gpu-counters,elaris-ui-kit/markdown,elaris-ui-kit/mermaid"
+UI_FEATURES = "elaris-ui/test-gpu-counters,elaris-ui-gpu/test-gpu-counters"
 
 
 def workspace_members() -> tuple:

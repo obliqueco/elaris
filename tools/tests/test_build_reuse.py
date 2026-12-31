@@ -287,7 +287,7 @@ class ClippyBuildTests(unittest.TestCase):
             script.touch()
             self.assertEqual(check_ui_lints.measure(), {name: {} for name in packages})
         command = run.call_args.args[0]
-        self.assertEqual(command[command.index("--features") + 1], ",".join(check_ui_lints.FEATURES))
+        self.assertNotIn("--features", command)
         self.assertEqual([command[i + 1] for i, arg in enumerate(command) if arg == "-p"], packages)
         self.assertEqual([command[i + 1] for i, arg in enumerate(command) if arg == "--config"],
                          ["profile.dev.package.elaris-ui-gpu.debug=0"])

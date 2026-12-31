@@ -317,24 +317,15 @@ impl El {
         self
     }
     /// Take files dropped on this element from another app on every target (macOS, Windows,
-    /// Wayland, X11, and web) as platform-neutral [`FileHandle`](crate::FileHandle) values.
+    /// Wayland and X11) as platform-neutral [`FileHandle`](crate::FileHandle) values.
     ///
     /// On desktop hosts each handle wraps the dropped local path (so
-    /// [`FileHandle::path`](crate::FileHandle::path) is `Some`). On the web each handle wraps the
-    /// browser `File` (with [`FileHandle::name`](crate::FileHandle::name),
-    /// [`FileHandle::extension`](crate::FileHandle::extension),
-    /// [`FileHandle::mime`](crate::FileHandle::mime),
-    /// [`FileHandle::size`](crate::FileHandle::size), async
-    /// [`FileHandle::read`](crate::FileHandle::read), and `js_file()`), and a hit-tested drop
-    /// target takes precedence over
-    /// focused text-field file paste.
+    /// [`FileHandle::path`](crate::FileHandle::path) is `Some`).
     ///
     /// Works with [`El::accepts_extensions`], [`El::accepts_files`], [`El::on_drop_hover`],
     /// [`El::on_drop_move`], [`El::on_drop_rejected_file_handles`], [`El::on_drop_rejected_hover`],
     /// [`El::on_drop_hover_within`], [`El::on_drop_move_within`], [`El::drop_feedback`], and
-    /// [`Tx::drop_point`]. On the web, browsers hide file names until `drop`, so targets with
-    /// [`El::accepts_extensions`] optimistically accept during `dragover` and filter by file name
-    /// when the drop lands.
+    /// [`Tx::drop_point`].
     ///
     /// ```
     /// # use elaris_ui::{FileHandle, el::el};
@@ -425,7 +416,7 @@ impl El {
         self
     }
     /// Cross-target counterpart to [`El::on_drop_rejected`] delivering rejected files as
-    /// [`FileHandle`](crate::FileHandle) values on both desktop and web. Stops a drag carrying
+    /// [`FileHandle`](crate::FileHandle) values on desktop. Stops a drag carrying
     /// none of the files this element accepts instead of passing it to an enclosing target or
     /// focused text field.
     pub fn on_drop_rejected_file_handles<S: 'static>(mut self, f: impl Fn(&mut S, &[crate::FileHandle], &mut Tx) + 'static) -> Self {

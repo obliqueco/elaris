@@ -771,9 +771,9 @@ impl El {
     ///
     /// When unset (the default), Rune follows Chrome's per-OS policy: menu modals (`role("menu")`
     /// on the modal or a direct child) dismiss and repost on Windows, and dismiss and swallow on
-    /// macOS, Linux and web; non-menu modals dismiss and swallow everywhere. Setting `true` opts
+    /// macOS and Linux; non-menu modals dismiss and swallow everywhere. Setting `true` opts
     /// into dismiss-and-repost on every platform (for single-click context-menu retargeting on
-    /// Linux, macOS and web); setting `false` suppresses reposting even on Windows.
+    /// Linux and macOS); setting `false` suppresses reposting even on Windows.
     ///
     /// Only applies when outside clicks can dismiss the modal ([`El::modal`] or [`El::modal_tx`]
     /// with `click_outside == true`); ignored on [`El::modal_trap`], `click_outside == false` and

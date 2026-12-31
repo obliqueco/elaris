@@ -46,7 +46,7 @@ mod surface;
 pub(in crate::window) use gpu::{DcompHandoverPlan, dcomp_handover_plan};
 #[cfg(test)]
 pub(in crate::window) use plan::{macos_defers_initial_show, x11_defers_initial_show};
-#[cfg(any(test, target_os = "windows", target_os = "linux", target_arch = "wasm32"))]
+#[cfg(any(test, target_os = "windows", target_os = "linux"))]
 #[allow(unused_imports)]
 pub(crate) use surface::alpha_mode;
 #[allow(unused_imports)] // named in `Host::reattach`

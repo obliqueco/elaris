@@ -336,6 +336,10 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
     use elaris_core::permissions::PermissionKind;
     use elaris_core::settings::ToolbarItem::{NewTab, Spacer};
     let mut state = AppState::new(Some("https://example.org/"));
+    state
+        .browser
+        .create_space("Work", None, None, state.browser.active_profile())
+        .unwrap();
     let tab = state.browser.active_tab().unwrap().id();
     state.change_page_zoom(tab, 10);
     state.browser.tab_mut(tab).unwrap().translation.offered = true;
@@ -441,6 +445,10 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
     let _host =
         crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
     let mut state = AppState::new(Some(URL));
+    state
+        .browser
+        .create_space("Work", None, None, state.browser.active_profile())
+        .unwrap();
     let profile = elaris_core::context::ProfileId::DEFAULT;
     let (engine, _fake) = crate::engine::Engine::fake();
     state.browser.connect(engine);
@@ -551,6 +559,10 @@ fn closing_the_zoom_popover_beside_a_crowded_field_focuses_the_page() {
     ] {
         crate::profiles::ProfileShared::reset_test_windows();
         let mut state = AppState::new(Some("https://example.org/"));
+        state
+            .browser
+            .create_space("Work", None, None, state.browser.active_profile())
+            .unwrap();
         let tab = state.browser.active_tab().unwrap().id();
         state.change_page_zoom(tab, 10);
         let mut window = crowded_window(state);
@@ -1878,6 +1890,10 @@ fn horizontal_extensions_group_address_pins_and_anchor_popups_to_the_launcher() 
     use crate::engine::{Engine, Update};
     for from_pin in [true, false] {
         let mut state = AppState::new(Some("https://example.org/"));
+        state
+            .browser
+            .create_space("Work", None, None, state.browser.active_profile())
+            .unwrap();
         let source = state.browser.active_tab().unwrap().id();
         let (engine, fake) = Engine::fake();
         state.browser.connect(engine);
@@ -1999,6 +2015,10 @@ fn extensions_menu_appears_as_one_surface_and_waits_for_current_actions() {
 fn many_tabs_and_extensions_leave_room_for_the_page_and_search() {
     for compact in [true, false] {
         let mut state = AppState::new(Some("one.example"));
+        state
+            .browser
+            .create_space("Work", None, None, state.browser.active_profile())
+            .unwrap();
         state.set_tab_layout(TabLayout::Horizontal);
         state.set_compact_tabs(compact);
         for i in 0..48 {
@@ -2250,6 +2270,10 @@ fn horizontal_spaces_switch_reorder_and_open_the_editor() {
 fn horizontal_spaces_fit_before_window_controls_even_with_a_long_name() {
     for (compact, empty) in [(false, false), (true, false), (false, true)] {
         let mut state = AppState::new(Some("one.example"));
+        state
+            .browser
+            .create_space("Work", None, None, state.browser.active_profile())
+            .unwrap();
         state.set_tab_layout(TabLayout::Horizontal);
         state.set_compact_tabs(compact);
         state.set_show_tab_strip_when_empty(false);
@@ -2302,6 +2326,10 @@ fn horizontal_spaces_respect_private_windows_and_custom_toolbar_placement() {
     );
 
     let mut state = AppState::new(Some("one.example"));
+    state
+        .browser
+        .create_space("Work", None, None, state.browser.active_profile())
+        .unwrap();
     state.set_tab_layout(TabLayout::Horizontal);
     state
         .settings

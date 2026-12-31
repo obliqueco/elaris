@@ -98,6 +98,10 @@ impl SurfacePlace {
 /// The image's rect in device pixels inside `node` ([x, y, w, h]); it may overflow the node, which
 /// then crops it. `unscaled` draws one texel per device pixel and ignores `fit`.
 pub fn image_rect(node: [f32; 4], source: [u32; 2], fit: SurfaceFit, place: SurfacePlace) -> [f32; 4] {
+    let [kx, ky] = place.share();
+    if source[0] == 0 || source[1] == 0 {
+        return [node[0] + node[2] * kx, node[1] + node[3] * ky, 0.0, 0.0];
+    }
     let (sw, sh) = (source[0] as f32, source[1] as f32);
     let scale = if place.unscaled {
         1.0
@@ -108,10 +112,25 @@ pub fn image_rect(node: [f32; 4], source: [u32; 2], fit: SurfaceFit, place: Surf
             SurfaceFit::Fill => a.max(b),
         }
     };
-    let [kx, ky] = place.share();
     let (w, h) = (sw * scale, sh * scale);
     let x = node[0] + (node[2] - w) * kx;
     let y = node[1] + (node[3] - h) * ky;
     // At unit scale favour sharp shared text over a subpixel translation of its image.
     if (scale - 1.0).abs() < 1e-6 { [x.round(), y.round(), w, h] } else { [x, y, w, h] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_rect_returns_zero_sized_finite_rect_for_empty_source() {
+        let node = [10.0, 20.0, 100.0, 40.0];
+        for source in [[0, 0], [0, 32], [32, 0]] {
+            for fit in [SurfaceFit::Fit, SurfaceFit::Fill] {
+                let rect = image_rect(node, source, fit, SurfacePlace::CENTRED);
+                assert_eq!(rect, [60.0, 40.0, 0.0, 0.0]);
+            }
+        }
+    }
 }

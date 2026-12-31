@@ -854,6 +854,10 @@ impl super::AppState {
             .map_or_else(|| self.settings.accent(), Accent::Named)
     }
 
+    pub(crate) fn accent_chosen(&self) -> bool {
+        self.space_accent().is_some() || self.settings.accent_chosen
+    }
+
     /// The settings for a surface that draws from a copy of them, with [`Self::accent`]. Never
     /// saved: the space's accent would become the profile's.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -865,18 +869,14 @@ impl super::AppState {
         settings
     }
 
-    /// Colours the space on screen. A window's only space takes the profile's accent instead, so
-    /// new windows and spaces start with it too.
-    pub(crate) fn set_accent_color(&mut self, accent_color: AccentColor) {
-        let space = self.browser.active_space();
-        if self.has_spaces() && self.browser.spaces().len() > 1 {
-            let color = accent_color.config_key().to_owned();
-            self.browser.set_space_color(space, Some(color));
-            return;
-        }
-        self.browser.set_space_color(space, None);
-        if self.settings.set_accent_color(accent_color) {
-            self.save_setting(SettingsChange::AccentColor(accent_color));
+    /// Whether the space keeps an accent and no colours of its own, picked before Customize set both.
+    pub(crate) fn has_removable_accent(&self) -> bool {
+        self.color_mix().is_none() && self.space_accent().is_some()
+    }
+
+    pub(crate) fn remove_space_accent(&mut self) {
+        if self.has_removable_accent() {
+            self.browser.clear_space_accent(self.browser.active_space());
         }
     }
 

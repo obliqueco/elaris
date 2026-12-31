@@ -18,9 +18,8 @@ mod lazy_init;
 pub mod memory;
 #[cfg(all(target_vendor = "apple", feature = "metal-backend"))]
 pub mod metal;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod naga_override_tests;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod pick;
 #[cfg(any(test, all(target_vendor = "apple", feature = "metal-backend")))]
 mod shared_texture;

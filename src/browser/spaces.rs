@@ -487,6 +487,12 @@ impl Browser {
         }
     }
 
+    pub(crate) fn clear_space_accent(&mut self, id: SpaceId) {
+        if self.spaces.clear_accent(id) {
+            self.mark_session_changed();
+        }
+    }
+
     pub(crate) fn set_space_theme(&mut self, id: SpaceId, theme: Option<SpaceTheme>) {
         if self.spaces.set_theme(id, theme) {
             self.mark_session_changed();

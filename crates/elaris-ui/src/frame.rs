@@ -1,7 +1,7 @@
 pub(crate) mod capture;
 pub(crate) mod clock;
 pub(crate) mod compositor;
-#[cfg(all(feature = "frame-profile", not(target_arch = "wasm32")))]
+#[cfg(feature = "frame-profile")]
 pub(crate) mod diagnostics;
 pub(crate) mod encoded;
 pub(crate) mod host_clock;

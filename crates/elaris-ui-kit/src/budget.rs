@@ -1,7 +1,6 @@
 //! A cache bounded by bytes, not entries. What the last two commits used always stays, so a
 //! screen showing many documents never thrashes; past the budget the least recently used of the
 //! rest go first.
-#![cfg_attr(not(feature = "markdown"), allow(dead_code))]
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
@@ -37,39 +36,6 @@ impl<K: Hash + Eq, V> Budget<K, V> {
         slot.used = self.clock;
         slot.commit = elaris_ui::commit_generation();
         Some(&slot.value)
-    }
-
-    /// Looks `key` up without counting it as used.
-    pub(crate) fn peek<Q: Hash + Eq + ?Sized>(&self, key: &Q) -> Option<&V>
-    where
-        K: Borrow<Q>,
-    {
-        self.map.get(key).map(|s| &s.value)
-    }
-
-    /// Drops `key`, returning whether it was there.
-    pub(crate) fn remove<Q: Hash + Eq + ?Sized>(&mut self, key: &Q) -> bool
-    where
-        K: Borrow<Q>,
-    {
-        let Some(slot) = self.map.remove(key) else { return false };
-        self.bytes -= slot.bytes;
-        true
-    }
-
-    /// Whether `key` was used in the commit running now (never outside one).
-    pub(crate) fn used_now<Q: Hash + Eq + ?Sized>(&self, key: &Q) -> bool
-    where
-        K: Borrow<Q>,
-    {
-        let now = elaris_ui::commit_generation();
-        now > 0 && self.map.get(key).is_some_and(|s| s.commit == now)
-    }
-
-    /// Estimated bytes held.
-    #[cfg(test)]
-    pub(crate) fn bytes(&self) -> usize {
-        self.bytes
     }
 
     /// Drops entries not used in the last commit and shrinks sparse bucket capacity at rest.

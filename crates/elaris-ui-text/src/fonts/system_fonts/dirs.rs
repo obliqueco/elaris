@@ -1,15 +1,5 @@
 //! Walking the platform's font directories for [`system_font_files`].
 
-/// Font files whose lowercase name, without spaces and dots, contains one of `fragments`,
-/// ordered by the first fragment they match, then by path. The platform's font directories are
-/// walked once per process.
-#[cfg(target_arch = "wasm32")]
-#[doc(hidden)]
-pub fn system_font_files(_: &[&str]) -> Vec<std::path::PathBuf> {
-    Vec::new()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub fn system_font_files(fragments: &[&str]) -> Vec<std::path::PathBuf> {
     static FILES: std::sync::OnceLock<Vec<(String, std::path::PathBuf)>> = std::sync::OnceLock::new();
@@ -22,7 +12,6 @@ pub fn system_font_files(fragments: &[&str]) -> Vec<std::path::PathBuf> {
     files.into_iter().map(|(_, path)| path.clone()).collect()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn walk_font_dirs() -> Vec<(String, std::path::PathBuf)> {
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();
     if cfg!(target_os = "macos") {
@@ -87,7 +76,6 @@ fn walk_font_dirs() -> Vec<(String, std::path::PathBuf)> {
 }
 
 /// `path`'s file name, lowercase without spaces and dots, when it's a font file Rune loads.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn font_file_name(path: &std::path::Path) -> Option<String> {
     let name = path.file_name()?.to_string_lossy().to_lowercase();
     [".ttf", ".otf", ".ttc", ".otc"].iter().any(|ext| name.ends_with(ext)).then(|| name.replace([' ', '.'], ""))

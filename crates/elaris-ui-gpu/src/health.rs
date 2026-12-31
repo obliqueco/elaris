@@ -151,12 +151,7 @@ pub struct ScopeErrors<E = wgpu::Error> {
 }
 
 /// Runs `op` inside `Validation`, `OutOfMemory`, and `Internal` error scopes on `device`,
-/// unconditionally popping all three in strict reverse (LIFO) order on both native and `wasm32`
-/// (`wgpu-core` / WebGL2).
-///
-/// Only the future resolver differs between targets (`pollster::block_on` on native, immediate
-/// poll on `wasm32`); push and pop order are shared in one function so native tests cover the
-/// exact order executed on WebGL2.
+/// unconditionally popping all three in strict reverse (LIFO) order.
 pub fn with_error_scopes<T>(device: &wgpu::Device, op: impl FnOnce() -> T) -> (T, ScopeErrors) {
     with_error_scopes_using(|filter| device.push_error_scope(filter), op, |guard| resolve_scope(guard.pop()))
 }
@@ -181,18 +176,8 @@ pub(crate) fn with_error_scopes_using<G, E, T>(
     (out, ScopeErrors { memory, internal, validation })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn resolve_scope<F: std::future::Future<Output = Option<wgpu::Error>>>(fut: F) -> Option<wgpu::Error> {
     pollster::block_on(fut)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn resolve_scope<F: std::future::Future<Output = Option<wgpu::Error>>>(fut: F) -> Option<wgpu::Error> {
-    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-    match std::pin::pin!(fut).poll(&mut cx) {
-        std::task::Poll::Ready(err) => err,
-        std::task::Poll::Pending => None,
-    }
 }
 
 #[cfg(test)]

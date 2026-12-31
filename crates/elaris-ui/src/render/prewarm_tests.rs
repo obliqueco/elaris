@@ -17,17 +17,13 @@ pub(crate) struct PrewarmTestGuard {
 
 impl Drop for PrewarmTestGuard {
     fn drop(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = crate::shutdown_gpu();
-            super::device::reopen_prewarm();
-        }
+        let _ = crate::shutdown_gpu();
+        super::device::reopen_prewarm();
     }
 }
 
 pub(crate) fn lock_prewarm_for_test() -> PrewarmTestGuard {
     let guard = PREWARM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = crate::shutdown_gpu();
         super::device::reopen_prewarm();
@@ -39,7 +35,6 @@ pub(crate) fn lock_prewarm_for_test() -> PrewarmTestGuard {
 fn shutdown_gpu_drains_cleanly_when_idle() {
     let _prewarm = lock_prewarm_for_test();
     assert!(crate::shutdown_gpu(), "idle GPU warm-up slot drains immediately");
-    #[cfg(not(target_arch = "wasm32"))]
     super::device::reopen_prewarm();
 }
 

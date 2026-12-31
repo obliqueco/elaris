@@ -460,7 +460,6 @@ impl Pixels {
         WeakPixels { inner: Arc::downgrade(&self.inner), source: Arc::downgrade(&self.source) }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn store_mips_if_current(&self, ticket: u64, mips: Arc<crate::Decoded>) -> bool {
         store_mips_if_current_inner(&self.inner, &self.source, ticket, mips)
     }
@@ -642,21 +641,15 @@ pub enum Backing {
 /// Animation playback clock anchor and optional handle to trim a streamed decoder when evicted.
 struct AnimTrack {
     start: f64,
-    #[cfg(not(target_arch = "wasm32"))]
     stream: Option<std::sync::Weak<crate::animated::StreamMotion>>,
 }
 
 impl AnimTrack {
     fn new(start: f64, _motion: &crate::animated::Motion) -> Self {
-        Self {
-            start,
-            #[cfg(not(target_arch = "wasm32"))]
-            stream: _motion.stream_weak(),
-        }
+        Self { start, stream: _motion.stream_weak() }
     }
 
     fn trim(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(stream) = self.stream.as_ref().and_then(std::sync::Weak::upgrade) {
             stream.trim();
         }
@@ -912,15 +905,9 @@ impl ImageAtlas {
                     on_copy_row(line);
                 }
             } else {
-                #[cfg(not(target_arch = "wasm32"))]
                 let pending_data = match stream_frame {
                     Some(mips) => crate::shelf::PendingData::StreamFrame(mips),
                     None => crate::shelf::PendingData::Frame(data),
-                };
-                #[cfg(target_arch = "wasm32")]
-                let pending_data = {
-                    let _ = stream_frame;
-                    crate::shelf::PendingData::Frame(data)
                 };
                 page.pending.insert(
                     (slot.x, slot.y, w),
@@ -1276,12 +1263,7 @@ impl ImageAtlas {
     /// previously uploaded frame was trimmed or superseded, falls back to the currently held
     /// streamed frame (or frame 0), notifies the stream's live source when `notify_fallback` is
     /// set, and returns `Some(actual_frame)` so the caller can keep `slot.frame` accurate.
-    fn read_live_slot(
-        slot: &Slot,
-        level: usize,
-        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] notify_fallback: bool,
-        f: impl FnOnce(&[u8]),
-    ) -> Option<usize> {
+    fn read_live_slot(slot: &Slot, level: usize, notify_fallback: bool, f: impl FnOnce(&[u8])) -> Option<usize> {
         let inner = slot.live.upgrade()?;
         let (frame_w, frame_h, data) = {
             let frame = inner.frame.lock().unwrap_or_else(|e| e.into_inner());
@@ -1322,14 +1304,12 @@ impl ImageAtlas {
                         }
                         None
                     }
-                    #[cfg(not(target_arch = "wasm32"))]
                     crate::animated::ReconstructedFrame::StreamExact(mips) => {
                         if let Some(bytes) = check_mip(&mips, level, slot.w, slot.h, need) {
                             f(bytes);
                         }
                         None
                     }
-                    #[cfg(not(target_arch = "wasm32"))]
                     crate::animated::ReconstructedFrame::StreamFallback { actual_frame, mips } => {
                         let slice = mips.as_deref().map_or(decoded.mips.as_slice(), Vec::as_slice);
                         if let Some(bytes) = check_mip(slice, level, slot.w, slot.h, need) {

@@ -761,7 +761,7 @@ pub(crate) fn dark() -> Option<bool> {
     )
 }
 
-#[cfg(not(any(target_os = "linux", target_arch = "wasm32")))]
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn dark() -> Option<bool> { None }
 
 /// Resolves the Linux desktop's dark preference from an optional `--theme` override and the
@@ -784,7 +784,6 @@ pub(crate) fn resolved_linux_dark(theme_arg: Option<&str>) -> bool {
 /// appearance as it is. On Linux, winit's `Window::theme` on Wayland only echoes the CSD theme
 /// Rune passed to `with_theme` / `set_theme` (and on X11 is always `None`), so `dark()` always
 /// drives `Cx::system_dark()` regardless of `window.theme()`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn desktop_dark(window: &winit::window::Window) -> Option<bool> {
     #[cfg(target_os = "linux")]
     {
@@ -800,7 +799,6 @@ pub(crate) fn desktop_dark(window: &winit::window::Window) -> Option<bool> {
 /// A new window's appearance: `--theme` when given, else the platform's OS theme ([`dark`] on
 /// Linux; winit's `Window::theme` on macOS and Windows), else dark. On Linux a change of the
 /// desktop's preference redraws the window, which rereads it.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn window_dark(window: &std::sync::Arc<winit::window::Window>, theme: Option<&str>) -> bool {
     #[cfg(all(target_os = "linux", feature = "dbus"))]
     crate::platform::portal_appearance::follow(window);

@@ -75,7 +75,7 @@ pub fn single_instance(id: &str) -> bool {
         crate::relaunch::wait_for_previous_release();
         windows::claim(id)
     }
-    #[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
+    #[cfg(not(target_os = "windows"))]
     crate::relaunch::wait_for_previous();
     #[cfg(target_os = "linux")]
     {
@@ -159,7 +159,6 @@ pub(crate) fn should_serve_dbus(enabled: bool, claimed_id: Option<&str>, release
 /// Starts Linux's `org.freedesktop.Application` session-bus service for a claimed
 /// `single_instance` when `enabled` is true (`App::single_instance_dbus`). No-op on other
 /// platforms or when the `dbus` feature is off.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn start_dbus(enabled: bool) {
     #[cfg(all(target_os = "linux", feature = "dbus"))]
     linux::start_dbus(enabled);
@@ -258,7 +257,6 @@ pub(crate) fn reopen_done() {
 
 /// The token a window opens with: its own, or else (Linux) the one a launch handed to this
 /// process (`single_instance`) left for the window it brings forward, used once.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn handed_token(own: Option<String>) -> Option<String> {
     #[cfg(target_os = "linux")]
     {

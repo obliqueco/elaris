@@ -109,7 +109,7 @@ fn patch_item_key(item: &Value) -> String {
 }
 
 #[test]
-fn virtual_scroll_shift_keeps_staying_rows_unmutated_and_non_virtual_commits_stable() {
+fn virtual_scroll_shift_keeps_staying_rows_unmutated() {
     fn view(_: &(), _: &mut Cx<()>) -> El {
         let rows = crate::col().key("rows").w_full().growth(crate::el::GrowthSpec::default()).virtual_rows(
             200,
@@ -136,23 +136,12 @@ fn virtual_scroll_shift_keeps_staying_rows_unmutated_and_non_virtual_commits_sta
     assert!(rt.core().web_a11y_patch(&mut mirror).is_none(), "idle frame emits no patch");
 
     let initial_commits = rt.core().commit.commits;
-    let initial_non_virtual = rt.core().commit.non_virtual_commits;
 
     // Scroll far enough to trigger CommitWhy::VIRTUAL window shift while keeping Message 8 mounted.
     rt.wheel(200.0, 120.0, -300.0);
     for _ in 0..10 { rt.frame(1.0 / 60.0); }
 
     assert!(rt.core().commit.commits > initial_commits, "virtual window shift committed");
-    assert_eq!(
-        rt.core().commit.non_virtual_commits,
-        initial_non_virtual,
-        "CommitWhy::VIRTUAL must not increment non_virtual_commits",
-    );
-    let ev = rt.core().web_a11y_frame_event(&mut mirror, crate::time::now(), false);
-    assert!(
-        matches!(ev, crate::runtime::web_a11y::schedule::ScheduleEvent::Frame { dirty: true, scrolling: true, non_virtual_commit: false, .. }),
-        "virtual scroll shift frame must report per-frame scroll movement: {ev:?}",
-    );
 
     // Flush once scrolling settles: staying rows must not be re-upserted.
     let settle: Value = serde_json::from_str(

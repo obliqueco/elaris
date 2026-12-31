@@ -5,7 +5,6 @@
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(super) type PanicPayload = Box<dyn Any + Send + 'static>;
 
 /// Holds the first panic caught at an event-loop callback boundary until `run_app` returns.

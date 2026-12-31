@@ -25,7 +25,6 @@
 //! Linux arrive as process arguments instead of an Apple Event, which `App::on_open_files`
 //! doesn't receive.
 // The web build runs no native window, so nothing here is reached there.
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 

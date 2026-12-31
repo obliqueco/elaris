@@ -268,7 +268,6 @@ fn reader_is_monospace_distinguishes_bundled_faces_and_handles_invalid_inputs() 
     assert!(!reader_is_monospace(&mut Cursor::new(&ttc), 2));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn installed_families_are_sorted_deduplicated_and_public() {
     let first = installed_families();
@@ -301,7 +300,6 @@ fn installed_families_are_sorted_deduplicated_and_public() {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn installed_families_classify_platform_monospace_and_proportional_faces() {
     let families = installed_families();
@@ -349,7 +347,6 @@ fn installed_families_classify_platform_monospace_and_proportional_faces() {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn installed_families_round_trip_through_text_system_set_families() {
     let _guard = crate::with_families("Inter", "ui-monospace");

@@ -65,12 +65,9 @@ pub(super) fn family_has_color_table(collection: &mut Collection, id: FamilyId) 
         parley::fontique::SourceKind::Memory(blob) => {
             reader_has_color_table(&mut std::io::Cursor::new(blob.as_ref()), Some(font.index()))
         }
-        #[cfg(not(target_arch = "wasm32"))]
         parley::fontique::SourceKind::Path(path) => {
             std::fs::File::open(path).ok().is_some_and(|mut f| reader_has_color_table(&mut f, Some(font.index())))
         }
-        #[cfg(target_arch = "wasm32")]
-        parley::fontique::SourceKind::Path(_) => false,
     })
 }
 

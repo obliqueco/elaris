@@ -334,7 +334,7 @@ fn href_presses_open_absolute_urls() {    let mut rt = Runtime::new((), page, (4
 }
 
 #[test]
-fn mac_meta_copy_and_select_all_work_on_selectable_text() {
+fn command_copy_and_select_all_work_on_selectable_text() {
     fn view(_: &(), _: &mut Cx<()>) -> El {
         crate::col().key("doc").selection_group(true)
             .child(crate::text("First paragraph").key("p1").font(crate::tok::type_::BODY).selectable(true))
@@ -347,11 +347,11 @@ fn mac_meta_copy_and_select_all_work_on_selectable_text() {
     rt.pointer_down(12.0, 8.0);
     rt.pointer_up(12.0, 8.0);
     rt.frame(0.0);
-    // Simulate macOS browser Meta+A (meta=true, ctrl=false) then Meta+C.
-    rt.web_key(&json!({"kind":"key", "key":"a", "code":"KeyA", "meta":true, "ctrl":false, "shift":false, "alt":false}));
+    // Command+A then Command+C.
+    rt.key(crate::KeyEvent { key: crate::Key::Command('a'), mods: crate::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Default::default() } });
     rt.frame(0.0);
     assert_eq!(rt.copy_text().as_deref(), Some("First paragraph\nSecond paragraph"));
-    rt.web_key(&json!({"kind":"key", "key":"c", "code":"KeyC", "meta":true, "ctrl":false, "shift":false, "alt":false}));
+    rt.key(crate::KeyEvent { key: crate::Key::Command('c'), mods: crate::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Default::default() } });
     rt.frame(0.0);
     crate::clipboard::flush_memory(rt.core_mut());
     assert_eq!(board.text().as_deref().map(String::as_str), Some("First paragraph\nSecond paragraph"));

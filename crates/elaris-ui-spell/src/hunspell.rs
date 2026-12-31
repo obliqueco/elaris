@@ -1,5 +1,5 @@
 //! Shared Hunspell dictionary parsing, word filtering, checking and suggestions via `spellbook`,
-//! used by both the Linux (`linux.rs`) and web (`web.rs`) spellcheck backends.
+//! used by the Linux (`linux.rs`) spellcheck backend.
 
 use std::borrow::Cow;
 
@@ -63,7 +63,6 @@ pub(crate) fn suggest(dicts: &[&spellbook::Dictionary], word: &str) -> Vec<Strin
 
 /// Escapes a plain word for `spellbook::Dictionary::add`, which parses `.dic` lines where `/`
 /// starts flags and `\\` escapes.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn escape_dic_word(word: &str) -> Cow<'_, str> {
     if !word.contains(['/', '\\']) {
         return Cow::Borrowed(word);
@@ -81,14 +80,12 @@ pub(crate) fn escape_dic_word(word: &str) -> Cow<'_, str> {
 
 /// Decodes a Hunspell `.aff` / `.dic` byte pair honoring the `.aff` `SET` directive
 /// (UTF-8 with optional BOM, ISO-8859-1, and ISO-8859-15).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn decode_pair(aff: &[u8], dic: &[u8]) -> Option<(String, String)> {
     let enc = detect_encoding(aff);
     Some((decode_bytes(aff, enc)?, decode_bytes(dic, enc)?))
 }
 
 /// Decodes and parses a Hunspell `.aff` / `.dic` byte pair into a `spellbook::Dictionary`.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn parse(aff: &[u8], dic: &[u8]) -> Option<spellbook::Dictionary> {
     let (aff_str, dic_str) = decode_pair(aff, dic)?;
     spellbook::Dictionary::new(&aff_str, &dic_str).ok()

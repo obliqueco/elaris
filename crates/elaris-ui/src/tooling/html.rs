@@ -1,5 +1,5 @@
-//! `--html`: the app's page as static HTML and CSS, laid out without a GPU, for a web app's
-//! first paint and for readers that never run its wasm.
+//! `--html`: the app's page as static HTML and CSS, laid out without a GPU, for
+//! readers that can't run the app.
 
 use super::*;
 use crate::runtime::web_export::{ExportNode, page};

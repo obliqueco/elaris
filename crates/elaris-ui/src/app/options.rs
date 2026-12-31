@@ -40,7 +40,7 @@ impl<S: 'static> App<S> {
     /// beat judder (Apple WWDC21 Session 10147), though any positive rate (such as `40.0`) is
     /// accepted. When another animation runs alongside a word fade, the fade rides along at that
     /// animation's full rate; once the fade finishes, the runtime clears its wake and draws
-    /// nothing at rest. Applies across macOS, Windows, Linux, and web.
+    /// nothing at rest. Applies across macOS, Windows and Linux.
     ///
     /// ```no_run
     /// use elaris_ui::{App, AppSpec, text};
@@ -61,7 +61,6 @@ impl<S: 'static> App<S> {
     /// `Tx::set_font_smoothing` switches it while running.
     pub fn font_smoothing(mut self, mode: crate::FontSmoothing) -> Self {
         self.runtime.font_smoothing = mode;
-        #[cfg(not(target_arch = "wasm32"))]
         for overlay in &mut self.overlays {
             overlay.inherit_font_smoothing(mode);
         }
@@ -146,10 +145,7 @@ impl<S: 'static> App<S> {
     }
 
     /// Options for this app's window (transparency, size limits, resizability, ...).
-    /// `WindowSpec::from_app` starts from them, and `WindowSpec::options` replaces them. On web
-    /// [`WindowOptions::transparent`](crate::WindowOptions::transparent) makes the canvas
-    /// transparent so content behind it shows through; desktop-only
-    /// fields (size limits, resizability, placement) are ignored.
+    /// `WindowSpec::from_app` starts from them, and `WindowSpec::options` replaces them.
     pub fn window_options(mut self, options: crate::WindowOptions) -> Self {
         self.window_options = options; self.placement.override_from_options(&self.window_options);
         self
@@ -206,7 +202,7 @@ impl<S: 'static> App<S> {
     ///
     /// Retained across native window recreation (such as Wayland hide/reopen and
     /// [`App::release_gpu_when_closed`]). Passing an empty or whitespace-only string clears the
-    /// override so the window falls back to [`crate::set_app_id`]. Ignored on macOS, Windows, and the web.
+    /// override so the window falls back to [`crate::set_app_id`]. Ignored on macOS and Windows.
     ///
     /// ```no_run
     /// use elaris_ui::{App, AppSpec, WindowSpec, el};
@@ -355,7 +351,7 @@ impl<S: 'static> App<S> {
 
     /// Excludes this window from screen captures on Windows (`WDA_EXCLUDEFROMCAPTURE`) and macOS
     /// (`NSWindowSharingNone`), applied before the window first shows and reapplied on native
-    /// recreation. `false` explicitly restores normal capture visibility. Ignored on Linux and web.
+    /// recreation. `false` explicitly restores normal capture visibility. Ignored on Linux.
     ///
     /// When set, this takes precedence over `WindowsWindowOptions::exclude_from_capture` and
     /// `MacWindowOptions::exclude_from_capture`; when unset, those platform options still apply.
@@ -406,7 +402,7 @@ impl<S: 'static> App<S> {
     /// [`Tx::set_color_scheme`](crate::Tx::set_color_scheme) or
     /// [`WindowHandle::set_color_scheme`](crate::WindowHandle::set_color_scheme), or override
     /// the whole app with [`AppHandle::set_color_scheme`](crate::AppHandle::set_color_scheme).
-    /// Ignored on web and headless.
+    /// Ignored on headless runs.
     ///
     /// ```no_run
     /// use elaris_ui::{App, AppSpec, ColorScheme, el};
@@ -494,8 +490,6 @@ impl<S: 'static> App<S> {
         self
     }
 
-
-
     /// Names the optional effect GPU pipelines this app's windows and overlays compile in the
     /// background before their first use ([`PrewarmEffects`](crate::PrewarmEffects)): isolated
     /// layers (`Rgba16Float`), `Blend::PlusLighter`, Gaussian layer blur, and
@@ -506,7 +500,7 @@ impl<S: 'static> App<S> {
     /// the first frame that shows one (a frosted button fading in mid-scroll) does not stall
     /// while the driver compiles its pipelines: they compile on a low-priority thread once
     /// the window has drawn its first frames and rests, and a frame that needs one sooner
-    /// compiles it as before, once. Ignored on `wasm32`.
+    /// compiles it as before, once.
     ///
     /// # Example
     ///
@@ -519,7 +513,6 @@ impl<S: 'static> App<S> {
     /// ```
     pub fn prewarm_effects(mut self, effects: impl Into<crate::PrewarmEffects>) -> Self {
         self.prewarm_effects = effects.into();
-        #[cfg(not(target_arch = "wasm32"))]
         for overlay in &mut self.overlays {
             overlay.set_prewarm_effects(self.prewarm_effects);
         }
@@ -654,7 +647,7 @@ impl<S: 'static> App<S> {
     }
 
     /// Cap the swap chain's frame latency on macOS (`1` = 2 drawables, `2` = 3 drawables;
-    /// clamped to `1..=2`, default `2`). Ignored on Windows, Linux, and the web.
+    /// clamped to `1..=2`, default `2`). Ignored on Windows and Linux.
     ///
     /// With two drawables a frame that runs late waits instead of overlapping the next; at
     /// 120 Hz that can show as a dropped frame during fast animation, whereas for a rarely

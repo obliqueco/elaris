@@ -1,5 +1,4 @@
 //! Scene walk and semantic DOM item construction for the web accessibility mirror.
-#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 use super::text::{Inline, inset_rect, join_inline, merge_flow, positioned_runs, text_runs};
 use super::{
@@ -121,12 +120,14 @@ impl RuntimeCore {
         self.tree.nodes.first().map_or(crate::el::Flow::Ltr, |n| n.flow)
     }
 
-    /// HTML `dir` attribute value for `[data-rune-a11y]` (`"ltr"` or `"rtl"`).
+    /// The root's direction, `"ltr"` or `"rtl"`.
+    #[cfg(test)]
     pub(crate) fn web_a11y_root_dir(&self) -> &'static str {
         flow_name(self.web_a11y_root_flow())
     }
 
-    /// Active BCP 47 language for `[data-rune-a11y]`'s `lang` attribute, when set.
+    /// The active BCP 47 language, when set.
+    #[cfg(test)]
     pub(crate) fn web_a11y_root_lang(&self) -> Option<parley::fontique::Language> {
         self.text.current_language()
     }
@@ -219,7 +220,6 @@ impl RuntimeCore {
                 out.push(item);
                 item_flows.push(node_flow);
             };
-
 
             let in_control = i < control_end;
             if let Some(inp) = n.input.as_deref() {

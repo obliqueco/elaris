@@ -1,5 +1,4 @@
-//! Background device driver (native worker thread on `Condvar`, inline clock-driven step on
-//! `wasm32`) bridging [`AudioOutput`](super::AudioOutput), [`PcmBuffer`](super::buffer::PcmBuffer),
+//! Background device driver (worker thread on a `Condvar`) bridging [`AudioOutput`](super::AudioOutput), [`PcmBuffer`](super::buffer::PcmBuffer),
 //! [`machine::step`](super::machine::step), and [`SinkDevice`](super::SinkDevice).
 
 use super::buffer::{PcmBuffer, quantum_frames};
@@ -10,10 +9,8 @@ use super::{
 };
 use crate::video::WakerSlot;
 use std::collections::VecDeque;
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Condvar;
 use std::sync::{Arc, Mutex, PoisonError};
-#[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -27,7 +24,6 @@ pub(super) struct Inner {
     pub(super) flush_seq: u64,
     pub(super) events: VecDeque<AudioEvent>,
     pub(super) event_generation: u64,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) stop: bool,
 }
 
@@ -41,12 +37,6 @@ impl Inner {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-struct InlineDriver {
-    device: Box<dyn SinkDevice>,
-    scratch: Box<[u8]>,
-}
-
 pub(super) struct Shared {
     pub(super) format: SampleFormat,
     pub(super) sample_rate: u32,
@@ -58,15 +48,10 @@ pub(super) struct Shared {
     pub(super) clock: ClockFn,
     pub(super) inner: Arc<Mutex<Inner>>,
     pub(super) waker: WakerSlot,
-    #[cfg(not(target_arch = "wasm32"))]
     condvar: Arc<Condvar>,
-    #[cfg(not(target_arch = "wasm32"))]
     worker: Mutex<Option<JoinHandle<()>>>,
-    #[cfg(target_arch = "wasm32")]
-    inline: Mutex<InlineDriver>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Shared {
     fn drop(&mut self) {
         {
@@ -110,29 +95,9 @@ impl Shared {
             flush_seq: 0,
             events: VecDeque::new(),
             event_generation: 0,
-            #[cfg(not(target_arch = "wasm32"))]
             stop: false,
         };
 
-        #[cfg(target_arch = "wasm32")]
-        {
-            let scratch = vec![0u8; q_frames * spec.frame_bytes].into_boxed_slice();
-            Ok(Arc::new(Self {
-                format: spec.format,
-                sample_rate: spec.sample_rate,
-                channels: spec.channels,
-                frame_bytes: spec.frame_bytes,
-                capacity_frames: spec.capacity_frames,
-                quantum_frames: q_frames,
-                backend,
-                clock,
-                inner: Arc::new(Mutex::new(inner)),
-                waker,
-                inline: Mutex::new(InlineDriver { device, scratch }),
-            }))
-        }
-
-        #[cfg(not(target_arch = "wasm32"))]
         {
             let shared = Arc::new(Self {
                 format: spec.format,
@@ -197,29 +162,11 @@ impl Shared {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn notify_worker(&self) {
         self.condvar.notify_all();
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(super) fn notify_worker(&self) {}
-
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn sync_inline(&self) {}
-
-    #[cfg(target_arch = "wasm32")]
-    pub(super) fn sync_inline(&self) {
-        let mut driver = self.inline.lock().unwrap_or_else(PoisonError::into_inner);
-        let InlineDriver { device, scratch } = &mut *driver;
-        // Bound inline iterations so a call never loops indefinitely even if the clock is frozen.
-        for _ in 0..64 {
-            match step_device_once(self, device.as_mut(), scratch) {
-                WorkerAction::Continue => {}
-                WorkerAction::Wait | WorkerAction::Park | WorkerAction::Exit => break,
-            }
-        }
-    }
 }
 
 pub(super) fn apply_event(g: &mut Inner, sample_rate: u32, event: Event) -> StepOutcome {
@@ -243,32 +190,20 @@ pub(super) fn apply_event(g: &mut Inner, sample_rate: u32, event: Event) -> Step
 
 enum WorkerAction {
     Continue,
-    #[cfg(not(target_arch = "wasm32"))]
     Wait(Duration),
-    #[cfg(target_arch = "wasm32")]
-    Wait,
     Park,
     Exit,
 }
 
 impl WorkerAction {
     fn wait(delay: Duration) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            Self::Wait(delay)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = delay;
-            Self::Wait
-        }
+        Self::Wait(delay)
     }
 }
 
 fn step_device_once(shared: &Shared, device: &mut dyn SinkDevice, scratch: &mut [u8]) -> WorkerAction {
     let (pending, is_draining, is_playing, started, underrun, frames, flush_seq) = {
         let g = shared.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        #[cfg(not(target_arch = "wasm32"))]
         if g.stop {
             return WorkerAction::Exit;
         }
@@ -471,7 +406,6 @@ fn handle_pending_device(shared: &Shared, device: &mut dyn SinkDevice, pending: 
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn run_worker(
     weak: std::sync::Weak<Shared>,
     inner: Arc<Mutex<Inner>>,

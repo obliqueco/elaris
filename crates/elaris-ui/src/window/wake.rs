@@ -3,27 +3,18 @@
 
 use super::*;
 
-// Slot indices on shared headless/desktop variants are only read by the native event loop;
-// wasm32's virtual_desktop matches by variant.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+// Slot indices on shared headless/desktop variants are only read by the native event loop.
 pub(crate) enum WakeEvent {
-    #[cfg(not(target_arch = "wasm32"))]
     DisplayTick(usize),
-    #[cfg(not(target_arch = "wasm32"))]
     App(usize),
-    #[cfg(not(target_arch = "wasm32"))]
     Live(usize),
     Window(usize, WindowRequest),
     Focus(usize),
     Position(usize, (i32, i32)),
     LogicalPosition(usize, (f64, f64)),
-    #[cfg(not(target_arch = "wasm32"))]
     Level(usize, bool),
-    #[cfg(not(target_arch = "wasm32"))]
     ExcludeFromCapture(usize, bool),
-    #[cfg(not(target_arch = "wasm32"))]
     ColorScheme(usize, crate::ColorScheme),
-    #[cfg(not(target_arch = "wasm32"))]
     WindowBackdrop(usize, crate::WindowBackdrop),
     ResizeAnchor(usize, crate::ResizeAnchor),
     SizeLimits(usize, crate::window::spec::WindowSizeLimits),
@@ -31,7 +22,6 @@ pub(crate) enum WakeEvent {
     KeepAwake(usize, bool),
     /// App-wide color scheme changed (`AppHandle::set_color_scheme`): every host syncs with
     /// `app_color_scheme()`.
-    #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     AppColorScheme,
     Place(usize, Box<crate::windows::PlaceRequest>),
@@ -48,7 +38,6 @@ pub(crate) enum WakeEvent {
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     Quit(bool),
     /// macOS `applicationShouldTerminate:` deferred to `App::on_quit_request` hooks.
-    #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     QuitRequest,
     /// An assistive client asked something of a surface's accessibility tree (`crate::a11y`):
@@ -69,17 +58,13 @@ pub(crate) enum WakeEvent {
     FileDrop,
     /// Wayland: a display queue has events from a mid-turn or background read.
     /// Wake the next turn so `about_to_wait` drains it without entering `ControlFlow::Poll`.
-    #[cfg(not(target_arch = "wasm32"))]
     LayerPending,
     /// Session-lock command queued via `AppHandle::lock_session` / `unlock_session`.
-    #[cfg(not(target_arch = "wasm32"))]
     SessionLock,
     /// Windows/macOS: the OS reported a display configuration change; re-query and notify `App::on_displays`.
-    #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
     DisplaysChanged,
     /// System sleep, wake, or screen lock/unlock (`crate::power`); delivered to every live host's `App::on_power`.
-    #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(not(any(target_os = "macos", target_os = "windows", all(target_os = "linux", feature = "dbus"))), allow(dead_code))]
     Power(crate::PowerEvent),
     /// Windows: system effects policy changed (Transparency effects, Energy/Battery Saver,
@@ -89,17 +74,16 @@ pub(crate) enum WakeEvent {
     MaterialPolicyChanged,
     /// Desktop dev restart handoff: run `App::dev_state` save hooks on the UI thread and write
     /// the snapshot off-thread, acknowledging on the optional channel once flushed.
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     SaveDevState(Option<std::sync::mpsc::Sender<bool>>),
     /// Desktop dev restart handoff (Unix `SIGTERM`): flush `App::dev_state` off-thread if not
     /// already saved for restart, then exit the event loop cleanly.
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     #[cfg_attr(not(unix), allow(dead_code))]
     SaveDevStateAndExit,
 }
 
 /// What `Windows` needs of a host, whatever its state type: an app window or an overlay.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) trait AnyHost {
     fn new_events(&mut self, _event_loop: &ActiveEventLoop, _cause: StartCause) {}
     fn wake_deadline(&self) -> Option<Instant> { None }
@@ -135,9 +119,9 @@ pub(crate) trait AnyHost {
     /// The turn ends: the next frame it wants is asked for, or a paint put off runs (`redraw`).
     fn turn_ends(&mut self, _event_loop: &ActiveEventLoop, _now: Instant) {}
     fn finished(&self) -> bool { false }
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     fn has_dev_state(&self) -> bool { false }
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(debug_assertions)]
     fn save_dev_state(&mut self) -> Option<Vec<u8>> { None }
     /// Whether overlays were queued through this host's `AppHandle::overlay`.
     fn has_pending_overlays(&self) -> bool { false }
@@ -226,7 +210,6 @@ impl WakeGate {
     }
 
     /// Returns whether a coalesced wake is currently in flight (sent and not yet cleared).
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn is_pending(&self) -> bool {
         self.pending.load(Ordering::Acquire)
     }

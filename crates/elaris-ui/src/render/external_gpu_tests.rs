@@ -52,7 +52,6 @@ fn validate_wgpu_limits_rejects_each_shortfall_with_limit_name() {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn make_external_wgpu(
     required_limits: Option<wgpu::Limits>,
 ) -> Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
@@ -72,7 +71,6 @@ fn make_external_wgpu(
     Some((instance, adapter, device, queue))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn try_from_wgpu_rejects_device_below_minimum_limits() {
     let mut low_limits = wgpu::Limits::downlevel_webgl2_defaults();
@@ -90,7 +88,6 @@ fn try_from_wgpu_rejects_device_below_minimum_limits() {
     );
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn try_from_wgpu_adopts_external_headless_device_and_renders_a_frame() {
     use super::{OFFSCREEN_FORMAT, Offscreen, Renderer};
@@ -132,7 +129,6 @@ fn try_from_wgpu_adopts_external_headless_device_and_renders_a_frame() {
     assert!(px[center + 3] > 240, "expected alpha > 240, got {:?}", &px[center..center + 4]);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn app_with_gpu_renders_headless_on_the_exact_external_device() {
     use std::sync::{Arc, Mutex};
@@ -196,7 +192,6 @@ fn app_with_gpu_renders_headless_on_the_exact_external_device() {
     assert_eq!(seen_adapter.lock().unwrap().clone(), Some(expected_info));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn app_with_gpu_rejects_already_lost_device_in_headless_run() {
     use crate::tooling::{AppSpec, Args};
@@ -219,7 +214,6 @@ fn app_with_gpu_rejects_already_lost_device_in_headless_run() {
     assert!(msg.contains("lost"), "expected 'lost' in error message, got: {msg}");
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn window_spec_with_gpu_plumbs_external_device_into_virtual_desktop() {
     use std::sync::{Arc, Mutex};

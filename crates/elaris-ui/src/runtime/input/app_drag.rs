@@ -212,7 +212,6 @@ impl AppDragState {
         matches!(self.phase, AppDragPhase::Pending { .. })
     }
 
-
     #[inline]
     pub(in crate::runtime) fn has_hover(&self) -> bool {
         self.hovered.is_some()
@@ -508,14 +507,12 @@ impl RuntimeCore {
     }
 
     /// Whether this window owns the currently active in-app payload drag.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     #[inline]
     pub(crate) fn owns_active_app_drag(&self) -> bool {
         matches!(&self.pointer.app_drag.phase, AppDragPhase::Dragging { id, .. } if crate::app_drag::is_global_id(*id))
     }
 
     /// Whether this window currently tracks a hovered in-app drop target.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     #[inline]
     pub(crate) fn has_app_drag_hover(&self) -> bool {
         self.pointer.app_drag.has_hover()
@@ -523,7 +520,6 @@ impl RuntimeCore {
 
     /// Desktop pixel coordinates for logical point `(x, y)` when this window owns an active
     /// in-app drag and `(x, y)` lies outside its viewport.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn app_drag_outside_screen_point(&self, x: f32, y: f32) -> Option<(i32, i32)> {
         (self.owns_active_app_drag() && !self.in_viewport(x, y))
             .then(|| self.screen_at(x, y))
@@ -532,7 +528,6 @@ impl RuntimeCore {
 
     /// Maps desktop pixel coordinates `(sx, sy)` into this window's logical points when they
     /// lie inside this window's viewport and the window's desktop origin is known.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn window_point_from_screen(&self, sx: i32, sy: i32) -> Option<(f32, f32)> {
         let (px, py) = self.host.window_pixels?;
         let s = self.input_scale();

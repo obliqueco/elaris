@@ -295,7 +295,6 @@ fn mac_window_options_restorable_state_normalizes_and_survives_overlays() {
     assert!(!cleared.native.has_restorable_state());
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn macos_defers_initial_show_only_for_ordinary_windows_with_restorable_state() {
     use crate::window::host::create::macos_defers_initial_show;
@@ -323,7 +322,6 @@ fn macos_defers_initial_show_only_for_ordinary_windows_with_restorable_state() {
     assert!(deferred.fullscreen.is_none());
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn x11_defers_initial_show_only_off_wayland_with_transient_parent() {
     use crate::window::host::create::x11_defers_initial_show;

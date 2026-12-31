@@ -333,10 +333,10 @@ fn manifest_gates_spellbook_behind_hunspell_feature() {
     );
     assert!(
         rune_manifest.contains("elaris-ui-spell = { workspace = true, default-features = false }"),
-        "rune must disable elaris-ui-spell default features so --no-default-features omits spellbook on Linux and wasm32"
+        "rune must disable elaris-ui-spell default features so --no-default-features omits spellbook on Linux"
     );
     assert!(
         !rune_manifest.contains("elaris-ui-spell = { workspace = true, features = [\"hunspell\"] }"),
-        "rune must not force elaris-ui-spell/hunspell unconditionally on wasm32 when default-features = false"
+        "rune must not force elaris-ui-spell/hunspell unconditionally when default-features = false"
     );
 }

@@ -15,8 +15,6 @@
 //! - **Linux**: `zenity` with `kdialog` fallback when a graphical session (`DISPLAY` or
 //!   `WAYLAND_DISPLAY`) is present; returns [`MessageResult::Unsupported`] when headless or when
 //!   neither helper is installed (never panics).
-//! - **Web and headless runs**: safe no-op returning
-//!   [`MessageResult::Unsupported`] (`MessageDialog::show` returns `None`).
 //!
 //! Verification status: builder defaults, button role resolution, headless handling, Windows
 //! `TASKDIALOGCONFIG` / `MessageBoxW` mapping, macOS `NSAlert` response mapping, and Linux

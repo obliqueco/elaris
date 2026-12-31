@@ -2,19 +2,13 @@
 //! queue one.
 
 use std::collections::HashMap;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::ImageError;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::decode::{INLINE_RGBA_PIXELS, Job, JobTarget, decode_later};
-#[cfg(target_arch = "wasm32")]
-use crate::decode::{browser_decodes, decode_encoded_in_browser, wanted};
 use crate::decode::{hash_limits, icon_pixels, scaled_pixels};
-#[cfg(target_arch = "wasm32")]
-use crate::from_url;
 use crate::image::{Image, Input};
 use crate::pixels::Pixels;
 use crate::{DecodeFailure, ImageId, ImageLimits, MAX_SIDE, State};
@@ -24,17 +18,9 @@ use crate::{DecodeFailure, ImageId, ImageLimits, MAX_SIDE, State};
 /// threads, which every cache shares. The waker should be the one supplied by `AppSpec::setup`.
 pub struct ImageCache {
     pub(crate) entries: Mutex<HashMap<ImageId, Weak<State>>>,
-    #[cfg(not(target_arch = "wasm32"))]
     waker: elaris_ui_core::Waker,
-    #[cfg(target_arch = "wasm32")]
-    wake: elaris_ui_core::Waker,
 }
 impl ImageCache {
-    #[cfg(target_arch = "wasm32")]
-    pub fn new(wake: elaris_ui_core::Waker) -> Self {
-        Self { entries: Mutex::new(HashMap::new()), wake }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(waker: elaris_ui_core::Waker) -> Self {
         Self { entries: Mutex::new(HashMap::new()), waker }
     }
@@ -169,8 +155,7 @@ impl ImageCache {
     /// An image file, read and decoded on the worker. `.svg` and `.svgz` files (or SVG content)
     /// rasterize like [`ImageCache::svg`]; other formats decode like [`ImageCache::load`], ignoring
     /// the size. Handles are shared by path, size and scale, so an edited file needs a new handle
-    /// once the old ones drop. On web the path is a URL relative to the page, fetched as
-    /// [`ImageCache::url`] does, so `cache.file("assets/logo.webp", ..)` works in both builds.
+    /// once the old ones drop.
     pub fn file(&self, path: impl AsRef<std::path::Path>, size_pt: f32, scale: f32) -> Image {
         let path = path.as_ref().to_path_buf();
         let px = icon_pixels(size_pt, scale);
@@ -179,9 +164,6 @@ impl ImageCache {
         hash.update(path.as_os_str().as_encoded_bytes());
         hash.update(&[0]);
         hash.update(&px.to_le_bytes());
-        #[cfg(target_arch = "wasm32")]
-        let input = Input::Url(path.to_string_lossy().into_owned(), px);
-        #[cfg(not(target_arch = "wasm32"))]
         let input = Input::File(path, px);
         self.request(*hash.finalize().as_bytes(), input)
     }
@@ -204,7 +186,6 @@ impl ImageCache {
     /// [`Image`] handle or content-hashing `bytes`. On native targets, images up to 64 × 64
     /// pixels finish inline on the calling thread; larger images build their mip chain on the
     /// cache's shared decoder workers and wake both `target` and the cache's waker when ready.
-    /// On web (`wasm32`), mip levels are built in main-thread slices so frames are not blocked.
     ///
     /// Ordering is latest-wins per [`Pixels`] handle: a newer [`Pixels::set`],
     /// [`Pixels::replace`], or `rgba_into` call supersedes any earlier in-flight `rgba_into` on
@@ -236,7 +217,6 @@ impl ImageCache {
             return;
         }
         let ticket = target.advance_ticket();
-        #[cfg(not(target_arch = "wasm32"))]
         {
             let input = Input::Rgba(width, height, bytes);
             if u64::from(width) * u64::from(height) <= INLINE_RGBA_PIXELS {
@@ -253,26 +233,11 @@ impl ImageCache {
                 waker: self.waker.clone(),
             });
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let weak = target.downgrade();
-            let wake = self.wake.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                let Some(Ok(decoded)) =
-                    from_url::mip_chain_in_slices(width, height, &bytes, || weak.is_current(ticket)).await
-                else {
-                    return;
-                };
-                if weak.store_mips_if_current(ticket, Arc::new(decoded)) {
-                    wake();
-                }
-            });
-        }
     }
 
     /// Queues an `rgba_into` mip build behind a test gate so tests can force out-of-order
     /// completion deterministically without sleeps.
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     pub(crate) fn rgba_into_gated(
         &self,
         target: &Pixels,
@@ -304,7 +269,6 @@ impl ImageCache {
         // microseconds, less than handing it to a decoder, and the view that asked for it draws it
         // in the same frame rather than a placeholder first. Decode and finish outside `entries`
         // so the cache lock is never held during mip generation, `Image::finish`, or waking.
-        #[cfg(not(target_arch = "wasm32"))]
         if let Input::Rgba(w, h, _) = &input
             && u64::from(*w) * u64::from(*h) <= INLINE_RGBA_PIXELS
         {
@@ -327,14 +291,12 @@ impl ImageCache {
         entries.retain(|_, value| value.strong_count() > 0);
         let url: Option<Arc<str>> = match &input {
             Input::Url(url, _) => Some(url.as_str().into()),
-            #[cfg(not(target_arch = "wasm32"))]
             Input::File(path, _) => Some(path.to_string_lossy().into()),
             _ => None,
         };
         let image = Image::new(Arc::new(State { id, pixels: Pixels::from_url(url, srcset), decoded: OnceLock::new() }));
         entries.insert(id, Arc::downgrade(image.state()));
         drop(entries);
-        #[cfg(not(target_arch = "wasm32"))]
         if !decode_later(Job {
             target: JobTarget::Image(Arc::downgrade(image.state())),
             input,
@@ -342,63 +304,11 @@ impl ImageCache {
         }) {
             image.state().decoded.set(Err(DecodeFailure::from(ImageError("image worker stopped".into())))).ok();
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            // The task holds the image weakly, so a request dropped before it runs (a view's
-            // guess, replaced in the same frame once layout knows the size) fetches nothing,
-            // and one dropped while its bytes download or decode never finishes or wakes.
-            let weak = Arc::downgrade(image.state());
-            let wake = self.wake.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                let alive = || wanted(&weak);
-                if !alive() {
-                    return;
-                }
-                let decoded = match input {
-                    Input::Url(url, px) => match from_url::fetch_and_land_in_slices(&url, px, &alive).await {
-                        Some(res) => res.map_err(DecodeFailure::from),
-                        None => return,
-                    },
-                    Input::Encoded(bytes) if browser_decodes(&bytes) => {
-                        match decode_encoded_in_browser(&bytes, ImageLimits::new(), None, true, &alive).await {
-                            Some(res) => res.map_err(DecodeFailure::from),
-                            None => return,
-                        }
-                    }
-                    Input::EncodedLimited(bytes, limits) if browser_decodes(&bytes) => {
-                        match decode_encoded_in_browser(&bytes, limits, None, true, &alive).await {
-                            Some(res) => res.map_err(DecodeFailure::from),
-                            None => return,
-                        }
-                    }
-                    Input::EncodedScaled(bytes, max_px) if browser_decodes(&bytes) => {
-                        match decode_encoded_in_browser(&bytes, ImageLimits::new(), Some(max_px), false, &alive).await {
-                            Some(res) => res.map_err(DecodeFailure::from),
-                            None => return,
-                        }
-                    }
-                    Input::EncodedScaledLimited(bytes, max_px, limits) if browser_decodes(&bytes) => {
-                        let allow_anim = limits.stream_animations_over().is_some();
-                        match decode_encoded_in_browser(&bytes, limits, Some(max_px), allow_anim, &alive).await {
-                            Some(res) => res.map_err(DecodeFailure::from),
-                            None => return,
-                        }
-                    }
-                    input => match input.decode(&alive) {
-                        Some(res) => res,
-                        None => return,
-                    },
-                };
-                let Some(state) = weak.upgrade() else { return };
-                Image::new(state).finish(decoded);
-                wake();
-            });
-        }
         image
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

@@ -404,7 +404,7 @@ impl RuntimeCore {
         self.offer_gesture(x, y, |g| g.smart_magnify.is_some(), Gesture::SmartMagnify(x, y));
     }
 
-    /// A Ctrl + wheel at (x, y), which is how a trackpad pinch reaches Windows, Linux and web
+    /// A Ctrl + wheel at (x, y), which is how a trackpad pinch reaches Windows and Linux
     /// apps, and how Chromium hands any page Ctrl + wheel: a pinch (`MagnifyEvent::wheel`) when
     /// an `on_magnify` handler is there (true), else nothing. For line-delta wheels (`ticks`),
     /// scales by `1.2^ticks - 1.0` (+20% per forward notch, independent of OS scroll-lines
@@ -548,25 +548,6 @@ impl RuntimeCore {
                 Gesture::TouchWheel(_) | Gesture::Magnify(_) | Gesture::Rotate(_) | Gesture::Button { .. } => unreachable!(),
             };
             if taken == Some(true) { return true; }
-        }
-        false
-    }
-
-    /// Whether an allowed, non-exiting element under window point `(x, y)` handles pinch
-    /// magnification (`El::on_magnify` / `El::on_magnify_any`) or two-finger rotation
-    /// (`El::on_rotate`). Used on Safari/WebKit so `gesturestart` / `gesturechange` only
-    /// prevents native browser pinch-zoom when a Rune element actually claims the gesture.
-    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-    pub(crate) fn has_magnify_or_rotate(&self, x: f32, y: f32) -> bool {
-        let mut at = self.chain_start(x, y);
-        while let Some(i) = at {
-            if self.subtree_exiting(i) || !self.allowed(i) { break; }
-            if self.tree.nodes[i].handlers.gestures.as_deref()
-                .is_some_and(|g| g.magnify.is_some() || g.rotate.is_some())
-            {
-                return true;
-            }
-            at = self.tree.nodes[i].parent;
         }
         false
     }

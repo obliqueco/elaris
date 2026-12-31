@@ -10,15 +10,13 @@ autotests = false
 [features]
 default = ["default-ui"]
 # Common non-SwiftUI features, also used to build an otherwise identical performance baseline.
-default-ui = ["accessibility", "dbus", "embedded-fonts", "hunspell", "metal-backend", "ogg-audio", "png", "svg", "wayland-csd-title", "web-video", "x11", "elaris-ui-gpu/default", "elaris-ui-image/default", "elaris-ui-media/default", "elaris-ui-text/default"]
+default-ui = ["accessibility", "dbus", "embedded-fonts", "hunspell", "metal-backend", "ogg-audio", "svg", "wayland-csd-title", "x11", "elaris-ui-gpu/default", "elaris-ui-image/default", "elaris-ui-media/default", "elaris-ui-text/default"]
 # Compile and link the SwiftUI host on macOS. Other targets use Rune fallbacks.
 native-swiftui = []
-# Bundle Inter (Regular, Medium, SemiBold; on web also IBM Plex Mono) as the fonts text falls back
+# Bundle Inter (Regular, Medium, SemiBold) as the fonts text falls back
 # to when the app registers none. Disable when AppSpec::fonts supplies the app's own fonts to omit
 # the bytes (about 1.25 MB native).
 embedded-fonts = ["elaris-ui-text/embedded-fonts"]
-# Fall back to WebGL2 on wasm32 when WebGPU is unavailable.
-webgl = ["wgpu/webgl"]
 # Agent tooling in release builds: `--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--video`,
 # `--html`, `--desktop`, `--native --trace` and the other dev flags `run` takes from the command line
 # (README, "Agent tooling"), plus auto-enabling interaction timing from a loopback
@@ -73,31 +71,15 @@ windows-system-material = [
 # decoding it in Rust (symphonia, opuscule) and handing AVPlayer the PCM. Off, those clips
 # fail at once with a clear message.
 ogg-audio = ["elaris-ui-media/ogg-audio"]
-# Web (`wasm32`): play video and audio (`Player`) through hidden `<video>`/`<audio>` elements
-# and composite decoded video frames in Rune's GPU video pass (WebGPU and WebGL2). Off (for
-# example with `default-features = false`), `SurfaceRenderer`, `video.wgsl` and the web media
-# backend are omitted so size-constrained web builds pay zero bytes. No effect on native targets.
-web-video = ["elaris-ui-media/web-video"]
-# Web (`wasm32`): decode PNG, APNG and ICNS bytes and convert embedded ICC profiles in Rust
-# (`image/png`, `png`, `moxcms`). Off (for example with `default-features = false`), `wasm32`
-# decodes PNG and ICNS through the browser's `createImageBitmap` (with native ICC conversion),
-# encodes `ClipboardImage::from_rgba` / `DragImage::from_rgba` with a tiny stored-block PNG
-# writer, and omits `image`, `png`, `fdeflate`/`flate2`/`miniz_oxide` and `moxcms`. No effect
-# on native targets, which always link the Rust raster codecs.
-png = ["elaris-ui-image/png", "elaris-ui-text/png", "dep:image", "dep:png"]
 # SVG and SVGZ images (`ImageCache::svg`, `file`, `load_mime`, and `load` on sniffed SVG bytes), and
 # scalable Linux app icons, rasterized by resvg. Off, those images resolve to `Image::error`.
 svg = ["elaris-ui-image/svg", "elaris-ui-text/svg"]
 # AVIF stills (`ImageCache::load` on AVIF bytes), decoded natively by rav1d, a pure-Rust port of
 # dav1d; animated AVIF (`avis`) is rejected natively. Off, AVIF bytes resolve to `Image::error`.
-# No effect on web, where the browser decodes AVIF.
 avif = ["elaris-ui-image/avif"]
-# Linux and web (`wasm32`): spell check text fields (`El::spellcheck`) against Hunspell
-# dictionaries via `spellbook` (MPL-2.0) and `unicode-segmentation` (installed system dictionaries
-# on Linux, fetched `spell/<tag>.aff`/`.dic` files on web). Off (for example with
-# `default-features = false` or a permissive-only licence policy), `spellbook` and the web
-# dictionary loader are not compiled and `El::spellcheck` falls back to a no-op on Linux and web.
-# No effect on Windows (`ISpellChecker`) or macOS (`NSSpellChecker`).
+# Linux: spell check text fields (`El::spellcheck`) against Hunspell
+# dictionaries via `spellbook` (MPL-2.0) and `unicode-segmentation` (installed system dictionaries).
+# Off, `spellbook` is not compiled and `El::spellcheck` falls back to a no-op on Linux.
 hunspell = ["elaris-ui-spell/hunspell"]
 # Linux/Wayland: render window titles in `sctk-adwaita`'s client-side headerbar on compositors
 # without server-side decorations (such as GNOME), via `winit/wayland-csd-adwaita` (`ab_glyph`,
@@ -171,15 +153,13 @@ rustc-hash = { workspace = true }
 zeroize = { workspace = true }
 half = { workspace = true }
 unicode-segmentation = { workspace = true }
+image = { workspace = true, features = ["png"] }
+png = { workspace = true }
+pollster = { workspace = true }
 
 [target.'cfg(all(unix, not(target_os = "linux")))'.dependencies]
 # The thread CPU clock for frame profiles and debug builds' stall warnings.
 libc = { workspace = true }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-image = { workspace = true, features = ["png"] }
-png = { workspace = true }
-pollster = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies.arboard]
 version = "3.6"
@@ -204,16 +184,6 @@ x11rb = { version = "0.13", optional = true, features = ["shape", "xinput", "ran
 xkbcommon = "0.9"
 arboard = { version = "3.6", default-features = false, features = ["wayland-data-control", "image-data"], optional = true }
 wl-clipboard-rs = "0.9"
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-image = { workspace = true, features = ["png"], optional = true }
-png = { workspace = true, optional = true }
-wasm-bindgen = { workspace = true }
-wasm-bindgen-futures = { workspace = true }
-js-sys = { workspace = true }
-console_error_panic_hook = "0.1"
-wgpu = { workspace = true, features = ["webgpu"] }
-web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "CanvasRenderingContext2d", "ImageData", "CssStyleDeclaration", "MediaQueryList", "Node", "console"] }
 
 # Metal on macOS: present timing and system materials on macOS.
 [target.'cfg(target_vendor = "apple")'.dependencies]
@@ -266,7 +236,7 @@ serde = { workspace = true, optional = true }
 zbus = { version = "5.19", default-features = false, features = ["async-io"], optional = true }
 
 # wgpu's Vulkan backend everywhere but Windows (D3D12 above) and Apple (Metal above).
-[target.'cfg(all(not(target_vendor = "apple"), not(target_arch = "wasm32"), not(target_os = "windows")))'.dependencies]
+[target.'cfg(all(not(target_vendor = "apple"), not(target_os = "windows")))'.dependencies]
 wgpu = { workspace = true, features = ["vulkan"] }
 
 # build.rs hashes the uber shader's WGSL; share the same feature set as the normal dependency.
@@ -276,8 +246,6 @@ blake3 = { workspace = true }
 [dev-dependencies]
 # The HLSL wgpu generates, for the precompiled uber shader (`render/dxbc_tests.rs`).
 log = "0.4"
-# WebGL2 GLSL ES 3.00 shader translation check (`render/webgl_shader_tests.rs`).
-naga = { version = "~30.0.1", default-features = false, features = ["wgsl-in", "glsl-out"] }
 # Experimental skrifa/zeno oracle in `examples/text_quality.rs`.
 skrifa = { workspace = true }
 zeno = { workspace = true }
@@ -287,40 +255,12 @@ zeno = { workspace = true }
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility"] }
 
 [[example]]
-name = "upload_bench"
-required-features = ["test-gpu-counters"]
-
-[[example]]
 name = "frame_matrix"
 required-features = ["frame-profile"]
 
 [[example]]
 name = "metal_dispatch"
 required-features = ["metal-backend"]
-
-[[example]]
-name = "tree_swap"
-required-features = ["frame-profile"]
-
-[[example]]
-name = "cache_pan_zoom"
-required-features = ["frame-profile"]
-
-[[example]]
-name = "pinch_bench"
-required-features = ["frame-profile"]
-
-[[example]]
-name = "long_note"
-required-features = ["frame-profile"]
-
-[[example]]
-name = "taffy_adapter_bench"
-required-features = ["frame-profile"]
-
-[[example]]
-name = "scroll_commits"
-required-features = ["frame-profile"]
 
 [[test]]
 name = "integration"

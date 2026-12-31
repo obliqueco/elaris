@@ -45,7 +45,7 @@
 ///
 /// # Where it does nothing
 ///
-/// Ignored on web (`wasm32`), headless hosts, and native input on overlays with
+/// Ignored on headless hosts, and native input on overlays with
 /// [`OverlayInput::None`](crate::OverlayInput::None).
 ///
 /// ```no_run
@@ -73,11 +73,9 @@ impl PointerDispatch {
     /// [`WindowSpec::pointer_dispatch`](crate::WindowSpec::pointer_dispatch), and
     /// [`ConfiguredOverlay::pointer_dispatch`](crate::ConfiguredOverlay::pointer_dispatch)
     /// without a rebuild.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) const ENV_VAR: &str = "RUNE_POINTER_DISPATCH";
 
     /// Parses a `RUNE_POINTER_DISPATCH` environment value.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn parse_env(raw: &str) -> Option<Self> {
         super::keyboard_dispatch::parse_immediate_or_batched(raw)
             .map(|imm| if imm { Self::Immediate } else { Self::Batched })
@@ -85,19 +83,16 @@ impl PointerDispatch {
 
     /// Resolves the effective policy from this builder value and an optional
     /// `RUNE_POINTER_DISPATCH` override. A recognized override wins over `self`.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn resolve(self, env: Option<&str>) -> Self {
         env.and_then(Self::parse_env).unwrap_or(self)
     }
 
     /// Effective policy for this host, resolving `RUNE_POINTER_DISPATCH` over `self`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn effective(self) -> Self {
         self.resolve(crate::env::var(Self::ENV_VAR).as_deref())
     }
 
     /// Whether immediate pointer dispatch is enabled for this effective policy.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) const fn is_immediate(self) -> bool {
         matches!(self, Self::Immediate)
     }
@@ -105,7 +100,7 @@ impl PointerDispatch {
 
 /// Drains already-queued pointer press or release input with a zero-dt runtime step (plus bounded
 /// chained-input follow-ups) without acquiring or presenting a drawable.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(crate) fn step_immediate_pointer_core(
     policy: PointerDispatch,
     rt: &mut crate::runtime::RuntimeCore,

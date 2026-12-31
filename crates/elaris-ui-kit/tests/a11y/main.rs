@@ -4,14 +4,12 @@
 //! also a golden under `tests/a11y/golden/`; accept an intended change with `RUNE_BLESS=1`
 //! and review the diff.
 //!
-//! Run: `cargo test -p elaris-ui-kit --features markdown --test a11y`.
+//! Run: `cargo test -p elaris-ui-kit --test a11y`.
 
 mod auto_complete;
 mod controls;
 mod data;
 mod disclosure;
-#[cfg(feature = "markdown")]
-mod docs;
 mod overlays;
 mod shell;
 mod support;

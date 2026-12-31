@@ -1,7 +1,6 @@
 //! The window's controls over the app's titlebar: the macOS traffic lights, the Windows custom
 //! frame and Rune's own frame on Linux (`App::titlebar`), and what they take of it
 //! (`Cx::titlebar_inset`, `Cx::chrome_insets`, the caption buttons drawn over the view).
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 #[cfg(not(target_os = "macos"))]
 use winit::dpi::{LogicalSize, PhysicalSize};

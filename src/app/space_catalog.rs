@@ -381,6 +381,7 @@ impl AppState {
                 self.browser.delete_space(id);
             }
         }
+        self.close_hidden_space_menus();
         if self
             .browser
             .spaces()

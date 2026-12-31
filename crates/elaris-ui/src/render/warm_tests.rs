@@ -23,7 +23,6 @@ mod lost {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 mod warm_renderer {
     use crate::render::{Gpu, Renderer};
 
@@ -64,7 +63,6 @@ mod warm_renderer {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 mod shutdown_machine {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex};

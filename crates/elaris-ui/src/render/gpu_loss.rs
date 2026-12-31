@@ -11,7 +11,6 @@ use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 
 /// The distinct messages `Gpu::made` has printed, bounded: an error inside the frame would
 /// otherwise print on every frame.
-#[cfg(not(target_arch = "wasm32"))]
 const PRINTED: usize = 16;
 
 /// Shared callback state owned by a [`Gpu`] and cloned into a [`Renderer`]'s [`GpuHost`].
@@ -20,21 +19,15 @@ const PRINTED: usize = 16;
 /// [`crate::compose::Frame::restore_device_callbacks`] re-register Rune's single-slot wgpu
 /// callbacks against the same state after an embedded engine replaces them, without storing a
 /// `wgpu::Device` or `Arc<Gpu>` inside `Renderer`.
-#[cfg(not(target_arch = "wasm32"))]
 type TerminalLatches = Arc<Mutex<Vec<Arc<super::loss_latch::GpuLossLatch>>>>;
 
 #[derive(Clone)]
 pub(crate) struct GpuCallbacks {
     lost: Arc<AtomicBool>,
     uncaptured_logged: Arc<AtomicBool>,
-    #[cfg(not(target_arch = "wasm32"))]
     printed: Arc<Mutex<Printed>>,
-    #[cfg(not(target_arch = "wasm32"))]
     terminal: TerminalLatches,
-    #[cfg(not(target_arch = "wasm32"))]
     clean_drop: Arc<AtomicBool>,
-    #[cfg(target_arch = "wasm32")]
-    web: Arc<Mutex<Option<crate::platform::web::health::WebRestore>>>,
 }
 
 /// Host GPU handles and callback state attached to a [`Renderer`] for [`crate::compose::Frame`].
@@ -50,7 +43,6 @@ pub(crate) struct GpuHost {
     lease: std::sync::Weak<crate::compose::Lease>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl GpuHost {
     pub(crate) fn is_lost_or_terminal_failed(&self) -> bool {
         self.callbacks.is_lost() || self.callbacks.any_terminal_failed()
@@ -60,25 +52,15 @@ impl GpuHost {
 impl GpuCallbacks {
     pub(crate) fn new(device: &wgpu::Device, draws_surfaces: bool) -> Self {
         let lost = Arc::new(AtomicBool::new(false));
-        #[cfg(not(target_arch = "wasm32"))]
         let terminal: TerminalLatches = Arc::default();
-        #[cfg(not(target_arch = "wasm32"))]
         let clean_drop = Arc::new(AtomicBool::new(false));
-        #[cfg(not(target_arch = "wasm32"))]
         install_lost_callback(device, &lost, Arc::clone(&terminal), Arc::clone(&clean_drop));
-        #[cfg(target_arch = "wasm32")]
-        install_lost_callback_web(device, &lost);
         let callbacks = Self {
             lost,
             uncaptured_logged: Arc::new(AtomicBool::new(false)),
-            #[cfg(not(target_arch = "wasm32"))]
             printed: Arc::default(),
-            #[cfg(not(target_arch = "wasm32"))]
             terminal,
-            #[cfg(not(target_arch = "wasm32"))]
             clean_drop,
-            #[cfg(target_arch = "wasm32")]
-            web: Arc::default(),
         };
         if draws_surfaces {
             callbacks.install_surface_error_policy(device);
@@ -91,7 +73,6 @@ impl GpuCallbacks {
     /// Uses multiset registration so multiple owners sharing one `Arc<GpuLossLatch>` (for example
     /// an app's main window and owned overlay on a pooled `Gpu`) each detach their own hold
     /// independently.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn attach_terminal_latch(
         &self,
         device: &wgpu::Device,
@@ -113,7 +94,6 @@ impl GpuCallbacks {
     /// Removes one registration of `latch` from this GPU's terminal-latch list so a clean release
     /// or park of one window/overlay never suppresses `DeviceLostReason::Destroyed` on sibling
     /// `Terminal` owners still sharing the same `Gpu`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn detach_terminal_latch(&self, latch: &Arc<super::loss_latch::GpuLossLatch>) {
         let mut list = self.terminal.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(pos) = list.iter().position(|existing| Arc::ptr_eq(existing, latch)) {
@@ -122,7 +102,6 @@ impl GpuCallbacks {
     }
 
     /// True if any `Terminal` latch still attached to this device has tripped.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn any_terminal_failed(&self) -> bool {
         self.terminal
             .lock()
@@ -131,17 +110,14 @@ impl GpuCallbacks {
             .any(|l| l.is_failed())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn mark_lost(&self) {
         self.lost.store(true, Ordering::Release);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn mark_clean_drop(&self) {
         self.clean_drop.store(true, Ordering::Release);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn notify_removed(&self) {
         self.lost.store(true, Ordering::Release);
         let latches = self.terminal.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -157,15 +133,9 @@ impl GpuCallbacks {
         if self.uncaptured_logged.swap(true, Ordering::AcqRel) {
             return;
         }
-        // On wasm32, `platform::web::health::watch` owns uncaptured error logging for both WebGPU
-        // (through JS, avoiding wgpu's panic on `GPUInternalError`) and WebGL2 (to `console.error`,
-        // where `eprintln!` is silent).
-        #[cfg(not(target_arch = "wasm32"))]
         if should_log_uncaptured() {
             log_uncaptured(device, Arc::clone(&self.printed));
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = device;
     }
 
     #[cfg(test)]
@@ -181,42 +151,22 @@ impl GpuCallbacks {
         Arc::clone(&self.lost)
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn set_web_restore(&self, restore: crate::platform::web::health::WebRestore) {
-        *self.web.lock().unwrap_or_else(|e| e.into_inner()) = Some(restore);
-    }
-
     /// Re-installs Rune's device-lost and (where enabled) uncaptured-error callbacks on `device`.
     pub(crate) fn restore(&self, device: &wgpu::Device) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            install_lost_callback(device, &self.lost, Arc::clone(&self.terminal), Arc::clone(&self.clean_drop));
-            let has_terminal = !self.terminal.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
-            if has_terminal {
-                install_uncaptured_terminal(
-                    device,
-                    Arc::clone(&self.printed),
-                    Arc::clone(&self.terminal),
-                );
-            } else if self.uncaptured_logged.load(Ordering::Acquire) && should_log_uncaptured() {
-                log_uncaptured(device, Arc::clone(&self.printed));
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let web = self.web.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            if let Some(web) = web {
-                web.restore(device);
-            } else if device.as_webgpu().is_some() {
-                crate::platform::web::health::restore_webgpu(device);
-            } else {
-                install_lost_callback_web(device, &self.lost);
-            }
+        install_lost_callback(device, &self.lost, Arc::clone(&self.terminal), Arc::clone(&self.clean_drop));
+        let has_terminal = !self.terminal.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+        if has_terminal {
+            install_uncaptured_terminal(
+                device,
+                Arc::clone(&self.printed),
+                Arc::clone(&self.terminal),
+            );
+        } else if self.uncaptured_logged.load(Ordering::Acquire) && should_log_uncaptured() {
+            log_uncaptured(device, Arc::clone(&self.printed));
         }
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn install_lost_callback(
     device: &wgpu::Device,
     lost: &Arc<AtomicBool>,
@@ -247,14 +197,6 @@ fn install_lost_callback(
         // a queue's drop) and a panic there could abort the process. A test fails at its
         // next wait instead (`elaris_ui_gpu::health::poll` returns `Lost`).
         eprintln!("rune: the GPU device was lost ({reason:?}): {message}");
-    });
-}
-
-#[cfg(target_arch = "wasm32")]
-fn install_lost_callback_web(device: &wgpu::Device, lost: &Arc<AtomicBool>) {
-    let lost_by_callback = Arc::clone(lost);
-    device.set_device_lost_callback(move |_reason, _message| {
-        lost_by_callback.store(true, Ordering::Release);
     });
 }
 
@@ -339,7 +281,6 @@ impl Gpu {
     /// under `cfg(test)` nothing logs so Rune's own tests see wgpu's panic.
     pub(crate) fn made(instance: wgpu::Instance, adapter: wgpu::Adapter, device: wgpu::Device, queue: wgpu::Queue,
         draws_surfaces: bool) -> Gpu {
-        #[cfg(not(target_arch = "wasm32"))]
         let backend = adapter.get_info().backend;
         let callbacks = GpuCallbacks::new(&device, draws_surfaces);
         let removal = elaris_ui_gpu::health::Removal::watch(&device);
@@ -349,7 +290,6 @@ impl Gpu {
             adapter,
             device,
             queue,
-            #[cfg(not(target_arch = "wasm32"))]
             backend,
             callbacks,
             removal,
@@ -358,7 +298,6 @@ impl Gpu {
     }
 
     /// Cached wgpu backend for this device (avoids per-frame `adapter.get_info()` allocations).
-    #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     pub(crate) fn backend(&self) -> wgpu::Backend {
         self.backend
@@ -370,7 +309,6 @@ impl Gpu {
     /// never call this so offscreen renders and tests keep wgpu's validation panic. Surface
     /// devices call it at creation (`Gpu::made(..., true)`) and on surface adoption
     /// (`Gpu::for_surface_setup`); repeat calls are no-ops so the handler is never installed twice.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn install_surface_error_policy(&self) {
         self.callbacks.install_surface_error_policy(&self.device);
     }
@@ -387,13 +325,11 @@ impl Gpu {
     pub fn is_lost(&self) -> bool { self.callbacks.is_lost() || self.removal.removed() }
 
     /// Attaches a `GpuLossPolicy::Terminal` latch onto this GPU's shared `GpuCallbacks`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn attach_terminal_latch(&self, latch: Arc<super::loss_latch::GpuLossLatch>) {
         self.callbacks.attach_terminal_latch(&self.device, latch);
     }
 
     /// Samples Windows D3D12 device removal and latches attached terminal latches immediately.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn sample_removal(&self) -> bool {
         if self.removal.removed() {
             self.callbacks.notify_removed();
@@ -404,13 +340,11 @@ impl Gpu {
     }
 
     /// Marks this GPU lost so shared overlays and sibling windows stop using it.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn mark_lost(&self) {
         self.callbacks.mark_lost();
     }
 
     /// Removes one registration of `latch` from this GPU's shared callbacks.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn detach_terminal_latch(&self, latch: &Arc<super::loss_latch::GpuLossLatch>) {
         self.callbacks.detach_terminal_latch(latch);
     }
@@ -419,7 +353,6 @@ impl Gpu {
     /// final `Arc` (`is_last_arc == true`), after detaching `latch` from this GPU's callbacks.
     /// When other owners still share this `Gpu`, removes only `latch` without setting the
     /// device-wide `clean_drop` flag so sibling `Terminal` windows still catch `Destroyed`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prepare_clean_drop_for(
         &self,
         latch: &Arc<super::loss_latch::GpuLossLatch>,
@@ -449,15 +382,6 @@ impl Gpu {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn lost_flag(&self) -> Arc<AtomicBool> {
-        self.callbacks.lost_flag()
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn set_web_restore(&self, restore: crate::platform::web::health::WebRestore) {
-        self.callbacks.set_web_restore(restore);
-    }
 }
 
 impl Renderer {
@@ -489,14 +413,12 @@ impl Renderer {
 
 /// What `log_uncaptured` has printed: each distinct message once, up to `PRINTED`, then one
 /// line saying the rest are silent.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct Printed {
     seen: Vec<String>,
     silenced: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn print_once(printed: &Mutex<Printed>, message: String) {
     let line = {
         let mut printed = printed.lock().unwrap_or_else(|e| e.into_inner());
@@ -517,7 +439,6 @@ fn print_once(printed: &Mutex<Printed>, message: String) {
 /// Prints each uncaptured error once, up to `PRINTED` distinct messages, then one line saying
 /// further ones are not shown. A scoped error (a `push_error_scope`, as `window::configure`
 /// uses) still goes to its scope first; this is the fallback for errors nothing else caught.
-#[cfg(not(target_arch = "wasm32"))]
 fn install_uncaptured_terminal(
     device: &wgpu::Device,
     printed: Arc<Mutex<Printed>>,
@@ -542,22 +463,20 @@ fn install_uncaptured_terminal(
     }));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn log_uncaptured(device: &wgpu::Device, printed: Arc<Mutex<Printed>>) {
     device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
         print_once(&printed, error.to_string());
     }));
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 static INSTALL_UNCAPTURED_IN_TEST: AtomicBool = AtomicBool::new(false);
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(super) fn enable_uncaptured_logging_for_test() {
     INSTALL_UNCAPTURED_IN_TEST.store(true, Ordering::Release);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn should_log_uncaptured() -> bool {
     #[cfg(not(test))]
     { true }
@@ -565,6 +484,6 @@ fn should_log_uncaptured() -> bool {
     { INSTALL_UNCAPTURED_IN_TEST.load(Ordering::Acquire) }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[path = "gpu_loss_tests.rs"]
 mod tests;

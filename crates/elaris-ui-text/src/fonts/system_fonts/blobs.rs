@@ -3,22 +3,15 @@
 //! prewarmed or asynchronously loaded fallbacks register into a `Collection` with zero UI-thread
 //! file I/O.
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::collections::{HashMap, VecDeque};
-#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex, OnceLock};
 
-#[cfg(not(target_arch = "wasm32"))]
 use parley::fontique::{Blob, SourceCache, SourceId, SourceInfo, SourceKind};
 
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_BLOB_ENTRIES: usize = 256;
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_BLOB_BYTES: usize = 512 * 1024 * 1024;
 
-#[cfg(not(target_arch = "wasm32"))]
 struct BlobCache {
     map: HashMap<PathBuf, Option<Blob<u8>>>,
     order: VecDeque<PathBuf>,
@@ -27,7 +20,6 @@ struct BlobCache {
     max_bytes: usize,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl BlobCache {
     fn new(max_entries: usize, max_bytes: usize) -> Self {
         Self { map: HashMap::new(), order: VecDeque::new(), bytes: 0, max_entries, max_bytes }
@@ -73,7 +65,6 @@ impl BlobCache {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn shared_cache() -> &'static Mutex<BlobCache> {
     static CACHE: OnceLock<Mutex<BlobCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(BlobCache::new(MAX_BLOB_ENTRIES, MAX_BLOB_BYTES)))
@@ -81,7 +72,6 @@ fn shared_cache() -> &'static Mutex<BlobCache> {
 
 /// Memory-maps `path` into a `Blob<u8>` through fontique's `SourceCache` (no heap copy for
 /// large CJK TTC files).
-#[cfg(not(target_arch = "wasm32"))]
 fn map_font_file(path: &Path) -> Option<Blob<u8>> {
     let source = SourceInfo::new(SourceId::new(), SourceKind::Path(Arc::from(path)));
     SourceCache::default().get(&source)
@@ -89,7 +79,6 @@ fn map_font_file(path: &Path) -> Option<Blob<u8>> {
 
 /// Returns the memory-mapped `Blob<u8>` for `path`, mapping the file at most once per process
 /// while the entry stays resident in the bounded cache.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn load_blob(path: &Path) -> Option<Blob<u8>> {
     if let Some(hit) = try_cached_blob(path) {
         return hit;
@@ -99,21 +88,14 @@ pub(super) fn load_blob(path: &Path) -> Option<Blob<u8>> {
     blob
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(super) fn load_blob(_: &std::path::Path) -> Option<parley::fontique::Blob<u8>> {
-    None
-}
-
 /// Non-blocking cache lookup for `path`: returns `Some(blob_opt)` if resident (zero file I/O),
 /// or `None` on a cache miss.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn try_cached_blob(path: &Path) -> Option<Option<Blob<u8>>> {
     shared_cache().lock().unwrap_or_else(|e| e.into_inner()).get(path)
 }
 
 /// Memory-maps every file in `paths` into the process-wide blob cache, returning the paths that
 /// mapped cleanly alongside their `Blob<u8>`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn preload_paths(paths: impl IntoIterator<Item = PathBuf>) -> Vec<(PathBuf, Blob<u8>)> {
     let mut out = Vec::new();
     for path in paths {
@@ -126,7 +108,6 @@ pub(super) fn preload_paths(paths: impl IntoIterator<Item = PathBuf>) -> Vec<(Pa
 
 /// Returns `Some(entries)` when every path in `paths` is already cached in memory (zero file
 /// I/O), or `None` if any path still needs disk/mmap I/O.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn try_cached_paths(paths: &[PathBuf]) -> Option<Vec<(PathBuf, Blob<u8>)>> {
     let cache = shared_cache().lock().unwrap_or_else(|e| e.into_inner());
     let mut out = Vec::with_capacity(paths.len());
@@ -139,6 +120,6 @@ pub(super) fn try_cached_paths(paths: &[PathBuf]) -> Option<Vec<(PathBuf, Blob<u
     Some(out)
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[path = "blobs_tests.rs"]
 mod tests;

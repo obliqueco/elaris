@@ -55,7 +55,6 @@ fn disabled_float_on_open_starts_done_and_emits_no_effects() {
     assert_eq!(state, State::Done);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn fixed_locks_min_and_max_to_opening_size() {
     use winit::dpi::{LogicalSize, PhysicalSize, Size};

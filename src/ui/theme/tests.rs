@@ -880,7 +880,7 @@ fn space_theme(hue: u16, saturation: u8, intensity: u8, dark: bool) -> Theme {
 }
 
 #[test]
-fn menus_and_panels_share_a_colour_tinted_as_strongly_as_the_space() {
+fn menus_and_panels_share_a_colour_that_stays_tinted_at_every_strength() {
     let chroma = |color: Color| {
         let [_, a, b, _] = color.to_oklab();
         a.hypot(b)
@@ -896,11 +896,57 @@ fn menus_and_panels_share_a_colour_tinted_as_strongly_as_the_space() {
             let [faint, medium, strong] =
                 [0, 50, 100].map(|strength| space_theme(hue, 100, strength, dark).overlay_panel);
             let case = format!("hue {hue}, dark {dark}");
-            assert!(chroma(plain.overlay_panel) < chroma(medium), "{case}");
+            let grey = space_theme(hue, 0, 0, dark).overlay_panel;
+            assert!(chroma(plain.overlay_panel) < chroma(faint), "{case}");
+            let strong_grey = space_theme(hue, 0, 100, dark).overlay_panel;
+            assert_eq!(grey, strong_grey, "{case}");
+            assert!(chroma(grey) * 1.8 < chroma(faint), "{case}");
             assert!(chroma(faint) < chroma(medium), "{case}");
             assert!(chroma(medium) < chroma(strong), "{case}");
             let shift = (faint.to_oklab()[0] - strong.to_oklab()[0]).abs();
             assert!(shift < 0.06, "{case}: lightness moved {shift}");
+        }
+    }
+}
+
+#[test]
+fn only_a_chosen_accent_tints_menus_panels_and_settings() {
+    let surfaces = |theme: &Theme| {
+        [
+            theme.internal_page,
+            theme.settings_surface,
+            theme.settings_panel,
+            theme.overlay_panel,
+            theme.overlay_glass,
+            theme.overlay_header,
+        ]
+    };
+    let chroma = |color: Color| {
+        let [_, a, b, _] = color.to_oklab();
+        a.hypot(b)
+    };
+    let mut state = crate::app::AppState::new(None);
+    for dark in [false, true] {
+        state.settings = Settings::default();
+        let neutral = for_window(&state, dark);
+        #[cfg(target_os = "linux")]
+        {
+            state.settings.desktop_accent = Some([200, 40, 120]);
+            assert_eq!(surfaces(&for_window(&state, dark)), surfaces(&neutral));
+        }
+        for accent in AccentColor::ALL {
+            state.settings.set_accent_color(accent);
+            let theme = for_window(&state, dark);
+            assert_eq!(theme.window, neutral.window, "{accent:?}");
+            if accent == AccentColor::Gray {
+                assert_eq!(surfaces(&theme), surfaces(&neutral));
+                continue;
+            }
+            let minimum = if dark { 0.02 } else { 0.004 };
+            for (surface, plain) in surfaces(&theme).into_iter().zip(surfaces(&neutral)) {
+                assert!(chroma(surface) > minimum, "{accent:?}, dark {dark}");
+                assert_eq!(surface.a, plain.a);
+            }
         }
     }
 }

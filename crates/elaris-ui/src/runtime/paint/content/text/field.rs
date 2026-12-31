@@ -220,10 +220,7 @@ impl RuntimeCore {
                 (shown_a.min(e.text.len()), shown_b.min(e.text.len()))
             };
             let slice = e.text.get(from..to);
-            let found = if cfg!(any(
-                target_os = "windows",
-                all(any(target_os = "linux", target_arch = "wasm32"), feature = "hunspell")
-            )) && (from > 0 || to < e.text.len())
+            let found = if cfg!(any(target_os = "windows", all(target_os = "linux", feature = "hunspell"))) && (from > 0 || to < e.text.len())
                 && let Some(sub) = slice
             {
                 std::rc::Rc::new(

@@ -85,7 +85,7 @@ pub(crate) fn parse_wide_multi_sz(units: &[u16]) -> Vec<String> {
 /// The languages POSIX locale variables name, read through `var`: `LANGUAGE`'s colon list, then
 /// `LC_ALL`, `LC_MESSAGES` and `LANG`, each turned from `de_AT.UTF-8@euro` into `de-AT`, without
 /// `C`, `POSIX` and repeats.
-#[cfg(any(test, not(any(target_os = "windows", target_os = "macos", target_arch = "wasm32"))))]
+#[cfg(any(test, not(any(target_os = "windows", target_os = "macos"))))]
 pub(crate) fn posix_languages(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let names = var("LANGUAGE").unwrap_or_default();
@@ -190,18 +190,7 @@ fn platform() -> Vec<String> {
     })
 }
 
-#[cfg(target_arch = "wasm32")]
-fn platform() -> Vec<String> {
-    let mut out = Vec::new();
-    for value in crate::platform::web::platform::preferred_languages().iter() {
-        if let Some(tag) = value.as_string() {
-            push_tag(&mut out, &tag);
-        }
-    }
-    out
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_arch = "wasm32")))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn platform() -> Vec<String> {
     posix_languages(|name| std::env::var_os(name).and_then(|value| value.into_string().ok()))
 }

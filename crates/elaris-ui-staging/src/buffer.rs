@@ -204,7 +204,6 @@ impl Readback {
     }
 
     /// Blocks until `copy_from` finishes, maps the buffer, unpads rows, and unmaps.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn read(&self, device: &wgpu::Device) -> Vec<u8> {
         self.buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         assert!(wait(device), "poll: the GPU device is lost");

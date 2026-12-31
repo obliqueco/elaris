@@ -3,18 +3,15 @@
 use super::*;
 
 /// `App::turn_scope`'s hooks.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct TurnScope<S> {
     pub(crate) enter: fn(&mut S),
     pub(crate) leave: fn(&mut S),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl<S> Clone for TurnScope<S> {
     fn clone(&self) -> Self { *self }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl<S> Copy for TurnScope<S> {}
 
 impl<S: 'static> App<S> {
@@ -176,12 +173,8 @@ impl<S: 'static> App<S> {
     /// (an event, a wake, a frame, a hook), and `leave` after it, so state the app's windows
     /// share can move into the state of the window whose turn it is and back. The windows of
     /// one event loop take turns, never two at once. Native windows only.
-    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     pub fn turn_scope(mut self, enter: fn(&mut S), leave: fn(&mut S)) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
         { self.turn_scope = Some(TurnScope { enter, leave }); }
-        #[cfg(target_arch = "wasm32")]
-        let _ = (enter, leave);
         self
     }
 
@@ -220,7 +213,6 @@ impl<S: 'static> App<S> {
     ///   `WM_WTSSESSION_CHANGE` (`WTS_SESSION_LOCK` / `WTS_SESSION_UNLOCK`).
     /// - **Linux:** systemd-logind D-Bus `PrepareForSleep` and session `LockedHint` (when built
     ///   with the `dbus` feature and logind is reachable; no-op otherwise).
-    /// - **Web:** no-op.
     ///
     /// Runs inside a normal update transaction on every live window (including hidden and
     /// windowless apps). Headless scripts deliver it with `{"power": "sleep"}`,
@@ -406,7 +398,7 @@ impl<S: 'static> App<S> {
     /// Runs on normal quits, OS-initiated termination, fast exit, and display or startup error
     /// exits; closing one window while another window or `keep_running` keeps the event loop
     /// alive does not run it until the loop itself exits. Native windows only (ignored on
-    /// headless and web).
+    /// headless).
     ///
     /// ```no_run
     /// use elaris_ui::{App, AppSpec, el};
@@ -432,7 +424,7 @@ impl<S: 'static> App<S> {
     /// Multiple changes observed together are delivered in order: removals first, then changes,
     /// then additions. [`crate::displays`] already returns the updated list when `f` runs. Works
     /// in windowless apps (`.windowless().keep_running()`) as well as apps with windows. Native
-    /// desktop runs only (ignored on headless and web).
+    /// desktop runs only (ignored on headless).
     pub fn on_displays(
         mut self,
         f: impl FnMut(&crate::DisplayEvent, &[crate::Display]) + 'static,

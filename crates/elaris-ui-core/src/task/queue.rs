@@ -10,25 +10,12 @@ pub fn queue<T: Send + 'static>(
     name: impl Into<String>,
     each: impl FnMut(T) -> ControlFlow<()> + Send + 'static,
 ) -> Queue<T> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        Queue { inner: native::Inner::new(name.into(), Box::new(each)) }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let (inner, rx) = std::sync::mpsc::channel();
-        // Served channels on a page already share the task fibers and never park a thread.
-        super::serve(name, rx, each).expect("register a web task");
-        Queue { inner }
-    }
+    Queue { inner: native::Inner::new(name.into(), Box::new(each)) }
 }
 
 /// Sender returned by [`queue`]. Dropping the last sender lets pending work finish.
 pub struct Queue<T> {
-    #[cfg(not(target_arch = "wasm32"))]
     inner: std::sync::Arc<native::Inner<T>>,
-    #[cfg(target_arch = "wasm32")]
-    inner: std::sync::mpsc::Sender<T>,
 }
 
 impl<T> Clone for Queue<T> {
@@ -45,7 +32,6 @@ impl<T: Send + 'static> Queue<T> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::*;
     use std::collections::VecDeque;

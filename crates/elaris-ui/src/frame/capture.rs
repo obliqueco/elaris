@@ -546,7 +546,6 @@ pub(crate) fn encode_gpu_captures(
 
 impl GpuCaptureBatch {
     /// Fails every request in this batch with `error`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn fail(
         self,
         error: CaptureError,
@@ -577,7 +576,6 @@ impl GpuCaptureBatch {
 
     /// Maps the readback buffer on a background worker thread without blocking the UI thread,
     /// converts pixels to straight sRGB RGBA8, and delivers each result through `sink`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn spawn_native(self, gpu: Arc<crate::render::Gpu>, sink: ReplySink) {
         let fallback_ids: Vec<u64> = self.items.iter().map(|item| item.id).collect();
         let fallback_sink = sink.clone();
@@ -628,7 +626,6 @@ impl GpuCaptureBatch {
     }
 
     /// Synchronously maps and decodes the readback buffer for headless runs and offscreen helpers.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn finish_blocking(self, device: &wgpu::Device) -> Vec<(u64, Result<FramePixels, CaptureError>)> {
         let map_status: Arc<std::sync::Mutex<Option<Result<(), wgpu::BufferAsyncError>>>> =
             Arc::new(std::sync::Mutex::new(None));
@@ -656,11 +653,6 @@ impl GpuCaptureBatch {
         results
     }
 
-    /// Blocking GPU readback is unsupported on `wasm32` (live web hosts use async `map_async`).
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn finish_blocking(self, _device: &wgpu::Device) -> Vec<(u64, Result<FramePixels, CaptureError>)> {
-        self.items.into_iter().map(|item| (item.id, Err(CaptureError::UnsupportedSurface))).collect()
-    }
 }
 
 #[cfg(test)]

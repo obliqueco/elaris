@@ -493,6 +493,12 @@ fn a_list_that_got_shorter_while_away_opens_at_its_end() {
 #[test]
 fn deleting_the_space_on_screen_goes_back_to_where_the_other_was() {
     let (mut window, [(home, tabs), (work, work_tabs)]) = two_spaces();
+    window.update(|state, _| {
+        state
+            .browser
+            .create_space("Personal", None, None, state.browser.active_profile())
+            .unwrap();
+    });
     let y = settle_mid_list(&mut window, &tabs);
     switch(&mut window, work);
     settle_mid_list(&mut window, &work_tabs);

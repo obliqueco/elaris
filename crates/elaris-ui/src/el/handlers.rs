@@ -616,19 +616,6 @@ impl El {
     ///   back to `Confined`; `zwp_relative_pointer_v1` deltas are already in logical surface units.
     /// - **X11**: `Locked` is unsupported so it falls back to `CursorGrabMode::Confined`
     ///   (`xcb_grab_pointer`); XInput2 `RawMotion` counts are divided by `scale_factor()`.
-    /// - **Web**: inside the primary press user gesture, calls plain `canvas.requestPointerLock()`
-    ///   synchronously so the first click never depends on an asynchronous retry; once
-    ///   `pointerlockchange` confirms the lock, upgrades in place to `{ unadjustedMovement: true }`
-    ///   where supported (caching `NotSupportedError` so the plain lock stays intact and later
-    ///   locks skip the upgrade).
-    ///   [`Cx::pointer_locked`](crate::Cx::pointer_locked) stays `false` until the browser grants
-    ///   lock (`pointerlockchange`), relative deltas come from `PointerEvent.movementX`/`movementY`
-    ///   in CSS pixels (logical points, independent of `Cx::zoom`), and browser-driven exits
-    ///   (Escape, which the browser handles without delivering a key event, or tab switch) end the
-    ///   capture via `pointerlockchange`. If the browser refuses (no gesture, Chrome's post-Escape
-    ///   cooldown, unfocused document, or `pointerlockerror`), `Cx::pointer_locked()` stays
-    ///   `false`, normal pointer input continues without getting stuck, and a later press can try
-    ///   again.
     /// - **native overlays**: unsupported; the element never captures and
     ///   `Cx::pointer_locked()` stays `false`.
     ///

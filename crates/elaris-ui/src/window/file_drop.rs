@@ -61,7 +61,6 @@ impl FileDrop {
     /// Feeds gathered live file drag/drop steps into `rt` inside a live arrival-time scope so
     /// drop handlers see `Tx::input_time()` and `last_input()` updates. Returns whether any step
     /// queued work for the next frame.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(in crate::window) fn dispatch_steps(
         &mut self,
         rt: &mut crate::runtime::RuntimeCore,

@@ -11,10 +11,6 @@ use crate::layout::span::merge_parley_features;
 use crate::layout::span_map::SpanMap;
 use crate::{Span, SpanFamily, SpanStyle, TextSystem, family_list, named_list};
 
-/// The family every stack ends in: in a browser, the face the page draws (`platform_face`).
-#[cfg(target_arch = "wasm32")]
-const PLATFORM_FAMILY: &[&str] = crate::fonts::platform_face::FAMILY;
-#[cfg(not(target_arch = "wasm32"))]
 const PLATFORM_FAMILY: &[&str] = &[];
 
 fn into_owned_family(f: FontFamilyName<'_>) -> FontFamilyName<'static> {

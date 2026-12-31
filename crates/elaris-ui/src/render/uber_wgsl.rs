@@ -1,7 +1,6 @@
 //! Embedded WGSL shader sources and build-time BLAKE3 hashes (`build.rs`).
 //!
-//! Each shader file is embedded once (normalized LF on native; comment- and whitespace-stripped
-//! on `wasm32`). Classic and Windfoil uber sources are assembled on demand and cached in a
+//! Each shader file is embedded once (normalized LF). Classic and Windfoil uber sources are assembled on demand and cached in a
 //! `OnceLock` so `clip.wgsl` and `shader.wgsl` are never duplicated in `.rodata`.
 
 use std::sync::OnceLock;

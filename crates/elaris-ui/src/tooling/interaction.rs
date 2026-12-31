@@ -21,21 +21,7 @@
 //! app's.
 
 mod cause;
-#[cfg(not(target_arch = "wasm32"))]
 mod export;
-#[cfg(target_arch = "wasm32")]
-mod export {
-    use super::*;
-    // On wasm32 the stub builds these and sends nothing, so their fields are never read.
-    #[allow(dead_code)]
-    pub(crate) enum Message {
-        Slow(Box<Slow>),
-        Frame(Box<SlowFrame>),
-        Rollup { rolls: Vec<rollup::Roll>, from: Instant, to: Instant },
-    }
-    pub(crate) fn send(_: Message) -> bool { false }
-    pub(crate) fn flush(_: Duration) {}
-}
 mod frame;
 pub(crate) mod gate;
 mod names;
@@ -65,7 +51,6 @@ const ROLLUP_EVERY: Duration = Duration::from_secs(60);
 const SLOW_PER_SECOND: u32 = 10;
 
 /// The `update` span's attribute for each [`Phase`].
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PHASE_NAMES: [&str; PHASES] = ["rune.view_ms", "rune.commit_ms", "rune.layout_ms", "rune.text_ms", "rune.paint_ms", "rune.apply_ms"];
 
 thread_local! {
@@ -81,9 +66,6 @@ pub(crate) fn on() -> bool { gate::on() }
 /// Whether a timed frame is underway on this thread, so phases should time themselves.
 #[inline(always)]
 pub(crate) fn active() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    return false;
-    #[cfg(not(target_arch = "wasm32"))]
     ACTIVE.get()
 }
 
@@ -123,8 +105,7 @@ pub(crate) struct Note {
 }
 
 /// A slow interaction, as sent.
-// Fields are serialized by tooling::interaction::export on non-wasm32 targets.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+// Fields are serialized by tooling::interaction::export.
 pub(crate) struct Slow {
     pub route: Arc<str>,
     pub control: Arc<str>,
@@ -149,8 +130,7 @@ pub(crate) struct Slow {
 }
 
 /// A slow frame no input caused, as sent.
-// Fields are serialized by tooling::interaction::export on non-wasm32 targets.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+// Fields are serialized by tooling::interaction::export.
 pub(crate) struct SlowFrame {
     pub start: Instant,
     pub built: Instant,
@@ -186,7 +166,6 @@ pub(crate) struct Tracker {
     /// the cycles' rate (the first 20 ms after the process first asks) and converts it once it does.
     cpu_mark: Option<crate::frame::profile::ThreadCpuMark>,
 }
-
 
 /// What finishing a timed frame decided.
 pub(crate) struct Finished {

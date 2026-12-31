@@ -105,8 +105,7 @@ impl crate::Tx {
     }
 
     /// [`Tx::open_url_same_tab`](crate::Tx::open_url_same_tab) with
-    /// [`Tx::open_url_then`](crate::Tx::open_url_then)'s result. On web a link the app's
-    /// `same_tab_router` handles, or one the browser loads, reports `Ok(())`.
+    /// [`Tx::open_url_then`](crate::Tx::open_url_then)'s result.
     pub fn open_url_same_tab_then<S: 'static>(&mut self, url: &str, on_result: impl FnOnce(&mut S, Result<(), OpenUrlError>, &mut crate::Tx) + 'static) -> Result<(), OpenUrlError> {
         let url = check_same_tab(url)?;
         self.cold_mut().open_urls.push(Link { url, same_tab: true, opened: Some(opened(on_result)) });
@@ -134,7 +133,7 @@ pub(crate) fn check(url: &str) -> Result<String, OpenUrlError> { check_link(url,
 
 /// `check` for a same-tab link: on web a link without a scheme (`/notes/42`, `?q=a`, `#top`)
 /// is relative to the page, and the browser resolves it.
-pub(crate) fn check_same_tab(url: &str) -> Result<String, OpenUrlError> { check_link(url, cfg!(target_arch = "wasm32")) }
+pub(crate) fn check_same_tab(url: &str) -> Result<String, OpenUrlError> { check_link(url, false) }
 
 /// `check` for a web `<a href>` (the accessibility mirror and `--html` export): `http:`,
 /// `https:`, `mailto:`, or a relative path/query/fragment that isn't scheme-relative (`//`).
@@ -242,9 +241,6 @@ impl crate::runtime::HostState {
             self.push_url_request(link.url.clone());
             return Ok(());
         }
-        #[cfg(target_arch = "wasm32")]
-        let opened = if link.same_tab { crate::platform::web::open_url_same_tab(&link.url).map_err(OpenUrlError::Failed) } else { open(&link.url) };
-        #[cfg(not(target_arch = "wasm32"))]
         let opened = open(&link.url);
         if let Err(e) = &opened { eprintln!("rune: open_url({}): {e}", link.url); }
         opened
@@ -282,9 +278,6 @@ impl crate::runtime::RuntimeCore {
         }
     }
 }
-
-#[cfg(target_arch = "wasm32")]
-fn open(url: &str) -> Result<(), OpenUrlError> { crate::platform::web::open_url(url).map_err(OpenUrlError::Failed) }
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
@@ -355,7 +348,7 @@ fn open(url: &str) -> Result<(), OpenUrlError> {
     wayland::open_xdg(url, None)
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "macos", target_os = "windows", unix)))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", unix)))]
 fn open(_: &str) -> Result<(), OpenUrlError> { Err(OpenUrlError::Failed("this platform can't open links".into())) }
 
 #[cfg(test)]

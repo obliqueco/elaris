@@ -75,7 +75,7 @@ impl El {
     /// The wheel, a trackpad and touch move it like a vertical viewport, with Rune's own
     /// momentum after a fling. A mostly-vertical trackpad swipe or touch pan that starts over
     /// it scrolls the vertical viewport around it instead, and the axis holds for the whole
-    /// gesture, as in AppKit. Shift with a mouse wheel scrolls it on Windows, Linux and the web
+    /// gesture, as in AppKit. Shift with a mouse wheel scrolls it on Windows and Linux
     /// (macOS does that itself). Left and Right arrows don't scroll it (text fields own them),
     /// nor do Page Up and Page Down. [`El::scroll_edge_fade`] fades its left and right edges,
     /// and [`Tx::scroll_into_view`] scrolls it to show an item. Use [`El::virtual_cols`] or

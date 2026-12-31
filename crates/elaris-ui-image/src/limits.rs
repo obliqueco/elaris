@@ -115,7 +115,7 @@ impl ImageLimits {
     ///
     /// Returns `None` when the effective pixel budget is zero, because `0` disables the limit in
     /// `rav1d`; callers must reject the decode before opening `rav1d`.
-    #[cfg_attr(not(any(test, all(feature = "avif", not(target_arch = "wasm32")))), allow(dead_code))]
+    #[cfg_attr(not(any(test, feature = "avif")), allow(dead_code))]
     pub(crate) const fn rav1d_frame_size_limit(self) -> Option<u32> {
         let px = self.effective_max_pixels();
         if px == 0 { None } else { Some(px as u32) }

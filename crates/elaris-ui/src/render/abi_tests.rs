@@ -58,7 +58,6 @@ fn instance_word_indices_match_field_offsets() {
     assert_eq!(word::CLIP_Y1, 27);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn wgsl_uniform_and_storage_layouts_match_rust() {
     use crate::gpu::springs;
@@ -873,7 +872,6 @@ fn shader_consts_and_clip_radii_invariants() {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn wgsl_generated_constants_match_naga_ir() {
     use super::instance::shader_consts as sc;

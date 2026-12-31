@@ -586,6 +586,108 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn setup_colours_the_first_space_inside_its_panel() {
+        use elaris_session::spaces::SpaceTheme;
+        use elaris_ui::accesskit::Toggled;
+
+        let mut state = crate::app::AppState::new(None);
+        state.setup = Some(setup_at(Step::Look));
+        let grain = SpaceTheme {
+            noise_only: true,
+            noise: 53,
+            ..SpaceTheme::default()
+        };
+        state.set_space_theme(Some(grain));
+        let mut ui = elaris_ui::Runtime::new(
+            state,
+            crate::ui::view,
+            crate::ui::theme::SETUP_SIZE,
+            elaris_ui::Env::new(false, 1.),
+        );
+        ui.set_system_reduced_motion(true);
+        ui.frame(1.);
+        let aurora = ui.presented("setup-Aurora").unwrap().0;
+        let right = ui.presented("setup-Right").unwrap().0;
+        assert!(aurora[0] + aurora[2] <= right[0] + right[2] + 4.5);
+        let checked = |ui: &elaris_ui::Runtime<crate::app::AppState>, key: &str| {
+            ui.accessibility_tree()
+                .nodes
+                .iter()
+                .find(|(_, node)| node.author_id() == Some(key))
+                .unwrap()
+                .1
+                .toggled()
+        };
+        assert_eq!(checked(&ui, "setup-No colours"), Some(Toggled::True));
+        assert_eq!(checked(&ui, "setup-Sorbet"), Some(Toggled::False));
+        let mut choose = |name: &str| {
+            let key = format!("setup-{name}");
+            ui.update(|_, tx| tx.focus(&key, true));
+            ui.frame(0.016);
+            ui.key(elaris_ui::KeyEvent {
+                key: elaris_ui::Key::Enter,
+                mods: elaris_ui::Mods::default(),
+            });
+            ui.frame(0.016);
+            ui.state.own_space_theme()
+        };
+        assert_eq!(choose("No colours"), Some(grain));
+        let peach = choose("Peach").unwrap();
+        assert_eq!(peach.noise, grain.noise);
+        assert!(!peach.noise_only);
+        assert_eq!((peach.count, peach.colors[0].hue), (2, 343));
+        let mut cloud = choose("Cloud").unwrap();
+        assert_eq!(cloud.count, 1);
+        assert_eq!(choose("No colours"), None);
+        cloud.colors[1] = peach.colors[0];
+        ui.update(|state, _| state.set_space_theme(Some(cloud)));
+        ui.frame(0.016);
+        assert_eq!(checked(&ui, "setup-Cloud"), Some(Toggled::True));
+    }
+
+    #[test]
+    fn setup_hides_space_colours_while_webpages_choose_the_theme() {
+        let mut state = crate::app::AppState::new(None);
+        state.setup = Some(setup_at(Step::Look));
+        let saved = Some(elaris_session::spaces::SpaceTheme::default());
+        state.set_space_theme(saved);
+        let mut ui = elaris_ui::Runtime::new(
+            state,
+            crate::ui::view,
+            crate::ui::theme::SETUP_SIZE,
+            elaris_ui::Env::default(),
+        );
+        ui.set_system_reduced_motion(true);
+        ui.frame(0.016);
+        ui.update(|_, tx| tx.focus("setup-Cloud", true));
+        ui.frame(0.016);
+        assert!(ui.presented("setup-No colours").is_some());
+        // Change the setting during capture so Enter still reaches the focused swatch.
+        ui.set_on_key_capture(Some(|state, _, tx| {
+            assert_eq!(tx.focused(), Some("setup-Cloud"));
+            state.set_webpage_themes(true);
+            tx.instant();
+            false
+        }));
+        ui.key(elaris_ui::KeyEvent {
+            key: elaris_ui::Key::Enter,
+            mods: elaris_ui::Mods::default(),
+        });
+        ui.frame(0.016);
+        assert!(ui.presented("setup-Cloud").is_none());
+        assert!(ui.presented("setup-No colours").is_none());
+        assert!(ui.presented("setup-Right").is_some());
+        ui.update(|state, tx| {
+            state.set_webpage_themes(false);
+            tx.instant();
+        });
+        ui.frame(0.016);
+        assert!(ui.presented("setup-Cloud").is_some());
+        assert!(ui.presented("setup-No colours").is_some());
+        assert_eq!(ui.state.own_space_theme(), saved);
+    }
+
+    #[test]
     fn alpha_profile_migrates_in_place_and_gets_setup_once() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::for_profile_root(dir.path());
