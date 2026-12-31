@@ -175,13 +175,25 @@ impl AppState {
         }
     }
 
+    /// Scrolls the history tab on screen to its top, wherever it was left.
+    pub(super) fn scroll_history_to_top(&self, tx: &mut Tx) {
+        let Some(tab) = self
+            .active_history_tab()
+            .and_then(|tab| self.browser.tab(tab))
+        else {
+            return;
+        };
+        tab.forget_page_scroll();
+        tx.scroll_to_instant(crate::ui::internal::content_key(tab.id()), 0.0, 0.0);
+    }
+
     /// Loads the page again from its newest visit, with nothing ticked.
     pub(super) fn restart_history_page(&mut self, tx: &mut Tx) {
         self.history_page.previous.clear();
         self.history_page.selected.clear();
         self.history_page.page = None;
         self.request_history_page();
-        tx.scroll_to_instant(crate::ui::HISTORY_SCROLL, 0.0, 0.0);
+        self.scroll_history_to_top(tx);
     }
 
     pub(crate) fn toggle_archive(&mut self, tx: &mut Tx) {
@@ -199,7 +211,7 @@ impl AppState {
         self.history_page.selected.clear();
         self.request_history_page();
         tx.instant();
-        tx.scroll_to_instant(crate::ui::HISTORY_SCROLL, 0.0, 0.0);
+        self.scroll_history_to_top(tx);
     }
 
     pub(crate) fn clear_history_search(&mut self, tx: &mut Tx) {
@@ -229,7 +241,7 @@ impl AppState {
         self.history_page.selected.clear();
         self.request_history_page();
         tx.instant();
-        tx.scroll_to_instant(crate::ui::HISTORY_SCROLL, 0.0, 0.0);
+        self.scroll_history_to_top(tx);
     }
 
     pub(crate) fn mutate_history(&mut self, mutation: HistoryMutation) {

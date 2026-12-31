@@ -229,6 +229,7 @@ pub(crate) fn page_icon(route: Option<&InternalRoute>) -> &'static elaris_ui::Ic
     }
 }
 
+pub(crate) use self::layout::content_key;
 pub(crate) use self::menu::context_menu;
 pub(crate) use self::settings::ABOUT_CATEGORY as SETTINGS_ABOUT;
 #[cfg(test)]

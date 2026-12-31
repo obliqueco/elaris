@@ -295,6 +295,7 @@ pub(crate) fn open_history(state: &mut AppState, tx: &mut Tx) {
         });
     state.activate_internal_tab(tab, tx);
     state.bind_history_page();
+    state.scroll_history_to_top(tx);
     tx.focus(crate::ui::HISTORY_SEARCH, false);
 }
 

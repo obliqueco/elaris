@@ -466,6 +466,13 @@ impl Tab {
         saved.offset.clone()
     }
 
+    /// Opens the internal page at its top next time.
+    pub(crate) fn forget_page_scroll(&self) {
+        if let Some(saved) = self.page_scroll.get() {
+            saved.offset.set(0.0);
+        }
+    }
+
     /// Works out what Back and Forward can do. On an internal page that is the trail; on a website
     /// it is the engine's answer, plus Back to the internal page the tab came from once the
     /// engine has no earlier entry. Ladybird's entries are never copied, only these boundaries.

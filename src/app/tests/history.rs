@@ -1580,4 +1580,106 @@ fn switching_tabs_keeps_the_history_page_and_its_scroll_position() {
         assert_eq!(top(&ui), scrolled, "loading the page again moved it");
         assert_eq!(ui.state.history_page.previous.len(), usize::from(older));
     }
+
+    ui.update(move |state, _| state.activate(other));
+    load(&mut ui);
+    ui.update(open_history);
+    load(&mut ui);
+    assert_eq!(ui.state.active_history_tab(), Some(history));
+    assert_eq!(
+        top(&ui),
+        start,
+        "opening the page from a menu starts at the top"
+    );
+}
+
+#[test]
+fn a_history_tab_keeps_its_scroll_position_while_another_profiles_is_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, work_tab, work) = with_a_work_history_tab(&dir);
+    for index in 0..60 {
+        let url = format!("https://example.com/{index}");
+        work.storage()
+            .history()
+            .record_visit(&url, "Visited")
+            .unwrap();
+    }
+    work.storage().flush_on_close().unwrap();
+    open_history(&mut state, &mut Tx::default());
+    let home_tab = state.active_history_tab().unwrap();
+    assert_ne!(home_tab, work_tab);
+    let mut ui = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (960.0, 480.0),
+        elaris_ui::Env::default(),
+    );
+    let show = |ui: &mut elaris_ui::Runtime<AppState>, tab| {
+        ui.update(move |state, tx| {
+            state.activate(tab);
+            state.poll_history_page(tx);
+        });
+        super::settle(ui);
+        assert!(ui.state.history_page.page.is_none(), "still loading");
+        ui.update(|state, _| settle(state));
+        super::settle(ui);
+    };
+    let content = crate::ui::internal::content_key(work_tab);
+    let top = |ui: &elaris_ui::Runtime<AppState>| ui.presented(&content).unwrap().0[1];
+    show(&mut ui, work_tab);
+    let start = top(&ui);
+    ui.update({
+        let content = content.clone();
+        move |_, tx| tx.scroll_to_instant(content, 0.0, 200.0)
+    });
+    super::settle(&mut ui);
+    let scrolled = top(&ui);
+    assert!(scrolled < start);
+    show(&mut ui, home_tab);
+    show(&mut ui, work_tab);
+    assert_eq!(top(&ui), scrolled);
+}
+
+#[test]
+fn history_tabs_side_by_side_keep_their_own_scroll_positions() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = storage::Paths::for_profile_root(root.path());
+    let db = elaris_core::history::History::open(&paths.history_file).unwrap();
+    for index in 0..60 {
+        let url = format!("https://example.com/{index}");
+        db.record_visit(&url, &format!("Page {index}")).unwrap();
+    }
+    let mut state = AppState::new(Some("elaris://history"));
+    state.storage = Some(Arc::new(Storage::open(paths).unwrap()));
+    let left = state.browser.active_tab().unwrap().id();
+    let right = state.browser.open_tab("elaris://history").unwrap();
+    let other = state.browser.open_tab("elaris://downloads").unwrap();
+    state.activate(left);
+    state.place_split_tab(right, 1);
+    let mut ui = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1400.0, 480.0),
+        elaris_ui::Env::default(),
+    );
+    let load = |ui: &mut elaris_ui::Runtime<AppState>| {
+        ui.update(|state, _| settle(state));
+        super::settle(ui);
+    };
+    let key = crate::ui::internal::content_key;
+    let top = |ui: &elaris_ui::Runtime<AppState>, tab| ui.presented(&key(tab)).unwrap().0[1];
+    load(&mut ui);
+    let start = top(&ui, left);
+    assert_eq!(top(&ui, right), start);
+    ui.update(move |_, tx| tx.scroll_to_instant(key(right), 0.0, 200.0));
+    super::settle(&mut ui);
+    let scrolled = top(&ui, right);
+    assert!(scrolled < start);
+    ui.update(move |state, _| state.activate(other));
+    load(&mut ui);
+    assert!(ui.presented(&key(right)).is_none());
+    ui.update(move |state, _| state.activate(right));
+    load(&mut ui);
+    assert_eq!(top(&ui, right), scrolled);
+    assert_eq!(top(&ui, left), start, "the other pane stays where it was");
 }
