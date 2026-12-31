@@ -32,6 +32,27 @@ fn split_session_restores_placement_ratio_and_focused_tab() {
 }
 
 #[test]
+fn closing_a_new_tab_returns_to_a_restored_split_with_a_visible_internal_pin() {
+    let mut previous = AppState::new(Some("elaris://settings"));
+    let pin = previous.browser.active_tab().unwrap().id();
+    previous
+        .browser
+        .move_tab_to(pin, TabSection::Pinned, 0)
+        .unwrap();
+    let peer = previous.browser.open_tab("elaris://history").unwrap();
+    previous.browser.begin_split(pin, 0);
+    previous.browser.place_split(peer, 1);
+
+    let mut state = AppState::new(None);
+    state.restore_session(&previous.session_snapshot());
+    let split = state.browser.displayed_split().unwrap();
+    assert_eq!(active_url(&state), "elaris://history");
+    let new = state.open_tab_in_front("elaris://newtab").unwrap();
+    state.close(new);
+    assert_eq!(state.browser.visible_tabs(), split.panes());
+}
+
+#[test]
 fn split_session_keeps_its_group_when_a_nonmember_tab_is_active() {
     let mut state = AppState::new(Some("one.example"));
     let left = state.browser.active_tab().unwrap().id();

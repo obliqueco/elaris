@@ -562,6 +562,41 @@ fn new_tab_shortcuts_from_a_blank_window_follow_the_layout_and_choice() {
 }
 
 #[test]
+fn closing_a_new_tab_skips_restored_internal_pins_until_first_use() {
+    use elaris_core::settings::NewTabTarget;
+
+    for section in [TabSection::Pinned, TabSection::Favourite] {
+        let mut previous = AppState::new(Some("elaris://settings"));
+        let settings = previous.browser.active_tab().unwrap().id();
+        previous.browser.move_tab_to(settings, section, 0).unwrap();
+
+        let mut state = AppState::new(None);
+        state.restore_persistent_tabs(&previous.session_snapshot());
+        state.set_new_tab_opens(NewTabTarget::Page);
+        let settings = state.browser.tabs()[0].id();
+        let mut window = new_tab_window(state);
+        let close_new_tab = |window: &mut elaris_ui::Runtime<AppState>| {
+            window.key(shortcut('t'));
+            settle(window);
+            assert_eq!(active_url(&window.state), "elaris://newtab");
+            window.key(shortcut('w'));
+            settle(window);
+            window.state.browser.active_tab().map(Tab::id)
+        };
+        assert_eq!(close_new_tab(&mut window), None, "{section:?}");
+        window.key(KeyEvent {
+            key: Key::Text("x".into()),
+            mods: Mods::default(),
+        });
+        window.frame(0.016);
+        assert_eq!(window.state.omnibox.input.text, "x");
+
+        window.update(|state, _| state.activate(settings));
+        assert_eq!(close_new_tab(&mut window), Some(settings), "{section:?}");
+    }
+}
+
+#[test]
 fn close_shortcut_closes_the_vertical_new_tab_page_but_dismisses_explicit_overlays() {
     use crate::shortcuts::{Shortcut, dispatch};
     use elaris_core::settings::NewTabTarget;

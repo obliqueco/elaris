@@ -327,6 +327,7 @@ impl Browser {
         {
             RestoreTarget::Internal(route) => {
                 let mut tab = Tab::new_internal(TabId::next_in(self.window.id), route);
+                tab.engine.deferred_load = deferred_load;
                 tab.set_site(site);
                 tab.set_space(space);
                 Ok(tab)

@@ -158,6 +158,14 @@ impl Browser {
         if let Some(tab) = self.tab_mut(id) {
             tab.engine.deferred_load = false;
         }
+        // Internal pages in other visible panes have no engine view to mark them opened.
+        if let Some(split) = self.displayed_split() {
+            for pane in split.tabs() {
+                if let Some(tab) = self.tab_mut(pane).filter(|tab| tab.is_internal()) {
+                    tab.engine.deferred_load = false;
+                }
+            }
+        }
         // Tell the engine now: the frame's poll has already run, and an idle window may not
         // poll again until something else wakes it, leaving the page hidden meanwhile.
         self.sync_engine();
