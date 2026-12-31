@@ -476,10 +476,24 @@ pub(crate) fn palette(dark: bool, glass_enabled: bool, tint_opacity: u8) -> Them
 
 /// The palette of `state`'s window, with the accent of the space it shows.
 pub(crate) fn for_window(state: &crate::app::AppState, system_dark: bool) -> Theme {
-    match state.color_mix() {
+    let current = match state.color_mix() {
         Some(mix) => for_mix(&state.settings, mix, system_dark),
         None => over_wallpaper(&state.settings, state.accent(), system_dark),
-    }
+    };
+    super::sidebar::spaces::preview(state).fold(current, |current, (space, progress)| {
+        let target = match space.theme.filter(|mix| !mix.noise_only) {
+            Some(mix) => for_mix(&state.settings, mix, system_dark),
+            None => {
+                let accent = space
+                    .color
+                    .as_deref()
+                    .and_then(AccentColor::from_config_key)
+                    .map_or_else(|| state.settings.accent(), Accent::Named);
+                over_wallpaper(&state.settings, accent, system_dark)
+            }
+        };
+        mix::blend(current, target, progress)
+    })
 }
 
 pub(crate) fn for_settings(settings: &Settings, system_dark: bool) -> Theme {
@@ -536,13 +550,24 @@ pub(crate) fn window_glass(state: &crate::app::AppState) -> bool {
 
 /// The compositor request is made before the view records this frame's blur support.
 pub(crate) fn window_glass_requested(state: &crate::app::AppState) -> bool {
-    if cfg!(target_os = "windows") && INCREASED_CONTRAST.get() {
+    space_glass_requested(state)
+        || (state.spaces_ui.glass_until.is_some() && !state.reduced_motion() && allows_glass())
+}
+
+fn allows_glass() -> bool {
+    !(REDUCED_TRANSPARENCY.get() || cfg!(target_os = "windows") && INCREASED_CONTRAST.get())
+}
+
+pub(crate) fn space_glass_requested(state: &crate::app::AppState) -> bool {
+    if !allows_glass() {
         return false;
     }
-    match state.color_mix() {
-        Some(mix) => mix::glass_requested(mix),
-        None => state.settings.glass_enabled && !REDUCED_TRANSPARENCY.get(),
-    }
+    let requested = |mix: Option<elaris_session::spaces::SpaceTheme>| {
+        mix.map_or(state.settings.glass_enabled, |mix| mix.glass)
+    };
+    requested(state.color_mix())
+        || super::sidebar::spaces::preview(state)
+            .any(|(space, _)| requested(space.theme.filter(|mix| !mix.noise_only)))
 }
 
 pub(super) fn window_panel_glass(state: &crate::app::AppState) -> bool {

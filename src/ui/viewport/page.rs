@@ -456,10 +456,17 @@ pub(super) fn page(
     }
     if internal
         && !reading
-        && let Some(mix) = state.space_theme()
+        && (state.space_theme().is_some()
+            || (!state.settings.webpage_themes
+                && state
+                    .browser
+                    .spaces()
+                    .all()
+                    .iter()
+                    .any(|s| s.theme.is_some())))
     {
         page = page.child(
-            crate::ui::components::grain::layer(true, mix.noise, cx.env().scale)
+            crate::ui::window::space_grain(state, cx.env().scale, 0)
                 .key(format!("pane-grain-{side}"))
                 .paint_order(-1)
                 .transition(Transition::none()),

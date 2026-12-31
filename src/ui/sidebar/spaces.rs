@@ -208,6 +208,8 @@ pub(super) struct Pager {
     drawn: Live<[f32; 4]>,
     last: Cell<Option<PagePosition>>,
     origin: Cell<f32>,
+    jump: Cell<Option<Jump>>,
+    held: Cell<Option<Jump>>,
 }
 
 impl Default for Pager {
@@ -218,17 +220,102 @@ impl Default for Pager {
             drawn: Live::new([0.0; 4]),
             last: Cell::new(None),
             origin: Cell::new(0.0),
+            jump: Cell::new(None),
+            held: Cell::new(None),
         }
     }
 }
 
+/// A direct jump across several pages leaves a third colour on screen
+/// when a swipe takes over. Both weights decay with the remaining distance
+/// to the active page, including when the return spring is caught again.
+#[derive(Clone, Copy)]
+struct Jump {
+    from: SpaceId,
+    pages: f32,
+    departure: f32,
+    neighbour: f32,
+}
+
+impl Jump {
+    fn dragged(self, caught: f32, position: f32) -> Option<Self> {
+        if caught * self.pages <= 0.0 || position * caught <= 0.0 {
+            return None;
+        }
+        let remaining = (caught / self.pages).min(1.0);
+        let travel = position.abs() - caught.abs();
+        // Pulling back toward home unwinds the captured blend. Pulling
+        // further brings in the actual neighbour by the end of the drag.
+        let toward = (travel / (1.0 - caught.abs()).max(0.5)).clamp(0.0, 1.0);
+        let keep = remaining * (position / caught).min(1.0) * (1.0 - toward);
+        Some(Self {
+            from: self.from,
+            pages: position,
+            departure: self.departure * keep,
+            neighbour: self.neighbour * keep + toward,
+        })
+    }
+}
+
+pub(in crate::ui) fn preview(state: &AppState) -> impl Iterator<Item = (&Space, f32)> {
+    let ui = &state.spaces_ui;
+    let spaces = state.browser.spaces();
+    let layers = || {
+        if !ui.swiping() || state.reduced_motion() || state.settings.webpage_themes {
+            return None;
+        }
+        let pager = &state.sidebar.pager;
+        let index = spaces.index_of(state.browser.active_space())?;
+        let width = state.sidebar.width;
+        let home = -(index as f32) * width;
+        let caught = (home - pager.drag_origin(state, home)) / width;
+        let position = caught + ui.position;
+        let at = index.checked_add_signed(position.signum() as isize)?;
+        let neighbour = spaces.all().get(at)?;
+        let mut progress = position.abs().min(1.0);
+        let mut departure = None;
+        if let Some(jump) = pager.jump.get().and_then(|j| j.dragged(caught, position))
+            && let Some(from) = spaces.get(jump.from)
+        {
+            progress = jump.neighbour;
+            // The second interpolation scales down the first by 1 - progress.
+            if progress < 1.0 && jump.departure > 0.0 {
+                departure = Some((from, jump.departure / (1.0 - progress)));
+            }
+        }
+        Some([departure, (progress > 0.0).then_some((neighbour, progress))])
+    };
+    layers().unwrap_or_default().into_iter().flatten()
+}
+
 impl Pager {
+    fn drag_origin(&self, state: &AppState, home: f32) -> f32 {
+        let Some(last) = self.last.get() else {
+            return home;
+        };
+        if last.space == state.browser.active_space() {
+            if last.home != home {
+                return home;
+            }
+            if last.swipe == Some(state.spaces_ui.swipe_revision) {
+                return self.origin.get();
+            }
+        }
+        // Both rects include the sidebar's own translation.
+        let [x, _, width, _] = self.drawn.get();
+        if width > 0.0 {
+            x - self.viewport.get()[0]
+        } else {
+            home
+        }
+    }
+
     fn strip(&self, state: &AppState, home: f32) -> El {
         let ui = &state.spaces_ui;
         let space = state.browser.active_space();
         let swipe = (ui.swiping() || ui.position != 0.0).then_some(ui.swipe_revision);
         let current = PagePosition { space, home, swipe };
-        let previous = self.last.replace(Some(current));
+        let previous = self.last.get();
         let last = previous.unwrap_or(current);
         let switched = space != last.space;
         let reset = previous.is_none()
@@ -240,20 +327,32 @@ impl Pager {
             self.origin.set(home);
             self.slide.snap([home - drag, 0.0]);
         } else if swipe.is_some() {
-            if last.swipe != swipe || switched {
-                // Catch the strip where it was drawn, even if the previous release is
-                // still moving. Both rects include the sidebar's own translation.
-                let [x, _, width, _] = self.drawn.get();
-                self.origin.set(if width > 0.0 {
-                    x - self.viewport.get()[0]
-                } else {
-                    home
-                });
-            }
+            self.origin.set(self.drag_origin(state, home));
             self.slide.snap([self.origin.get() - drag, 0.0]);
         } else {
             self.slide.set([home, 0.0]);
         }
+        if reset || switched {
+            let distance = (home - last.home) / state.sidebar.width;
+            self.jump
+                .set((!reset && distance.abs() > 1.5).then_some(Jump {
+                    from: last.space,
+                    pages: distance,
+                    departure: 1.0,
+                    neighbour: 0.0,
+                }));
+        } else if last.swipe.is_some() && swipe != last.swipe {
+            self.jump.set(self.held.take());
+        }
+        if swipe.is_some() {
+            let caught = (home - self.origin.get()) / state.sidebar.width;
+            self.held.set(
+                self.jump
+                    .get()
+                    .and_then(|j| j.dragged(caught, caught + ui.position)),
+            );
+        }
+        self.last.set(Some(current));
         col()
             .key("space-pages")
             .w_full()

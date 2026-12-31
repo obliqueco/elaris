@@ -3,7 +3,7 @@
 use super::{INCREASED_CONTRAST, REDUCED_TRANSPARENCY, Theme, ink_on, paint, tinted};
 use elaris_core::settings::Settings;
 use elaris_session::spaces::{SpaceTheme, ThemePoint};
-use elaris_ui::{Color, color};
+use elaris_ui::{Animatable, Color, color};
 
 #[derive(Clone, Copy, Hash)]
 pub(crate) struct Wash {
@@ -159,4 +159,45 @@ pub(crate) fn for_mix(settings: &Settings, mix: SpaceTheme, system_dark: bool) -
     } else {
         theme
     }
+}
+
+pub(super) fn blend(mut from: Theme, to: Theme, progress: f32) -> Theme {
+    // Use the release spring's premultiplied Oklab interpolation so a new
+    // swipe can catch a moving gradient without changing its colour.
+    if progress >= 1.0 {
+        return to;
+    }
+    let blend = |a: Color, b| if a == b { a } else { a.lerp(b, progress) };
+    let window = blend(from.window, to.window);
+    let wash = (from.wash.is_some() || to.wash.is_some()).then(|| {
+        let stops = |theme: &Theme| theme.wash.map_or([theme.window; 3], |wash| wash.colors);
+        let home = |theme: &Theme| theme.wash.map_or([Color::TRANSPARENT; 2], |wash| wash.home);
+        Wash {
+            colors: std::array::from_fn(|i| blend(stops(&from)[i], stops(&to)[i])),
+            home: std::array::from_fn(|i| blend(home(&from)[i], home(&to)[i])),
+            web_page: from.web_page(),
+        }
+    });
+    if from.dark != to.dark {
+        // Switch ink with the background's lightness. Blending opposite text
+        // colours would make the labels disappear halfway through.
+        if (window.to_oklab()[0] < super::DARK_BELOW_LIGHTNESS) == to.dark {
+            from = to;
+        }
+    } else {
+        from.accent = blend(from.accent, to.accent);
+        from.focus = blend(from.focus, to.focus);
+        from.text = blend(from.text, to.text);
+        from.text_muted = blend(from.text_muted, to.text_muted);
+        from.icon = blend(from.icon, to.icon);
+        from.control_border = blend(from.control_border, to.control_border);
+        from.address_field = blend(from.address_field, to.address_field);
+        from.tab_active = blend(from.tab_active, to.tab_active);
+        from.internal_page = blend(from.internal_page, to.internal_page);
+        from.settings_surface = blend(from.settings_surface, to.settings_surface);
+        from.settings_panel = blend(from.settings_panel, to.settings_panel);
+    }
+    from.window = window;
+    from.wash = wash;
+    from
 }

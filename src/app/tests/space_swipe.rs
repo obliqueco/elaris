@@ -1883,3 +1883,234 @@ fn clicking_or_swiping_spaces_returns_to_a_favourite_and_falls_back_if_closed() 
         );
     }
 }
+
+#[test]
+fn space_tint_and_grain_follow_the_drag_then_settle_or_reverse() {
+    use elaris_session::spaces::SpaceTheme;
+    let (mut window, first, second) = swipe_window();
+    window.set_window_backdrop_supported(elaris_ui::WindowBackdrop::Blur, true);
+    window.update(|state, tx| {
+        state.settings.webpage_themes = false;
+        state.settings.glass_enabled = false;
+        state.settings.grain_enabled = false;
+        state.browser.set_space_theme(
+            second,
+            Some(SpaceTheme {
+                intensity: 45,
+                noise: 100,
+                ..Default::default()
+            }),
+        );
+        tx.settle();
+    });
+    window.frame(1.0);
+    let sample = |ui: &mut Runtime<AppState>| {
+        let pixels = ui.capture_subtree_pixels("window-tint").unwrap();
+        let rgba = pixels.rgba();
+        let alpha = rgba[3];
+        let grain = ui
+            .capture_subtree_pixels("window-grain")
+            .map_or(0, |p| p.rgba()[3]);
+        (alpha, grain)
+    };
+    let plain = sample(&mut window);
+    let width = window.state.sidebar.width;
+    drag(&mut window, &[(-width, 0.0)]);
+    let half = sample(&mut window);
+    assert!(
+        half.0 < plain.0 && half.1 > plain.1,
+        "{plain:?} -> {half:?}"
+    );
+    window.frame(0.2);
+    assert_eq!(sample(&mut window), half);
+    window.wheel_event(pad(width * 0.5, 0.0, GesturePhase::Moved));
+    window.frame(0.016);
+    let back = sample(&mut window);
+    assert!(half.0 < back.0 && back.0 < plain.0 && back.1 < half.1);
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+    window.frame(0.016);
+    assert_ne!(sample(&mut window), plain);
+    assert!(crate::ui::theme::window_glass_requested(&window.state));
+    window.frame(1.0);
+    assert_eq!(window.state.browser.active_space(), first);
+    assert_eq!(sample(&mut window), plain);
+    assert!(!crate::ui::theme::window_glass_requested(&window.state));
+
+    drag(&mut window, &[(-width * 1.2, 0.0)]);
+    let held = sample(&mut window);
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+    window.frame(0.032);
+    let moving = sample(&mut window);
+    window.frame(1.0);
+    let end = sample(&mut window);
+    assert_eq!(window.state.browser.active_space(), second);
+    assert!(end.0 < moving.0 && moving.0 < held.0 && held.0 < half.0);
+    assert!(end.1 > moving.1 && moving.1 >= held.1 && held.1 > half.1);
+
+    window.set_system_reduced_motion(true);
+    drag(&mut window, &[(width * 1.2, 0.0)]);
+    assert_eq!(sample(&mut window), end);
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+    window.frame(0.016);
+    assert_eq!(window.state.browser.active_space(), first);
+    assert_eq!(sample(&mut window), plain);
+}
+
+#[test]
+fn catching_a_direct_space_switch_keeps_the_displayed_gradient() {
+    use elaris_session::spaces::{SpaceTheme, ThemeMode};
+    for skip in [false, true] {
+        let (mut window, first, second) = swipe_window();
+        window.update(|state, tx| {
+            state.settings.webpage_themes = false;
+            state.settings.glass_enabled = false;
+            state.browser.set_space_theme(
+                first,
+                Some(SpaceTheme {
+                    mode: ThemeMode::Light,
+                    glass: false,
+                    ..Default::default()
+                }),
+            );
+            if skip {
+                state
+                    .browser
+                    .create_space("Third", None, None, state.browser.active_profile())
+                    .unwrap();
+            }
+            state.browser.focus_space(first);
+            tx.settle();
+        });
+        window.frame(1.0);
+        let target = if skip {
+            window.state.neighbour_space(2).unwrap()
+        } else {
+            second
+        };
+        let sample = |ui: &mut Runtime<AppState>| {
+            let tint = ui.capture_subtree_pixels("window-tint").unwrap();
+            let rgba = tint.rgba();
+            [0, 320, 639].map(|y| rgba[4 * 960 * y])
+        };
+        let initial = sample(&mut window);
+        window.update(|state, tx| state.switch_space(target, tx));
+        window.frame(0.032);
+        let moving = sample(&mut window);
+        assert_ne!(moving, initial);
+        drag(&mut window, &[(8.0, 0.0)]);
+        let caught = sample(&mut window);
+        for (a, b) in moving.into_iter().zip(caught) {
+            assert!(a.abs_diff(b) <= 8, "skip={skip} {moving:?} -> {caught:?}");
+        }
+    }
+}
+
+fn lift_before_new_touch(window: &mut Runtime<AppState>) {
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Began).momentum(true));
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended).momentum(true));
+}
+
+#[test]
+fn catching_a_cancelled_swipe_uses_the_neighbour_for_window_and_page_grain() {
+    let mut window = window();
+    let first = window.state.browser.active_space();
+    let second = window.state.neighbour_space(1).unwrap();
+    window.update(|state, tx| {
+        state.settings.webpage_themes = false;
+        state.settings.grain_enabled = false;
+        state.browser.set_space_theme(
+            second,
+            Some(elaris_session::spaces::SpaceTheme {
+                noise: 100,
+                ..Default::default()
+            }),
+        );
+        let third = state
+            .browser
+            .create_space("Third", None, None, state.browser.active_profile())
+            .unwrap();
+        state.browser.focus_space(third);
+        state.browser.open_tab("elaris://history").unwrap();
+        state.browser.focus_space(first);
+        tx.settle();
+    });
+    window.frame(1.0);
+    window.update(|state, tx| state.switch_space_beside(2, tx));
+    settle(&mut window);
+    let grain = |ui: &mut Runtime<AppState>| {
+        ["window-grain", "pane-grain-0"]
+            .map(|key| ui.capture_subtree_pixels(key).unwrap().rgba()[3])
+    };
+    let width = window.state.sidebar.width;
+    drag(&mut window, &[(width * 0.8, 0.0)]);
+    let [outside, inside] = grain(&mut window);
+    assert!(
+        outside > 0 && outside == inside,
+        "{outside} vs {inside}, offset {}",
+        window.state.spaces_ui.position
+    );
+    lift_before_new_touch(&mut window);
+    window.frame(0.032);
+    let returning = grain(&mut window);
+    drag(&mut window, &[(10.0, 0.0)]);
+    assert!(window.state.spaces_ui.swiping());
+    let caught = grain(&mut window);
+    assert!(caught[0] > 0 && caught[0] == caught[1]);
+    assert!(
+        caught[0].abs_diff(returning[0]) <= 1,
+        "{returning:?} -> {caught:?}"
+    );
+}
+
+#[test]
+fn interrupting_a_jump_retains_the_blend_but_can_reach_the_skipped_space() {
+    for cancel in [false, true] {
+        let (mut window, first, second) = swipe_window();
+        window.update(|state, tx| {
+            state.settings.webpage_themes = false;
+            state.settings.grain_enabled = false;
+            state.browser.set_space_theme(
+                if cancel { first } else { second },
+                Some(elaris_session::spaces::SpaceTheme {
+                    noise: 100,
+                    ..Default::default()
+                }),
+            );
+            let third = state
+                .browser
+                .create_space("Third", None, None, state.browser.active_profile())
+                .unwrap();
+            state.browser.focus_space(third);
+            state.browser.open_tab("elaris://history").unwrap();
+            state.browser.focus_space(first);
+            tx.settle();
+        });
+        window.frame(1.0);
+        let grain = |ui: &mut Runtime<AppState>| {
+            ui.capture_subtree_pixels("window-grain").unwrap().rgba()[3]
+        };
+        window.update(|state, tx| state.switch_space_beside(2, tx));
+        window.frame(if cancel { 0.032 } else { 0.1 });
+        let width = window.state.sidebar.width;
+        drag(&mut window, &[(8.0, 0.0)]);
+        if cancel {
+            lift_before_new_touch(&mut window);
+            window.frame(0.032);
+            let returning = grain(&mut window);
+            assert!(returning > 1);
+            drag(&mut window, &[(8.0, 0.0)]);
+            assert!(window.state.spaces_ui.swiping());
+            let caught = grain(&mut window);
+            assert!(returning.abs_diff(caught) <= 1, "{returning} -> {caught}");
+        } else {
+            window.wheel_event(pad(2.0 * width, 0.0, GesturePhase::Moved));
+            window.frame(0.016);
+            let preview = grain(&mut window);
+            window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+            window.frame(1.0);
+            assert_eq!(window.state.browser.active_space(), second);
+            assert_eq!(preview, grain(&mut window));
+        }
+    }
+}

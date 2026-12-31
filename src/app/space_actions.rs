@@ -78,6 +78,8 @@ pub(crate) struct SpaceUi {
     /// Pages the tab list is drawn shifted toward the next space while a swipe is under way.
     pub(crate) position: f32,
     pub(crate) swipe_revision: u64,
+    glass_source: Option<(SpaceId, bool)>,
+    pub(crate) glass_until: Option<f64>,
     /// The swipe passed the point where releasing commits, which has given its haptic.
     armed: bool,
     /// The ring at the edge is full, which has given its haptic.
@@ -127,6 +129,25 @@ impl SpaceUi {
 }
 
 impl AppState {
+    /// Keep the material underneath a translucent gradient until its last
+    /// stop is opaque. An explicit glass preference change still lands at once.
+    pub(super) fn settle_space_glass(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        let current = (self.browser.active_space(), self.spaces_ui.swiping());
+        let requested = theme::space_glass_requested(self);
+        let reduced = self.reduced_motion();
+        let ui = &mut self.spaces_ui;
+        let previous = std::mem::replace(&mut ui.glass_source, requested.then_some(current));
+        if requested || reduced || current.1 || self.settings.webpage_themes {
+            return ui.glass_until.take().is_some();
+        }
+        if previous.is_some_and(|source| source != current) {
+            let delay = theme::SPACE_SETTLE.settling_duration(0.001);
+            ui.glass_until = Some(clock + f64::from(delay));
+            tx.wake_after(std::time::Duration::from_secs_f32(delay));
+        }
+        ui.glass_until.take_if(|until| clock >= *until).is_some()
+    }
+
     pub(crate) fn can_add_space(&self) -> bool {
         self.browser.spaces().can_create()
     }

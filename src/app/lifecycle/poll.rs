@@ -95,6 +95,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     apply_link_settings(state);
     changed |= state.sync_separate_favourites();
     changed |= state.poll_webpage_theme(&polled, clock, tx);
+    changed |= state.settle_space_glass(clock, tx);
     state.follow_keybindings();
     let gpc = showing_privacy_settings.then(|| state.gpc_switch_value());
     let gpc_changed = std::mem::replace(&mut state.displayed_gpc, gpc) != gpc && gpc.is_some();

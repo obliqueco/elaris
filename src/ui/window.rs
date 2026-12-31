@@ -5,6 +5,7 @@
 
 use crate::app::AppState;
 use elaris_core::appearance::GlassStyle;
+use elaris_session::spaces::SpaceTheme;
 use elaris_ui::{Cx, El, MotionSource, SystemMaterial, row};
 
 #[cfg(debug_assertions)]
@@ -373,7 +374,6 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
 
     let variable_tint = look.webpage_themes || has_space_tint(state);
     let base = theme.window.alpha(1.0);
-    let space = state.browser.active_space().raw();
     // macOS glass replaces the fill, while compositor blur keeps it as a tint. The tint layers
     // already tint the glass, so only the fallback fill stays here.
     let base_fill = |layer: El| state.webpage_tint.base(layer.fill(base));
@@ -416,17 +416,22 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
     if cfg!(elaris_ui = "macos") {
         let frost = elaris_ui::el()
             .key("window-frost")
-            .animate_paint_on(space)
             .absolute(0.0, 0.0)
             .w_full()
-            .h_full()
-            .opacity(if theme::frosts(state) {
-                f32::from(mix.map_or(look.tint_opacity, |mix| mix.intensity)) / 100.0
-            } else if glass_enabled && variable_tint {
-                1.0
-            } else {
-                0.0
-            });
+            .h_full();
+        let opacity = |mix: Option<SpaceTheme>| {
+            if !glass_enabled {
+                return 0.0;
+            }
+            match mix.filter(|mix| !mix.noise_only) {
+                Some(mix) => f32::from(mix.intensity) / 100.0,
+                None if look.glass_style == GlassStyle::Liquid => {
+                    f32::from(look.tint_opacity) / 100.0
+                }
+                None => f32::from(variable_tint),
+            }
+        };
+        let frost = space_paint(state, frost.opacity(space_effect(state, opacity)));
         window = window.child(if glass_enabled {
             base_fill(frost).system_material(SystemMaterial::Popover)
         } else {
@@ -441,19 +446,42 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
     } else {
         tint_layer("window-tint", theme.window, glass_enabled)
     };
-    let grain = match state.space_theme() {
-        Some(mix) => components::grain::layer(true, mix.noise, scale),
-        None => {
-            let (enabled, intensity) = state
-                .customize
-                .and_then(|open| open.mixer.grain_preview)
-                .unwrap_or((look.grain_enabled, look.grain));
-            components::grain::layer(enabled, intensity, scale)
-        }
-    };
-    window
-        .child(tint.animate_paint_on(space))
-        .child(grain.animate_paint_on(space))
+    let (enabled, grain) = state
+        .customize
+        .and_then(|open| open.mixer.grain_preview)
+        .unwrap_or((look.grain_enabled, look.grain));
+    let grain = space_grain(state, scale, if enabled { grain } else { 0 });
+    window.child(space_paint(state, tint)).child(grain)
+}
+
+pub(super) fn space_effect(state: &AppState, value: impl Fn(Option<SpaceTheme>) -> f32) -> f32 {
+    let start = value(state.space_theme());
+    sidebar::spaces::preview(state).fold(start, |start, (space, t)| {
+        start + (value(space.theme) - start) * t
+    })
+}
+
+pub(super) fn space_grain(state: &AppState, scale: f32, fallback: u8) -> El {
+    let strength = space_effect(state, |mix| {
+        f32::from(mix.map_or(fallback, |mix| mix.noise))
+    });
+    let grain = components::grain::layer(true, strength.round() as u8, scale);
+    space_paint(state, grain)
+}
+
+pub(super) fn space_paint(state: &AppState, layer: El) -> El {
+    if state.reduced_motion() || (state.spaces_ui.swiping() && !state.settings.webpage_themes) {
+        // A separate revision lets a cancelled gesture animate back even
+        // when another handler requests an instant commit on release.
+        layer
+            .animate_paint_on(0)
+            .motion(elaris_ui::Spring::NONE)
+            .opacity_motion(elaris_ui::Anim::INSTANT)
+    } else {
+        layer
+            .animate_paint_on(state.browser.active_space().raw())
+            .motion(theme::SPACE_SETTLE)
+    }
 }
 
 pub(super) fn has_space_tint(state: &AppState) -> bool {
