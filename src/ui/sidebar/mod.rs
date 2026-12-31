@@ -513,7 +513,7 @@ pub(crate) fn peek(
             .h_full()
             .fill(
                 theme
-                    .overlay_panel
+                    .overlay_glass
                     .alpha(theme::SIDEBAR_PEEK_GLASS_TINT_ALPHA),
             )
             .a11y_hidden(),

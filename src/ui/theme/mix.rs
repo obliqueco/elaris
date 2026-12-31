@@ -180,15 +180,15 @@ pub(super) fn blend(mut from: Theme, to: Theme, progress: f32) -> Theme {
             web_page: from.web_page(),
         }
     });
-    // A translucent endpoint contributes less colour to the premultiplied
-    // wash. Keep the panels in step with it while they share the same ink.
+    // Solid panels share the wash's ink, so follow its premultiplied colour.
+    // The floating glass tint has constant alpha throughout the release spring.
     let panel_progress = if from.dark != to.dark && window.a > 0.0 {
         progress * to.window.a / window.a
     } else {
         progress
     };
     let panel = blend_at(from.overlay_panel, to.overlay_panel, panel_progress);
-    let glass = blend_at(from.overlay_glass, to.overlay_glass, panel_progress);
+    let glass = blend(from.overlay_glass, to.overlay_glass);
     if from.dark != to.dark {
         // Switch ink with the background's lightness. Blending opposite text
         // colours would make the labels disappear halfway through.

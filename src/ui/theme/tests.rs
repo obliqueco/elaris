@@ -1322,6 +1322,7 @@ fn floating_sidebar_surfaces_blend_across_the_ink_switch() {
 
 #[test]
 fn swipe_to_transparent_glass_keeps_panel_labels_readable() {
+    use elaris_ui::Animatable;
     let _guard = SystemPrefsGuard;
     follow_compositor_blur(true);
     let [dark, _] = swipe_themes(0);
@@ -1337,6 +1338,11 @@ fn swipe_to_transparent_glass_keeps_panel_labels_readable() {
     );
     for (start, end, progress) in [(&dark, &light, 0.75), (&light, &dark, 0.25)] {
         let t = mix::blend(start.clone(), end.clone(), progress);
+        let release = start.overlay_glass.lerp(end.overlay_glass, progress);
+        assert_eq!(
+            t.overlay_glass, release,
+            "the tint jumps when the spring is caught"
+        );
         for ink in [t.text, t.text_muted] {
             let ratio = contrast(ink, t.overlay_panel);
             assert!(ratio >= 4.5, "progress {progress}: {ratio}");
