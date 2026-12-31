@@ -40,17 +40,38 @@ frame by frame, light and dark.
 | --- | --- |
 | Browser-local passkeys (today) | No |
 | Passkeys in the user's iCloud Keychain, and the system Touch ID passkey sheet | **Yes** |
-| Saved passwords / Apple Passwords autofill | Separate: credential-provider extensions. Third-party browsers cannot read iCloud Keychain passwords directly. |
+| Saved passwords / Apple Passwords autofill | See [Apple Passwords on macOS](#apple-passwords-on-macos) for the separate requirements for login forms. |
 
 For iCloud Keychain passkeys a third-party browser uses AuthenticationServices
 (`ASAuthorizationWebBrowserPublicKeyCredentialManager`, macOS 13.3+), which requires:
 
 - The restricted entitlement `com.apple.developer.web-browser.public-key-credential`, requested from Apple and granted
   per team and app ID. Approval is not instant.
-- A Developer ID or App Store signed build with a provisioning profile. Ad-hoc signed `cargo run` builds will not work.
+- A signed build provisioned for that entitlement. Elaris has yet to verify the signing setup.
 - The user's one-time "allow this browser to use passkeys" prompt.
 
-This is from memory of Apple's rules, not checked against their documentation. Verify before relying on it.
+Apple’s [browser entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.web-browser.public-key-credential)
+covers passkeys and security keys. The [user authorization flow](https://developer.apple.com/documentation/authenticationservices/authenticating-people-by-using-passkeys-in-browser-apps)
+controls access to passkeys. Neither grants access to saved site passwords.
+
+## Apple Passwords on macOS
+
+Elaris has no built-in way to suggest, fill, save or update Apple Passwords logins on web forms.
+The Touch ID prompt for a Ladybird passkey authenticates that passkey operation only.
+
+- The [AutoFill Credential Provider entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.authentication-services.autofill-credential-provider)
+  lets a password manager supply credentials to other apps. It gives a browser no access to Apple Passwords.
+- [Shared Web Credentials](https://developer.apple.com/documentation/security/shared-web-credentials) requires cooperation
+  between an app and each [associated website](https://developer.apple.com/documentation/xcode/supporting-associated-domains).
+  It cannot cover arbitrary sites visited in Elaris.
+- Apple lists [saving or updating a password](https://developer.apple.com/documentation/authenticationservices/ascredentialdatamanager/save%28password:for:title:anchor:%29)
+  for Mac Catalyst 26.2 and later, but omits native macOS. Elaris is a native macOS app.
+
+Apple publishes [iCloud Passwords for Firefox](https://addons.mozilla.org/en-US/firefox/addon/icloud-passwords/)
+for macOS Sonoma 14 and later. Elaris declares [macOS 14.4](../packaging/macos/Info.plist) as its minimum.
+The [prebuilt Ladybird runtime](../SETUP.md) requires macOS 26 or later.
+The extension needs Apple's native messaging host. Compatibility with Elaris remains unverified,
+including host authorization, user consent, filling a login and saving changes back to Apple Passwords.
 
 ## Testing
 
