@@ -5,6 +5,147 @@ use crate::omnibox;
 use crate::storage::Paths;
 use elaris_ui::Mods;
 
+#[cfg(target_os = "linux")]
+fn forwarded_args(args: &[&str]) -> elaris_ui::LaunchArgs {
+    elaris_ui::LaunchArgs::new(args.iter().map(|&arg| arg.into()).collect(), None)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn forwarded_launch_opens_the_same_page_as_a_cold_start() {
+    let mut state = AppState::new(Some("start.example"));
+    let mut tx = Tx::default();
+    for input in [
+        "example.com",
+        "https://example.com/a b",
+        "https://alice@example.com/a b",
+        "file:///tmp/page.html",
+        "/tmp/my page.html",
+        "test query",
+    ] {
+        let expected = AppState::new(Some(input));
+        let previous = state.browser.tabs().len();
+        state.open_launch_args(forwarded_args(&[input]), &mut tx);
+        assert_eq!(state.browser.tabs().len(), previous + 1, "{input}");
+        assert_eq!(active_url(&state), active_url(&expected), "{input}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn forwarded_launch_skips_tooling_flags_before_the_page() {
+    let mut state = AppState::new(Some("start.example"));
+    for args in [
+        &["--theme", "dark", "example.com"][..],
+        &["--native", "--keys", "top-right", "example.com"],
+        &["--keys", "example.com"],
+        &["--playground", "Story", "example.com"],
+        &["--playground", "--theme", "light", "example.com"],
+    ] {
+        let previous = state.browser.tabs().len();
+        state.open_launch_args(forwarded_args(args), &mut Tx::default());
+        assert_eq!(state.browser.tabs().len(), previous + 1, "{args:?}");
+        assert_eq!(active_url(&state), "https://example.com", "{args:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn forwarded_arguments_leave_an_older_mini_window_on_its_original_page() {
+    let mut mini = AppState::new(Some("mini.example"));
+    mini.make_mini();
+    let regular = AppState::new(Some("start.example"));
+    let app = elaris_ui::App::new(crate::app_spec(AppState::new_window, false));
+    crate::app::register_app_handle(regular.window_id, app.handle());
+    mini.open_launch_args(forwarded_args(&["other.example"]), &mut Tx::default());
+    assert_eq!(mini.browser.tabs().len(), 1);
+    assert_eq!(active_url(&mini), "https://mini.example");
+    crate::app::unregister_window(mini.window_id);
+    crate::app::unregister_window(regular.window_id);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn forwarded_launch_without_a_page_selects_only_a_regular_window() {
+    let private = AppState::new_private_window();
+    let mut mini = AppState::new(Some("mini.example"));
+    mini.make_mini();
+    let mut regular = AppState::new(Some("start.example"));
+    for state in [&private, &mini, &regular] {
+        let app = elaris_ui::App::new(crate::app_spec(AppState::new_window, state.is_mini()));
+        register_app_handle(state.window_id, app.handle());
+        let spec = elaris_ui::WindowSpec::from_app(state.window_id.to_string(), app);
+        register_window(state.window_id, elaris_ui::open_window(spec));
+    }
+    assert_eq!(
+        registry::ordinary_native_window().unwrap().key(),
+        regular.window_id.to_string()
+    );
+    for args in [
+        &["--theme", "dark"][..],
+        &["--native"],
+        &["--theme"],
+        &["-h"],
+        &[],
+    ] {
+        regular.open_launch_args(forwarded_args(args), &mut Tx::default());
+        assert_eq!(regular.browser.tabs().len(), 1, "{args:?}");
+        assert_eq!(active_url(&regular), "https://start.example", "{args:?}");
+    }
+    for state in [&regular, &mini] {
+        unregister_window(state.window_id);
+        assert!(registry::ordinary_native_window().is_none());
+    }
+    unregister_window(private.window_id);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn forwarded_web_links_follow_space_rules_once() {
+    for (input, delivered_by_rune) in [
+        (" https://route.example/", false),
+        ("https://route.example/", true),
+        ("HTTP://route.example/", true),
+        ("https://route.example/ ", true),
+    ] {
+        for args in [&[input][..], &["--theme", "dark", input]] {
+            let mut state = AppState::new(Some("start.example"));
+            let work = state
+                .browser
+                .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+                .unwrap();
+            state.settings.link_routes = vec![("route.example".into(), "Work".into())];
+            let mut tx = Tx::default();
+            state.open_launch_args(forwarded_args(args), &mut tx);
+            if delivered_by_rune {
+                assert_eq!(state.browser.tabs().len(), 1, "{args:?}");
+                open_external_url(&mut state, input, &mut tx);
+            }
+            assert_eq!(state.browser.active_space(), work, "{args:?}");
+            assert_eq!(state.browser.tabs().len(), 2, "{args:?}");
+            assert_eq!(active_url(&state), input.trim(), "{args:?}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn forwarded_invalid_web_hosts_show_an_error_without_opening_a_tab() {
+    for input in [
+        "https://bad host",
+        "https:///path",
+        "https://bad\thost.example/",
+    ] {
+        let mut state = AppState::new(Some("start.example"));
+        let mut tx = Tx::default();
+        state.open_launch_args(forwarded_args(&[input]), &mut tx);
+        open_external_url(&mut state, input, &mut tx);
+        assert_eq!(state.browser.tabs().len(), 1, "{input}");
+        assert_eq!(active_url(&state), "https://start.example", "{input}");
+        assert_eq!(state.toasts.shown.len(), 1, "{input}");
+    }
+}
+
 #[test]
 fn release_notes_open_in_front_without_replacing_or_duplicating_restored_tabs() {
     let saved = AppState::new(Some("https://example.test/")).session_snapshot();

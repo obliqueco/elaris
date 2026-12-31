@@ -98,9 +98,14 @@ window count, and closes with its last page, though not while that page is still
 window.
 
 - **Links from other apps.** Every window installs Elaris UI's `on_open_url` hook. A plain `http` or
-  `https` link opens a mini window; anything else is dropped. Elaris UI delivers the link on macOS
-  (the get-URL Apple event). On Linux a link launches a new process, which opens its
-  page in a full window as before.
+  `https` link routes to a matching Space rule when configured, or otherwise opens a mini window.
+  The hook ignores other inputs. Elaris UI delivers the link on macOS (the get-URL Apple event) and on
+  Linux through `single_instance`, scoped to the data and profile directories so a second launch
+  forwards its links to the running process instead of starting another browser window. On Linux,
+  a domain, search, absolute path or `file://` address passed on the command line opens in a tab
+  using the same address-bar rules as a fresh launch. If only mini or private windows remain,
+  Elaris opens a regular window for command-line tabs and links routed to a Space. Unmatched
+  web links still open in a mini window.
 - **Links from a page.** Cmd+Option-click on macOS, Ctrl+Alt-click on Linux, or **Open Link in Mini
   Window** opens a link in a mini window with the page's container and privacy mode. It loads the
   navigation the page prepared, so the referrer and origin are kept. Headless tooling and windows

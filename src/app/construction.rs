@@ -749,7 +749,7 @@ impl AppState {
     }
 
     /// An empty window of this window's profile that is not private, even when this one is.
-    fn empty_regular_window(&self) -> Option<Self> {
+    pub(super) fn empty_regular_window(&self) -> Option<Self> {
         let mut state = Self::build_state(
             None,
             false,
@@ -886,6 +886,58 @@ impl AppState {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_launch_args(
+        &mut self,
+        launch: elaris_ui::LaunchArgs,
+        tx: &mut elaris_ui::Tx,
+    ) {
+        // Registering on_open_args also takes over launches without a page from on_reopen.
+        let Some(input) = forwarded_page(&launch.args) else {
+            if let Some(window) = super::registry::ordinary_native_window() {
+                window.open();
+            } else {
+                crate::open_browser_window();
+            }
+            return;
+        };
+        if let Some(url) = super::mini::web_address(input) {
+            // Rune also calls on_open_url unless leading whitespace hid the scheme.
+            if input.starts_with(char::is_whitespace) {
+                super::open_external_url(self, &url, tx);
+            }
+            return;
+        }
+        // The address bar accepts spaces in paths, but an invalid host must not open a tab.
+        let trimmed = input.trim();
+        if let Some(authority) = super::mini::web_authority(trimmed)
+            && (authority.is_empty()
+                || trimmed.chars().any(char::is_control)
+                || reqwest::Url::parse(trimmed).is_err())
+        {
+            self.toasts.show(tx, "Invalid web address");
+            return;
+        }
+        if !self.has_spaces() {
+            if let Some(handle) = super::registry::ordinary_handle() {
+                handle.update(move |state, tx| state.open_launch_args(launch, tx));
+            } else {
+                let mut window = Self::build(None, false);
+                window.adopt_closed_pins();
+                window.open_start_page(Some(input), None);
+                crate::queue_browser_window(window, None);
+            }
+            return;
+        }
+        match self.open_start_argument(input) {
+            Ok(_) => super::focus_opened_tab(self, tx),
+            Err(error) => self.toasts.show(tx, error.to_string()),
+        }
+        if let Some(window) = super::native_window(self.window_id) {
+            window.open();
+        }
+    }
+
     /// Opens the page or search given on the command line, read as the address bar reads what is
     /// typed into it.
     fn open_start_argument(&mut self, start: &str) -> Result<TabId, crate::browser::Error> {
@@ -899,6 +951,33 @@ impl AppState {
         };
         self.open_tab_in_front(&url)
     }
+}
+
+/// Rune forwards raw arguments. Its startup parser sets process-wide state and can exit.
+#[cfg(target_os = "linux")]
+fn forwarded_page(args: &[std::ffi::OsString]) -> Option<&str> {
+    use elaris_ui::tooling::{FlagValue, flags};
+
+    let mut args = args.iter().peekable();
+    while let Some(arg) = args.next() {
+        let arg = arg.to_str()?;
+        let Some(flag) = flags()
+            .iter()
+            .find(|flag| flag.name == arg || flag.short == Some(arg))
+        else {
+            return Some(arg);
+        };
+        args.next_if(|next| match flag.value {
+            FlagValue::Required(_) => true,
+            FlagValue::Optional("CORNER") => matches!(
+                next.to_str(),
+                Some("top" | "top-left" | "top-right" | "bottom" | "bottom-left" | "bottom-right")
+            ),
+            FlagValue::Optional(_) => !next.as_encoded_bytes().starts_with(b"--"),
+            _ => false,
+        });
+    }
+    None
 }
 
 #[derive(Default)]
