@@ -567,18 +567,21 @@ impl AppState {
                 search_engine: engine,
                 ..space.clone()
             };
-            if unchanged && !editor.container_picked {
+            let tabs: Vec<_> = if unchanged && !editor.container_picked {
+                Vec::new()
+            } else {
+                self.browser
+                    .space_tab_targets(id, &target)
+                    .map(|(_, tab)| tab)
+                    .collect()
+            };
+            if unchanged && tabs.is_empty() {
                 self.apply_space_edit(edit);
             } else {
+                edit.profile = profile.raw();
                 if !self.closing_tabs.is_empty() {
                     return Err("Wait for the pending tab close to finish.".into());
                 }
-                edit.profile = profile.raw();
-                let tabs: Vec<_> = self
-                    .browser
-                    .space_tab_targets(id, &target)
-                    .map(|(_, tab)| tab)
-                    .collect();
                 if !tabs.is_empty() && reload.is_none() {
                     self.dismiss_space_picker();
                     self.spaces_ui.editor.as_mut().unwrap().confirm = Some(SpaceConfirm::Reload);

@@ -1600,3 +1600,46 @@ fn pending_space_container_changes_guard_deletion_before_the_next_save() {
         crate::app::unregister_window(window.window_id);
     }
 }
+
+#[test]
+fn reselecting_the_container_ignores_an_unrelated_pending_close() {
+    let root = tempfile::tempdir().unwrap();
+    let _host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    let (engine, _fake) = Engine::fake();
+    state.browser.connect(engine);
+    let tab = state.browser.active_tab().unwrap().id();
+    state.browser.open_tab("https://other.example/").unwrap();
+    state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
+    state.close_now(tab);
+    assert!(!state.closing_tabs.is_empty());
+    let mut tx = Tx::default();
+    state.open_space_editor(Some(state.browser.active_space()), &mut tx);
+    state.pick_space_container(ContainerId::DEFAULT);
+    state.save_space_editor(&mut tx);
+    assert!(state.spaces_ui.editor.is_none());
+    assert!(!state.closing_tabs.is_empty());
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn reselecting_the_container_keeps_another_profiles_settings_tab() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    state.represent_profile(work.raw()).unwrap();
+    let settings = state
+        .browser
+        .open_tab_as("elaris://settings", work)
+        .unwrap();
+    let web = state.browser.open_tab_as(MAIL, work).unwrap();
+    let mut tx = Tx::default();
+    state.open_space_editor(Some(state.browser.active_space()), &mut tx);
+    state.pick_space_container(ContainerId::DEFAULT);
+    state.save_space_editor(&mut tx);
+    state.answer_space_reload(true, &mut tx);
+    assert!(state.browser.tab(web).is_none());
+    assert_eq!(state.browser.tab(settings).map(|t| t.profile()), Some(work));
+    crate::app::unregister_window(state.window_id);
+}

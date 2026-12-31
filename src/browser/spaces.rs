@@ -764,10 +764,13 @@ impl Browser {
         space: SpaceId,
         target: &SpaceTarget,
     ) -> impl Iterator<Item = (usize, TabId)> {
+        let reselecting = matches!(target, SpaceTarget::Existing(site)
+            if self.space_container_key(space) == Some(site.key()));
         self.tabs
             .iter()
             .enumerate()
             .filter(move |(_, tab)| tab.space() == space && tab.section() != TabSection::Favourite)
+            .filter(move |(_, tab)| !reselecting || !tab.is_internal())
             .filter(move |(_, tab)| target.replaces(tab))
             .map(|(index, tab)| (index, tab.id()))
     }

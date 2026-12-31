@@ -79,7 +79,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
                 ("space-favourites-message", stranded::message(delete))
             }
             SpaceConfirm::Delete(delete) => ("space-delete-message", delete.message()),
-            SpaceConfirm::Reload => ("space-reload-question", "Reload regular and pinned tabs with the selected logins? Pins and folders stay in place. Unsaved changes may be lost.".into()),
+            SpaceConfirm::Reload => ("space-reload-question", "Only regular and pinned tabs using different logins will reload. Pins and folders stay in place. Unsaved changes may be lost.".into()),
         };
         body = body
             .child(
