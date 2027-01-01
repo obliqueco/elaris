@@ -10,7 +10,7 @@ use super::{icons, theme};
 use elaris_ui::{Color, El, Icon, el};
 
 const SYMBOLS: [(&str, &str, &Icon); 20] = [
-    ("planet", "Planet", &icons::PLANET),
+    ("planet", "Elaris", &icons::PLANET),
     ("flask", "Flask", &icons::FLASK),
     ("graduation", "Graduation cap", &icons::GRADUATION),
     ("person", "Person", &icons::PERSON),
@@ -35,6 +35,9 @@ const SYMBOLS: [(&str, &str, &Icon); 20] = [
 /// Fit only identity glyphs to their ink, including strokes. The same artwork in
 /// other controls keeps its original view box.
 fn fitted(glyph: &Icon) -> String {
+    if glyph.view == 0.0 {
+        return glyph.body.to_owned();
+    }
     const SIZE: usize = 128;
     let mut lo = [SIZE; 2];
     let mut hi = [0; 2];
