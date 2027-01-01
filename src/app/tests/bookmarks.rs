@@ -1190,3 +1190,56 @@ fn sidebar_bookmarks_survive_a_restart() {
         crate::app::unregister_window(state.window_id);
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sidebar_bookmarks_keep_window_controls_on_the_right_without_hover() {
+    use elaris_core::settings::{AddressBarPosition, SidebarSide};
+    use elaris_ui::{Env, Runtime};
+
+    let system_frame =
+        crate::app::LinuxDecorations::current() == crate::app::LinuxDecorations::System;
+    for side in [SidebarSide::Left, SidebarSide::Right] {
+        for address in AddressBarPosition::ALL {
+            let mut state =
+                AppState::new_in(&ProfileShared::detached(), Some("https://start.test/"));
+            state.settings.sidebar_side = side;
+            state.settings.address_bar = address;
+            state.set_bookmarks_bar(BookmarksBar::Always);
+            let mut ui = Runtime::new(state, crate::ui::view, (1100., 680.), Env::default());
+            settle(&mut ui);
+            if system_frame {
+                assert!(ui.presented("bookmarks-bar-all").is_some());
+                assert!(ui.presented("close-window").is_none());
+                continue;
+            }
+            let rects = |ui: &Runtime<AppState>| {
+                [
+                    "bookmarks-bar-all",
+                    "minimize-window",
+                    "maximize-window",
+                    "close-window",
+                ]
+                .map(|key| {
+                    ui.presented(key)
+                        .unwrap_or_else(|| panic!("missing {key} for {side:?} {address:?}"))
+                        .0
+                })
+            };
+            let initial = rects(&ui);
+            assert!(initial[3][0] > 1000.);
+            if address != AddressBarPosition::Toolbar {
+                assert!(initial[0][0] + initial[0][2] <= initial[1][0]);
+                assert!(
+                    (initial[0][1] + initial[0][3] / 2. - initial[3][1] - initial[3][3] / 2.).abs()
+                        < 1.
+                );
+            }
+            for y in [3., 180.] {
+                ui.pointer_move(980., y);
+                settle(&mut ui);
+                assert_eq!(rects(&ui), initial);
+            }
+        }
+    }
+}

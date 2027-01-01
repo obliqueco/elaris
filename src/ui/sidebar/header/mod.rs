@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The toolbar above the sidebar and page: the sidebar toggle, navigation buttons, and platform
-//! window controls. On Linux the window controls appear when the pointer reaches the top edge.
+//! window controls. On Linux the bookmarks bar keeps the window controls visible.
 
 use crate::ui::components::menu::{MenuItem, context_menu};
 #[cfg(elaris_ui = "linux")]
@@ -65,7 +65,7 @@ pub(crate) fn view(
 pub(crate) fn shown(state: &AppState) -> bool {
     #[cfg(elaris_ui = "linux")]
     {
-        !state.toolbar_hidden() || header_revealed(state) || state.bookmarks_bar_visible()
+        !state.toolbar_hidden() || header_revealed(state)
     }
     #[cfg(not(elaris_ui = "linux"))]
     {
@@ -162,7 +162,9 @@ pub(in crate::ui) fn start_in_sidebar(state: &AppState) -> bool {
 /// holds while the sidebar slides shut, so its content keeps its place.
 pub(super) fn yields_to_sidebar(state: &AppState) -> bool {
     cfg!(elaris_ui = "linux")
-        && !(cfg!(target_os = "windows") && !state.sidebar.collapsed && state.sidebar_on_right())
+        && !((cfg!(target_os = "windows") || state.bookmarks_bar_visible())
+            && !state.sidebar.collapsed
+            && state.sidebar_on_right())
         && state.toolbar_customize.is_none()
         && !state.browser.private
         && state.settings.address_bar != AddressBarPosition::Toolbar
@@ -191,10 +193,8 @@ pub(in crate::ui) fn toggle_button(state: &AppState, theme: &Theme) -> El {
     .on_press_tx(super::toggle)
 }
 
-/// Whether the Linux row shows its window controls and holds the page below it: always with the
-/// sidebar closed, otherwise while the pointer is at the top edge or in the row. With a system
-/// frame, only while the row sits over the page: the sidebar closed, or the row holding the
-/// address bar. An open sidebar on either side holds the row itself.
+/// The bookmarks bar needs a stable row so revealing the controls cannot move a bookmark
+/// out from under the pointer. System frames supply their own controls.
 #[cfg(elaris_ui = "linux")]
 pub(crate) fn header_revealed(state: &AppState) -> bool {
     header_revealed_with_decorations(state, crate::app::LinuxDecorations::current())
@@ -205,6 +205,9 @@ fn header_revealed_with_decorations(
     state: &AppState,
     decorations: crate::app::LinuxDecorations,
 ) -> bool {
+    if state.bookmarks_bar_visible() {
+        return true;
+    }
     let collapsed = state.sidebar.collapsed && !state.toolbar_hidden();
     if decorations == crate::app::LinuxDecorations::System {
         return collapsed || state.toolbar_address_bar();
@@ -427,7 +430,15 @@ fn header_content(
                     .min_w(width)
                     .gap(0.0)
                     .center_y();
-                header = header.child(if revealed && state.titlebar.is_visible() {
+                header = header.child(if state.bookmarks_bar_visible() {
+                    let slot = slot.h(theme::HEADER_HEIGHT).self_start();
+                    if right && !collapsed {
+                        slot.pin(None, Some(0.0), Some(inset), None)
+                    } else {
+                        slot
+                    }
+                    .children(controls)
+                } else if revealed && state.titlebar.is_visible() {
                     slot.children(controls)
                 } else {
                     slot
@@ -457,11 +468,7 @@ fn header_content(
         };
         header = header.pin(Some(left), Some(0.0), Some(end), None);
         if !revealed {
-            return if inline {
-                draggable(header).child(space())
-            } else {
-                header
-            };
+            return header;
         }
         let controls = fading_window_controls(state, theme, cx);
         header = draggable(header);
@@ -476,18 +483,13 @@ fn header_content(
     }
     header = draggable(header);
     if right && !spans_window {
-        // Revealed, the row spans the window with the controls at its far end from the sidebar,
-        // so the buttons over the sidebar stay put.
-        if revealed || inline {
+        // The inline bookmarks bar and Windows caption buttons both need controls on the right.
+        if revealed {
             #[cfg(elaris_ui = "linux")]
             {
-                let controls = if revealed {
-                    fading_window_controls(state, theme, cx)
-                } else {
-                    Vec::new()
-                };
+                let controls = fading_window_controls(state, theme, cx);
                 header = header.w_full();
-                if cfg!(target_os = "windows") {
+                if cfg!(target_os = "windows") || inline {
                     return header.child(space()).child(lead).children(controls);
                 }
                 header = header.children(controls);

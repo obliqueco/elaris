@@ -53,6 +53,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
             && (state.setup.is_some()
                 || state.is_mini()
                 || horizontal
+                || state.bookmarks_bar_visible()
                 || (sidebar::header::header_revealed(state)
                     && (!state.compact_toolbar() || state.titlebar.is_visible())));
         let height = if horizontal {
