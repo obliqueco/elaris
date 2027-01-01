@@ -439,13 +439,8 @@ fn permits_paced(
     period: Duration,
     hw_period: Duration,
 ) -> bool {
-    // Reject back-to-back burst submissions right after a very late present or idle restart
-    // without halving the refresh rate for frames that finished well inside their budget.
-    // CoreVideo's `output.hostTime` is ~1.4-2 refreshes ahead of `now`, so an on-time tick for
-    // the next refresh arrives while `last_target` is still in the future. Requiring `> period / 4`
-    // since the previous present (rather than `>= period / 2`) allows frames using up to 75% of
-    // their budget (12.5 ms at 60 Hz, 6.25 ms at 120 Hz) to admit the next on-time vsync while
-    // genuinely late renders and bursts (`<= period / 4`) are still skipped.
+    // Keep a gap after late submissions and immediate redraws. For an on-time
+    // display tick, opportunity_paced checks the frame start instead.
     let min_present_gap = period / 4;
     let min_gap = if period == hw_period {
         period * 3 / 4
@@ -455,21 +450,6 @@ fn permits_paced(
     now < target
         && last_target.is_none_or(|last| target >= last + min_gap)
         && last.is_none_or(|last| now.saturating_duration_since(last) > min_present_gap)
-}
-
-fn opportunity_paced(
-    tick: Option<Instant>,
-    last: Option<Instant>,
-    last_target: Option<Instant>,
-    now: Instant,
-    period: Duration,
-    hw_period: Duration,
-) -> Opportunity {
-    match tick {
-        Some(target) if permits_paced(last, last_target, target, now, period, hw_period) => Opportunity::Tick(target),
-        _ if rested(last, last_target, now, period) => Opportunity::Now,
-        _ => Opportunity::Wait,
-    }
 }
 
 /// Whether the last frame has surely reached the display: its target has passed, and a whole
@@ -511,6 +491,7 @@ pub(crate) fn pacing_of(state: Option<LinkState>, failure: Option<i32>, moving: 
 #[derive(Clone, Debug)]
 pub(crate) struct DisplayLinkCore {
     state: LinkState,
+    last_tick_start: Option<Instant>,
     last_present: Option<Instant>,
     last_target: Option<Instant>,
     period: Duration,
@@ -528,6 +509,7 @@ impl DisplayLinkCore {
     pub(crate) fn new(period: Duration) -> Self {
         Self {
             state: LinkState::Stopped,
+            last_tick_start: None,
             last_present: None,
             last_target: None,
             period,
@@ -677,16 +659,37 @@ impl DisplayLinkCore {
         step(&mut self.state, LinkEvent::Stop)
     }
 
+    fn opportunity_paced(&self, tick: Option<Instant>, now: Instant, period: Duration) -> Opportunity {
+        // A frame can finish just before the next callback without being late. Measuring
+        // only from submission would halve the rate once painting takes 75% of a refresh.
+        let gap_from = self.last_tick_start.filter(|&start| {
+            period == self.period
+                && now >= start + period * 3 / 4
+                && self.last_present.is_some_and(|at| at >= start && at < now && at <= start + period)
+        }).or(self.last_present);
+        match tick {
+            Some(target) if permits_paced(gap_from, self.last_target, target, now, period, self.period) => Opportunity::Tick(target),
+            _ if rested(self.last_present, self.last_target, now, period) => Opportunity::Now,
+            _ => Opportunity::Wait,
+        }
+    }
+
     pub(crate) fn claim(&mut self, tick: Option<Instant>, now: Instant) -> Opportunity {
         let period = self.frame_period_at(now);
         let urgent = self.take_urgent();
-        let next = match opportunity_paced(tick, self.last_present, self.last_target, now, period, self.period) {
+        let next = match self.opportunity_paced(tick, now, period) {
             Opportunity::Wait if urgent => Opportunity::UrgentNow,
             other => other,
         };
         match next {
-            Opportunity::Tick(target) => self.last_target = Some(target),
-            Opportunity::Now | Opportunity::UrgentNow => self.last_target = Some(now),
+            Opportunity::Tick(target) => {
+                self.last_tick_start = Some(now);
+                self.last_target = Some(target);
+            }
+            Opportunity::Now | Opportunity::UrgentNow => {
+                self.last_tick_start = None;
+                self.last_target = Some(now);
+            }
             Opportunity::Wait => {}
         }
         next
