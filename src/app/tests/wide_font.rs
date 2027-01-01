@@ -2,7 +2,7 @@
 
 //! The interface keeps its own words whole in a font much wider than Inter, such as a monospace.
 //!
-//! Every surface `./elaris shots` draws is laid out in both fonts. A text that reads whole in
+//! Each surface from `./elaris shots` is checked in the wide font first. A text that reads whole in
 //! Inter must not be cut short, clipped or pushed out of its control in the wide one, unless it is
 //! something a person or a website named: those shorten in any font.
 
@@ -82,18 +82,18 @@ fn check(shard: usize) {
             }
             Some(found)
         };
-        let Some(wide) = look(Some(FAMILY)) else {
+        let Some(mut wide) = look(Some(FAMILY)) else {
             continue;
         };
+        wide.retain(|(path, text), _| {
+            !named_elsewhere(path, text) && !out_of_room(key, size_name, path)
+        });
         if wide.is_empty() {
             continue;
         }
         let normal = look(None).unwrap_or_default();
-        for ((path, text), fault) in wide {
-            if !normal.contains_key(&(path.clone(), text.clone()))
-                && !named_elsewhere(&path, &text)
-                && !out_of_room(key, size_name, &path)
-            {
+        for (label @ (path, text), fault) in &wide {
+            if !normal.contains_key(label) {
                 problems.push(format!(
                     "{key} ({size_name}): {text:?} is {fault}, at {path}"
                 ));
