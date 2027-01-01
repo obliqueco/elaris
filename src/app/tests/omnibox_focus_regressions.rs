@@ -284,6 +284,18 @@ fn compact_address_expands_in_place_and_edits_the_current_url() {
 }
 
 #[test]
+fn compact_address_expands_below_the_bookmarks_bar() {
+    let mut ui = compact_window(true, crate::ui::WINDOW_MIN_SIZE);
+    ui.update(|state, _| state.set_bookmarks_bar(BookmarksBar::Always));
+    settle_frames(&mut ui);
+    let bookmarks = ui.presented("bookmarks-bar").unwrap().0;
+    let field = click_address(&mut ui);
+    assert!(field[1] >= bookmarks[1] + bookmarks[3]);
+    assert_eq!(ui.presented("omnibox-panel").unwrap().0[1], field[1]);
+    assert_eq!(ui.presented("bookmarks-bar").unwrap().0, bookmarks);
+}
+
+#[test]
 fn compact_address_reverses_when_dismissed_during_expansion() {
     let mut ui = compact_window(false, (1100.0, 640.0));
     let original = click_address(&mut ui);

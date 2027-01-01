@@ -63,13 +63,7 @@ pub(crate) fn page_origin(state: &AppState) -> [f32; 2] {
     } else {
         state.sidebar.width
     };
-    let top = if state.compact_toolbar() {
-        inset + super::toolbar::reserved_height(state)
-    } else if header_above_page(state) {
-        crate::ui::sidebar::header::height(state)
-    } else {
-        inset
-    };
+    let top = super::shell::top_inset(state);
     let offset = state.browser.displayed_split().map_or([0.0, 0.0], |split| {
         let [x, y, _, _] = split.pane_rect(
             [0.0, 0.0, state.split_rect[2], state.split_rect[3]],
@@ -80,12 +74,15 @@ pub(crate) fn page_origin(state: &AppState) -> [f32; 2] {
     if state.horizontal_tabs() {
         [
             inset + offset[0],
-            crate::ui::horizontal_tabs::chrome_height(state)
-                + super::shell::top_inset(state)
-                + offset[1],
+            crate::ui::horizontal_tabs::chrome_height(state) + top + offset[1],
         ]
     } else {
-        [left + offset[0], top + offset[1]]
+        let toolbar = if state.compact_toolbar() {
+            super::toolbar::reserved_height(state)
+        } else {
+            0.0
+        };
+        [left + offset[0], top + toolbar + offset[1]]
     }
 }
 

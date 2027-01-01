@@ -19,6 +19,13 @@ pub(in crate::ui) fn top_inset(state: &AppState) -> f32 {
         } else {
             state.page_inset()
         }
+    } else if state.bookmarks_bar_visible() {
+        let header = crate::ui::sidebar::header::height(state);
+        if state.toolbar_address_bar() && !state.compact_toolbar() {
+            header + crate::ui::theme::BOOKMARKS_BAR_HEIGHT
+        } else {
+            header
+        }
     } else if !state.compact_toolbar() && header_above_page(state) {
         crate::ui::sidebar::header::height(state)
     } else {

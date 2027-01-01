@@ -83,6 +83,29 @@ class BridgeCacheTests(unittest.TestCase):
                 for root in (path.parent, bridge.parent):
                     self.assertNotIn((root / name).resolve(), fragments | {bridge}, path.name)
 
+    @unittest.skipUnless(shutil.which("bash"), "requires bash")
+    def test_runtime_uses_only_the_host_recipe_and_can_force_a_rebuild(self):
+        action = (bridge_tests.ROOT / ".github/actions/bridge-runtime/action.yml").read_text()
+        recipe = action.split("RECIPE: >-", 1)[1].split("RUNTIME_PATHS:", 1)[0]
+        self.assertNotIn("ladybird-bridge-*", recipe)
+        self.assertIn("runner.os == 'macOS' && '.github/workflows/ladybird-bridge-macos.yml' || "
+                      "'.github/workflows/ladybird-bridge-linux.yml'", recipe)
+        self.assertIn("github.run_attempt == '1' && github.event_name != 'workflow_dispatch'", action)
+        script = textwrap.dedent(action.split("run: |", 1)[1].split("\n    - ", 1)[0])
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "outputs"
+            engine = "bridge-v1-" + "a" * 64 + "-" + "b" * 64
+            for use_cache in ("false", "true"):
+                output.write_text("")
+                env = dict(os.environ, GITHUB_WORKSPACE=folder, GITHUB_ENV=str(Path(folder) / "env"),
+                           GITHUB_OUTPUT=str(output), RECIPE="recipe", USE_CACHE=use_cache, RUNTIME_PATHS="lib")
+                stub = f'python3() {{ if [[ "$1" == -m ]]; then echo {engine}; else echo py; fi; }}\n'
+                subprocess.run(["bash", "-euc", stub + script], cwd=folder, check=True, env=env)
+                if use_cache == "true":
+                    self.assertIn(f"key=bridge-tests-recipe-py-{engine}\n", output.read_text())
+                else:
+                    self.assertEqual(output.read_text(), "")
+
     def test_both_workflows_rebuild_before_tests_and_lint_the_changed_sources(self):
         root = bridge_tests.ROOT / ".github"
         action = (root / "actions/bridge-runtime/action.yml").read_text()

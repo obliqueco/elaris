@@ -32,12 +32,29 @@ class WorkspaceLockfileTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("bash"), "requires bash")
 class CacheWorkflowTests(unittest.TestCase):
-    def test_rust_cache_can_survive_native_failures_only_after_rust_checks(self) -> None:
+    def test_windows_jobs_share_only_successful_ui_caches_and_gate_native_work(self) -> None:
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        ui, native = ci.split("\n  windows:\n")[1].split("\n  check:\n")[0].split("\n  windows-native:\n")
+        self.assertIn("needs: changes\n", ui)
+        self.assertIn("native: false", ui)
+        self.assertIn("needs: [changes, ui-source]", native)
+        self.assertIn("skip-windows-native != 'true'", native)
+        self.assertIn("native: true", native)
+        self.assertIn("reuse-link: ${{ needs.changes.outputs.windows-link-only == 'true' }}", native)
+        self.assertIn("macos:\n    needs: [changes, ui-source]", ci)
         workflow = (ROOT / ".github/workflows/ladybird-bridge-windows.yml").read_text()
+        self.assertNotIn("CACHE_ON_FAILURE", workflow)
         self.assertNotIn("cache-on-failure: true", workflow)
-        enable = workflow.index("CACHE_ON_FAILURE=true")
-        self.assertLess(workflow.index("cargo test --locked --bin elaris"), enable)
-        self.assertLess(enable, workflow.index("bash .github/fetch-engine.sh ladybird"))
+        self.assertIn("restore-only: ${{ inputs.native }}", workflow)
+        for step in ("Check shared and Windows Rust code", "Build and smoke-test the Windows UI package",
+                     "Test profiles", "Test browser imports on Windows", "Test the browser on Windows"):
+            self.assertIn(f"- name: {step}\n        if: " + "${{ !inputs.native }}", workflow)
+        self.assertIn("id: build\n        if: inputs.native\n", workflow)
+        self.assertIn("ALLOW_REUSE: ${{ inputs.reuse-link }}", workflow)
+        self.assertIn("github.run_attempt == '1' && (github.event_name == 'pull_request' || "
+                      "(github.event_name == 'push' && github.ref == 'refs/heads/main'))", workflow)
+        self.assertIn("steps.link.outputs.name && steps.link.outputs.hit != 'true'", workflow)
+        self.assertIn("id: vcpkg\n        if: inputs.native && steps.link.outputs.hit != 'true'", workflow)
 
     def test_windows_vcpkg_saves_only_useful_main_builds(self) -> None:
         workflow = (ROOT / ".github/workflows/ladybird-bridge-windows.yml").read_text()
@@ -47,7 +64,7 @@ class CacheWorkflowTests(unittest.TestCase):
         main = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
         self.assertIn(f"!cancelled() && {main} && steps.caches.outputs.save-key != ''", " ".join(save.split()))
         self.assertIn("key: ${{ steps.caches.outputs.save-key }}", save)
-        self.assertIn("save-if: ${{ " + main + " }}", workflow)
+        self.assertIn("save-if: ${{ !inputs.native && " + main + " }}", workflow)
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -182,7 +199,14 @@ class ChangedPathsTests(unittest.TestCase):
                     eligible = ("src/platform/windows/mod.rs", "Cargo.lock", "src/engine/runtime.rs", "tools/elaris_cli/adopt_rune.py")
                     self.assertEqual("windows-link-only=true" in output.read_text(), path in eligible, path)
                 git("rm", "--cached", path)
-            git("add", "src/engine/runtime.rs", "src/platform/windows/ladybird_sessions.cpp")
+            git("add", "src/engine/runtime.rs")
+            output.write_text("")
+            subprocess.run(["bash", "-euc", script], cwd=folder, check=True,
+                           env={**os.environ, "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main",
+                                "GITHUB_OUTPUT": str(output)})
+            self.assertIn("windows-link-only=true", output.read_text())
+            self.assertNotIn("skip-windows-native=true", output.read_text())
+            git("add", "src/platform/windows/ladybird_sessions.cpp")
             for event in ("push", "pull_request"):
                 output.write_text("")
                 subprocess.run(["bash", "-euc", script], cwd=folder, check=True,
@@ -249,8 +273,9 @@ class ChangedPathsTests(unittest.TestCase):
         for result, skip, passed in (("success", "", True), ("skipped", "true", True),
                                      ("skipped", "", False), ("failure", "true", False), ("cancelled", "", False)):
             env = dict.fromkeys(("CHANGES", "SOURCE", "PLATFORMS", "TESTS", "UPDATER"), "success")
-            for platform in ("MACOS", "WINDOWS"):
-                results = {"MACOS": "success", "WINDOWS": "success", platform: result, f"SKIP_{platform}": skip}
+            for platform in ("MACOS", "WINDOWS", "WINDOWS_NATIVE"):
+                results = dict.fromkeys(("MACOS", "WINDOWS", "WINDOWS_NATIVE"), "success")
+                results.update({platform: result, f"SKIP_{platform}": skip})
                 check = subprocess.run([shutil.which("bash") or "bash", "-ec", gate], env={**os.environ, **env, **results}, check=False)
                 self.assertEqual(check.returncode == 0, passed, (platform, result))
 

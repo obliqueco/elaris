@@ -15,7 +15,11 @@ runs:
     - id: inputs
       shell: bash
       env:
-        RECIPE: ${{ hashFiles('.github/actions/bridge-runtime/action.yml', '.github/workflows/ladybird-bridge-*.yml', 'tools/elaris_cli/bridge_tests.py', '.clang-tidy', 'bridge/.clang-tidy') }}
+        USE_CACHE: ${{ github.run_attempt == '1' && github.event_name != 'workflow_dispatch' }}
+        RECIPE: >-
+          ${{ hashFiles('.github/actions/bridge-runtime/action.yml',
+              runner.os == 'macOS' && '.github/workflows/ladybird-bridge-macos.yml' || '.github/workflows/ladybird-bridge-linux.yml',
+              'tools/elaris_cli/bridge_tests.py', '.clang-tidy', 'bridge/.clang-tidy') }}
         # The engine feature test is the one cached executable. Its sources are part of the engine key.
         RUNTIME_PATHS: |
           build/cpp-ladybird/bin/Ladybird.app
@@ -39,7 +43,7 @@ runs:
       run: |
         engine=$(python3 -m tools.elaris_cli.release_engine prepare --bridge-tests)
         echo "ELARIS_RELEASE_HSTS_DIR=$GITHUB_WORKSPACE/build/release-engine-inputs" >> "$GITHUB_ENV"
-        if [[ "$engine" =~ ^bridge-v1-[0-9a-f]{64}-[0-9a-f]{64}$ && -n "$RECIPE" ]]; then
+        if [[ "$USE_CACHE" == true && "$engine" =~ ^bridge-v1-[0-9a-f]{64}-[0-9a-f]{64}$ && -n "$RECIPE" ]]; then
           python=$(python3 -c 'import hashlib, sys; print(hashlib.sha256((sys.executable + sys.version).encode()).hexdigest())')
           echo "key=bridge-tests-$RECIPE-$python-$engine" >> "$GITHUB_OUTPUT"
           echo "prefix=bridge-tests-$RECIPE-$python-${engine%-*}-" >> "$GITHUB_OUTPUT"

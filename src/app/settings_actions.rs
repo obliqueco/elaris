@@ -446,9 +446,7 @@ impl super::AppState {
     }
 
     pub(crate) fn bookmarks_bar_visible(&self) -> bool {
-        self.horizontal_tabs()
-            && self.browser.fullscreen_tab().is_none()
-            && self.bookmarks_bar_on_page()
+        !self.is_mini() && self.browser.fullscreen_tab().is_none() && self.bookmarks_bar_on_page()
     }
 
     fn bookmarks_bar_on_page(&self) -> bool {
@@ -481,7 +479,7 @@ impl super::AppState {
     }
 
     pub(crate) fn set_bookmarks_bar(&mut self, mode: BookmarksBar) {
-        if !self.horizontal_tabs() || self.settings.bookmarks_bar == mode {
+        if self.is_mini() || self.settings.bookmarks_bar == mode {
             return;
         }
         self.bookmarks.close_bar_menus();

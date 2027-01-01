@@ -82,7 +82,7 @@ pub(in crate::ui) fn compact_bar(
     } else {
         theme::COMPACT_FIELD_HEIGHT
     };
-    let top = state.page_inset() + (theme::COMPACT_TOOLBAR_HEIGHT - height) / 2.0;
+    let top = viewport::top_inset(state) + (theme::COMPACT_TOOLBAR_HEIGHT - height) / 2.0;
     let width = if expanded {
         theme::COMPACT_OMNIBOX_WIDTH
     } else {
@@ -572,8 +572,10 @@ fn field_radius(state: &AppState) -> f32 {
 
 /// A press outside the field closes the omnibox.
 fn dismiss_layer(state: &AppState) -> El {
-    let top = if state.horizontal_tabs() || state.bookmarks_bar_visible() {
+    let top = if state.horizontal_tabs() {
         crate::ui::horizontal_tabs::chrome_height(state)
+    } else if state.bookmarks_bar_visible() {
+        viewport::top_inset(state)
     } else {
         theme::HEADER_HEIGHT
     };

@@ -53,6 +53,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
             && (state.setup.is_some()
                 || state.is_mini()
                 || horizontal
+                || state.bookmarks_bar_visible()
                 || (sidebar::header::header_revealed(state)
                     && (!state.compact_toolbar() || state.titlebar.is_visible())));
         let height = if horizontal {
@@ -207,6 +208,30 @@ fn layout(
         // First in the tree, so Tab and screen readers meet the browser controls before the tabs
         // and the page; `paint_order` keeps them drawn over both.
         window = window.children(header.map(|header| header.paint_order(HEADER_PAINT_ORDER)));
+        if state.bookmarks_bar_visible() && state.toolbar_address_bar() && !state.compact_toolbar()
+        {
+            let rail = if state.sidebar.collapsed {
+                0.0
+            } else {
+                state.sidebar.width
+            };
+            let (left, right) = if state.sidebar_on_right() {
+                (0.0, rail)
+            } else {
+                (rail, 0.0)
+            };
+            window = window.child(
+                elaris_ui::row()
+                    .pin(
+                        Some(left),
+                        Some(sidebar::header::height(state)),
+                        Some(right),
+                        None,
+                    )
+                    .paint_order(HEADER_PAINT_ORDER)
+                    .child(super::bookmarks::bar(state, theme, overlays)),
+            );
+        }
         let panel = extension_sidebar::view(state, theme);
         let tools = super::devtools::view(state, cx, theme, overlays);
         window = if state.sidebar_on_right() {
@@ -281,7 +306,7 @@ fn page_overlay_origin(state: &AppState) -> [f32; 2] {
         && viewport::floating_toolbar(state)
         && sidebar::header::shown(state)
     {
-        origin[1] = origin[1].max(state.page_inset() + theme::COMPACT_TOOLBAR_HEIGHT);
+        origin[1] = origin[1].max(viewport::top_inset(state) + theme::COMPACT_TOOLBAR_HEIGHT);
     }
     origin
 }

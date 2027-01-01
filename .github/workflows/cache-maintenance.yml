@@ -1,4 +1,4 @@
-name: Linux cache maintenance
+name: Rust cache maintenance
 
 on:
   workflow_run:
@@ -10,7 +10,7 @@ permissions:
   contents: read
   actions: read
 
-concurrency: linux-cache-maintenance
+concurrency: rust-cache-maintenance
 
 jobs:
   report:
@@ -39,7 +39,7 @@ jobs:
 
   prune:
     needs: report
-    if: vars.ELARIS_PRUNE_LINUX_CACHES == 'true' && needs.report.outputs.candidates != ''
+    if: vars.ELARIS_PRUNE_RUST_CACHES != 'false' && needs.report.outputs.candidates != ''
     permissions:
       contents: read
       actions: write
