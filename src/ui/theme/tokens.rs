@@ -399,6 +399,7 @@ pub(crate) const DIALOG_TITLE: elaris_ui::TextStyle =
 
 pub(crate) const PAGE_DIALOG_WIDTH: f32 = 400.0;
 pub(crate) const PAGE_CATEGORY_GAP: f32 = PAGE_SECTION_GAP * 2.0;
+pub(crate) const PAGE_EDGE_HEIGHT: f32 = 2.0 * space::S6;
 pub(crate) const PAGE_ROW_PADDING: f32 = space::S3;
 pub(crate) const PAGE_ROW_MIN_HEIGHT: f32 = 48.0;
 pub(crate) const PAGE_ROW_GAP: f32 = space::S3 + space::S1;
