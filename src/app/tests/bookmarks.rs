@@ -1086,3 +1086,107 @@ fn bookmark_shortcut_reopens_the_saved_draft_before_done_dismisses() {
         Some(crate::ui::BOOKMARK_EDITOR_TITLE)
     );
 }
+
+#[test]
+fn sidebar_bookmarks_stay_visible_through_navigation_and_layout_changes() {
+    use elaris_ui::{Env, Key, KeyEvent, Mods, Runtime};
+    let state = AppState::new_in(&ProfileShared::detached(), Some("https://start.test/"));
+    let id = state
+        .bookmarks()
+        .add_link(BookmarkId::BAR, "Docs", "https://docs.test/", 0)
+        .unwrap();
+    let mut ui = Runtime::new(state, crate::ui::view, (1000., 640.), Env::default());
+    ui.on_key = Some(crate::shortcuts::on_key);
+    settle(&mut ui);
+    assert!(ui.presented("bookmarks-bar").is_none());
+    ui.key(KeyEvent {
+        key: Key::Command('b'),
+        mods: Mods {
+            cmd: true,
+            alt: true,
+            shift: true,
+            ..Default::default()
+        },
+    });
+    settle(&mut ui);
+    let bar = ui.presented("bookmarks-bar").unwrap().0;
+    let lead = ui.presented("header-lead").unwrap().0;
+    assert!(bar[0] >= lead[0] + lead[2]);
+    assert!((bar[1] + bar[3] / 2. - lead[1] - lead[3] / 2.).abs() < 1.);
+    let ([x, y, w, h], _) = ui.presented(&format!("bookmark-{}", id.get())).unwrap();
+    ui.pointer_down(x + w / 2., y + h / 2.);
+    ui.pointer_up(x + w / 2., y + h / 2.);
+    settle(&mut ui);
+    assert_eq!(active_url(&ui.state), "https://docs.test/");
+    for layout in [TabLayout::Horizontal, TabLayout::Vertical] {
+        ui.update(|state, _| state.set_tab_layout(layout));
+        settle(&mut ui);
+        assert!(ui.presented("bookmarks-bar").is_some());
+    }
+    ui.update(|state, _| state.set_bookmarks_bar(BookmarksBar::NewTab));
+    settle(&mut ui);
+    assert!(ui.presented("bookmarks-bar").is_none());
+    ui.update(|state, _| {
+        let tab = state
+            .browser
+            .open_tab(InternalPage::NewTab.address())
+            .unwrap();
+        state.browser.activate_tab(tab);
+    });
+    settle(&mut ui);
+    assert!(ui.presented("bookmarks-bar").is_some());
+}
+
+#[test]
+fn sidebar_bookmarks_fit_above_the_page() {
+    use elaris_core::settings::{AddressBarPosition, SidebarSide};
+    use elaris_ui::{Env, Runtime};
+    for side in [SidebarSide::Left, SidebarSide::Right] {
+        for address in AddressBarPosition::ALL {
+            for (collapsed, keep_toolbar) in [(false, true), (true, true), (true, false)] {
+                let mut state =
+                    AppState::new_in(&ProfileShared::detached(), Some("https://start.test/"));
+                state.settings.collapsed_toolbar = keep_toolbar;
+                state.settings.sidebar_side = side;
+                state.settings.address_bar = address;
+                state.sidebar.collapsed = collapsed;
+                state.set_bookmarks_bar(BookmarksBar::Always);
+                let mut ui = Runtime::new(
+                    state,
+                    crate::ui::view,
+                    crate::ui::WINDOW_MIN_SIZE,
+                    Env::default(),
+                );
+                settle(&mut ui);
+                let [x, y, w, h] = ui.presented("bookmarks-bar").unwrap().0;
+                let [left, top] = crate::ui::viewport::page_origin(&ui.state);
+                assert!(
+                    x >= 0.
+                        && w > 0.
+                        && x + w <= crate::ui::WINDOW_MIN_SIZE.0 + 1.
+                        && y + h <= top + 1.,
+                    "{side:?} {address:?} collapsed={collapsed} bar={:?} page={:?}",
+                    [x, y, w, h],
+                    [left, top]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sidebar_bookmarks_survive_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = crate::storage::Paths::for_profile_root(root.path());
+    for restart in [false, true] {
+        let _host = crate::profiles::host(paths.clone()).unwrap();
+        let mut state = AppState::new(Some("https://start.test/"));
+        assert!(!state.horizontal_tabs());
+        assert_eq!(state.bookmarks_bar_visible(), restart);
+        if !restart {
+            state.toggle_bookmarks_bar();
+            state.storage.as_ref().unwrap().flush_on_close().unwrap();
+        }
+        crate::app::unregister_window(state.window_id);
+    }
+}

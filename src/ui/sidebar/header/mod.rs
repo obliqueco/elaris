@@ -65,11 +65,11 @@ pub(crate) fn view(
 pub(crate) fn shown(state: &AppState) -> bool {
     #[cfg(elaris_ui = "linux")]
     {
-        !state.toolbar_hidden() || header_revealed(state)
+        !state.toolbar_hidden() || header_revealed(state) || state.bookmarks_bar_visible()
     }
     #[cfg(not(elaris_ui = "linux"))]
     {
-        !state.toolbar_hidden()
+        !state.toolbar_hidden() || state.bookmarks_bar_visible()
     }
 }
 
@@ -252,7 +252,7 @@ mod tests {
 }
 
 fn compact_height(state: &AppState) -> f32 {
-    state.page_inset() + theme::COMPACT_TOOLBAR_HEIGHT
+    crate::ui::viewport::top_inset(state) + theme::COMPACT_TOOLBAR_HEIGHT
 }
 
 #[cfg(elaris_ui = "linux")]
@@ -333,7 +333,7 @@ fn header_content(
         lead = lead.pl(theme::SIDEBAR_PADDING + theme::ICON_BUTTON_INSET);
     }
     // A hidden sidebar always leaves its toggle here, wherever the toolbar keeps it.
-    if lacks_toggle(state) {
+    if !state.toolbar_hidden() && lacks_toggle(state) {
         lead = with_toggle(lead, state, theme);
     }
     lead = lead.children(private_label(state, theme));
@@ -344,7 +344,11 @@ fn header_content(
             .w(state.sidebar.width)
             .pr(super::trailing_padding(state) + theme::ICON_BUTTON_INSET);
     }
-    let start = start_area(state, theme, overlays, Some(cx));
+    let start = if state.toolbar_hidden() {
+        None
+    } else {
+        start_area(state, theme, overlays, Some(cx))
+    };
     lead = lead.children(if spans_window {
         start
     } else {
@@ -386,6 +390,16 @@ fn header_content(
             .pt(inset)
             .center()
             .child(field);
+        let bar = if state.bookmarks_bar_visible() {
+            elaris_ui::col()
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .child(crate::ui::bookmarks::bar(state, theme, overlays).h(theme::HEADER_HEIGHT))
+                .child(bar.h(theme::COMPACT_TOOLBAR_HEIGHT).pt(0.0))
+        } else {
+            bar
+        };
         // Only the page column gets the taller drag region. The first sidebar tab
         // begins immediately below the standard window controls.
         header = header
@@ -422,6 +436,17 @@ fn header_content(
         }
         return header;
     }
+    let inline = state.bookmarks_bar_visible() && !state.toolbar_address_bar();
+    let mut space = || {
+        if inline {
+            crate::ui::bookmarks::bar(state, theme, overlays)
+                .w(0.0)
+                .min_w(0.0)
+                .grow(1.0)
+        } else {
+            spacer()
+        }
+    };
     #[cfg(elaris_ui = "linux")]
     if yields {
         // Only the window controls are left, over the page and clear of the sidebar's content.
@@ -432,16 +457,20 @@ fn header_content(
         };
         header = header.pin(Some(left), Some(0.0), Some(end), None);
         if !revealed {
-            return header;
+            return if inline {
+                draggable(header).child(space())
+            } else {
+                header
+            };
         }
         let controls = fading_window_controls(state, theme, cx);
         header = draggable(header);
         return if right {
-            header.children(controls).child(spacer())
+            header.children(controls).child(space())
         } else {
             header
                 .pr(theme::SIDEBAR_PADDING)
-                .child(spacer())
+                .child(space())
                 .children(controls)
         };
     }
@@ -449,21 +478,21 @@ fn header_content(
     if right && !spans_window {
         // Revealed, the row spans the window with the controls at its far end from the sidebar,
         // so the buttons over the sidebar stay put.
-        if revealed {
+        if revealed || inline {
             #[cfg(elaris_ui = "linux")]
             {
+                let controls = if revealed {
+                    fading_window_controls(state, theme, cx)
+                } else {
+                    Vec::new()
+                };
+                header = header.w_full();
                 if cfg!(target_os = "windows") {
-                    return header
-                        .w_full()
-                        .child(spacer())
-                        .child(lead)
-                        .children(fading_window_controls(state, theme, cx));
+                    return header.child(space()).child(lead).children(controls);
                 }
-                header = header
-                    .w_full()
-                    .children(fading_window_controls(state, theme, cx));
+                header = header.children(controls);
             }
-            return header.child(spacer()).child(lead);
+            return header.child(space()).child(lead);
         }
         return header
             .pin(None, Some(0.0), Some(0.0), None)
@@ -476,8 +505,8 @@ fn header_content(
             crate::ui::omnibox::address_bar(state, cx, theme, reduced, f32::INFINITY, overlays)
                 .min_w(theme::TOOLBAR_ADDRESS_MIN),
         );
-    } else if spans_window || revealed {
-        header = header.w_full().pr(theme::SIDEBAR_PADDING).child(spacer());
+    } else if spans_window || revealed || inline {
+        header = header.w_full().pr(theme::SIDEBAR_PADDING).child(space());
     }
     #[cfg(elaris_ui = "linux")]
     if revealed {

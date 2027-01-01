@@ -10,27 +10,18 @@ use crate::app::AppState;
 use super::{Menu, MenuItem, Submenu};
 
 pub(crate) fn layout_presets(state: &AppState, menu: Menu, close: fn(&mut AppState)) -> Menu {
-    let menu = menu.submenu("Browser Layout", presets(state, close));
-    if state.horizontal_tabs() {
-        menu.submenu("Show Bookmarks Bar", bookmarks(state, close))
-    } else {
-        menu
-    }
+    menu.submenu("Browser Layout", presets(state, close))
+        .submenu("Show Bookmarks Bar", bookmarks(state, close))
 }
 
 pub(crate) fn layout_tools(state: &AppState, tools: Submenu, close: fn(&mut AppState)) -> Submenu {
-    let tools = tools
+    tools
         .separator()
         .group_label("Browser Layout")
-        .items(presets(state, close));
-    if state.horizontal_tabs() {
-        tools
-            .separator()
-            .group_label("Show Bookmarks Bar")
-            .items(bookmarks(state, close))
-    } else {
-        tools
-    }
+        .items(presets(state, close))
+        .separator()
+        .group_label("Show Bookmarks Bar")
+        .items(bookmarks(state, close))
 }
 
 fn presets(state: &AppState, close: fn(&mut AppState)) -> impl Iterator<Item = MenuItem> {

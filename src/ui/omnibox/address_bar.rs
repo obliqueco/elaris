@@ -488,8 +488,10 @@ fn field_radius(state: &AppState) -> f32 {
 
 /// A press outside the field closes the omnibox.
 fn dismiss_layer(state: &AppState) -> El {
-    let top = if state.horizontal_tabs() || state.bookmarks_bar_visible() {
+    let top = if state.horizontal_tabs() {
         crate::ui::horizontal_tabs::chrome_height(state)
+    } else if state.bookmarks_bar_visible() {
+        viewport::top_inset(state)
     } else {
         theme::HEADER_HEIGHT
     };

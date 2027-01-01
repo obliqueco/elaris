@@ -55,9 +55,13 @@ const HIDDEN_SIDEBAR: Entry = Entry::new(
 )
 .keywords(&["collapse", "toolbar", "full window", "reveal"])
 .when(|state| vertical(state) && state.settings.address_bar == AddressBarPosition::Sidebar);
-const BOOKMARKS_BAR: Entry = Entry::new("bookmarks-bar", "Bookmarks bar", "")
-    .keywords(&["show", "hide", "new tab", "favorites", "favourites"])
-    .when(AppState::horizontal_tabs);
+const BOOKMARKS_BAR: Entry = Entry::new("bookmarks-bar", "Bookmarks bar", "").keywords(&[
+    "show",
+    "hide",
+    "new tab",
+    "favorites",
+    "favourites",
+]);
 const CONNECTED_TABS: Entry = Entry::new(
     "horizontal-connected-tabs",
     "Connect tabs to the toolbar",
@@ -324,20 +328,6 @@ fn layout(cx: &mut PageContext) -> El {
                 AppState::set_compact_tabs,
             ),
         ));
-        rows.push((
-            Part::Bookmarks,
-            choice(
-                cx,
-                &BOOKMARKS_BAR,
-                [
-                    (BookmarksBar::Always, "Always"),
-                    (BookmarksBar::NewTab, "New tabs"),
-                    (BookmarksBar::Hidden, "Never"),
-                ],
-                s.bookmarks_bar,
-                AppState::set_bookmarks_bar,
-            ),
-        ));
         if two_rows(state) {
             rows.push((
                 Part::Tabs,
@@ -422,6 +412,20 @@ fn layout(cx: &mut PageContext) -> El {
             ));
         }
     }
+    rows.push((
+        Part::Bookmarks,
+        choice(
+            cx,
+            &BOOKMARKS_BAR,
+            [
+                (BookmarksBar::Always, "Always"),
+                (BookmarksBar::NewTab, "New tabs"),
+                (BookmarksBar::Hidden, "Never"),
+            ],
+            s.bookmarks_bar,
+            AppState::set_bookmarks_bar,
+        ),
+    ));
     preview_section(cx, "Layout", rows)
 }
 

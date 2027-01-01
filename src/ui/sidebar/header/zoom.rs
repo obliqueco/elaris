@@ -115,7 +115,8 @@ fn inline_compact_position(state: &AppState, left: f32, right_gap: f32) -> Optio
     if side_gap < pill_width + theme::FIND_INSET + theme::ROW_PADDING {
         return None;
     }
-    let y = state.page_inset() + (theme::COMPACT_TOOLBAR_HEIGHT - theme::COMPACT_PILL_HEIGHT) / 2.0;
+    let y = viewport::top_inset(state)
+        + (theme::COMPACT_TOOLBAR_HEIGHT - theme::COMPACT_PILL_HEIGHT) / 2.0;
     Some((y, theme::FIND_INSET + right_gap + controls))
 }
 

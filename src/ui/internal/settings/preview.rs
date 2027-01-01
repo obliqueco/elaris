@@ -372,9 +372,9 @@ impl Window<'_> {
         let compact = s.address_bar == AddressBarPosition::CompactToolbar && !hidden;
         let floating = compact && s.compact_toolbar_style == CompactToolbarStyle::Floating;
         let mut body = col()
-            .w(0.0)
+            .w_full()
             .grow(1.0)
-            .h_full()
+            .h(0.0)
             .gap(space::S2)
             .children((compact && !floating).then(|| self.address()))
             .child(self.page());
@@ -392,7 +392,14 @@ impl Window<'_> {
             .grow(1.0)
             .gap(space::S2)
             .children((!hidden && s.sidebar_side == SidebarSide::Left).then(rail))
-            .child(body)
+            .child(
+                col()
+                    .grow(1.0)
+                    .w(0.0)
+                    .gap(space::S2)
+                    .children(self.bookmarks())
+                    .child(body),
+            )
             .children((!hidden && s.sidebar_side == SidebarSide::Right).then(rail));
         col()
             .padding(space::S2)
@@ -401,14 +408,30 @@ impl Window<'_> {
             .child(content)
     }
 
+    fn bookmarks(&self) -> Option<El> {
+        let s = &self.state.settings;
+        let bookmarks = s.bookmarks_bar == BookmarksBar::Always
+            || (s.bookmarks_bar == BookmarksBar::NewTab && self.hot == Some(Part::Bookmarks));
+        bookmarks.then(|| {
+            self.mark(
+                Part::Bookmarks,
+                row()
+                    .key("preview-bookmarks")
+                    .h(20.0)
+                    .center_y()
+                    .radius(radius::SM)
+                    .px(space::S1)
+                    .child(self.label("Docs      Recipes      Travel")),
+            )
+        })
+    }
+
     fn top(&self) -> El {
         let s = &self.state.settings;
         let compact = self.state.compact_tabs();
         let empty = self.hot == Some(Part::Empty);
         let strip = !empty || s.show_tab_strip_when_empty;
         let connected = self.state.connected_tabs() && strip;
-        let bookmarks = s.bookmarks_bar == BookmarksBar::Always
-            || (s.bookmarks_bar == BookmarksBar::NewTab && self.hot == Some(Part::Bookmarks));
         let titlebar = row()
             .w_full()
             .gap(space::S2)
@@ -424,18 +447,7 @@ impl Window<'_> {
             .padding(space::S2)
             .gap(space::S1)
             .children((strip && !compact).then(|| self.address()))
-            .children(bookmarks.then(|| {
-                self.mark(
-                    Part::Bookmarks,
-                    row()
-                        .key("preview-bookmarks")
-                        .h(20.0)
-                        .center_y()
-                        .radius(radius::SM)
-                        .px(space::S1)
-                        .child(self.label("Docs      Recipes      Travel")),
-                )
-            }));
+            .children(self.bookmarks());
         let mut page = self.page();
         if connected {
             toolbar = toolbar.fill(self.theme.opaque_tab());

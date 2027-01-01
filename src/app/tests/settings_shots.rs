@@ -289,6 +289,8 @@ fn cases() -> impl Iterator<Item = (&'static str, &'static str, (f32, f32))> {
                 "horizontal-spaces",
                 "horizontal-browser-menu",
                 "sidebar-browser-menu",
+                "sidebar-bookmarks-on",
+                "sidebar-bookmarks-collapsed",
                 "horizontal-bookmarks",
                 "horizontal-bookmarks-menu",
                 "horizontal-site-hover",
@@ -1517,6 +1519,8 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         | "tab-switcher"
         | "tab-switcher-search"
         | "horizontal-tabs"
+        | "sidebar-bookmarks-on"
+        | "sidebar-bookmarks-collapsed"
         | "horizontal-bookmarks"
         | "horizontal-bookmarks-menu"
         | "horizontal-site-hover"
@@ -1547,6 +1551,11 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     let id = state.browser.open_tab(url).unwrap();
                     state.browser.tab_mut(id).unwrap().title = title.into();
                 }
+            }
+            if key.starts_with("sidebar-bookmarks-") {
+                seed_bookmarks(&mut state);
+                state.toggle_bookmarks_bar();
+                state.sidebar.collapsed = key == "sidebar-bookmarks-collapsed";
             }
             if key.starts_with("horizontal-") {
                 state.set_layout_preset(elaris_core::settings::LayoutPresetId::Horizontal);
