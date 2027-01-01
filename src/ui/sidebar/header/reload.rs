@@ -80,6 +80,7 @@ pub(super) fn menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
         .on_close(|state: &mut AppState| state.reload_menu = None)
         .item(
             MenuItem::new("Normal Reload")
+                .icon(&icons::RELOAD)
                 .shortcut_of(crate::shortcuts::Shortcut::Reload)
                 .on_select(move |state: &mut AppState| {
                     state.reload_menu = None;
@@ -90,6 +91,7 @@ pub(super) fn menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
         )
         .item(
             MenuItem::new("Hard Reload")
+                .icon(&icons::RELOAD_FRESH)
                 .shortcut_of(crate::shortcuts::Shortcut::ReloadBypassingCache)
                 .on_select(move |state: &mut AppState| {
                     state.reload_menu = None;
@@ -98,13 +100,15 @@ pub(super) fn menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
                     }
                 }),
         )
-        .item(MenuItem::new("Empty cache and hard reload").on_select(
-            move |state: &mut AppState| {
-                state.reload_menu = None;
-                if state.browser.active_tab().is_some_and(|tab| tab.id() == id) {
-                    state.browser.reload_clearing_cache(id);
-                }
-            },
-        ));
+        .item(
+            MenuItem::new("Empty Cache and Hard Reload")
+                .icon(&icons::TRASH)
+                .on_select(move |state: &mut AppState| {
+                    state.reload_menu = None;
+                    if state.browser.active_tab().is_some_and(|tab| tab.id() == id) {
+                        state.browser.reload_clearing_cache(id);
+                    }
+                }),
+        );
     menu.build(state, theme, layer);
 }

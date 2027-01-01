@@ -9,6 +9,7 @@ use elaris_ui::{El, col, row, text};
 use elaris_ui_kit::{Button, ButtonVariant};
 
 use crate::app::{AppState, Container};
+use crate::shortcuts::Shortcut;
 use crate::ui::components::widgets::actions;
 use crate::ui::components::{
     controls,
@@ -221,21 +222,26 @@ fn space_row(cx: &mut PageContext, space: &Space) -> El {
         .open(cx.state.space_actions_menu == Some(id))
         .on_close(|state: &mut AppState| state.space_actions_menu = None)
         .item(
-            MenuItem::new("Edit Space…").on_select_tx(move |state: &mut AppState, tx| {
-                state.space_actions_menu = None;
-                state.open_space_editor(Some(id), tx);
-            }),
+            MenuItem::new("Edit Space…")
+                .icon(&icons::EDIT)
+                .shortcut_if(id == cx.state.browser.active_space(), Shortcut::EditSpace)
+                .on_select_tx(move |state: &mut AppState, tx| {
+                    state.space_actions_menu = None;
+                    state.open_space_editor(Some(id), tx);
+                }),
         )
         .item(
-            MenuItem::new("Open in New Window").on_select_tx(move |state: &mut AppState, tx| {
-                state.space_actions_menu = None;
-                state.open_space_window(id, tx);
-            }),
+            MenuItem::new("Open in New Window")
+                .icon(&icons::OPEN)
+                .on_select_tx(move |state: &mut AppState, tx| {
+                    state.space_actions_menu = None;
+                    state.open_space_window(id, tx);
+                }),
         );
     if cx.state.settings.containers_enabled
         && let Some((profile, current)) = cx.state.browser.space_container_key(id)
     {
-        let mut choices = Submenu::new("Container");
+        let mut choices = Submenu::new("Container").icon(&icons::PERSON);
         for info in cx
             .state
             .containers()
@@ -270,13 +276,16 @@ fn space_row(cx: &mut PageContext, space: &Space) -> El {
     }
     let menu = menu
         .separator()
-        .item(MenuItem::new("Delete Space…").disabled(only).on_select_tx(
-            move |state: &mut AppState, tx| {
-                state.space_actions_menu = None;
-                state.open_space_editor(Some(id), tx);
-                state.ask_delete_space(tx);
-            },
-        ))
+        .item(
+            MenuItem::new("Delete Space…")
+                .icon(&icons::TRASH)
+                .disabled(only)
+                .on_select_tx(move |state: &mut AppState, tx| {
+                    state.space_actions_menu = None;
+                    state.open_space_editor(Some(id), tx);
+                    state.ask_delete_space(tx);
+                }),
+        )
         .build(cx.state, cx.theme, cx.overlays);
     let muted = |label: String| {
         text(label)

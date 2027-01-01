@@ -258,6 +258,7 @@ fn drag_handle(state: &mut AppState, side: usize, id: TabId, drag: &mut Drag, tx
 
 /// The menu a pane's handle opens, acting on the pane showing `id`.
 fn menu(state: &AppState, id: TabId, side: usize, split: &Split, trigger: El) -> Menu {
+    let active = state.browser.active_tab().map(Tab::id) == Some(id);
     let room = split.pane_count < state.browser.split_limit(split.tabs());
     let step = |label: &str, icon: &'static elaris_ui::Icon, shortcut, step: isize| {
         MenuItem::new(label)
@@ -317,6 +318,7 @@ fn menu(state: &AppState, id: TabId, side: usize, split: &Split, trigger: El) ->
         .item(
             MenuItem::new("Remove from Split")
                 .icon(&icons::CLOSE)
+                .shortcut_if(active, Shortcut::RemovePane)
                 .on_select_tx(move |state: &mut AppState, tx| {
                     state.pane_menu = None;
                     if focus_pane(state, id, tx) {
@@ -328,6 +330,7 @@ fn menu(state: &AppState, id: TabId, side: usize, split: &Split, trigger: El) ->
         .item(
             MenuItem::new("Exit Split View")
                 .icon(&icons::SPLIT_VIEW)
+                .shortcut_of(Shortcut::ExitSplit)
                 .on_select_tx(move |state: &mut AppState, tx| {
                     state.pane_menu = None;
                     if focus_pane(state, id, tx) {

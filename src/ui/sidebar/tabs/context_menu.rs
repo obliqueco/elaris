@@ -199,7 +199,11 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 } else {
                     "Bookmark Tab"
                 })
-                .icon(&icons::BOOK)
+                .icon(if bookmarked.is_some() {
+                    &icons::STAR_FILLED
+                } else {
+                    &icons::STAR
+                })
                 // On a bookmarked page the shortcut edits the bookmark instead.
                 .shortcut_if(active && bookmarked.is_none(), Shortcut::BookmarkPage)
                 .on_select_tx(move |state: &mut AppState, tx| {
@@ -265,7 +269,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                     .is_none();
             menu = menu.item(
                 MenuItem::new(section_action.0)
-                    .icon(&icons::STAR)
+                    .icon(&icons::HEART)
                     .shortcut_if(active, Shortcut::ToggleFavourite)
                     .disabled(missing_space)
                     .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
@@ -285,7 +289,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             menu = menu
                 .item(
                     MenuItem::new("Reset Pinned Tab")
-                        .icon(&icons::RELOAD)
+                        .icon(&icons::RETURN)
                         .shortcut_if(active, Shortcut::BackToPinnedPage)
                         .on_select(move |state: &mut AppState| {
                             state.dismiss_context_menu();
@@ -331,6 +335,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
     } else {
         menu = menu.item(
             MenuItem::new("New Tab")
+                .icon(&icons::PLUS)
                 .shortcut_of(Shortcut::NewTab)
                 .on_select_tx(|state: &mut AppState, tx: &mut Tx| {
                     state.dismiss_context_menu();
@@ -347,6 +352,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
         if state.has_spaces() {
             menu = menu.item(
                 MenuItem::new("New Space…")
+                    .icon(&icons::SPACES)
                     .shortcut_of(Shortcut::NewSpace)
                     .disabled(!state.can_add_space())
                     .on_select_tx(|state: &mut AppState, tx| {
@@ -355,9 +361,10 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                     }),
             );
         }
-        menu = sidebar_side_item(state, menu.separator())
+        menu = menu
             .item(
                 MenuItem::new("Open File…")
+                    .icon(&icons::FOLDER)
                     .shortcut_of(Shortcut::OpenFile)
                     .on_select_tx(|state: &mut AppState, tx: &mut Tx| {
                         state.dismiss_context_menu();
@@ -365,10 +372,11 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                     }),
             )
             .separator();
+        menu = sidebar_side_item(state, menu);
         menu = layout_presets(state, menu, |state| state.dismiss_context_menu())
-            .separator()
             .item(
                 MenuItem::new("Customize…")
+                    .icon(&icons::PALETTE)
                     .shortcut_of(Shortcut::CustomizeAppearance)
                     .on_select_tx(|state: &mut AppState, tx: &mut Tx| {
                         state.dismiss_context_menu();
@@ -378,6 +386,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             )
             .item(
                 MenuItem::new("Customize Toolbar…")
+                    .icon(&icons::SLIDERS)
                     .shortcut_of(Shortcut::CustomizeToolbar)
                     .on_select_tx(|state: &mut AppState, tx: &mut Tx| {
                         state.dismiss_context_menu();
@@ -387,6 +396,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             .separator()
             .item(
                 MenuItem::new("Task Manager")
+                    .icon(&icons::ACTIVITY)
                     .shortcut_of(Shortcut::OpenTaskManager)
                     .on_select_tx(|state: &mut AppState, tx: &mut Tx| {
                         state.dismiss_context_menu();
@@ -395,6 +405,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             )
             .item(
                 MenuItem::new("Performance Inspector")
+                    .icon(&icons::GAUGE)
                     .shortcut_of(Shortcut::OpenPerformanceInspector)
                     .on_select_tx(|state: &mut AppState, tx: &mut Tx| {
                         state.dismiss_context_menu();
@@ -403,14 +414,17 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             );
         if app::feedback::available(state) {
             menu = menu.item(
-                MenuItem::new("Send feedback").on_select(|state: &mut AppState| {
-                    state.dismiss_context_menu();
-                    app::feedback::open(state);
-                }),
+                MenuItem::new("Send Feedback")
+                    .icon(&icons::FEEDBACK)
+                    .on_select(|state: &mut AppState| {
+                        state.dismiss_context_menu();
+                        app::feedback::open(state);
+                    }),
             );
         }
         menu = menu.item(
             MenuItem::new("Settings")
+                .icon(&icons::SETTINGS)
                 .shortcut_of(Shortcut::OpenSettings)
                 .on_select_tx(|state: &mut AppState, tx: &mut Tx| {
                     state.dismiss_context_menu();
@@ -428,36 +442,40 @@ fn is_active(state: &AppState, tab: TabId) -> bool {
 
 fn split_items(state: &AppState, menu: Menu, tab: TabId) -> Menu {
     let mut sub = Submenu::new("Split View").icon(&icons::SPLIT_VIEW);
-    for (side, label) in ["Split Left", "Split Right"].into_iter().enumerate() {
-        sub = sub.item(
-            MenuItem::new(label).on_select_tx(move |state: &mut AppState, tx| {
+    for (left, label, glyph) in [
+        (true, "Split Left", &icons::BACK),
+        (false, "Split Right", &icons::FORWARD),
+    ] {
+        sub = sub.item(MenuItem::new(label).icon(glyph).on_select_tx(
+            move |state: &mut AppState, tx| {
                 state.dismiss_context_menu();
                 state.dismiss_find();
-                if state.split_to_side(tab, side == 0) {
+                if state.split_to_side(tab, left) {
                     tx.focus(crate::ui::viewport::PICKER, false);
                 } else {
                     tx.focus(crate::ui::viewport::focus_key(&state.browser), false);
                 }
                 tx.animated();
                 tx.motion(theme::TAB_REORDER_MOTION);
-            }),
-        );
+            },
+        ));
     }
     if let Some(split) = state.browser.splits().find(|split| split.contains(tab)) {
         // The shortcut ends the active tab's split, whichever of its tabs the menu is for.
         let shown = split.tabs().any(|tab| is_active(state, tab));
         sub = sub
             .separator()
-            .item(
-                MenuItem::new("Swap Panes").on_select_tx(move |state: &mut AppState, tx| {
+            .item(MenuItem::new("Swap Panes").icon(&icons::SWAP).on_select_tx(
+                move |state: &mut AppState, tx| {
                     state.dismiss_context_menu();
                     state.browser.swap_split_of(tab);
                     tx.focus(crate::ui::viewport::focus_key(&state.browser), false);
                     tx.animated();
-                }),
-            )
+                },
+            ))
             .item(
                 MenuItem::new("Remove Pane")
+                    .icon(&icons::CLOSE)
                     .shortcut_if(is_active(state, tab), Shortcut::RemovePane)
                     .on_select_tx(move |state: &mut AppState, tx| {
                         state.dismiss_context_menu();
@@ -468,6 +486,7 @@ fn split_items(state: &AppState, menu: Menu, tab: TabId) -> Menu {
             )
             .item(
                 MenuItem::new("Exit Split View")
+                    .icon(&icons::SPLIT_VIEW)
                     .shortcut_if(shown, Shortcut::ExitSplit)
                     .on_select_tx(move |state: &mut AppState, tx| {
                         state.dismiss_context_menu();
@@ -487,14 +506,14 @@ fn sidebar_side_item(state: &AppState, menu: Menu) -> Menu {
     }
     let side = state.settings.sidebar_side.opposite();
     menu.item(
-        MenuItem::new(format!("Move Sidebar {}", side.label())).on_select_tx(
-            move |state: &mut AppState, tx: &mut Tx| {
+        MenuItem::new(format!("Move Sidebar {}", side.label()))
+            .icon(&icons::SIDEBAR)
+            .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
                 state.dismiss_context_menu();
                 state.set_sidebar_side(side);
                 tx.animated();
                 tx.motion(theme::SIDEBAR_TOGGLE);
-            },
-        ),
+            }),
     )
 }
 
@@ -652,7 +671,7 @@ fn folder_items(
     let same = is_active(state, tab) && state.has_spaces();
     let mut menu = menu.item(
         MenuItem::new("New Folder with Tab")
-            .icon(&icons::FOLDER)
+            .icon(&icons::FOLDER_PLUS)
             .shortcut_if(same, Shortcut::FolderWithTab)
             .disabled(current.is_some_and(|folder| !state.browser.can_add_subfolder(folder)))
             .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
@@ -668,7 +687,7 @@ fn folder_items(
     if current.is_some() {
         menu = menu.item(
             MenuItem::new("Remove from Folder")
-                .icon(&icons::FOLDER)
+                .icon(&icons::FOLDER_MINUS)
                 .shortcut_if(same, Shortcut::RemoveFromFolder)
                 .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
                     state.dismiss_context_menu();
@@ -712,26 +731,29 @@ fn space_submenu(state: &AppState, menu: Menu, tab: TabId) -> Menu {
 
 /// Adds an empty folder to a section's root from the sidebar's empty space.
 fn new_folder_items(state: &AppState, menu: Menu) -> Menu {
-    let mut sections = vec![("New Folder", TabSection::Regular)];
+    let mut sections = vec![("New Folder", &icons::FOLDER_PLUS, TabSection::Regular)];
     // Private windows keep no pinned tabs.
     if !state.browser.private {
-        sections.push(("New Pinned Folder", TabSection::Pinned));
+        sections.push(("New Pinned Folder", &icons::PIN, TabSection::Pinned));
     }
-    sections.into_iter().fold(menu, |menu, (label, section)| {
-        menu.item(
-            MenuItem::new(label)
-                .shortcut_if(
-                    section == TabSection::Regular && state.has_spaces(),
-                    Shortcut::NewFolder,
-                )
-                .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
-                    state.dismiss_context_menu();
-                    state.new_empty_folder(section, None, tx);
-                    tx.animated();
-                    tx.motion(theme::TAB_REORDER_MOTION);
-                }),
-        )
-    })
+    sections
+        .into_iter()
+        .fold(menu, |menu, (label, icon, section)| {
+            menu.item(
+                MenuItem::new(label)
+                    .icon(icon)
+                    .shortcut_if(
+                        section == TabSection::Regular && state.has_spaces(),
+                        Shortcut::NewFolder,
+                    )
+                    .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+                        state.dismiss_context_menu();
+                        state.new_empty_folder(section, None, tx);
+                        tx.animated();
+                        tx.motion(theme::TAB_REORDER_MOTION);
+                    }),
+            )
+        })
 }
 
 /// Runs a folder action from the folder menu, with the sidebar's reorder motion.
@@ -758,39 +780,46 @@ fn folder_menu(state: &AppState, theme: &Theme, menu: Menu, folder: FolderId) ->
     let empty = state.browser.folder_tabs(folder).next().is_none();
     let mut menu = menu;
     if section == TabSection::Regular {
-        menu = menu.item(MenuItem::new("New Tab in Folder").on_select_tx(
-            move |state: &mut AppState, tx: &mut Tx| {
-                state.dismiss_context_menu();
-                state.new_tab_in_folder(folder, tx);
-            },
-        ));
+        menu = menu.item(
+            MenuItem::new("New Tab in Folder")
+                .icon(&icons::PLUS)
+                .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+                    state.dismiss_context_menu();
+                    state.new_tab_in_folder(folder, tx);
+                }),
+        );
     }
     menu = menu
         .item(
             folder_action("New Subfolder", move |state, tx| {
                 state.new_empty_folder(section, Some(folder), tx);
             })
+            .icon(&icons::FOLDER_PLUS)
             .disabled(!state.browser.can_add_subfolder(folder)),
         )
         .separator()
-        .item(
-            MenuItem::new("Rename…").on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+        .item(MenuItem::new("Rename").icon(&icons::EDIT).on_select_tx(
+            move |state: &mut AppState, tx: &mut Tx| {
                 state.dismiss_context_menu();
                 state.start_folder_rename(folder, tx);
-            }),
+            },
+        ))
+        .item(
+            MenuItem::new("Customize…")
+                .icon(&icons::PALETTE)
+                .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+                    crate::ui::folder_style::open(state, folder, tx);
+                }),
         )
         .item(
-            MenuItem::new("Customize…").on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
-                crate::ui::folder_style::open(state, folder, tx);
-            }),
-        )
-        .item(
-            MenuItem::new("Duplicate").on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
-                state.dismiss_context_menu();
-                state.duplicate_folder(folder, tx);
-                tx.animated();
-                tx.motion(theme::TAB_REORDER_MOTION);
-            }),
+            MenuItem::new("Duplicate")
+                .icon(&icons::DUPLICATE)
+                .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+                    state.dismiss_context_menu();
+                    state.duplicate_folder(folder, tx);
+                    tx.animated();
+                    tx.motion(theme::TAB_REORDER_MOTION);
+                }),
         );
     if let Some(places) = move_to(state, theme, section, Moving::Folder(folder)) {
         menu = menu.nested(places);
@@ -798,29 +827,43 @@ fn folder_menu(state: &AppState, theme: &Theme, menu: Menu, folder: FolderId) ->
     if !empty {
         menu = menu.nested(
             Submenu::new("Sort Tabs")
-                .item(folder_action("By Site", move |state, _| {
-                    state.sort_folder(folder, FolderSort::Site);
-                }))
-                .item(folder_action("By Title", move |state, _| {
-                    state.sort_folder(folder, FolderSort::Title);
-                })),
+                .icon(&icons::SORT)
+                .item(
+                    folder_action("By Site", move |state, _| {
+                        state.sort_folder(folder, FolderSort::Site);
+                    })
+                    .icon(&icons::GLOBE),
+                )
+                .item(
+                    folder_action("By Title", move |state, _| {
+                        state.sort_folder(folder, FolderSort::Title);
+                    })
+                    .icon(&icons::TITLE),
+                ),
         );
     }
+    if !empty {
+        menu = menu.separator();
+    }
     if state.has_folder_links(folder) {
-        let copies =
-            [("Copy Links", false), ("Copy as Markdown", true)].map(|(label, markdown)| {
-                MenuItem::new(label).on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+        let copies = [
+            ("Copy Links", &icons::LINK, false),
+            ("Copy as Markdown", &icons::CODE, true),
+        ]
+        .map(|(label, glyph, markdown)| {
+            MenuItem::new(label).icon(glyph).on_select_tx(
+                move |state: &mut AppState, tx: &mut Tx| {
                     state.dismiss_context_menu();
                     state.copy_folder_links(folder, markdown, tx);
-                })
-            });
-        menu = menu
-            .separator()
-            .nested(Submenu::new("Copy Links").items(copies));
+                },
+            )
+        });
+        menu = menu.nested(Submenu::new("Copy Links").icon(&icons::LINK).items(copies));
     }
     if !empty {
-        menu = menu.separator().item(
+        menu = menu.item(
             MenuItem::new("Hibernate Tabs")
+                .icon(&icons::BED)
                 .disabled(state.browser.private || state.folder_unload_targets(folder).is_empty())
                 .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
                     state.dismiss_context_menu();
@@ -829,13 +872,15 @@ fn folder_menu(state: &AppState, theme: &Theme, menu: Menu, folder: FolderId) ->
                 }),
         );
     }
-    menu = menu
-        .separator()
-        .item(folder_action("Ungroup Folder", move |state, _| {
+    menu = menu.separator().item(
+        folder_action("Ungroup Folder", move |state, _| {
             state.ungroup_folder(folder);
-        }));
-    let delete =
-        MenuItem::new("Delete Folder").on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+        })
+        .icon(&icons::FOLDER_MINUS),
+    );
+    let delete = MenuItem::new("Delete Folder")
+        .icon(&icons::TRASH)
+        .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
             state.dismiss_context_menu();
             state.ask_delete_folder(folder, tx);
             tx.animated();

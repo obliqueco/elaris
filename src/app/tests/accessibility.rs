@@ -978,7 +978,7 @@ fn custom_menu_dismisses_on_escape_and_window_deactivation() {
     press(&mut runtime, elaris_ui::Key::Enter, false);
     runtime.settle_all();
     assert_eq!(runtime.state.open_dropdown, Some("toolbar-menu"));
-    crate::ui::components::menu::open_submenu(&mut runtime, "toolbar-menu", "More tools");
+    crate::ui::components::menu::open_submenu(&mut runtime, "toolbar-menu", "More Tools");
     crate::ui::components::menu::with_native(|| {
         runtime.update(|state, tx| crate::app::on_window_focus(state, false, tx));
     });

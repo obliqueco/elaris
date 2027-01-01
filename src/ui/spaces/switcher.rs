@@ -5,6 +5,7 @@ use elaris_ui::tok::{space, type_};
 use elaris_ui::{Align, Color, El, Side, el, icon, row, text};
 
 use crate::app::AppState;
+use crate::shortcuts::Shortcut;
 use crate::ui::components::controls::icon_button_frame;
 use crate::ui::components::menu::{Menu, MenuItem};
 use crate::ui::theme::{self, Theme};
@@ -109,7 +110,7 @@ pub(in crate::ui) fn switcher(
         management_menu(
             state,
             theme,
-            menu.fixed_width(width.max(theme.widen(theme::MENU_MIN_WIDTH))),
+            menu.min_width(width.max(theme.widen(theme::MENU_MIN_WIDTH))),
         )
     } else {
         menu
@@ -140,8 +141,10 @@ pub(in crate::ui) fn management_menu(state: &AppState, theme: &Theme, menu: Menu
     let spaces = state.browser.spaces();
     let active = state.browser.active_space();
     let menu = space_items(state, |token| mark(token, theme.icon)).fold(menu, Menu::item);
-    let mover = |label, step| {
+    let mover = |label, icon, shortcut, step| {
         MenuItem::new(label)
+            .icon(icon)
+            .shortcut_of(shortcut)
             .disabled(state.neighbour_space(step).is_none())
             .on_select_tx(move |state, tx| {
                 state.open_dropdown = None;
@@ -150,18 +153,30 @@ pub(in crate::ui) fn management_menu(state: &AppState, theme: &Theme, menu: Menu
     };
     menu.separator()
         .item(
-            MenuItem::new("Edit this space")
+            MenuItem::new("Edit This Space…")
                 .icon(&icons::EDIT)
+                .shortcut_of(Shortcut::EditSpace)
                 .on_select_tx(move |state, tx| {
                     state.open_dropdown = None;
                     state.open_space_editor(Some(active), tx);
                 }),
         )
-        .item(mover("Move earlier", -1))
-        .item(mover("Move later", 1))
+        .item(mover(
+            "Move Earlier",
+            &icons::CHEVRON_UP,
+            Shortcut::MoveSpaceLeft,
+            -1,
+        ))
+        .item(mover(
+            "Move Later",
+            &icons::CHEVRON_DOWN,
+            Shortcut::MoveSpaceRight,
+            1,
+        ))
         .item(
-            MenuItem::new("New space")
-                .icon(&icons::PLUS_SQUARE)
+            MenuItem::new("New Space…")
+                .icon(&icons::SPACES)
+                .shortcut_of(Shortcut::NewSpace)
                 .disabled(!state.can_add_space())
                 .on_select_tx(|state, tx| {
                     state.open_dropdown = None;
@@ -170,7 +185,7 @@ pub(in crate::ui) fn management_menu(state: &AppState, theme: &Theme, menu: Menu
         )
         .separator()
         .item(
-            MenuItem::new("Delete this space")
+            MenuItem::new("Delete This Space…")
                 .icon(&icons::TRASH)
                 .disabled(spaces.len() == 1)
                 .on_select_tx(move |state, tx| {

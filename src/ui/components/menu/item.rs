@@ -56,6 +56,8 @@ pub(crate) struct MenuItem {
     key_equivalent: Option<elaris_ui::Shortcut>,
     /// Muted text in the shortcut's place, such as a count. Native menus put it after the label.
     hint: Option<String>,
+    /// Ends the row in the arrow a submenu's row has.
+    opens: bool,
     /// Extra space before the icon slot, for a row nested under the row above.
     indent: f32,
     select: Option<Select>,
@@ -80,6 +82,7 @@ impl MenuItem {
             shortcut: None,
             key_equivalent: None,
             hint: None,
+            opens: false,
             indent: 0.0,
             select: None,
         }
@@ -130,6 +133,12 @@ impl MenuItem {
     /// Muted text at the trailing edge, in the shortcut's place, such as a count.
     pub(crate) fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    /// Marks a row that opens another list in the same menu, as a submenu's row is marked.
+    pub(crate) fn opens(mut self) -> Self {
+        self.opens = true;
         self
     }
 
@@ -368,6 +377,13 @@ impl MenuItem {
             // pushes the tick to the trailing edge instead.
             entry = entry.child(el().grow(1.0)).child(tick(on));
         }
+        if self.opens {
+            entry = entry.child(el().grow(1.0)).child(
+                icon(&crate::ui::icons::CHEVRON_RIGHT, theme::MENU_ICON)
+                    .color(theme.text_muted)
+                    .a11y_hidden(),
+            );
+        }
         match self.select {
             Some(select) if !disabled => {
                 entry.on_press_tx(move |state: &mut AppState, tx: &mut Tx| select(state, tx))
@@ -434,7 +450,10 @@ fn native_symbol(icon: &'static Icon) -> Option<&'static str> {
         "folder-book" => "book",
         "folder-code" => "chevron.left.forwardslash.chevron.right",
         "folder-heart" => "heart",
+        "folder-minus" => "folder.badge.minus",
+        "folder-plus" => "folder.badge.plus",
         "full-page" => "arrow.up.and.down",
+        "gauge" => "speedometer",
         "inspect" => "scope",
         "paste" => "doc.on.clipboard",
         "picture-in-picture" => "pip",
@@ -443,6 +462,9 @@ fn native_symbol(icon: &'static Icon) -> Option<&'static str> {
         "select-all" => "rectangle.dashed",
         "settings-3" => "gearshape",
         "sliders" => "slider.horizontal.3",
+        "sort" => "arrow.up.arrow.down",
+        "swap" => "arrow.left.arrow.right",
+        "title" => "textformat",
         "trash" => "trash",
         "volume-1" => "speaker.wave.1",
         _ => return None,

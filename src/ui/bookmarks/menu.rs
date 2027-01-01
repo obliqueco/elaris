@@ -63,6 +63,7 @@ pub(super) fn folder_items(
     if folder.children().iter().any(|child| !child.is_folder()) {
         menu = menu.separator().item(
             MenuItem::new("Open All in New Tabs")
+                .icon(&icons::OPEN_TAB)
                 .on_select(move |state: &mut AppState| state.open_bookmark_folder(id)),
         );
     }
@@ -76,7 +77,7 @@ pub(super) fn entry(state: &AppState, bookmark: &Bookmark, theme: &Theme) -> Men
         .label_limit(theme::BOOKMARKS_MENU_WIDTH)
         .lead(sized_mark(state, bookmark, theme, theme::MENU_ICON));
     if bookmark.is_folder() {
-        item.hint("›")
+        item.opens()
             .on_select(move |state: &mut AppState| state.bookmarks.open_folders.push(id))
     } else {
         item.on_select_tx(move |state: &mut AppState, tx| state.open_bookmark(id, false, tx))
@@ -139,6 +140,7 @@ pub(in crate::ui) fn toolbar_button(
     menu = menu
         .item(
             MenuItem::new("Search Bookmarks")
+                .icon(&icons::SEARCH)
                 .shortcut_of(Shortcut::SearchBookmarks)
                 .on_select_tx(move |state: &mut AppState, tx| {
                     close(state);
@@ -147,6 +149,7 @@ pub(in crate::ui) fn toolbar_button(
         )
         .item(
             MenuItem::new("Manage Bookmarks")
+                .icon(&icons::GRID)
                 .shortcut_of(Shortcut::OpenBookmarks)
                 .on_select_tx(move |state: &mut AppState, tx| {
                     close(state);
@@ -156,6 +159,7 @@ pub(in crate::ui) fn toolbar_button(
         .separator()
         .item(
             MenuItem::new("Add Bookmark")
+                .icon(&icons::STAR)
                 .shortcut_of(Shortcut::BookmarkPage)
                 .disabled(!has_page)
                 .on_select_tx(move |state: &mut AppState, tx| {
@@ -165,6 +169,7 @@ pub(in crate::ui) fn toolbar_button(
         )
         .item(
             MenuItem::new("Bookmark All Tabs…")
+                .icon(&icons::FOLDER_PLUS)
                 .shortcut_of(Shortcut::BookmarkAllTabs)
                 .on_select_tx(move |state: &mut AppState, tx| {
                     close(state);

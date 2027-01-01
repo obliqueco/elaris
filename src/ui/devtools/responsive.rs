@@ -108,7 +108,7 @@ fn devices(state: &AppState, id: TabId, theme: &Theme, width: f32) -> Menu {
         );
     }
     list = list.separator();
-    for (title, full) in [("Capture viewport", false), ("Capture full page", true)] {
+    for (title, full) in [("Capture Viewport", false), ("Capture Full Page", true)] {
         if !full && width >= CAMERA_WIDTH {
             continue;
         }
@@ -159,7 +159,7 @@ fn zoom_menu(state: &AppState, id: TabId, theme: &Theme, fit: f32, zoom: f32) ->
             },
         ));
     }
-    list = list.separator().group_label("Device pixel ratio");
+    list = list.separator().group_label("Device Pixel Ratio");
     for (name, density) in [("Automatic", None), ("1×", Some(1)), ("2×", Some(2))] {
         list = list.item(
             MenuItem::new(name)

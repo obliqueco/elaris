@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::icon;
+use elaris_ui::Icon;
+
+pub(crate) static SWAP: Icon = icon(
+    "swap",
+    r#"<g transform="scale(0.6666667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8H20"/><path d="M16 4L20 8L16 12"/><path d="M20 16H4"/><path d="M8 12L4 16L8 20"/></g>"#,
+);

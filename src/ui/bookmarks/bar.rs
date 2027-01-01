@@ -6,6 +6,7 @@ use elaris_ui::{Align, El, Side, el, icon, row, text};
 
 use super::menu::{entry, folder_items, sized_mark};
 use crate::app::{self, AppState, BookmarkEditorOrigin};
+use crate::shortcuts::Shortcut;
 use crate::ui::components::menu::{Menu, MenuItem};
 use crate::ui::icons;
 use crate::ui::theme::{self, Theme};
@@ -114,17 +115,21 @@ fn context_menu(
         .on_close(close);
     if item.is_folder() {
         menu = menu.item(
-            MenuItem::new("Open All in New Tabs").on_select(move |state| {
-                close(state);
-                state.open_bookmark_folder(id);
-            }),
+            MenuItem::new("Open All in New Tabs")
+                .icon(&icons::OPEN_TAB)
+                .on_select(move |state| {
+                    close(state);
+                    state.open_bookmark_folder(id);
+                }),
         );
     } else {
         menu = menu.item(
-            MenuItem::new("Open in New Tab").on_select_tx(move |state, tx| {
-                close(state);
-                state.open_bookmark(id, true, tx);
-            }),
+            MenuItem::new("Open in New Tab")
+                .icon(&icons::OPEN_TAB)
+                .on_select_tx(move |state, tx| {
+                    close(state);
+                    state.open_bookmark(id, true, tx);
+                }),
         );
         if let Some(url) = item.url() {
             menu = crate::ui::profiles::container_menu(
@@ -136,26 +141,36 @@ fn context_menu(
         }
     }
     menu.separator()
-        .item(MenuItem::new("Edit…").on_select_tx(move |state, tx| {
-            close(state);
-            app::open_bookmarks(state, tx);
-            state.bookmarks.page.open_folder(BookmarkId::BAR);
-            state.edit_bookmark(id, BookmarkEditorOrigin::Page);
-        }))
         .item(
-            MenuItem::new("Move to Other Bookmarks").on_select_tx(move |state, tx| {
-                close(state);
-                state.move_bookmark(id, BookmarkId::OTHER, usize::MAX);
-                if let Some(error) = &state.bookmarks.error {
-                    state.toasts.show(tx, error.clone());
-                }
-            }),
+            MenuItem::new("Edit…")
+                .icon(&icons::EDIT)
+                .on_select_tx(move |state, tx| {
+                    close(state);
+                    app::open_bookmarks(state, tx);
+                    state.bookmarks.page.open_folder(BookmarkId::BAR);
+                    state.edit_bookmark(id, BookmarkEditorOrigin::Page);
+                }),
+        )
+        .item(
+            MenuItem::new("Move to Other Bookmarks")
+                .icon(&icons::FOLDER)
+                .on_select_tx(move |state, tx| {
+                    close(state);
+                    state.move_bookmark(id, BookmarkId::OTHER, usize::MAX);
+                    if let Some(error) = &state.bookmarks.error {
+                        state.toasts.show(tx, error.clone());
+                    }
+                }),
         )
         .separator()
-        .item(MenuItem::new("Delete").on_select_tx(move |state, tx| {
-            close(state);
-            state.remove_bookmark_with_toast(id, tx);
-        }))
+        .item(
+            MenuItem::new("Delete")
+                .icon(&icons::TRASH)
+                .on_select_tx(move |state, tx| {
+                    close(state);
+                    state.remove_bookmark_with_toast(id, tx);
+                }),
+        )
         .build(state, theme, layer)
 }
 
@@ -241,6 +256,7 @@ fn folder_menu(
         menu = menu.separator().item(
             MenuItem::new("Manage Bookmarks")
                 .icon(&icons::GRID)
+                .shortcut_of(Shortcut::OpenBookmarks)
                 .on_select_tx(|state, tx| {
                     state.bookmarks.open_folders.clear();
                     app::open_bookmarks(state, tx);
@@ -257,7 +273,11 @@ fn folder_menu(
         });
         menu = folder_items(menu, state, folder, back, theme);
         let id = folder.id;
-        menu = menu.separator().item(
+        // Open All already leads this group.
+        if folder.children().iter().all(Bookmark::is_folder) {
+            menu = menu.separator();
+        }
+        menu = menu.item(
             MenuItem::new("Manage This Folder")
                 .icon(&icons::GRID)
                 .on_select_tx(move |state, tx| {

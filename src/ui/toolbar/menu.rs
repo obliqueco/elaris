@@ -95,7 +95,8 @@ pub(in crate::ui) fn button(state: &AppState, theme: &Theme, up: bool, layer: &m
     let history = Submenu::new("History")
         .icon(&icons::HISTORY)
         .item(
-            MenuItem::new("Show all history")
+            MenuItem::new("Show All History")
+                .icon(&icons::HISTORY)
                 .shortcut_of(Shortcut::OpenHistory)
                 .on_select_tx(|state, tx| {
                     close(state);
@@ -103,12 +104,13 @@ pub(in crate::ui) fn button(state: &AppState, theme: &Theme, up: bool, layer: &m
                 }),
         )
         .item(
-            action("Reopen closed tab", Shortcut::ReopenClosedTab)
+            action("Reopen Closed Tab", Shortcut::ReopenClosedTab)
+                .icon(&icons::RETURN)
                 .disabled(!state.can_reopen_closed_tab()),
         )
         .separator()
-        .item(action("Clear browsing data…", Shortcut::OpenClearData));
-    let tools = Submenu::new("More tools")
+        .item(action("Clear Browsing Data…", Shortcut::OpenClearData).icon(&icons::TRASH));
+    let tools = Submenu::new("More Tools")
         .icon(&icons::SLIDERS)
         .item(action("Customize Toolbar…", Shortcut::CustomizeToolbar).icon(&icons::SLIDERS))
         .item(action("Customize Appearance…", Shortcut::CustomizeAppearance).icon(&icons::PALETTE));
@@ -198,19 +200,14 @@ fn space_header(state: &AppState, style: MenuStyle<'_>, layer: &mut Vec<El>) -> 
         }))
         .separator()
         .item(
-            MenuItem::new("New space")
-                .icon(&icons::PLUS_SQUARE)
-                .disabled(!state.can_add_space())
-                .on_select_tx(run(Shortcut::NewSpace)),
-        )
-        .item(
-            MenuItem::new("Edit this space")
-                .icon(&icons::EDIT)
-                .on_select_tx(run(Shortcut::EditSpace)),
-        )
-        .item(
-            MenuItem::new("Manage spaces")
+            action("New Space…", Shortcut::NewSpace)
                 .icon(&icons::SPACES)
+                .disabled(!state.can_add_space()),
+        )
+        .item(action("Edit This Space…", Shortcut::EditSpace).icon(&icons::EDIT))
+        .item(
+            MenuItem::new("Manage Spaces")
+                .icon(&icons::SLIDERS)
                 .on_select_tx(|state, tx| {
                     close(state);
                     state.open_keyed_dropdown(MANAGE);

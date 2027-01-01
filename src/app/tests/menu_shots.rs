@@ -67,7 +67,7 @@ pub(super) const MENUS: [(&str, Option<(&str, &str)>); 43] = [
     ("menu-spaces-manage", None),
     ("menu-browser", None),
     ("menu-browser-history", Some(("toolbar-menu", "History"))),
-    ("menu-browser-tools", Some(("toolbar-menu", "More tools"))),
+    ("menu-browser-tools", Some(("toolbar-menu", "More Tools"))),
     ("menu-pane", None),
     ("menu-reload", None),
     ("menu-history", None),
@@ -365,6 +365,7 @@ fn every_row_of_a_context_menu_has_an_icon() {
             "menu-native",
         ]
         .iter()
+        .chain(&["menu-sidebar", "menu-tab", "menu-folder", "menu-reload"])
         .any(|kind| key.starts_with(kind));
         if !own || submenu.is_some() || key == "menu-page-translate" {
             continue;
@@ -420,14 +421,16 @@ fn dividers_only_come_between_rows() {
 }
 
 #[test]
-fn page_menu_keeps_to_three_dividers() {
-    let rows = native("menu-page");
-    let groups: Vec<_> = rows
-        .split(|entry| matches!(entry, PopupEntry::Separator))
-        .map(<[PopupEntry]>::len)
-        .collect();
-    assert!(groups.len() <= 4, "{groups:?}");
-    assert!(groups.iter().all(|rows| *rows > 1), "{groups:?}");
+fn page_and_sidebar_menus_keep_to_three_dividers() {
+    for key in ["menu-page", "menu-sidebar"] {
+        let groups = native(key);
+        let groups: Vec<_> = groups
+            .split(|entry| matches!(entry, PopupEntry::Separator))
+            .map(<[PopupEntry]>::len)
+            .collect();
+        assert!(groups.len() <= 4, "{key}: {groups:?}");
+        assert!(groups.iter().all(|rows| *rows > 1), "{key}: {groups:?}");
+    }
 }
 
 fn row_hint(runtime: &mut Runtime<AppState>, title: &str) -> Option<String> {

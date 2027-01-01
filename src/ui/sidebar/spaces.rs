@@ -10,6 +10,7 @@ use elaris_session::spaces::{Space, SpaceId};
 use elaris_ui::{Anim, Color, El, Live, Spring, col, el, icon, row};
 
 use crate::app::AppState;
+use crate::shortcuts::Shortcut;
 use crate::ui::theme::{self, Theme};
 
 /// The key of the dock, which the editor popover opens above when it creates a space.
@@ -498,26 +499,36 @@ pub(super) fn heading(
         .open(open)
         .on_close(|state: &mut AppState| state.spaces_ui.menu_open = false)
         .item(
-            MenuItem::new("Edit Space…").on_select_tx(move |state: &mut AppState, tx| {
-                state.spaces_ui.menu_open = false;
-                state.open_space_editor(Some(id), tx);
-            }),
+            MenuItem::new("Edit Space…")
+                .icon(&icons::EDIT)
+                .shortcut_if(id == state.browser.active_space(), Shortcut::EditSpace)
+                .on_select_tx(move |state: &mut AppState, tx| {
+                    state.spaces_ui.menu_open = false;
+                    state.open_space_editor(Some(id), tx);
+                }),
         )
         .item(
-            MenuItem::new("Open in New Window").on_select_tx(move |state: &mut AppState, tx| {
-                state.spaces_ui.menu_open = false;
-                state.open_space_window(id, tx);
-            }),
+            MenuItem::new("Open in New Window")
+                .icon(&icons::OPEN)
+                .on_select_tx(move |state: &mut AppState, tx| {
+                    state.spaces_ui.menu_open = false;
+                    state.open_space_window(id, tx);
+                }),
         )
         .separator()
         .item(
-            MenuItem::new("New Folder").on_select_tx(|state: &mut AppState, tx| {
-                state.spaces_ui.menu_open = false;
-                state.new_empty_folder(crate::tab::TabSection::Regular, None, tx);
-            }),
+            MenuItem::new("New Folder")
+                .icon(&icons::FOLDER_PLUS)
+                .shortcut_of(Shortcut::NewFolder)
+                .on_select_tx(|state: &mut AppState, tx| {
+                    state.spaces_ui.menu_open = false;
+                    state.new_empty_folder(crate::tab::TabSection::Regular, None, tx);
+                }),
         )
         .item(
             MenuItem::new("New Space…")
+                .icon(&icons::SPACES)
+                .shortcut_of(Shortcut::NewSpace)
                 .disabled(!state.can_add_space())
                 .on_select_tx(|state: &mut AppState, tx| {
                     state.spaces_ui.menu_open = false;
@@ -526,11 +537,13 @@ pub(super) fn heading(
         )
         .separator()
         .item(
-            MenuItem::new("Delete Space…").on_select_tx(move |state: &mut AppState, tx| {
-                state.spaces_ui.menu_open = false;
-                state.open_space_editor(Some(id), tx);
-                state.ask_delete_space(tx);
-            }),
+            MenuItem::new("Delete Space…")
+                .icon(&icons::TRASH)
+                .on_select_tx(move |state: &mut AppState, tx| {
+                    state.spaces_ui.menu_open = false;
+                    state.open_space_editor(Some(id), tx);
+                    state.ask_delete_space(tx);
+                }),
         );
     Some(heading.child(menu.build(state, theme, layer)))
 }
