@@ -16,8 +16,7 @@ use crate::ui::theme;
 use elaris_core::address::{QUERY_PLACEHOLDER, SearchEngine};
 
 use super::entry::Entry;
-use super::row::{marked, setting};
-use super::{captioned_section, section};
+use super::row::marked;
 
 const ENGINE: Entry = Entry::new(
     "search-engine",
@@ -52,48 +51,46 @@ const ADD_ENGINE: Entry = Entry::new(
     "website",
 ]);
 
-pub(super) const ENTRIES: &[&Entry] = &[&ENGINE, &KEYWORDS, &ADD_ENGINE];
+pub(super) const ENTRIES: &[&Entry] = &[&ADD_ENGINE, &ENGINE, &KEYWORDS];
 
 pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
-    vec![address_bar(cx), keywords(cx), custom_engines(cx)]
-}
-
-fn address_bar(cx: &mut PageContext) -> El {
     let settings = &cx.state.settings;
     let options = SearchEngine::all(&settings.custom_search_engines)
         .map(|engine| (engine, settings.search_engine_label(engine).to_owned()));
     let select = Dropdown::setting("settings-search-engine", ENGINE.title)
+        .width(super::shell::control_width(cx))
         .options(options)
         .current(cx.state.settings.search_engine)
         .on_choose(AppState::set_search_engine)
         .build(cx.state, cx.theme, cx.overlays);
-    section(
-        "Address bar",
-        "Web searches",
+    let open = cx.state.search_engine_form.open;
+    let toggle = Button::new(if open { "Hide form" } else { "Add engine…" })
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(|state: &mut AppState, tx| {
+            state.search_engine_form.open = !state.search_engine_form.open;
+            if state.search_engine_form.open {
+                tx.focus_when_shown("search-engine-name", true);
+            }
+        })
+        .build(&cx.kit)
+        .key("search-engine-toggle")
+        .expanded(open);
+    let mut rows = vec![super::row::described(cx, &ENGINE, "", select)];
+    if open {
+        rows.push(add_engine(cx));
+    }
+    let mut engines =
+        SearchEngine::all(&settings.custom_search_engines).map(|engine| keyword(cx, engine));
+    if let Some(first) = engines.next() {
+        rows.push(marked(cx, KEYWORDS.key(), first.help(KEYWORDS.description)));
+    }
+    rows.extend(engines);
+    vec![super::section_content(
+        "Search engines",
         cx.theme,
-        [setting(cx, &ENGINE, select)],
-    )
-}
-
-fn keywords(cx: &PageContext) -> El {
-    let engines = SearchEngine::all(&cx.state.settings.custom_search_engines)
-        .map(|engine| keyword(cx, engine));
-    let settings = &cx.state.settings;
-    let example = SearchEngine::all(&settings.custom_search_engines)
-        .filter(|&engine| engine != settings.search_engine)
-        .find_map(|engine| {
-            let keyword = settings.search_keyword(engine)?;
-            let name = settings.search_engine_label(engine);
-            Some(format!("Type “{keyword} weather” in the address bar to search {name} without changing the default."))
-        });
-    captioned_section(
-        cx,
-        KEYWORDS.title,
-        &KEYWORDS,
-        example.as_deref(),
-        None,
-        engines,
-    )
+        Some(super::row::target(cx, &ADD_ENGINE, toggle)),
+        super::settings_rows(cx.theme, rows),
+    )]
 }
 
 /// An engine's keyword, with a button that swaps it for a field to change it.
@@ -110,26 +107,22 @@ fn keyword(cx: &PageContext, engine: SearchEngine) -> El {
         return edit_keyword(cx, name, key);
     }
     let current = settings.search_keyword(engine);
-    let keyword = current.unwrap_or("No keyword");
-    let mut detail = text(keyword)
-        .font(type_::LABEL)
-        .color(cx.theme.text_muted)
-        .single_line()
-        .max_w(theme::PAGE_CONTROL_WIDTH / 2.0)
-        .truncate()
-        .help_when_truncated(keyword);
-    if current.is_some() {
-        detail = detail
-            .px(space::S2)
-            .py(space::S1)
-            .radius(theme::FIELD_RADIUS)
-            .fill(cx.theme.overlay_control);
-    }
-    let (action, label) = match current {
-        Some(_) => ("Edit", format!("Edit the keyword for {name}")),
-        None => ("Add", format!("Add a keyword for {name}")),
+    let label = match current {
+        Some(value) => format!("Edit the keyword for {name}: {value}"),
+        None => format!("Add a keyword for {name}"),
     };
-    let edit = Button::new(action)
+    let value = current.unwrap_or("Add keyword").to_owned();
+    let edit = Button::new(value.clone())
+        .label_with(move |font, ink| {
+            text(value)
+                .key("label")
+                .font(font)
+                .color(ink)
+                .shrink()
+                .single_line()
+                .truncate()
+        })
+        .control_size(elaris_ui_kit::ControlSize::Small)
         .variant(ButtonVariant::Neutral)
         .on_press_tx(move |state: &mut AppState, tx| {
             state.edit_search_keyword(engine);
@@ -137,7 +130,13 @@ fn keyword(cx: &PageContext, engine: SearchEngine) -> El {
         })
         .build(&cx.kit)
         .key(format!("search-keyword-edit-{key}"))
+        .max_w(theme::PAGE_CONTROL_WIDTH / 2.0)
+        .help(&label)
+        .description(KEYWORDS.description)
         .label(label);
+    if let SearchEngine::Custom(index) = engine {
+        return custom_engine(cx, index, edit).key(format!("search-keyword-{key}"));
+    }
     row()
         .key(format!("search-keyword-{key}"))
         .w_full()
@@ -151,7 +150,6 @@ fn keyword(cx: &PageContext, engine: SearchEngine) -> El {
                 .truncate()
                 .help_when_truncated(name),
         )
-        .child(detail)
         .child(edit)
 }
 
@@ -204,16 +202,8 @@ fn alert(cx: &PageContext, error: &str) -> El {
         .role("alert")
 }
 
-fn custom_engines(cx: &mut PageContext) -> El {
-    let mut rows: Vec<El> = (0..cx.state.settings.custom_search_engines.len())
-        .map(|index| custom_engine(cx, index))
-        .collect();
-    rows.push(add_engine(cx));
-    section("Custom engines", "Sites you search", cx.theme, rows)
-}
-
 /// One of the user's engines: its name and address, and a button that removes it.
-fn custom_engine(cx: &PageContext, index: usize) -> El {
+fn custom_engine(cx: &PageContext, index: usize, edit: El) -> El {
     let engine = &cx.state.settings.custom_search_engines[index];
     let remove = controls::icon_button(
         &format!("search-engine-remove-{}", engine.key()),
@@ -229,7 +219,7 @@ fn custom_engine(cx: &PageContext, index: usize) -> El {
         .color(cx.theme.text_muted)
         .single_line()
         .truncate();
-    setting_with(cx, engine.name(), address, remove).key(format!("search-engine-{}", engine.key()))
+    setting_with(cx, engine.name(), address, actions([edit, remove]))
 }
 
 /// The form that adds an engine: a name, an address with %s for the query, and Add.
@@ -243,7 +233,7 @@ fn add_engine(cx: &PageContext) -> El {
         "Search engine name",
         "Example Search",
         |state| &mut state.search_engine_form.name,
-        |state, _| state.add_search_engine(),
+        AppState::add_search_engine_with_toast,
     );
     let url = text_field(
         theme,
@@ -252,7 +242,7 @@ fn add_engine(cx: &PageContext) -> El {
         "Search engine address",
         "https://example.com/search?q=%s",
         |state| &mut state.search_engine_form.url,
-        |state, _| state.add_search_engine(),
+        AppState::add_search_engine_with_toast,
     );
     let keyword = text_field(
         theme,
@@ -261,7 +251,7 @@ fn add_engine(cx: &PageContext) -> El {
         "Search engine keyword, optional",
         "@ex",
         |state| &mut state.search_engine_form.keyword,
-        |state, _| state.add_search_engine(),
+        AppState::add_search_engine_with_toast,
     );
     let add = Button::new("Add Engine")
         .disabled(form.name.text.trim().is_empty() || form.url.text.trim().is_empty())
@@ -302,7 +292,7 @@ fn add_engine(cx: &PageContext) -> El {
     .font(type_::BODY)
     .color(theme.text_muted)
     .wrap();
-    let form = col()
+    col()
         .w_full()
         .gap(theme::PAGE_ROW_PADDING)
         .child(
@@ -312,6 +302,5 @@ fn add_engine(cx: &PageContext) -> El {
                 .child(row_title(ADD_ENGINE.title, theme))
                 .child(detail),
         )
-        .child(control);
-    marked(cx, ADD_ENGINE.key(), form)
+        .child(control)
 }

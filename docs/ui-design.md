@@ -267,7 +267,7 @@ Native pages share the components in `src/ui/components/widgets.rs`.
 | Widget | Use |
 |---|---|
 | `section` | A tinted frame with an icon, a heading and an inset group |
-| `section_frame`, `section_heading` | The same treatment for a custom heading with a hint, action or column labels |
+| `section_frame`, `section_heading` | A frame and heading for native pages with icons or column labels |
 | `rows` | A grouped surface of padded rows divided by inset hairlines; its height eases as rows are added or removed |
 | `setting`, `setting_with` | A title, description and trailing control; the control drops under the copy in compact panes |
 | `actions` | Several buttons as one control |
@@ -280,12 +280,15 @@ Native pages share the components in `src/ui/components/widgets.rs`.
 
 Each category in `src/ui/internal/settings/` registers its navigation item, summary, entries
 and section builder in `CATEGORIES`. Search and the screenshot suite both read this registry.
-Use the category summary for both the heading’s accessible description and any row that
-opens that page. `row::page_link` opens another category in the same tab, so Back returns
-to the original page. Use it only for a task people look for on this page, such as
-importing data from General, not to repeat the navigation. Give a section a short hint
-about what its controls affect, or pass an empty hint if a caption or the controls already
-explain it.
+The category summary describes its heading to assistive technology. Keep navigation in
+the sidebar and search. Use the shared Settings section frame for each group. Its heading
+contains a short title and, when useful, an action such as **New Space**. Keep icons in
+the navigation. Place status and warnings beside the controls they explain.
+
+Inside the rounded panel, align labels on the left and controls on the right. Compact panes
+stack wider controls below their labels. Use segments for two or three mutually exclusive
+options, a dropdown for longer lists and wrapping chips for independent selections. Keep
+descriptions for consequences such as signing out or restarting the browser.
 
 Put common choices first, followed by their dependent options and exceptions. Keep
 resets at the end. Use sentence case for rows and short verb-led button labels such as
@@ -328,13 +331,12 @@ The native host follows the row’s presented frame and opacity. Its off-state b
 uses the same `layer_04` colour as the kit track, including on pale onboarding panels.
 Give each switch a stable ID; the page supplies the split-pane prefix. Both paths
 read live state and use the same setter. In settings, `widgets::switch_setting`
-keeps the label beside the switch, with the explanation available on hover and to assistive
-technology. Keep warnings and changing status visible in the group. `widgets::padded_rows`
-owns the row insets and aligns the dividers with the content.
+keeps the label beside the switch and exposes its optional explanation on screen and to
+assistive technology. `widgets::padded_rows` owns the row insets and aligns the dividers with the content.
 
-Use `widgets::preview_choice` for illustrated radio options. Give each option an equal
-share of the row and use `CUSTOMIZE_TILE_GAP` between options and rows. The frame
-reserves its selection border even when unchecked so changing the selection never
+Use `visual::option` for illustrated radio options. Give each option an equal
+share of the row. An accent border marks the selection, without a tick. The frame
+reserves that border even when unchecked so changing the selection never
 moves the preview. Run `cargo test --locked --bin elaris spacing_` to check the
 rendered geometry without opening a window. These tests also run in `./elaris check`.
 

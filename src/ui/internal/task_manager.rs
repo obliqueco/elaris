@@ -202,7 +202,7 @@ fn section(
             .font(theme::PAGE_SECTION_TITLE)
             .color(theme.text_muted)
     };
-    let title = widgets::section_heading(glyph, title, "", theme).px(columns.inset());
+    let title = widgets::section_heading(glyph, title, theme).px(columns.inset());
     let metrics = row()
         .child(columns.metric(label("CPU")))
         .child(columns.metric(label("Memory")))

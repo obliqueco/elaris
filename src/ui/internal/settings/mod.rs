@@ -2,7 +2,7 @@
 
 //! The browser's native settings page: a sidebar of categories and search beside the page.
 //!
-//! To add a category, write a module with its [`Entry`] statics, an `ENTRIES` list and a
+//! To add a category, write a module with its [`entry::Entry`] statics, an `ENTRIES` list and a
 //! `sections` function, and list it in [`CATEGORIES`]. Rows are built with [`row::setting`] from an
 //! entry, so search and the page can't disagree.
 
@@ -39,8 +39,7 @@ pub(in crate::ui) use visual::layout_sketch;
 #[cfg(test)]
 mod tests;
 
-use elaris_ui::tok::{space, type_};
-use elaris_ui::{El, Tx, col, text};
+use elaris_ui::{El, Tx, text};
 
 use crate::app::AppState;
 use crate::ui::icons;
@@ -49,7 +48,7 @@ use crate::ui::theme::{self, Theme};
 use super::widgets;
 use super::{PageAction, PageContext};
 use elaris_session::internal::{InternalPage, InternalRoute};
-use entry::{Category, Entry};
+use entry::Category;
 use nav::NavItem;
 
 pub(super) const SCROLL: &str = "settings-scroll";
@@ -253,69 +252,25 @@ pub(super) fn view(cx: &mut PageContext) -> El {
     shell::shell(cx, current)
 }
 
-/// A settings section, keyed by its title so tests and focus can find it. Its rows pad
-/// themselves, so each is a [`row::setting`] or another full row.
-fn section(title: &str, hint: &str, theme: &Theme, rows: impl IntoIterator<Item = El>) -> El {
-    section_content(title, hint, theme, None, settings_rows(theme, rows))
+fn section(title: &str, theme: &Theme, rows: impl IntoIterator<Item = El>) -> El {
+    section_content(title, theme, None, settings_rows(theme, rows))
 }
 
-/// A section introduced by `entry`'s description under its heading, for a group whose rows
-/// share one explanation. `caption` replaces the description when the state has more to say.
-fn captioned_section(
-    cx: &PageContext,
-    title: &str,
-    entry: &Entry,
-    caption: Option<&str>,
-    action: Option<El>,
-    rows: impl IntoIterator<Item = El>,
-) -> El {
-    let caption = text(caption.unwrap_or(entry.description))
-        .font(type_::BODY)
-        .color(cx.theme.text_muted)
-        .wrap();
+fn section_content(title: &str, theme: &Theme, action: Option<El>, content: El) -> El {
+    let label = text(title)
+        .font(theme::PAGE_SECTION_TITLE)
+        .color(theme.text)
+        .role("heading")
+        .wrap_anywhere();
+    let mut heading = widgets::heading_row();
     if let Some(action) = action {
-        let header = widgets::section_heading_captioned(
-            cx,
-            style::section_icon(title),
-            title,
-            caption,
-            action,
-        );
-        let key = entry.key();
-        let glow = row::highlight(cx, &key, [0.0, space::S1])
-            .map(|glow| glow.radius(theme::PAGE_GROUP_RADIUS));
-        // The sidebar targets section/section-heading, while search targets the entry inside it.
-        let heading = col()
-            .key("section-heading")
-            .w_full()
-            .child(header.key(key).children(glow));
-        return widgets::section_frame(cx.theme)
-            .key(format!("{SECTION_PREFIX}{title}"))
-            .child(heading)
-            .child(settings_rows(cx.theme, rows));
+        heading = heading.flex_wrap().child(label.grow(1.0)).child(action);
+    } else {
+        heading = heading.child(label.w(0.0).grow(1.0));
     }
-    section_content(
-        title,
-        "",
-        cx.theme,
-        None,
-        col()
-            .w_full()
-            .gap(theme::PAGE_ROW_PADDING)
-            .child(row::marked(cx, entry.key(), caption).px(theme::PAGE_GROUP_PADDING))
-            .child(settings_rows(cx.theme, rows)),
-    )
-}
-
-fn section_content(title: &str, hint: &str, theme: &Theme, action: Option<El>, content: El) -> El {
-    let glyph = style::section_icon(title);
-    let header = match action {
-        Some(action) => widgets::section_heading_with(glyph, title, action, theme),
-        None => widgets::section_heading(glyph, title, hint, theme),
-    };
     widgets::section_frame(theme)
         .key(format!("{SECTION_PREFIX}{title}"))
-        .child(header)
+        .child(heading)
         .child(content)
 }
 

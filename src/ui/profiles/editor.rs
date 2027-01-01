@@ -3,11 +3,11 @@
 use crate::app::AppState;
 use crate::ui::components::widgets;
 use crate::ui::{
-    icons, spaces,
+    spaces,
     theme::{self, Theme},
 };
 use elaris_ui::{
-    Align, Color, El, TextStyle, col, el, icon, row, text,
+    Align, El, TextStyle, col, el, row, text,
     tok::{space, type_},
 };
 use elaris_ui_kit::{Button, ButtonVariant};
@@ -64,11 +64,9 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         let dot = el()
             .size(20.0, 20.0)
             .radius(10.0)
-            .center()
             .fill(theme::accent_color(color))
-            .a11y_hidden()
-            .children(selected.then(|| icon(&icons::CHECK, 12.0).color(Color::WHITE)));
-        let swatch = el()
+            .a11y_hidden();
+        let mut swatch = el()
             .key(format!("container-{}", color.config_key()))
             .role("radio")
             .label(color.label())
@@ -88,6 +86,9 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
                 }
             })
             .child(dot);
+        if selected {
+            swatch = swatch.border(2.0, theme::accent_color(color));
+        }
         colors = colors.child(swatch);
     }
     let grid = spaces::icon_picker::container_grid(state, theme);

@@ -7,8 +7,8 @@
 
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{
-    Align, El, GrowthSpec, Icon, Key, ScrollSpec, Span, TextEdit, Tx, col, el, icon, rich, row,
-    text, text_input,
+    Align, El, GrowthSpec, Icon, Key, ScrollSpec, TextEdit, Tx, col, el, icon, row, text,
+    text_input,
 };
 use elaris_ui_kit::{Kit, ScrollBar};
 
@@ -17,73 +17,6 @@ use crate::ui::theme::{self, Theme};
 
 use crate::ui::components::rule::hairline;
 use crate::ui::internal::PageContext;
-
-pub(crate) fn preview_choice(
-    theme: &Theme,
-    key: String,
-    label: &str,
-    selected: bool,
-    (index, count): (usize, usize),
-    preview: El,
-) -> El {
-    let tick = selected.then(|| {
-        el().size(theme::ICON, theme::ICON)
-            .radius(theme::ICON / 2.0)
-            .fill(theme.accent)
-            .center()
-            .child(
-                icon(&crate::ui::icons::CHECK, theme::ICON - space::S1)
-                    .color(elaris_ui::Color::WHITE),
-            )
-            .a11y_hidden()
-    });
-    let radius = theme::FIELD_RADIUS + theme::SELECTED_BORDER;
-    let frame = col()
-        .key("frame")
-        .w_full()
-        .radius(radius)
-        .continuous_corners()
-        .padding(theme::SELECTED_BORDER)
-        .border(
-            theme::SELECTED_BORDER,
-            if selected {
-                theme.accent
-            } else {
-                elaris_ui::Color::TRANSPARENT
-            },
-        )
-        .child(preview);
-    col()
-        .key(key)
-        .role("radio")
-        .label(label)
-        .checked(selected)
-        .position_in_set(index + 1, count)
-        .focusable(true)
-        .focus_selected(selected)
-        .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
-        .radius(radius)
-        .hover(theme.hover)
-        .press(theme.press)
-        .gap(space::S1)
-        .child(frame)
-        .child(
-            row().w_full().center().gap(space::S1).children(tick).child(
-                text(label)
-                    .font(type_::LABEL)
-                    .color(if selected {
-                        theme.text
-                    } else {
-                        theme.text_muted
-                    })
-                    .shrink()
-                    .min_w(0.0)
-                    .single_line()
-                    .truncate()
-                    .a11y_hidden(),
-            ),
-        )
-}
 
 /// Makes a floating panel take the clicks that land on it. Elements only catch the pointer
 /// through a handler, so without one a click on a popover's padding or text would fall through
@@ -102,7 +35,7 @@ pub(crate) fn section(
 ) -> El {
     section_frame(theme)
         .key(key)
-        .child(section_heading(glyph, title, "", theme))
+        .child(section_heading(glyph, title, theme))
         .child(content)
 }
 
@@ -138,93 +71,13 @@ fn heading_icon(glyph: &'static Icon, theme: &Theme) -> El {
         .a11y_hidden()
 }
 
-pub(crate) fn section_heading(glyph: &'static Icon, title: &str, hint: &str, theme: &Theme) -> El {
-    let heading = if hint.is_empty() {
-        text(title)
-            .font(theme::PAGE_SECTION_TITLE)
-            .color(theme.text)
-    } else {
-        rich(
-            format!("{title}   →   {hint}"),
-            vec![
-                Span::new(0, title.len())
-                    .bold()
-                    .size(theme::PAGE_SECTION_TITLE.size)
-                    .color(theme.text),
-                Span::new(title.len(), title.len() + "   →   ".len()).color(theme.icon.alpha(0.55)),
-            ],
-        )
-        .font(type_::BODY)
-        .color(theme.text_muted)
-        .label(title)
-        .description(hint)
-    };
+pub(crate) fn section_heading(glyph: &'static Icon, title: &str, theme: &Theme) -> El {
+    let heading = text(title)
+        .font(theme::PAGE_SECTION_TITLE)
+        .color(theme.text);
     heading_row()
         .child(heading_icon(glyph, theme))
         .child(heading.wrap_anywhere().role("heading").w(0.0).grow(1.0))
-}
-
-/// [`section_heading`] with `action` at its end, or below a title it has no room beside.
-pub(crate) fn section_heading_with(
-    glyph: &'static Icon,
-    title: &str,
-    action: El,
-    theme: &Theme,
-) -> El {
-    let title = text(title)
-        .font(theme::PAGE_SECTION_TITLE)
-        .color(theme.text)
-        .wrap_anywhere()
-        .role("heading")
-        .shrink();
-    heading_row()
-        .py(space::S2)
-        .flex_wrap()
-        .justify_between()
-        .child(
-            row()
-                .shrink()
-                .gap(space::S2)
-                .center_y()
-                .child(heading_icon(glyph, theme))
-                .child(title),
-        )
-        .child(action)
-}
-
-/// [`section_heading`] with `caption` under it and `action` beside both, laid out as a
-/// [`setting_with`] row is. The title and caption sit where they do without an action.
-pub(crate) fn section_heading_captioned(
-    cx: &PageContext,
-    glyph: &'static Icon,
-    title: &str,
-    caption: El,
-    action: El,
-) -> El {
-    let copy = col()
-        .min_w(0.0)
-        .child(section_heading(glyph, title, "", cx.theme))
-        .child(caption.px(theme::PAGE_GROUP_PADDING));
-    if cx.compact {
-        col()
-            .w_full()
-            .pb(theme::PAGE_ROW_PADDING)
-            .gap(theme::PAGE_ROW_PADDING)
-            .child(copy.w_full())
-            .child(
-                row()
-                    .w_full()
-                    .px(theme::PAGE_GROUP_PADDING)
-                    .child(action.shrink()),
-            )
-    } else {
-        row()
-            .w_full()
-            .center_y()
-            .pr(theme::PAGE_GROUP_PADDING)
-            .child(copy.grow(1.0).pb(theme::PAGE_ROW_PADDING))
-            .child(action)
-    }
 }
 
 /// The rounded surface that groups a native page's rows.

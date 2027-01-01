@@ -59,6 +59,7 @@ const SPACE_THEME: Entry = Entry::new(
     "Remove space theme",
     "Restore the default window effects for this Space.",
 )
+.row_title("Space theme")
 .keywords(&["reset", "customize", "tint", "blur", "grain"])
 .when(|state| state.own_space_theme().is_some());
 const GLASS: Entry = Entry::new(
@@ -76,44 +77,29 @@ const GLASS_STYLE: Entry = Entry::new(
 )
 .keywords(&["frosted", "liquid"])
 .when(glass_style_shown);
-const TRANSPARENCY: Entry = Entry::new(
-    "glass-transparency",
-    "Transparency",
-    "Higher values show more of the desktop.",
-)
-.keywords(&["opacity", "tint", "glass"])
-.when(glass_on);
+const TRANSPARENCY: Entry = Entry::new("glass-transparency", "Transparency", "")
+    .keywords(&["opacity", "tint", "glass", "desktop"])
+    .when(glass_on);
 const GRAIN: Entry = Entry::new(
     "grain",
     "Grain",
     "Add a subtle paper-like texture to the window.",
 )
-.keywords(&["noise", "texture"]);
-const GRAIN_INTENSITY: Entry = Entry::new(
-    "grain-intensity",
-    "Grain intensity",
-    "Higher values make the texture more visible.",
-)
-.keywords(&["noise", "strength"])
-.when(grain_intensity_shown);
+.keywords(&["noise", "texture", "grain intensity", "strength"]);
 const UI_SCALE: Entry = Entry::new(
     "ui-scale",
     "UI scale",
     "Resize tabs, menus and controls without changing website zoom.",
 )
 .keywords(&["interface", "size", "scaling", "accessibility", "density"]);
-const FONT: Entry = Entry::new(
-    "font",
-    "Interface font",
-    "Change the font in tabs and menus without affecting websites.",
-)
-.keywords(&["typeface", "text", "family"]);
+const FONT: Entry = Entry::new("font", "Interface font", "")
+    .keywords(&["typeface", "text", "family", "tabs", "menus", "websites"]);
 const REDUCE_MOTION: Entry = Entry::new(
     "reduce-motion",
     "Reduce motion",
     "Turn off most animations and transitions in Elaris.",
 )
-.keywords(&["animation", "transitions", "accessibility"]);
+.keywords(&["animation", "animations", "transitions", "accessibility"]);
 
 const COLOURS_DOT: f32 = 22.0;
 
@@ -171,15 +157,6 @@ fn glass_style_shown(state: &AppState) -> bool {
     glass_on(state) && state.own_space_theme().is_none_or(|mix| mix.noise_only)
 }
 
-fn grain_on(state: &AppState) -> bool {
-    state.space_grain().0
-}
-
-/// A space theme's grain is off at 0%, so its slider stays: hiding it would end a drag to 0%.
-fn grain_intensity_shown(state: &AppState) -> bool {
-    grain_on(state) || state.own_space_theme().is_some()
-}
-
 pub(super) const ENTRIES: &[&Entry] = &[
     &SPACE_COLOURS,
     &UI_SCALE,
@@ -191,7 +168,6 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &GLASS_STYLE,
     &TRANSPARENCY,
     &GRAIN,
-    &GRAIN_INTENSITY,
     &PAGE_STYLE,
     &FORCE_DARK,
 ];
@@ -222,7 +198,6 @@ fn page(cx: &mut PageContext) -> El {
     let styles = visual::group("page-style-options", PAGE_STYLE.title, styles);
     section(
         "Websites",
-        "Page borders and dark mode",
         theme,
         [
             visual::setting(cx, &PAGE_STYLE, state.connected_tabs().then_some("Connected tabs require edge-to-edge pages. Turn off “Connect tabs to the toolbar” in Tabs & sidebar to change the page style."), styles),
@@ -265,6 +240,7 @@ fn glass_rows(cx: &mut PageContext) -> Vec<El> {
             "transparency-slider",
             move |state| owner.transparency(state),
             move |state, value| owner.set_transparency(state, value),
+            move |state| owner.begin_transparency_drag(state),
         );
         let control = control.key(owner.key("transparency"));
         rows.push(setting(cx, &TRANSPARENCY, control));
@@ -294,54 +270,34 @@ fn material(cx: &mut PageContext) -> El {
     let state = cx.state;
     let mut rows = glass_rows(cx);
     let owner = state.grain_owner();
-    let key = owner.key(GRAIN.id);
-    let grain = cx.switch(&key, GRAIN.title, grain_on, move |state, next, tx| {
-        if state.grain_owner() == owner {
-            state.set_space_grain_enabled(next);
-            tx.animated();
-        }
-    });
-    rows.push(toggle(cx, &GRAIN, grain));
-    if grain_intensity_shown(state) {
-        let control = material_slider(
-            cx,
-            &GRAIN_INTENSITY,
-            "grain-slider",
-            move |state| owner.grain(state).1,
-            move |state, value| owner.set_grain(state, value),
-        );
-        rows.push(setting(
-            cx,
-            &GRAIN_INTENSITY,
-            control.key(owner.key("grain")),
-        ));
-    }
+    let control = material_slider(
+        cx,
+        &GRAIN,
+        "grain-slider",
+        move |state| owner.grain(state),
+        move |state, value| owner.set_grain(state, value),
+        move |state| owner.begin_grain_drag(state),
+    );
+    rows.push(super::row::described(
+        cx,
+        &GRAIN,
+        "",
+        control.key(owner.key("grain")),
+    ));
     if let Some(mix) = state.own_space_theme() {
         let reset = settings_button("Remove Space Theme")
             .on_press(|s: &mut AppState| s.set_space_theme(None))
             .build(&cx.kit);
-        super::captioned_section(
-            cx,
-            "Window effects",
-            &SPACE_THEME,
-            Some(if mix.noise_only {
-                "This Space uses its own grain. Grain changes below apply only here."
-            } else if glass_on(state) {
-                "This Space has its own colours. Changes below apply only here, and higher transparency also fades the colours."
-            } else {
-                "This Space has its own colours. Changes below apply only here."
-            }),
-            Some(reset),
-            rows,
-        )
-    } else {
-        let hint = if theme::glass_supported() {
-            "Glass and grain"
+        let scope = if mix.noise_only {
+            "This Space uses its own grain. Grain changes below apply only here."
+        } else if glass_on(state) {
+            "This Space has its own colours. Changes below apply only here, and higher transparency also fades the colours."
         } else {
-            "Texture"
+            "This Space has its own colours. Changes below apply only here."
         };
-        section("Window effects", hint, cx.theme, rows)
+        rows.insert(0, super::row::described(cx, &SPACE_THEME, scope, reset));
     }
+    section("Window effects", cx.theme, rows)
 }
 
 const FONT_SEARCH: &str = "settings-font-search";
@@ -382,11 +338,13 @@ fn interface(cx: &mut PageContext) -> El {
         vec![state.settings.font.clone()]
     };
     let scale = Dropdown::setting(UI_SCALE.id, UI_SCALE.title)
+        .width(super::shell::control_width(cx))
         .options(UI_SCALES.into_iter().map(|n| (n, format!("{n}%"))))
         .current(state.settings.ui_scale)
         .on_choose(AppState::set_ui_scale)
         .build(state, cx.theme, cx.overlays);
     let font = Dropdown::setting(AppState::FONT_PICKER, FONT.title)
+        .width(super::shell::control_width(cx))
         .options(families.into_iter().map(|family| (family.clone(), family)))
         .current(state.settings.font.clone())
         .search(search)
@@ -398,10 +356,9 @@ fn interface(cx: &mut PageContext) -> El {
         .build(state, cx.theme, cx.overlays);
     section(
         "Interface",
-        "Colour, size, font and motion",
         cx.theme,
         [
-            setting(cx, &SPACE_COLOURS, space_colours(cx)),
+            super::row::described(cx, &SPACE_COLOURS, "", space_colours(cx)),
             setting(cx, &UI_SCALE, scale),
             setting(cx, &FONT, font),
             preference(
@@ -435,6 +392,7 @@ fn material_slider(
     key: &'static str,
     get: impl Fn(&AppState) -> u8 + Copy + 'static,
     set: impl Fn(&mut AppState, u8) + Copy + 'static,
+    begin_drag: impl Fn(&mut AppState) + 'static,
 ) -> El {
     let theme = cx.theme;
     let value = get(cx.state).min(100);
@@ -452,12 +410,11 @@ fn material_slider(
         .on_drag(
             move |state: &mut AppState, drag: &mut Drag, _| match drag.phase {
                 Phase::Down => {
-                    drag.data = f32::from(get(state));
+                    begin_drag(state);
                     set(state, slider_value_at(drag.x));
                 }
                 Phase::Move => set_with_haptic(state, slider_value_at(drag.x), get, set),
-                Phase::Up if drag.cancelled() => set(state, drag.data.clamp(0.0, 100.0) as u8),
-                Phase::Up => {}
+                Phase::Up => state.finish_material_drag(drag.cancelled()),
             },
         )
         .child(
@@ -498,10 +455,14 @@ fn material_slider(
         fallback,
         move |state, value, _| set_with_haptic(state, value, get, set),
     );
-    let percent = text(format!("{value}%"))
-        .font(type_::LABEL)
-        .color(theme.text_muted)
-        .a11y_hidden();
+    let percent = text(if key == "grain-slider" && value == 0 {
+        "Off".to_owned()
+    } else {
+        format!("{value}%")
+    })
+    .font(type_::LABEL)
+    .color(theme.text_muted)
+    .a11y_hidden();
     if cx.compact {
         col()
             .gap(theme::PAGE_ROW_COPY_GAP)

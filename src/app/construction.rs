@@ -273,7 +273,6 @@ impl AppState {
             #[cfg(elaris_ui = "macos")]
             site_controls_anchor: None,
             customize: None,
-            space_grain: Default::default(),
             site_controls_page: crate::site_controls::SiteControlsPage::Main,
             site_action_done: None,
             permission_store,
@@ -304,6 +303,7 @@ impl AppState {
             space_swipe_motion: Default::default(),
             pane_menu: None,
             switch_drag: Default::default(),
+            material_drag: None,
             pane_drag: None,
             divider_drag_start: None,
             pane_drag_card: elaris_ui::Live::new([0.0, 0.0]),
@@ -313,7 +313,6 @@ impl AppState {
             settings_search: TextEdit::default(),
             layout_preview: Default::default(),
             expanded_search_groups: Vec::new(),
-            clear_on_quit_expanded: false,
             route_editor: Default::default(),
             site_filter: TextEdit::default(),
             spaces_ui: Default::default(),

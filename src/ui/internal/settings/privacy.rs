@@ -3,8 +3,8 @@
 //! Privacy & security: browsing data, website privacy, content blocking and the privacy notice.
 
 use elaris_core::settings::{BrowsingDataKind, ContentBlockList};
-use elaris_ui::tok::type_;
-use elaris_ui::{El, text};
+use elaris_ui::tok::{space, type_};
+use elaris_ui::{El, col, text};
 use elaris_ui_kit::{Button, ButtonVariant};
 
 use crate::app::{self, AppState};
@@ -72,11 +72,11 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &GPC,
     &blocking::BLOCKING,
     &blocking::MODE,
-    &blocking::UPDATES,
     &blocking::filter(ContentBlockList::EasyList),
     &blocking::filter(ContentBlockList::EasyPrivacy),
     &blocking::filter(ContentBlockList::CookieNotices),
     &blocking::filter(ContentBlockList::Annoyances),
+    &blocking::UPDATES,
     &blocking::AD_SOURCES,
     &blocking::filter(ContentBlockList::German),
     &blocking::filter(ContentBlockList::French),
@@ -121,7 +121,7 @@ fn website_privacy(cx: &mut PageContext) -> El {
             text(value).font(type_::BODY).color(cx.theme.text_muted),
         )
     };
-    section("Website privacy", "All Spaces", cx.theme, [row])
+    section("Website privacy", cx.theme, [row])
 }
 
 fn notice(cx: &mut PageContext) -> El {
@@ -130,12 +130,7 @@ fn notice(cx: &mut PageContext) -> El {
         .on_press_tx(app::open_privacy_notice)
         .build(&cx.kit)
         .key("settings-privacy-notice");
-    section(
-        "Privacy notice",
-        "",
-        cx.theme,
-        [setting(cx, &NOTICE, control)],
-    )
+    section("Privacy notice", cx.theme, [setting(cx, &NOTICE, control)])
 }
 
 fn browsing_data(cx: &mut PageContext) -> El {
@@ -162,55 +157,47 @@ fn browsing_data(cx: &mut PageContext) -> El {
         (None, None) => CLEAR_DATA.description.to_owned(),
     };
     let mut rows = vec![described(cx, &CLEAR_DATA, &description, open)];
-    let expanded = cx.state.clear_on_quit_expanded;
     let chosen = &cx.state.settings.clear_on_quit;
     let summary = if cx.state.previous_quit_cleanup_incomplete() {
-        "The last cleanup may be incomplete. Use Clear Data to try again.".to_owned()
-    } else if expanded {
-        "Elaris clears the selected data when you quit. Force quitting may skip this.".to_owned()
+        "The last cleanup may be incomplete. Use Clear Data to try again."
     } else if chosen.is_empty() {
-        "Off. Choose what to delete when you quit Elaris.".to_owned()
+        "Off. Choose what to delete when you quit Elaris."
     } else {
-        chosen
-            .iter()
-            .map(|kind| kind.label())
-            .collect::<Vec<_>>()
-            .join(", ")
+        "Force quitting may skip cleanup."
     };
-    let choose = Button::new(if expanded {
-        "Hide Options"
-    } else {
-        "Show Options"
-    })
-    .variant(ButtonVariant::Neutral)
-    .on_press(|state: &mut AppState| state.clear_on_quit_expanded = !state.clear_on_quit_expanded)
-    .build(&cx.kit)
-    .key("settings-clear-on-quit-options")
-    .expanded(expanded)
-    .label("Choose what to clear on quit");
-    rows.push(described(cx, &CLEAR_ON_QUIT, &summary, choose));
-    if expanded {
-        rows.extend(clear_on_quit(cx));
-    }
-    section("Browsing data", "Clear now or on quit", cx.theme, rows)
-}
-
-fn clear_on_quit(cx: &mut PageContext) -> [El; 4] {
-    BrowsingDataKind::ALL.map(|kind| {
-        let control = cx.switch(
-            kind.key(),
-            kind.label(),
-            move |s| s.settings.clear_on_quit.contains(&kind),
-            move |state, _, _| state.toggle_clear_on_quit(kind),
-        );
-        widgets::switch_setting(
-            cx,
-            kind.label(),
-            clear_data::description(kind, app::ClearRange::AllTime),
-            control,
+    let chips = BrowsingDataKind::ALL.map(|kind| {
+        let detail = clear_data::description(kind, app::ClearRange::AllTime);
+        super::row::chip(kind.label(), chosen.contains(&kind))
+            .on_press(move |state: &mut AppState| state.toggle_clear_on_quit(kind))
+            .build(&cx.kit)
+            .key(format!("clear-on-quit-{}", kind.key()))
+            .description(detail)
+            .help(detail)
+    });
+    let choices = col()
+        .w_full()
+        .gap(space::S2)
+        .child(widgets::row_title(CLEAR_ON_QUIT.title, cx.theme))
+        .child(
+            text(summary)
+                .font(type_::BODY)
+                .color(cx.theme.text_muted)
+                .wrap(),
         )
-        .key(kind.key())
-    })
+        .child(widgets::actions(chips).w_full().flex_wrap())
+        .children(
+            [BrowsingDataKind::History, BrowsingDataKind::SiteData]
+                .into_iter()
+                .filter(|kind| chosen.contains(kind))
+                .map(|kind| {
+                    text(clear_data::description(kind, app::ClearRange::AllTime))
+                        .font(type_::BODY)
+                        .color(cx.theme.text_muted)
+                        .wrap()
+                }),
+        );
+    rows.push(super::row::marked(cx, CLEAR_ON_QUIT.key(), choices));
+    section("Browsing data", cx.theme, rows)
 }
 
 fn format_data_size(bytes: u64) -> String {

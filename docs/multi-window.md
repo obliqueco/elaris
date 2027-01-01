@@ -84,8 +84,8 @@ marks the collection for normal startup restoration. Private and mini windows ne
 "several": closing the last normal window takes the final-window path even while a private window
 stays open (see [Private browsing](private-browsing.md)).
 
-Favourites and pinned tabs come back with either **On startup** option. With **Open a
-blank window**, the first saved window opens with only those tabs, and each other window that has
+Favourites and pinned tabs come back with either **On startup** option. With **Blank window**,
+the first saved window opens with only those tabs, and each other window that has
 any does the same. **Reopen the pinned page at startup** decides whether they open on their pinned page
 or on the page they were last on.
 
@@ -129,13 +129,12 @@ window.
   window stays on its own page.
 - Open the site controls popover and native File menu in each window; close one window and repeat
   in the remaining window.
-- For the relaunch checks below, set Settings → General → **On startup** to **Restore
-  previous session** (the default).
+- For the relaunch checks below, set Settings → General → **On startup** to **Last session** (the default).
 - Close the final window while it still has tabs, then quit and launch again: that window's tabs
   should restore. On macOS also activate Elaris from the Dock, open a new window with a page, then
   quit with Cmd+Q: only the new window should restore.
 - Close a final window that has no tabs, or only the automatic blank tab, then quit and launch
   again: it restores nothing new and keeps any earlier last-closed window.
 - Quit with multiple windows open and launch again to verify each window and its active tab restore.
-- Pin a tab in each of two windows, choose **Open a blank window**, then quit and launch again: both
+- Pin a tab in each of two windows, choose **Blank window**, then quit and launch again: both
   windows should open with only their pinned tabs.

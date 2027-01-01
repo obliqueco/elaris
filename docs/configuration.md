@@ -235,7 +235,8 @@ choice. The signal is independent of Elaris Shields and does not itself block tr
 
 ## Clear browsing data on quit
 
-Under **Settings → Privacy & security → Clear data on quit**, choose **Show Options**.
+Under **Settings → Privacy & security → Clear data on quit**, select the kinds of data to delete.
+Select a highlighted choice again to keep that data.
 Nothing is selected by default. Spaces that share history use the same selection.
 Elaris clears the selected data for each group you used during the session, even
 if you closed all its windows before quitting. Closing a window alone skips cleanup.
@@ -256,7 +257,7 @@ The available categories are `history`, `site_data`, `cache` and `download_histo
 
 The **Send feedback** button appears in the sidebar on every launch. Closing it hides it until
 you relaunch Elaris. To keep it hidden, turn off **Show the feedback button in the sidebar**
-in **Settings → General → Help & feedback**. You can still send feedback from **Settings → About**.
+in **Settings → About → Help & feedback**. **Send Feedback…** remains available there.
 
 ```toml
 [appearance]
@@ -480,7 +481,8 @@ the page's address and reload.
 
 ## Custom search engines
 
-Settings → Search adds and removes search engines. Each one is saved as a table under
+Use **Add engine…** in **Settings → Search** to add a search engine. Remove a custom engine
+from its row. Each one is saved as a table under
 `[search.engines]`, which you can also write by hand. Select an engine in Settings, the omnibox's
 search engine menu, or `[search].engine`:
 
@@ -516,7 +518,8 @@ up to a space doesn't. Escape, Tab, or Backspace at the start of the query turns
 ordinary text.
 
 The built-in engines start with `@g` (Google), `@b` (Bing), `@ddg` (DuckDuckGo) and `@br` (Brave).
-Settings → Search changes any engine's keyword. Custom engines save theirs in their own table, and
+In **Settings → Search**, select an engine’s keyword or **Add keyword** to edit it.
+Custom engines save theirs in their own table, and
 built-in ones in `[search.keywords]`, where an empty string turns a keyword off:
 
 ```toml

@@ -124,7 +124,6 @@ fn spacing_aligns_switches_and_dialog_actions() {
         let mut trailing = None;
         for key in [
             "setting-confirm-quit",
-            "setting-feedback-button",
             "setting-ask-download-location",
             "setting-hide-idle-downloads",
         ] {
@@ -420,7 +419,7 @@ fn shields_ad_sources_are_individually_selectable_in_settings() {
     let sources = "setting-ad-sources";
     assert_eq!(search("ublock", &ui.state, CATEGORIES)[0].target, sources);
     assert!(rect(&ui, "jump-settings-section-What to block").is_some());
-    assert!(rect(&ui, "jump-settings-section-Ad filter sources").is_none());
+    assert!(rect(&ui, "jump-settings-section-Filter lists").is_some());
     let count = |ui: &Runtime<AppState>, status: &str| {
         ui.elements()
             .iter()
@@ -432,7 +431,7 @@ fn shields_ad_sources_are_individually_selectable_in_settings() {
         state.shields.loaded_ads.insert(AdSource::Brave, 5);
     });
     for source in ["easylist", "ublock", "urlhaus"] {
-        press(&mut ui, &format!("page-switch-0-ad-{source}"));
+        press(&mut ui, &format!("ad-{source}"));
     }
     let brave = BTreeSet::from([AdSource::Brave]);
     assert_eq!(ui.state.settings.content_blocking.ad_sources, brave);
@@ -461,7 +460,7 @@ fn shields_ad_sources_are_individually_selectable_in_settings() {
     assert!(search("ublock", &private, CATEGORIES).is_empty());
     let private = runtime(private);
     assert!(rect(&private, sources).is_none());
-    press(&mut ui, "page-switch-0-ad-brave");
+    press(&mut ui, "ad-brave");
     assert!(ui.state.settings.content_blocking.ad_sources.is_empty());
     press(&mut ui, "restore-ad-sources");
     assert_eq!(
@@ -479,12 +478,15 @@ fn privacy_exposes_filter_matches_and_only_clears_on_quit_by_choice() {
     let hit = search("cookie banners", &ui.state, CATEGORIES).remove(0);
     assert_eq!(hit.target, "setting-easyListCookie");
     assert!(rect(&ui, &hit.target).is_some());
-    let history = "page-switch-0-history";
-    assert!(rect(&ui, history).is_none());
-    click(&mut ui, "settings-clear-on-quit-options");
+    assert!(saved.is_empty());
+    let history = "clear-on-quit-history";
     assert!(rect(&ui, history).is_some());
-    click(&mut ui, "settings-clear-on-quit-options");
-    assert!(rect(&ui, history).is_none());
+    click(&mut ui, history);
+    assert_eq!(
+        ui.state.settings.clear_on_quit,
+        [elaris_core::settings::BrowsingDataKind::History].into()
+    );
+    click(&mut ui, history);
     assert_eq!(ui.state.settings.clear_on_quit, saved);
 }
 
@@ -531,7 +533,7 @@ fn entry_ids_are_unique_across_pages() {
 }
 
 #[test]
-fn search_finds_titles_keywords_and_shortcuts_and_skips_hidden_rows() {
+fn search_finds_titles_keywords_shortcuts_and_grain_intensity() {
     let state = AppState::new(None);
     let first = |query: &str| search(query, &state, CATEGORIES).into_iter().next();
 
@@ -544,16 +546,10 @@ fn search_finds_titles_keywords_and_shortcuts_and_skips_hidden_rows() {
     assert!(shortcut.target.starts_with("shortcut-"));
     assert!(first("zzzz-no-such-setting").is_none());
 
-    // Grain's strength has no row while grain is off, so it can't be a result.
-    let hits = search("grain intensity", &state, CATEGORIES);
-    assert!(
-        hits.iter()
-            .all(|hit| hit.target != "setting-grain-intensity")
+    assert_eq!(
+        search("grain intensity", &state, CATEGORIES)[0].target,
+        "setting-grain"
     );
-    let mut grainy = AppState::new(None);
-    grainy.settings.grain_enabled = true;
-    let hits = search("grain intensity", &grainy, CATEGORIES);
-    assert_eq!(hits[0].target, "setting-grain-intensity");
 }
 
 #[test]
@@ -801,7 +797,9 @@ fn clearing_a_category_filter_leaves_the_other_filters_alone() {
 #[test]
 fn custom_engine_fields_reflow_without_losing_the_address_column() {
     for (width, stacked) in [(640.0, true), (1280.0, false)] {
-        let ui = runtime_sized(settings_state("settings-search"), (width, 1800.0));
+        let mut ui = runtime_sized(settings_state("settings-search"), (width, 1800.0));
+        assert!(rect(&ui, "search-engine-name").is_none());
+        click(&mut ui, "search-engine-toggle");
         let [x, y, w, _] = rect(&ui, "search-engine-name").unwrap();
         let [kx, ky, kw, _] = rect(&ui, "search-engine-keyword").unwrap();
         let [ax, ay, aw, _] = rect(&ui, "search-engine-url").unwrap();
@@ -813,6 +811,36 @@ fn custom_engine_fields_reflow_without_losing_the_address_column() {
             assert!((kx + kw - ax - aw).abs() < 1.0);
         }
     }
+}
+
+#[test]
+fn a_long_search_keyword_stays_inside_its_button() {
+    let mut state = settings_state("settings-search");
+    state
+        .settings
+        .add_custom_search_engine(
+            "Example",
+            "https://example.org/?q=%s",
+            "@averyveryverylongsearchkeywordthatdoesnotfit",
+        )
+        .unwrap();
+    let ui = runtime(state);
+    let key = elaris_core::address::SearchEngine::Custom(0)
+        .config_key(&ui.state.settings.custom_search_engines)
+        .to_owned();
+    let [x, y, w, h] = rect(&ui, &format!("search-keyword-edit-{key}")).unwrap();
+    let inside =
+        |[left, top, _, _]: [f32; 4]| (x..x + w).contains(&left) && (y..y + h).contains(&top);
+    let label = ui
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("label") && inside(element.rect))
+        .unwrap();
+    let [left, _, width, _] = label.rect;
+    assert!(left + width <= x + w, "{left} + {width} past {x} + {w}");
+    assert!(label.text_cut, "long keyword should be truncated");
+    let [text_width, _] = label.text_size.expect("keyword text size");
+    assert!(text_width <= width + 1.0, "{text_width} exceeds {width}");
 }
 
 #[test]
@@ -1171,7 +1199,7 @@ fn sidebar_section_links_stay_still_and_reveal_only_offscreen_groups() {
 
 #[test]
 fn current_sidebar_section_follows_clicks_and_scrolling() {
-    let mut ui = runtime(settings_state("settings-general"));
+    let mut ui = runtime_sized(settings_state("settings-general"), (1280.0, 620.0));
     let selected = |ui: &Runtime<AppState>| {
         ui.elements()
             .into_iter()
@@ -1192,7 +1220,7 @@ fn current_sidebar_section_follows_clicks_and_scrolling() {
     let [x, y, w, h] = rect(&ui, SCROLL).unwrap();
     for (delta, title) in [
         (-150.0, "Downloads"),
-        (-2000.0, "Help & feedback"),
+        (-2000.0, "Spaces"),
         (2000.0, "Browser"),
     ] {
         ui.wheel(x + w / 2.0, y + h / 2.0, delta);
@@ -1324,6 +1352,10 @@ fn an_enter_tap_in_one_frame_reveals_the_selected_setting() {
     ));
     ui.frame(0.016);
     assert!(rect(&ui, "result-setting-feedback-button").is_some());
+    assert_eq!(
+        search("show the send feedback button", &ui.state, CATEGORIES)[0].category,
+        super::ABOUT_CATEGORY
+    );
     let enter = elaris_ui::KeyEvent {
         key: elaris_ui::Key::Enter,
         mods: Default::default(),
@@ -1438,39 +1470,14 @@ fn bookmark_import_returns_an_adjacent_settings_pane_to_the_top() {
 }
 
 #[test]
-fn main_page_links_open_the_destination_and_keep_browser_history() {
-    for width in [640.0, 1280.0] {
-        let mut ui = runtime_sized(settings_state("settings-general"), (width, 860.0));
-        let id = ui.state.browser.active_tab().unwrap().id();
-        let link = "related-settings-bookmarks";
-        if width == 640.0 {
-            ui.update(|_, tx| tx.focus(link, true));
-            ui.frame(0.016);
-            press_key(&mut ui, elaris_ui::Key::Enter);
-            ui.update(|_, tx| assert_eq!(tx.focused(), Some("settings-bookmarks-nav")));
-        } else {
-            click(&mut ui, link);
-        }
-        assert_eq!(ui.state.settings_category(), "settings-bookmarks");
-        assert_eq!(ui.state.browser.active_tab().unwrap().id(), id);
-        assert!(rect(&ui, "setting-import-open-tabs").is_some());
-        ui.update(|state, _| state.browser.go_back(id));
-        ui.frame(0.016);
-        assert_eq!(ui.state.settings_category(), "settings-general");
-    }
-}
-
-#[test]
 fn pages_do_not_repeat_navigation_as_rows() {
     for category in super::settings_categories() {
-        let mut links = keys(&runtime(settings_state(category)));
-        links.retain(|key| key.starts_with("related-"));
-        // Importing is a task people look for in General, so it keeps its row.
-        let expected: &[&str] = match category {
-            "settings-general" => &["related-settings-bookmarks"],
-            _ => &[],
-        };
-        assert_eq!(links, expected, "{category}");
+        assert!(
+            !keys(&runtime(settings_state(category)))
+                .iter()
+                .any(|key| key.starts_with("related-")),
+            "{category}"
+        );
     }
 }
 
@@ -1482,6 +1489,7 @@ fn navigation_and_search_reach_other_pages_at_every_width() {
             ("settings-layout", "tabs & sidebar"),
             ("settings-sites", "site settings"),
             ("settings-about", "about"),
+            ("settings-bookmarks", "bookmarks & import"),
         ] {
             let link = format!("{category}-nav");
             for by_keys in [false, true] {
@@ -1578,7 +1586,11 @@ fn keyboard_section_jump_focuses_the_first_control() {
     ui.update(|_, tx| tx.focus("jump-settings-section-Startup & quitting", true));
     ui.frame(0.016);
     press_key(&mut ui, elaris_ui::Key::Enter);
-    ui.update(|_, tx| assert_eq!(tx.focused(), Some("settings-startup-field")));
+    press_key(&mut ui, elaris_ui::Key::Right);
+    assert_eq!(
+        ui.state.app_setting(|settings| settings.startup),
+        elaris_core::settings::StartupMode::BlankWindow
+    );
 }
 
 #[test]

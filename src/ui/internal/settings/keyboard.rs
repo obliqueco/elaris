@@ -49,12 +49,11 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
         let group = widgets::group(cx.theme)
             .instant_changes()
             .children(widgets::divided_rows(cx.theme, rows));
-        sections.push(super::section_content(heading, "", cx.theme, None, group));
+        sections.push(super::section_content(heading, cx.theme, None, group));
     }
     if sections.len() == 1 {
         sections.push(super::section(
             "Results",
-            "",
             cx.theme,
             [super::row::unmatched(
                 cx,

@@ -6,19 +6,18 @@ use elaris_core::settings::{
     AddressBarPosition, BookmarksBar, CompactToolbarStyle, NewTabPosition, NewTabTarget, PeekClick,
     PinnedClose, SidebarSide, TabLayout,
 };
-use elaris_ui::tok::space;
-use elaris_ui::{El, text};
+use elaris_ui::El;
 use elaris_ui_kit::SegmentedControl;
 
 use crate::app::AppState;
 use crate::ui::components::menu::Dropdown;
 use crate::ui::components::widgets;
 use crate::ui::internal::PageContext;
-use crate::ui::theme;
 
 use super::entry::Entry;
 use super::preview::{self, Part};
 use super::row::{preference, setting};
+use super::shell::control_width;
 
 pub(super) const CATEGORY: &str = "settings-layout";
 const POSITION: Entry = Entry::new("browser-layout", "Tab position (sidebar or top tabs)", "")
@@ -261,7 +260,11 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     vec![layout(cx), tabs(cx), pinned_tabs(cx), links(cx)]
 }
 
-fn section(cx: &PageContext, title: &str, rows: impl IntoIterator<Item = (Part, El)>) -> El {
+fn preview_section(
+    cx: &PageContext,
+    title: &str,
+    rows: impl IntoIterator<Item = (Part, El)>,
+) -> El {
     let theme = cx.theme;
     let rows = rows.into_iter().map(|(part, row)| {
         let mut padded = widgets::padded_row();
@@ -270,28 +273,14 @@ fn section(cx: &PageContext, title: &str, rows: impl IntoIterator<Item = (Part, 
         }
         preview::watch(cx.tab, part, padded.child(row))
     });
-    widgets::section_frame(theme)
-        .key(format!("{}{title}", super::SECTION_PREFIX))
-        .child(
-            widgets::heading_row().child(
-                text(title)
-                    .font(theme::PAGE_SECTION_TITLE)
-                    .color(theme.text)
-                    .role("heading"),
-            ),
-        )
-        .child(
-            widgets::group(theme)
-                .instant_changes()
-                .children(widgets::divided_rows(theme, rows)),
-        )
-}
-
-pub(super) fn control_width(cx: &PageContext) -> f32 {
-    let padding = super::super::layout::inset(cx) + theme::PAGE_GROUP_PADDING + space::S1;
-    cx.theme
-        .widen(272.0)
-        .min(cx.width.max(theme::PAGE_MIN_WIDTH) - 2.0 * padding)
+    super::section_content(
+        title,
+        theme,
+        None,
+        widgets::group(theme)
+            .instant_changes()
+            .children(widgets::divided_rows(theme, rows)),
+    )
 }
 
 fn choice<T: Copy + PartialEq + 'static, const N: usize>(
@@ -433,7 +422,7 @@ fn layout(cx: &mut PageContext) -> El {
             ));
         }
     }
-    section(cx, "Layout", rows)
+    preview_section(cx, "Layout", rows)
 }
 
 fn tabs(cx: &mut PageContext) -> El {
@@ -506,7 +495,7 @@ fn tabs(cx: &mut PageContext) -> El {
         titles
     };
     rows.push((Part::Titles, titles));
-    section(cx, "Tabs", rows)
+    preview_section(cx, "Tabs", rows)
 }
 
 fn pinned_tabs(cx: &mut PageContext) -> El {
@@ -555,7 +544,7 @@ fn pinned_tabs(cx: &mut PageContext) -> El {
             AppState::set_separate_favourites,
         ),
     ];
-    section(
+    preview_section(
         cx,
         "Pinned tabs",
         rows.into_iter().map(|row| (Part::Pins, row)),
@@ -579,5 +568,5 @@ fn links(cx: &mut PageContext) -> El {
         ),
     ];
     let rows = rows.into_iter().chain(super::link_routes::rows(cx));
-    section(cx, "Links", rows.map(|row| (Part::Page, row)))
+    preview_section(cx, "Links", rows.map(|row| (Part::Page, row)))
 }

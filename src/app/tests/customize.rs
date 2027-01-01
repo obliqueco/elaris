@@ -574,7 +574,7 @@ fn the_keyboard_page_records_a_chord_before_it_runs_as_a_shortcut() {
 }
 
 #[test]
-fn the_search_page_lists_custom_engines_with_the_add_form() {
+fn the_search_page_keeps_custom_engines_visible_while_adding_another() {
     let mut state = AppState::new(Some("elaris://settings"));
     state.show_settings_category("settings-search");
     state
@@ -588,13 +588,20 @@ fn the_search_page_lists_custom_engines_with_the_add_form() {
         elaris_ui::Env::new(false, 1.0),
     );
     runtime.frame(0.0);
+    assert!(find(&runtime, "search-engine-url").is_none());
+    let [x, y, w, h] = find(&runtime, "search-engine-toggle").unwrap();
+    runtime.pointer_down(x + w / 2.0, y + h / 2.0);
+    runtime.pointer_up(x + w / 2.0, y + h / 2.0);
+    runtime.frame(0.0);
+    runtime.frame(1.0);
     for key in [
-        "search-engine-kagi",
+        "search-keyword-edit-kagi",
         "search-engine-remove-kagi",
         "search-engine-url",
     ] {
         assert!(find(&runtime, key).is_some(), "{key}");
     }
+    runtime.update(|_, tx| assert_eq!(tx.focused(), Some("search-engine-name")));
 }
 
 #[test]

@@ -2,14 +2,12 @@
 
 //! Content blocking: the ad and tracker blocker, its lists, and the user's own filters.
 
-use elaris_ui::tok::type_;
+use elaris_ui::tok::{space, type_};
 use elaris_ui::{El, Key, ScrollSpec, col, row, text, text_input};
 use elaris_ui_kit::{Button, ButtonVariant, Dialog, ScrollBar, SegmentedControl, TextArea};
 
 use crate::app::AppState;
-use crate::ui::components::widgets::{
-    actions, dialog_actions, setting, setting_with, switch_setting,
-};
+use crate::ui::components::widgets::{actions, dialog_actions, row_title, setting, setting_with};
 use crate::ui::internal::PageContext;
 use crate::ui::theme;
 use elaris_core::settings::{AdSource, ContentBlockList};
@@ -127,7 +125,6 @@ pub(super) fn content_blocking(cx: &mut PageContext) -> El {
     if cx.state.browser.private {
         return section(
             "Elaris Shields",
-            "Private windows",
             cx.theme,
             [described(
                 cx,
@@ -155,11 +152,66 @@ pub(super) fn content_blocking(cx: &mut PageContext) -> El {
             &["Standard", "Aggressive"],
             Some(usize::from(cx.state.settings.content_blocking.aggressive)),
         )
-        .fit()
+        .min_width(super::shell::control_width(cx))
         .label(MODE.title)
         .on_pick(|state: &mut AppState, index, _| state.set_aggressive_shields(index == 1))
         .build(&cx.kit);
         rows.push(entry_row(cx, &MODE, mode));
+    }
+    section("Elaris Shields", cx.theme, rows)
+}
+
+pub(super) fn filter_lists(cx: &mut PageContext) -> Vec<El> {
+    if cx.state.browser.private {
+        return Vec::new();
+    }
+    let mut sections = Vec::new();
+    if blocking_on(cx.state) {
+        let mut lists = Vec::new();
+        let mut regional = Vec::new();
+        for list in ContentBlockList::ALL {
+            let mut entry = filter(list);
+            if matches!(
+                list,
+                ContentBlockList::German | ContentBlockList::French | ContentBlockList::Spanish
+            ) {
+                let selected = cx.state.settings.content_blocking.lists.contains(&list);
+                let choice = super::row::chip(entry.title, selected)
+                    .on_press(move |state: &mut AppState| {
+                        let enabled = state.settings.content_blocking.lists.contains(&list);
+                        state.set_content_blocking_list(list, !enabled);
+                    })
+                    .build(&cx.kit)
+                    .description(entry.description)
+                    .help(entry.description);
+                regional.push(super::row::target(cx, &entry, choice));
+                continue;
+            }
+            if list == ContentBlockList::EasyList
+                && cx.state.settings.content_blocking.ad_sources.is_empty()
+            {
+                entry.description = "No ad filter sources selected.";
+            }
+            let control = cx.switch(
+                entry.id,
+                entry.title,
+                move |s| s.settings.content_blocking.lists.contains(&list),
+                move |state, next, _| state.set_content_blocking_list(list, next),
+            );
+            lists.push(toggle(cx, &entry, control));
+        }
+        sections.push(section("What to block", cx.theme, lists));
+        let mut filters = Vec::new();
+        if (AD_SOURCES.visible)(cx.state) {
+            filters.push(ad_sources(cx));
+        }
+        filters.push(
+            col()
+                .w_full()
+                .gap(space::S2)
+                .child(row_title("Regional filters", cx.theme))
+                .child(actions(regional).w_full().flex_wrap()),
+        );
         let update = Button::new("Update Now")
             .variant(ButtonVariant::Neutral)
             .disabled(!cx.state.browser.engine_ready())
@@ -175,61 +227,22 @@ pub(super) fn content_blocking(cx: &mut PageContext) -> El {
         } else {
             &cx.state.shields.status
         };
-        rows.push(described(cx, &UPDATES, status, update));
-    }
-    section(
-        "Elaris Shields",
-        "Spaces that share this history",
-        cx.theme,
-        rows,
-    )
-}
 
-pub(super) fn filter_lists(cx: &mut PageContext) -> Vec<El> {
-    if cx.state.browser.private {
-        return Vec::new();
-    }
-    let mut lists = Vec::new();
-    let mut regional = Vec::new();
-    if blocking_on(cx.state) {
-        for list in ContentBlockList::ALL {
-            let mut entry = filter(list);
-            if list == ContentBlockList::EasyList
-                && cx.state.settings.content_blocking.ad_sources.is_empty()
-            {
-                entry.description = "No ad filter sources selected.";
-            }
-            let control = cx.switch(
-                entry.id,
-                entry.title,
-                move |s| s.settings.content_blocking.lists.contains(&list),
-                move |state, next, _| state.set_content_blocking_list(list, next),
-            );
-            let group = match list {
-                ContentBlockList::German | ContentBlockList::French | ContentBlockList::Spanish => {
-                    &mut regional
-                }
-                _ => &mut lists,
-            };
-            group.push(toggle(cx, &entry, control));
-        }
-    }
-    let mut sections = Vec::new();
-    if blocking_on(cx.state) {
-        sections.push(section(
-            "What to block",
-            "Built-in filter lists",
+        let status = text(status)
+            .font(type_::LABEL)
+            .color(cx.theme.text_muted)
+            .wrap()
+            .min_w(0.0)
+            .shrink();
+        let header = actions([status, super::row::target(cx, &UPDATES, update)])
+            .flex_wrap()
+            .min_w(0.0)
+            .shrink();
+        sections.push(super::section_content(
+            UPDATES.title,
             cx.theme,
-            lists,
-        ));
-        if (AD_SOURCES.visible)(cx.state) {
-            sections.push(ad_sources(cx));
-        }
-        sections.push(section(
-            "Regional filters",
-            "By language",
-            cx.theme,
-            regional,
+            Some(header),
+            super::settings_rows(cx.theme, filters),
         ));
     }
     if (EXCEPTIONS.visible)(cx.state) {
@@ -245,7 +258,6 @@ pub(super) fn filter_lists(cx: &mut PageContext) -> Vec<El> {
         });
         sections.push(super::section_content(
             EXCEPTIONS.title,
-            "Exceptions",
             cx.theme,
             None,
             marked(cx, EXCEPTIONS.key(), super::settings_rows(cx.theme, rows)),
@@ -269,12 +281,6 @@ fn ad_sources(cx: &mut PageContext) -> El {
             AdSource::Brave => "Brave",
             AdSource::UrlHaus => "URLhaus",
         };
-        let control = cx.switch(
-            &format!("ad-{}", source.config_key()),
-            &format!("{title} ad filters"),
-            move |s| s.settings.content_blocking.ad_sources.contains(&source),
-            move |state, next, _| state.set_ad_source(source, next),
-        );
         let status = if !selected.contains(&source) {
             "Off for Ads".to_owned()
         } else {
@@ -284,10 +290,38 @@ fn ad_sources(cx: &mut PageContext) -> El {
                 Some(n) => format!("{n} lists loaded"),
             }
         };
-        switch_setting(cx, title, &status, control)
+        let control = super::row::chip(title, selected.contains(&source))
+            .on_press(move |state: &mut AppState| {
+                let enabled = state.settings.content_blocking.ad_sources.contains(&source);
+                state.set_ad_source(source, !enabled);
+            })
+            .build(&cx.kit)
+            .key(format!("ad-{}", source.config_key()))
+            .label(format!("{title} ad filters"))
+            .description(&status);
+        col()
+            .gap(space::S1)
+            .child(control)
+            .child(text(status).font(type_::LABEL).color(cx.theme.text_muted))
     });
-    super::captioned_section(cx, AD_SOURCES.title, &AD_SOURCES, None, Some(restore), rows)
-        .key("ad-source-options")
+    let title = actions([row_title(AD_SOURCES.title, cx.theme).grow(1.0), restore])
+        .w_full()
+        .flex_wrap();
+    marked(
+        cx,
+        AD_SOURCES.key(),
+        col()
+            .w_full()
+            .gap(space::S2)
+            .child(title)
+            .child(actions(rows).w_full().flex_wrap())
+            .child(
+                text(AD_SOURCES.description)
+                    .font(type_::BODY)
+                    .color(cx.theme.text_muted)
+                    .wrap(),
+            ),
+    )
 }
 
 /// The user's own lists and rules, which add to the built-in ones.
@@ -365,7 +399,7 @@ pub(super) fn custom_filters(cx: &mut PageContext) -> Option<El> {
             ),
         ])
         .collect();
-    Some(section("Custom filters", "Lists and rules", cx.theme, rows))
+    Some(section("Custom filters", cx.theme, rows))
 }
 
 fn content_blocking_dialog(dialog: crate::app::ContentBlockingDialog, cx: &mut PageContext) {

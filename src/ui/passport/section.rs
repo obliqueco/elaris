@@ -10,7 +10,6 @@ use elaris_ui_kit::{Button, ButtonVariant};
 use super::{MATCHED_CARD, card, editor, light, share};
 use crate::app::AppState;
 use crate::ui::components::widgets;
-use crate::ui::icons;
 use crate::ui::internal::PageContext;
 use crate::ui::theme::{self, Theme};
 
@@ -64,15 +63,9 @@ pub(crate) fn section(cx: &mut PageContext) -> El {
 }
 
 fn section_surface(theme: &Theme, content: El) -> El {
-    widgets::section(
-        "settings-section-Your Passport",
-        &icons::PERSON,
-        "Your Passport",
-        theme,
-        widgets::surface(theme)
-            .padding(theme::PAGE_GROUP_PADDING)
-            .child(content),
-    )
+    widgets::surface(theme)
+        .padding(theme::PAGE_GROUP_PADDING)
+        .child(content)
 }
 
 /// Reserve the card's space and give the inline loader a soft accent pulse.
