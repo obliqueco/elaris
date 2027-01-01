@@ -181,6 +181,28 @@ impl Popups {
         }
     }
 
+    // wl_touch no longer delivers up/cancel once the child surface is gone.
+    #[cfg(target_os = "linux")]
+    fn cancel_orphaned_touches(&mut self, mut deliver: impl FnMut(winit::event::Touch)) {
+        self.touches.retain(|(id, touch)| {
+            if self.panels.iter().any(|p| p.content == (Content::Element { id: *id, passive: false })) { return true; }
+            deliver(winit::event::Touch { phase: winit::event::TouchPhase::Cancelled, ..*touch });
+            false
+        });
+    }
+
+    pub(super) fn clear_panels(&mut self, _app: &mut dyn super::host::WindowApp) {
+        self.panels.clear();
+        self.pending_leave = None;
+        #[cfg(target_os = "linux")]
+        self.cancel_orphaned_touches(|touch| _app.touch(&touch));
+    }
+
+    pub(super) fn reset(&mut self, app: &mut dyn super::host::WindowApp) {
+        self.clear_panels(app);
+        *self = Self::default();
+    }
+
     fn paint(&mut self, event_loop: &ActiveEventLoop, owner: &Arc<Window>, gpu: &Gpu,
              renderer: &mut Renderer, rt: &mut RuntimeCore, wayland: bool) -> Option<()> {
         if !self.dirty {
@@ -251,7 +273,7 @@ impl Host {
 
     pub(in crate::window) fn sync_popups(&mut self, event_loop: &ActiveEventLoop) {
         let Some(win) = self.win.as_ref().filter(|_| self.life.shown() && self.gpu.is_some()) else {
-            self.popups = Popups::default();
+            self.popups.reset(&mut *self.app);
             self.app.rt_mut().set_popup_bounds(None);
             return;
         };
@@ -263,12 +285,14 @@ impl Host {
             let policy = self.exclude_from_capture.or(self.macos_window.exclude_from_capture);
             #[cfg(not(any(target_os = "windows", target_os = "macos")))]
             let policy = self.exclude_from_capture;
-            self.popups = Popups { owner: Some(owner.id()), moved: true, exclude: policy.unwrap_or(false), ..Default::default() };
+            self.popups.reset(&mut *self.app);
+            self.popups.owner = Some(owner.id());
+            self.popups.moved = true;
+            self.popups.exclude = policy.unwrap_or(false);
         }
         if self.popups.minimized || !self.popups.panels.is_empty() || self.popups.dirty && !self.app.rt().paint.popup_rects.is_empty() {
             if win.is_minimized_native() {
-                self.popups.panels.clear();
-                self.popups.pending_leave = None;
+                self.popups.clear_panels(&mut *self.app);
                 self.popups.minimized = true;
                 return;
             }
@@ -315,12 +339,24 @@ impl Host {
         }
         self.popups.dirty = false;
         self.popups.moved = false;
-        // wl_touch no longer delivers up/cancel once the child surface is gone.
         #[cfg(target_os = "linux")]
-        self.popups.touches.retain(|(id, touch)| {
-            if self.popups.panels.iter().any(|p| p.content == (Content::Element { id: *id, passive: false })) { return true; }
-            self.app.touch(&winit::event::Touch { phase: winit::event::TouchPhase::Cancelled, ..*touch });
-            false
-        });
+        self.popups.cancel_orphaned_touches(|touch| self.app.touch(&touch));
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn popup_teardown_cancels_active_touches_once() {
+    use winit::event::{DeviceId, Touch, TouchPhase};
+    let mut popups = Popups::default();
+    let touch = Touch { device_id: DeviceId::dummy(), phase: TouchPhase::Started,
+        location: winit::dpi::PhysicalPosition::new(4., 9.), force: None, id: 7 };
+    popups.track_touch(crate::NodeId(3), touch);
+    popups.track_touch(crate::NodeId(4), Touch { id: 8, ..touch });
+    popups.track_touch(crate::NodeId(4), Touch { id: 8, phase: TouchPhase::Ended, ..touch });
+    let mut events = Vec::new();
+    for _ in 0..2 {
+        popups.cancel_orphaned_touches(|event| events.push(event));
+    }
+    assert_eq!(events, [Touch { phase: TouchPhase::Cancelled, ..touch }]);
 }

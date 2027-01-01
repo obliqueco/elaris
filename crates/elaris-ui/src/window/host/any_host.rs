@@ -174,7 +174,7 @@ impl AnyHost for Host {
         // protocol order while leaving `self.gpu` and `self.app` untouched for fast exit.
         #[cfg(all(unix, not(target_os = "macos")))]
         if self.wayland {
-            self.popups = Default::default();
+            self.popups.reset(&mut *self.app);
             self.idle_inhibit.release();
             self.flush_wayland_external_links(None);
             self.notify_window_released();
