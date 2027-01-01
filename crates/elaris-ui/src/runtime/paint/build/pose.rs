@@ -185,10 +185,9 @@ pub(super) fn flight_cover(
         return None;
     }
     let (pw, ph) = (rect_pt[2] - rect_pt[0], rect_pt[3] - rect_pt[1]);
-    if n.vis.cold.get().is_some_and(|c| c.flight_crop) {
-        // `El::matched_crop`: at its own size, from the leading edge.
+    if let Some([x, y]) = n.vis.cold.get().and_then(|c| c.flight_crop) {
         let k = sc.max(1e-3);
-        Some((k, [0.0, (ph - n.local.h * k) * 0.5]))
+        Some((k, [(pw - n.local.w * k) * x, (ph - n.local.h * k) * y]))
     } else {
         let k = (pw / n.local.w).max(ph / n.local.h).max(1e-3);
         Some((k, [(pw - n.local.w * k) * 0.5, (ph - n.local.h * k) * 0.5]))

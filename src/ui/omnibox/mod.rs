@@ -19,6 +19,6 @@ fn compact_morph(surface: elaris_ui::El) -> elaris_ui::El {
     surface
         .matched("compact-omnibox")
         .matched_motion(super::theme::OMNIBOX_MOTION)
-        .matched_crop()
+        .matched_crop_at(0.5, 0.0)
         .transition(elaris_ui::Transition::none())
 }

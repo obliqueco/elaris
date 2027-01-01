@@ -121,7 +121,6 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme, front
         .child(input)
         .child(results.instant_changes())
         .children(status);
-    // A matched crop centres the contents vertically until the surface reaches full height.
     let contents = if compact && !reduced_motion {
         contents.sequence(elaris_ui::Sequence::new(theme::COMPACT_OMNIBOX_REVEAL))
     } else {

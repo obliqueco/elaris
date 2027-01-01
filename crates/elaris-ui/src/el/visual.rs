@@ -189,7 +189,7 @@ pub struct VisualCold {
     /// go to its first child, the viewport, so what it draws beside that stays whole.
     pub(crate) clip_to_content: bool,
     /// `El::matched_crop`: a matched flight keeps the content at its own size, cropped.
-    pub(crate) flight_crop: bool,
+    pub(crate) flight_crop: Option<[f32; 2]>,
     /// `El::matched_in_place`: a matched flight stays in its destination's paint order and layers.
     pub(crate) flight_in_place: bool,
     /// `El::hold_landing_width`: an animated width change lands its contents and slides them.
@@ -302,7 +302,7 @@ impl Empty for VisualCold {
         instant_motion: false,
         paint_revision: None,
         clip_to_content: false,
-        flight_crop: false,
+        flight_crop: None,
         flight_in_place: false,
         hold_landing: false,
         row_face: None,

@@ -304,3 +304,36 @@ fn compact_address_reverses_when_dismissed_during_expansion() {
     assert_eq!(ui.presented("toolbar-address-bar").unwrap().0, original);
     assert!(ui.presented("omnibox-panel").is_none());
 }
+
+#[test]
+fn compact_address_contents_stay_put_while_the_surface_resizes() {
+    let mut ui = compact_window(false, (1100.0, 640.0));
+    let rect = |ui: &Runtime<AppState>, key| ui.presented(key).unwrap().0;
+    let address = rect(&ui, "compact-address");
+    let navigation = rect(&ui, "toolbar-navigation");
+    click_address(&mut ui);
+    let mut frames = Vec::new();
+    for _ in 0..20 {
+        frames.push(rect(&ui, "omnibox-input-row"));
+        ui.frame(0.016);
+    }
+    let input = rect(&ui, "omnibox-input-row");
+    ui.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    let stationary = |expected: [f32; 4], actual: [f32; 4]| {
+        assert!(
+            (actual[0] - expected[0]).abs() < 1.0 && (actual[1] - expected[1]).abs() < 1.0,
+            "expected {expected:?}, got {actual:?}"
+        );
+    };
+    for _ in 0..20 {
+        ui.frame(0.016);
+        stationary(address, rect(&ui, "compact-address"));
+        stationary(navigation, rect(&ui, "toolbar-navigation"));
+    }
+    for frame in frames {
+        stationary(input, frame);
+    }
+}

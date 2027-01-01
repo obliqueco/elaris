@@ -369,8 +369,13 @@ impl El {
     /// height, cropped to it, rather than scaled to cover it: for a row whose width changes as
     /// it flies, as a tab moving between a titlebar's strip and a sidebar, whose avatar and title
     /// would otherwise scale up or slide off its leading edge.
-    pub fn matched_crop(mut self) -> Self {
-        self.vis.cold_mut().flight_crop = true;
+    pub fn matched_crop(self) -> Self {
+        self.matched_crop_at(0.0, 0.5)
+    }
+    /// Like [`matched_crop`](Self::matched_crop), keeping the same fractional point of the
+    /// content and moving frame together. Use (0.5, 0.0) to expand from the top centre.
+    pub fn matched_crop_at(mut self, x: f32, y: f32) -> Self {
+        self.vis.cold_mut().flight_crop = Some([x, y]);
         self
     }
     /// Keep this [`matched`](Self::matched) element in its destination's paint order and

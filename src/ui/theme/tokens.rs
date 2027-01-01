@@ -76,7 +76,6 @@ pub(crate) const HORIZONTAL_VIEWPORT_RADIUS: f32 = ICON_BUTTON_RADIUS;
 pub(crate) const COMPACT_TOOLBAR_WIDTH: f32 = 480.0;
 pub(crate) const COMPACT_OMNIBOX_REVEAL: &[Beat] = &[
     Beat::new(0.0).opacity(0.0),
-    Beat::new(0.045).opacity(0.0),
     Beat::new(0.15).easing(Easing::EASE_OUT),
 ];
 pub(crate) const COMPACT_OMNIBOX_WIDTH: f32 = 560.0;
