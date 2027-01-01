@@ -150,7 +150,7 @@ fn content(
     col()
         .min_h(0.0)
         .children(header)
-        .child(layout::page_scroll(scroll))
+        .child(layout::page_scroll(scroll, cx, cx.side_nav))
 }
 
 /// A control's width on a page that scrolls sideways once it is narrower than its minimum.

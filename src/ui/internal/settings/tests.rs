@@ -581,7 +581,7 @@ fn page_blur_tracks_hidden_content_at_each_edge() {
     let check = |ui: &mut Runtime<AppState>, offset, top, bottom| {
         ui.update(|_, tx| tx.scroll_to_instant(SCROLL, 0.0, offset));
         ui.frame(0.016);
-        let [_, y, _, height] = rect(ui, SCROLL).unwrap();
+        let [x, y, width, height] = rect(ui, SCROLL).unwrap();
         let mut edges = [0.0_f32; 2];
         for blur in ui
             .instances
@@ -589,10 +589,14 @@ fn page_blur_tracks_hidden_content_at_each_edge() {
             .filter(|i| i.kind() == Some(Kind::BackdropBlur))
         {
             let fade = unpack_fade(blur.fade).0;
-            if blur.rect[1] == y && fade[3] > 0.0 {
+            let radius = -(crate::ui::theme::PAGE_SECTION_RADIUS - 1.0);
+            if fade[3] > fade[1] && blur.rect[1] == y + 1.0 {
+                assert_eq!(blur.radii, [radius, radius, 0.0, 0.0]);
                 edges[0] = edges[0].max(blur.fill[3]);
             }
-            if (blur.rect[1] + blur.rect[3] - y - height).abs() < 0.5 && fade[1] > 0.0 {
+            if fade[1] > fade[3] && (blur.rect[1] + blur.rect[3] - y - height + 1.0).abs() < 0.5 {
+                assert_eq!(blur.radii, [0.0, 0.0, radius, radius]);
+                assert_eq!([blur.rect[0], blur.rect[2]], [x + 1.0, width - 2.0]);
                 edges[1] = edges[1].max(blur.fill[3]);
             }
         }

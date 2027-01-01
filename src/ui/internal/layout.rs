@@ -113,7 +113,7 @@ impl PageLayout {
                 stick_bottom: false,
             })
             .child(centered(header, inset))
-            .child(page_scroll(scroll).min_h(theme::PAGE_MIN_LIST_HEIGHT));
+            .child(page_scroll(scroll, cx, side.is_some()).min_h(theme::PAGE_MIN_LIST_HEIGHT));
         let Some(nav) = side else {
             return detail.key("internal-page").w_full();
         };
@@ -134,27 +134,47 @@ impl PageLayout {
     }
 }
 
+const PANEL_BORDER: f32 = 1.0;
+
 /// Overlap a broad, soft blur with a stronger one close to the edge. Both stay outside
 /// the scrolling content so the masks stay pinned as rows pass underneath.
-pub(super) fn page_scroll(scroll: El) -> El {
+pub(super) fn page_scroll(scroll: El, cx: &super::PageContext, bordered: bool) -> El {
+    // Each strip cuts through the panel clip, so the backdrop needs its own inner corners.
+    let (inset, radius) = if bordered {
+        (PANEL_BORDER, theme::PAGE_SECTION_RADIUS - PANEL_BORDER)
+    } else {
+        (0.0, cx.state.page_radius())
+    };
     let top = Live::new(0.0);
     let bottom = Live::new(0.0);
     let edge = |start: bool, opacity: &Live<f32>| {
+        let corners = if start {
+            [radius, radius, 0.0, 0.0]
+        } else {
+            [0.0, 0.0, radius, radius]
+        };
         let band = |height: f32, sigma: f32| {
-            let (fade_top, fade_bottom) = if start { (0.0, height) } else { (height, 0.0) };
+            let height = height - inset;
+            let (fade_top, fade_bottom) = if start {
+                (space::S2, height)
+            } else {
+                (height, space::S2)
+            };
             el().pin(
-                Some(0.0),
-                start.then_some(0.0),
-                Some(0.0),
-                (!start).then_some(0.0),
+                Some(inset),
+                start.then_some(inset),
+                Some(inset),
+                (!start).then_some(inset),
             )
             .h(height)
-            .clip_fade(0.0, fade_top, 0.0, fade_bottom)
+            .clip_fade(space::S2, fade_top, space::S2, fade_bottom)
             .inert()
             .a11y_hidden()
             .child(
                 el().w_full()
                     .h_full()
+                    .corners(corners)
+                    .continuous_corners()
                     .backdrop_blur(sigma)
                     .live_opacity(opacity),
             )
@@ -235,7 +255,7 @@ pub(super) fn with_sidebar(theme: &Theme, sidebar: El, content: El) -> El {
                         .mix(theme.settings_panel, 0.4)
                         .alpha(1.0),
                 )
-                .border(1.0, theme.separator)
+                .border(PANEL_BORDER, theme.separator)
                 .radius(theme::PAGE_SECTION_RADIUS)
                 .continuous_corners()
                 .clip_rounded(theme::PAGE_SECTION_RADIUS),
