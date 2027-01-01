@@ -151,7 +151,7 @@ fn mark(space: &Space, lit: f32, motion: Spring, cell: f32, reduced: bool, color
     let mark = match crate::ui::spaces::symbol(space.icon.as_deref()) {
         Some(glyph) => {
             let size = theme::ICON.min((cell - 2.0).max(0.0));
-            let glyph = icon(glyph, size).color(color);
+            let glyph = icon(glyph, size).icon_one_color().color(color);
             if reduced {
                 glyph
             } else {

@@ -16,7 +16,7 @@ const PADDING: f32 = 2.0 * theme::ROW_PADDING + theme::MENU_ICON + theme::MENU_I
 
 pub(in crate::ui) fn mark(token: Option<&str>, color: Color) -> El {
     match spaces::symbol(token) {
-        Some(glyph) => icon(glyph, theme::MENU_ICON).color(color),
+        Some(glyph) => icon(glyph, theme::MENU_ICON).icon_one_color().color(color),
         None => el().size(DOT, DOT).radius(DOT / 2.0).fill(color),
     }
 }

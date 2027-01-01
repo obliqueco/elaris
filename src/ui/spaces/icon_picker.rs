@@ -276,6 +276,7 @@ fn button(state: &AppState, editor: &SpaceEditor, theme: &Theme, size: f32) -> E
     let mark = super::symbol(selected).unwrap_or(&icons::IMAGES);
     let ink = theme.text_muted;
     let glyph = icon(mark, size * 0.46)
+        .icon_one_color()
         .key(format!("{focus}-glyph"))
         .color(ink)
         .inert()
@@ -373,7 +374,7 @@ pub(crate) fn panel<S: 'static>(
         let ink = if active { theme.text } else { theme.icon };
         let mark = super::symbol(token).map_or_else(
             || super::dot(theme::ICON, ink),
-            |glyph| icon(glyph, theme::ICON).color(ink),
+            |glyph| icon(glyph, theme::ICON).icon_one_color().color(ink),
         );
         let mark = match kind {
             Grid::Drawer { flying: true } if active => mark,
