@@ -290,6 +290,7 @@ fn container_editor_input_survives_same_frame_dismissal() {
     state.container_editor = Some(crate::app::containers::ContainerEditor {
         profile: elaris_core::context::ProfileId::DEFAULT,
         id: None,
+        copy_extensions: true,
         icon: None,
         url: None,
         name: elaris_ui::TextEdit::default(),
