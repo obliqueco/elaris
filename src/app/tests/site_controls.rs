@@ -1352,3 +1352,35 @@ fn website_keeps_extensions_visible_until_its_buttons_arrive() {
     assert!(ui.find("extension-7").is_some());
     assert!(ui.find("extension-installed-0").is_none());
 }
+
+#[test]
+fn an_open_website_panel_requests_extensions_again_after_engine_restart() {
+    use crate::engine::{Command, Engine};
+    use elaris::ladybird::ExtensionManagement;
+
+    let mut state = AppState::new(Some(ORIGIN));
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.site_permissions_open = true;
+    let mut ui = runtime(state);
+    ui.poll = Some(crate::app::poll);
+    let engine = ui.state.browser.engine().unwrap().clone();
+    let requests = || {
+        fake.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::Extensions(_, generation, _, ExtensionManagement::List) => {
+                    Some(generation)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    ui.frame(0.016);
+    assert_eq!(requests(), [engine.generation()]);
+    engine.fake_restart();
+    ui.frame(0.016);
+    assert_eq!(requests(), [engine.generation()]);
+    ui.frame(0.016);
+    assert!(requests().is_empty());
+}

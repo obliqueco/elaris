@@ -170,6 +170,7 @@ impl AppState {
         if polled.engine_restarted {
             polled.extensions.clear();
             polled.extension_installs.clear();
+            self.extensions_page.listed_for = None;
             self.extensions_page.list = None;
             self.extensions_page.removing = None;
         }
