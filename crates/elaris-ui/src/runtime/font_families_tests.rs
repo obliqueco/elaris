@@ -23,7 +23,11 @@ fn headless_runtimes_keep_async_system_fallbacks_disabled_and_deterministic() {
 fn live_runtime_async_system_fallbacks_wake_relayout_and_preserve_waker_on_replace() {
     let mut rt = Runtime::new(
         (),
-        |_: &(), _| col().child(text("han \u{6F22}")),
+        |_: &(), _| {
+            let font = crate::tok::TextStyle::new(14.0, 400.0)
+                .family(crate::tok::Family::Named("UncachedWakerReplacementProbe"));
+            col().child(text("probe").font(font))
+        },
         (320.0, 120.0),
         Env::new(true, 1.0),
     );
@@ -42,7 +46,7 @@ fn live_runtime_async_system_fallbacks_wake_relayout_and_preserve_waker_on_repla
     }));
     assert!(rt.text.async_fallbacks_enabled());
 
-    // Frame 0: dispatches uncached CJK off-thread without blocking.
+    // Another runtime may have warmed the CJK cache. The unique family still needs a lookup.
     rt.frame(0.0);
     assert_eq!(old_wakes.load(Ordering::SeqCst), 0, "replaced waker must not fire");
 
