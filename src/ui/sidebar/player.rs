@@ -12,6 +12,7 @@ use crate::engine::ViewCommand;
 use crate::tab::{Tab, TabId};
 use crate::ui::components::controls::{icon_button, keyboard_reachable};
 use crate::ui::icons;
+use crate::ui::sidebar::tabs::Speaker;
 use crate::ui::theme::{self, Theme};
 
 const STACK: &str = "sidebar-player";
@@ -220,6 +221,16 @@ fn card(
     } else {
         button("player-play", "Play", &icons::PLAY, PlaybackAction::Play)
     };
+    // A stream that is quiet for now can still be muted, so the button stays.
+    let speaker = Speaker::of(tab).unwrap_or(Speaker::Playing);
+    let mute = icon_button(
+        &key("player-mute"),
+        speaker.label(),
+        speaker.glyph(),
+        size,
+        theme,
+    )
+    .on_press(move |state: &mut AppState| state.browser.toggle_muted(id));
     let controls = row()
         .w_full()
         .center_y()
@@ -240,7 +251,8 @@ fn card(
                 &icons::NEXT_TRACK,
                 PlaybackAction::Next,
             )
-        }));
+        }))
+        .child(mute);
     let padding = theme::SIDEBAR_GAP;
     let player = col()
         .key(format!("player-card-{}", id.raw()))

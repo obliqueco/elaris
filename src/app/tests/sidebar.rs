@@ -35,3 +35,55 @@ fn peeking_runtime(state: AppState) -> elaris_ui::Runtime<AppState> {
     settle(&mut runtime);
     runtime
 }
+
+#[test]
+fn sidebar_player_toggles_mute_without_pausing_or_switching_tabs() {
+    use crate::engine::{Command, Engine, ViewCommand};
+    use elaris::engine_api::Playback;
+    use elaris_ui::{Env, Runtime};
+
+    let mut state = AppState::new(Some("radio.example"));
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let tab = state.browser.active_tab_mut().unwrap();
+    let source = tab.id();
+    tab.set_playback(Some(Playback {
+        playing: true,
+        duration: Some(120.0),
+        ..Default::default()
+    }));
+    let active = state.browser.open_tab("notes.example").unwrap();
+    state.activate(active);
+    state.sidebar.width = crate::ui::theme::SIDEBAR_MIN_WIDTH;
+    let mut runtime = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::new(false, 1.0));
+    settle(&mut runtime);
+    fake.commands.try_iter().for_each(drop);
+
+    for (muted, label) in [(true, "Unmute tab"), (false, "Mute tab")] {
+        let (x, y) = runtime.find("player-mute").unwrap();
+        runtime.pointer_move(x, y);
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        settle(&mut runtime);
+
+        let sent: Vec<_> = fake
+            .commands
+            .try_iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::View(_, ViewCommand::SetMuted(_) | ViewCommand::Playback(_))
+                )
+            })
+            .collect();
+        assert_eq!(sent, [Command::View(source, ViewCommand::SetMuted(muted))]);
+        let button = runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("player-mute"))
+            .unwrap();
+        assert_eq!(button.label.as_deref(), Some(label));
+        assert!(element_rect(&runtime, "player-pause").is_some());
+        assert_eq!(runtime.state.browser.active_tab().unwrap().id(), active);
+    }
+}
