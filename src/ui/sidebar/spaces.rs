@@ -43,13 +43,8 @@ fn ink(at: usize, open: usize, count: usize, position: f32) -> f32 {
     }
 }
 
-/// The centered row of compact space indicators. Absent where spaces are.
-pub(crate) fn dock(
-    state: &AppState,
-    theme: &Theme,
-    room: f32,
-    cx: Option<&mut elaris_ui::Cx<AppState>>,
-) -> Option<El> {
+/// The centered row of space indicators.
+pub(crate) fn dock(state: &AppState, theme: &Theme, room: f32) -> Option<El> {
     if !state.shows_spaces() {
         return None;
     }
@@ -61,14 +56,10 @@ pub(crate) fn dock(
         .iter()
         .any(|entry| crate::ui::spaces::symbol(entry.icon.as_deref()).is_some());
     let width = if icons {
-        let count = spaces.len() as f32;
-        let inset = (room - count * (theme::ICON + 2.0)).clamp(0.0, elaris_ui::tok::space::S2);
-        ((room - inset) / count).min(theme::SPACE_CELL_MAX)
+        room / spaces.len() as f32
     } else {
         cell_width(spaces.len(), room)
     };
-    let height = theme::SPACE_PILL_HEIGHT;
-    let pill_width = (width * spaces.len() as f32 + 16.0).min(room);
     let accent = theme.window_accent_ink();
     let ui = &state.spaces_ui;
     let motion = if ui.swiping() || reduced {
@@ -102,8 +93,8 @@ pub(crate) fn dock(
                 .focusable(true)
                 .hover_group()
                 .w(width)
-                .h(height)
-                .radius(width.min(height) / 2.0)
+                .h(theme::ICON_BUTTON)
+                .radius(width.min(theme::ICON_BUTTON) / 2.0)
                 .center()
                 .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
                 .continuous_corners()
@@ -119,29 +110,12 @@ pub(crate) fn dock(
                 .child(mark(entry, lit, motion, width, reduced, color)),
         );
     }
-    let pill = el()
-        .key("space-pill")
-        .animate_paint_on(state.browser.active_space().raw())
-        .interactive_glass()
-        .press_scale(if reduced { 1.0 } else { 1.055 })
-        .press_motion(Spring::new(0.2, 0.24), theme::SIDEBAR_SETTLE)
-        .size(pill_width, height)
-        .radius(height / 2.0)
-        .fill(theme.window.alpha(0.8))
-        .border(0.5, theme.control_border)
-        .center()
-        .child(radios);
-    let pill = if let Some(cx) = cx {
-        theme.native_glass_panel(cx, true, "space-pill", height / 2.0, pill)
-    } else {
-        pill
-    };
     Some(
         row()
             .key(DOCK)
             .size(room, theme::ICON_BUTTON)
             .center()
-            .child(pill),
+            .child(radios),
     )
 }
 

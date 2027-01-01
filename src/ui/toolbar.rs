@@ -135,17 +135,6 @@ pub(in crate::ui) fn area(
     bar: Bar,
     layer: &mut Vec<El>,
 ) -> Option<El> {
-    area_with_glass(state, theme, area, bar, layer, None)
-}
-
-pub(in crate::ui) fn area_with_glass(
-    state: &AppState,
-    theme: &Theme,
-    area: ToolbarArea,
-    bar: Bar,
-    layer: &mut Vec<El>,
-    mut glass_cx: Option<&mut elaris_ui::Cx<AppState>>,
-) -> Option<El> {
     let items = area_items(state, area, bar);
     let reserved = reserved(state, area);
     let Some(customizing) = &state.toolbar_customize else {
@@ -165,7 +154,7 @@ pub(in crate::ui) fn area_with_glass(
             } else {
                 Some(state.sidebar.width - reserved.unwrap_or_else(|| row_padding(state)))
             };
-            size.dock_width(budget, spacing, minimum_dock, count * theme::SPACE_CELL_MAX)
+            size.dock_width(budget, spacing, minimum_dock, count * theme::ICON_BUTTON)
         } else {
             theme::ICON_BUTTON
         };
@@ -179,8 +168,7 @@ pub(in crate::ui) fn area_with_glass(
                 if item == ToolbarItem::Spaces && docks {
                     return (
                         item,
-                        spaces::dock(state, theme, dock_width, glass_cx.as_deref_mut())
-                            .unwrap_or_else(el),
+                        spaces::dock(state, theme, dock_width).unwrap_or_else(el),
                     );
                 }
                 let slot = (area, index);
@@ -1417,7 +1405,7 @@ mod shortcut_tests {
             Some(minimum_row),
             spacing,
             minimum,
-            16.0 * theme::SPACE_CELL_MAX,
+            16.0 * theme::ICON_BUTTON,
         );
         assert_eq!(dock, minimum);
         assert_eq!(row.dock_width(Some(0.0), spacing, minimum, 384.0), minimum);
