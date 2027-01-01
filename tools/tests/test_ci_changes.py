@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 from tools.elaris_cli import version
 
-
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -140,6 +139,11 @@ class ChangedPathsTests(unittest.TestCase):
                 ("src/platform/windows/mod.rs", False, False, False, True, True),
                 ("crates/elaris-ui/src/platform/win32/taskbar.rs", False, False, False, True, False),
                 ("packaging/windows/honey.ico", False, False, False, True, False),
+                ("tools/ci_rust_cache.py", False, True, False, True, False),
+                ("tools/ci_windows_link.py", False, False, False, True, True),
+                ("tools/elaris_cli/adopt_rune.py", False, True, True, True, True),
+                ("src/platform/windows/ladybird_sessions.cpp", False, False, False, True, True),
+                (".github/actions/rust-path-cache/action.yml", False, True, False, True, False),
                 ("tools/check_windows_executable.py", False, False, False, True, False),
                 (".github/workflows/ladybird-bridge-windows.yml", False, False, False, True, True),
                 ("tools/pgo/pin/linux-x86_64.zip", False, False, False, False, False),
@@ -174,7 +178,18 @@ class ChangedPathsTests(unittest.TestCase):
                 self.assertEqual("skip-native=true" not in output.read_text(), native, path)
                 self.assertEqual("skip-windows=true" not in output.read_text(), windows, path)
                 self.assertEqual("skip-windows-native=true" not in output.read_text(), windows_native, path)
+                if windows_native:
+                    eligible = ("src/platform/windows/mod.rs", "Cargo.lock", "src/engine/runtime.rs", "tools/elaris_cli/adopt_rune.py")
+                    self.assertEqual("windows-link-only=true" in output.read_text(), path in eligible, path)
                 git("rm", "--cached", path)
+            git("add", "src/engine/runtime.rs", "src/platform/windows/ladybird_sessions.cpp")
+            for event in ("push", "pull_request"):
+                output.write_text("")
+                subprocess.run(["bash", "-euc", script], cwd=folder, check=True,
+                               env={**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/heads/main",
+                                    "GITHUB_OUTPUT": str(output)})
+                self.assertNotIn("windows-link-only=true", output.read_text())
+                self.assertNotIn("skip-windows-native=true", output.read_text())
 
     def test_cumulative_changes_on_push_and_pull_request(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -236,7 +251,7 @@ class ChangedPathsTests(unittest.TestCase):
             env = dict.fromkeys(("CHANGES", "SOURCE", "PLATFORMS", "TESTS", "UPDATER"), "success")
             for platform in ("MACOS", "WINDOWS"):
                 results = {"MACOS": "success", "WINDOWS": "success", platform: result, f"SKIP_{platform}": skip}
-                check = subprocess.run([shutil.which("bash") or "bash", "-ec", gate], env={**os.environ, **env, **results})
+                check = subprocess.run([shutil.which("bash") or "bash", "-ec", gate], env={**os.environ, **env, **results}, check=False)
                 self.assertEqual(check.returncode == 0, passed, (platform, result))
 
     def test_shallow_comparison_and_unavailable_base(self):
@@ -265,9 +280,10 @@ class ChangedPathsTests(unittest.TestCase):
                                     "GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/heads/main", "GITHUB_OUTPUT": str(output)})
                 return set(output.read_text().splitlines())
 
-            self.assertEqual(changes(base, "."), {"skip-bridge=true", "skip-updater=true", "skip-framework=true",
-                                                  "skip-macos=true", "skip-native=true", "skip-windows=true", "skip-windows-native=true"})
-            self.assertEqual(changes(base, ".", "push"), {"skip-macos=true", "skip-native=true", "skip-windows=true", "skip-windows-native=true"})
+            platform = {"skip-macos=true", "skip-native=true", "skip-windows=true", "skip-windows-native=true",
+                        "windows-link-only=true"}
+            self.assertEqual(changes(base, "."), platform | {"skip-bridge=true", "skip-updater=true", "skip-framework=true"})
+            self.assertEqual(changes(base, ".", "push"), platform)
             self.assertEqual(changes(base, "bridge", "push"), set())
             for item in ("src/platform/macos/Gallery.swift", "elaris"):
                 self.assertNotIn("skip-framework=true", changes(base, item))

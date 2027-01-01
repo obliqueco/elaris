@@ -82,6 +82,21 @@ are never overwritten by an artifact download. Bare `setup`, `setup --build`, `b
 `run --release` and `bundle` retain their source workflows. `--ui` never downloads an engine
 or prompts for a native build.
 
+### Using T3 Code
+
+The repository's `t3.json` sets up new [T3 Code](https://t3.codes) worktrees for interface work, without checking out Ladybird. Once per computer:
+
+1. Run `./elaris setup --ui` in your clone. The T3 Code setup action does not install system packages.
+2. In T3 Code, open **Settings → Projects → Elaris → Actions** and select **UI setup** from **Import scripts**. Until you do, new worktrees are not set up automatically.
+3. Open **Import scripts** again and select **Check**.
+
+This adds two actions:
+
+- **UI setup** runs when T3 Code creates a worktree, and the agent waits for it to finish. T3 Code skips it when an agent without Full access creates the worktree, so run it yourself in that case.
+- **Check** runs `./elaris check` when you choose it.
+
+For engine work, run `./elaris setup` in that worktree.
+
 ### If setup stops
 
 - Run `./elaris doctor --ui` for the interface or `./elaris doctor` for the full browser. Fix **FAIL** items first. Warnings such as missing hot reload tools do not block a normal build.

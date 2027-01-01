@@ -6,9 +6,13 @@ on:
       native:
         type: boolean
         required: true
+      reuse-link:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   windows:
@@ -36,6 +40,14 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Refresh workspace lockfile version
         run: python -c "from tools.elaris_cli.version import sync_workspace_lockfile; sync_workspace_lockfile()"
+      - uses: ./.github/actions/rust-path-cache
+      - name: Look up a verified Windows import library
+        id: link
+        if: inputs.native && github.run_attempt == '1' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALLOW_REUSE: ${{ inputs.reuse-link && github.event_name == 'pull_request' }}
+        run: python -m tools.ci_windows_link
       - name: Check shared and Windows Rust code
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build and smoke-test the Windows UI package
@@ -86,6 +98,7 @@ jobs:
         env:
           VS_PATH: ${{ steps.toolchain.outputs.vs }}
           VCPKG_MAX_CONCURRENCY: "4"
+          REUSE_LINK: ${{ steps.link.outputs.hit }}
           CARGO_BUILD_JOBS: "3"
         run: |
           $restored = @(Get-ChildItem -LiteralPath $env:VCPKG_ARCHIVES -Recurse -File -Filter *.zip -ErrorAction SilentlyContinue)
@@ -93,6 +106,15 @@ jobs:
           Import-Module "$env:VS_PATH\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $env:VS_PATH -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           $env:Path = "$env:ProgramFiles\LLVM\bin;$env:Path;$env:ProgramFiles\Git\usr\bin"
+          if ($env:REUSE_LINK -eq 'true') {
+            # These are the two sources of elaris_windows_sessions_test. Neither links to Ladybird.
+            clang-cl /nologo /std:c++20 /EHsc /MD /DNOMINMAX /Isrc/platform/windows `
+              bridge/tests/windows_sessions.cpp src/platform/windows/ladybird_sessions.cpp `
+              /Feelaris_windows_sessions_test.exe kernel32.lib
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            .\elaris_windows_sessions_test.exe
+            exit $LASTEXITCODE
+          }
           clang-cl --version | Tee-Object -Variable compiler
           if ($LASTEXITCODE -or -not ($compiler -like "clang version $env:LLVM_VERSION*")) {
             throw "Expected clang-cl $env:LLVM_VERSION after entering the Visual Studio developer shell"
@@ -152,3 +174,12 @@ jobs:
           cargo build --locked --bin elaris --features ladybird-bridge
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/check_windows_executable.py target/debug/elaris.exe packaging/windows/eclipse.ico
+      - name: Share the tested Windows import library
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.link.outputs.name
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.link.outputs.name }}
+          path: build/cpp-ladybird/lib/elaris_ladybird.lib
+          retention-days: 14
+          if-no-files-found: error

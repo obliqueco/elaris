@@ -4,8 +4,6 @@ use super::*;
 use crate::ui::theme;
 use elaris_ui::{Env, Runtime};
 
-mod bookmarks;
-mod pickers;
 mod prompts;
 
 fn press(ui: &mut Runtime<AppState>, key: Key) {

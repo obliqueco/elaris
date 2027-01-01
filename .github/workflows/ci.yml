@@ -29,6 +29,7 @@ jobs:
       skip-macos: ${{ steps.changes.outputs.skip-macos }}
       skip-windows: ${{ steps.changes.outputs.skip-windows }}
       skip-windows-native: ${{ steps.changes.outputs.skip-windows-native }}
+      windows-link-only: ${{ steps.changes.outputs.windows-link-only }}
       skip-native: ${{ steps.changes.outputs.skip-native }}
       skip-codeql: ${{ steps.changes.outputs.skip-codeql }}
       skip-browser: ${{ steps.changes.outputs.skip-browser }}
@@ -101,14 +102,18 @@ jobs:
           bridge_tests=(examples 'tests/ladybird_*')
           native=("${shared_native[@]}" "${bridge_tests[@]}" .github/actions/bridge-runtime .github/actions/release-engine \
             .github/actions/release-setup-macos .github/workflows/ladybird-bridge-macos.yml .github/workflows/release-engine.yml)
-          windows_native=("${shared_native[@]}" src/platform/windows .github/workflows/ladybird-bridge-windows.yml)
+          windows_native=("${shared_native[@]}" src/platform/windows .github/workflows/ladybird-bridge-windows.yml tools/ci_windows_link.py)
           unchanged skip-windows-native "${windows_native[@]}"
           unchanged skip-windows "${windows_native[@]}" "${bridge_tests[@]}" src crates vendor packaging/windows packaging/linux/icons \
             packaging/linux/icons-dev 'assets/brand-kit/apple/Icon Exports/Graphite.png' .clippy.toml clippy.toml \
             .github/workflows/ci.yml .github/actions/ui-package tools/check_windows_executable.py \
+            .github/actions/rust-path-cache tools/ci_rust_cache.py \
             ':(exclude)src/platform/macos' ':(exclude)src/platform/linux' \
             ':(exclude,glob)crates/**/platform/macos/**' ':(exclude,glob)crates/**/platform/linux/**' \
             ':(exclude,glob)crates/**/platform/wayland/**' ':(exclude,glob)crates/**/platform/x11/**'
+          # Rust and UI framework maintenance can relink. Mixed native changes still build from source.
+          unchanged windows-link-only "${windows_native[@]}" ':(exclude)Cargo.lock' ':(exclude)Cargo.toml' \
+            ':(exclude)build.rs' ':(exclude,glob)src/**/*.rs' ':(exclude)tools/elaris_cli/adopt_rune.py'
           unchanged skip-native "${native[@]}"
           # Shared Rust can break the Mac build without changing a platform guard.
           unchanged skip-macos "${native[@]}" src crates vendor packaging/macos \
@@ -164,9 +169,13 @@ jobs:
   windows:
     needs: changes
     if: needs.changes.outputs.skip-windows != 'true'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ladybird-bridge-windows.yml
     with:
       native: ${{ needs.changes.outputs.skip-windows-native != 'true' }}
+      reuse-link: ${{ needs.changes.outputs.windows-link-only == 'true' }}
 
   check:
     name: Check (${{ matrix.os }})

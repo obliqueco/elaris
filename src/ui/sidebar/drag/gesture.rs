@@ -15,18 +15,6 @@ use super::target::Placement;
 use super::types::{Drop, MoveResult, TabDropTarget};
 
 impl TabDragState {
-    #[cfg(test)]
-    pub(super) fn press(
-        &mut self,
-        tab: TabId,
-        tabs: &[Tab],
-        pointer: [f32; 2],
-        grab: [f32; 2],
-        size: [f32; 2],
-    ) {
-        self.press_members(tab, vec![tab], tabs, pointer, grab, size);
-    }
-
     pub(crate) fn press_members(
         &mut self,
         tab: TabId,

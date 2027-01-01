@@ -61,7 +61,7 @@ def identity(files: list[Path]) -> str:
 
 def outputs(files: list[Path]) -> Iterator[str]:
     """Keep consumers of patched crates with their inputs, not just in a potentially older registry cache."""
-    yield str(STAMP)
+    yield STAMP.as_posix()
     names = {p.parent.name for p in files if p.name == "Cargo.toml" and len(p.parts) == 3}
     for name in sorted(names.union(PATCH_CONSUMERS)):
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
@@ -83,17 +83,23 @@ def restore(key: str, files: list[Path]) -> None:
         raise ValueError("incomplete input timestamps")
     if not all(type(t) is int and 0 < t <= path.stat().st_mtime_ns for path, t in zip(files, times)):
         raise ValueError("invalid input timestamps")
+    # Windows cannot set timestamps with follow_symlinks=False. Recheck the paths before any writes.
+    follow = os.utime not in os.supports_follow_symlinks
+    if follow and any(path.resolve() != path.absolute() for path in files):
+        raise ValueError("redirected dependency path")
     for path, timestamp in zip(files, times):
-        os.utime(path, ns=(path.stat().st_atime_ns, timestamp), follow_symlinks=False)
+        os.utime(path, ns=(path.stat().st_atime_ns, timestamp), follow_symlinks=follow)
 
 
 def main() -> None:
-    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_WORKSPACE") != str(Path.cwd()):
+    workspace = os.environ.get("GITHUB_WORKSPACE")
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not workspace or Path(workspace) != Path.cwd():
         return
-    if subprocess.check_output(["git", "status", "--porcelain", "--", *DEPENDENCIES, *CONFIG]):
+    config = (*CONFIG, ".github/workflows/ladybird-bridge-windows.yml") if sys.platform == "win32" else CONFIG
+    if subprocess.check_output(["git", "status", "--porcelain", "--", *DEPENDENCIES, *config]):
         return
     files = dependency_inputs()
-    key = identity(files + tracked(CONFIG))
+    key = identity(files + tracked(config))
     if sys.argv[1:] == ["prepare"]:
         paths = list(outputs(files))
         STAMP.parent.mkdir(exist_ok=True)

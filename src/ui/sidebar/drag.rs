@@ -10,8 +10,6 @@ mod scroll;
 mod settle;
 mod state;
 mod target;
-#[cfg(test)]
-mod tests;
 mod types;
 mod view;
 

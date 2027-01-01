@@ -1,4 +1,4 @@
-"""Fetch a development runtime only from the canonical, successful main producer."""
+"""Fetch verified native artifacts from the canonical main producer."""
 
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ import zipfile
 import zlib
 from pathlib import Path
 
-from . import release_engine as native, ui
+from . import release_engine as native
+from . import ui
 
 REPOSITORY = "obliqueco/elaris"
 REPOSITORY_ID = 1393447642
@@ -20,22 +21,29 @@ MAX_INSTALLED = 3 * MAX_DOWNLOAD
 ERRORS = (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError)
 
 
-def _api(endpoint: str, *, output=None) -> dict | None:
+def _api(endpoint: str, *, output=None) -> dict:
     # Use the caller's existing GitHub CLI login, not repository remotes or custom hosts.
     result = subprocess.run(
         ["gh", "api", "--hostname", "github.com", f"repos/{REPOSITORY}/actions/{endpoint}"],
         env={**os.environ, "GH_PROMPT_DISABLED": "1"}, stdin=subprocess.DEVNULL,
         stdout=output or subprocess.PIPE, stderr=subprocess.PIPE, timeout=600 if output else 15, check=True,
     )
-    return None if output else json.loads(result.stdout)
+    if output is not None:
+        return {}
+    metadata = json.loads(result.stdout)
+    if not isinstance(metadata, dict):
+        raise TypeError("invalid GitHub artifact metadata")
+    return metadata
 
 
-def _successful_attempts(run: dict, target: str) -> set[str]:
+def _successful_attempts(run: dict, target: str | None) -> set[str]:
     """Partial reruns may leave a successful target's upload from a previous attempt."""
     if run["status"] != "completed" or run["conclusion"] not in ("success", "failure"):
         return set()
     if run["conclusion"] == "success" and run["run_attempt"] == 1:
         return {"1"}
+    if target is None:
+        return set()
     jobs = _api(f"runs/{int(run['id'])}/jobs?filter=all&per_page=100")["jobs"]
     expected = f"Ladybird ({target})"
     return {
@@ -46,7 +54,7 @@ def _successful_attempts(run: dict, target: str) -> set[str]:
     }
 
 
-def candidates(identity: str, workflow: str, target: str):
+def candidates(identity: str, workflow: str, target: str | None):
     for artifact in _api(f"artifacts?name={identity}&per_page=10")["artifacts"]:
         source = artifact["workflow_run"]
         if (artifact["name"] != identity or artifact["expired"] or source["head_branch"] != "main"
@@ -103,15 +111,19 @@ def _install(archive: zipfile.ZipFile, files: dict, contents: Path, reserved: fr
         path.symlink_to(link)
 
 
+def download(artifact: dict, path: Path) -> None:
+    with path.open("xb") as stream:
+        _api(f"artifacts/{int(artifact['id'])}/zip", output=stream)
+    if path.stat().st_size != artifact["size_in_bytes"] or f"sha256:{native._hash(path)}" != artifact["digest"]:
+        raise ValueError("GitHub artifact digest mismatch")
+
+
 def fetch(identity: str, candidate: tuple[dict, dict, set[str]], staging: Path, contents: Path,
           reserved: frozenset[str]) -> None:
     artifact, run, attempts = candidate
     ui.info("Downloading Ladybird build from obliqueco/elaris…")
     path = staging.parent / "runtime.zip"
-    with path.open("xb") as stream:
-        _api(f"artifacts/{int(artifact['id'])}/zip", output=stream)
-    if path.stat().st_size != artifact["size_in_bytes"] or f"sha256:{native._hash(path)}" != artifact["digest"]:
-        raise ValueError("GitHub artifact digest mismatch")
+    download(artifact, path)
     with zipfile.ZipFile(path) as archive:
         if archive.getinfo(native.MANIFEST).file_size > 16 * 1024**2:
             raise ValueError("runtime manifest too large")

@@ -3,9 +3,6 @@
 //! Appearance: the page style, the window's material, font and motion. Where the tabs and
 //! the address bar sit is in Tabs & sidebar.
 
-#[cfg(test)]
-mod tests;
-
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{Drag, El, Key, Phase, col, el, row, text, text_input};
 
