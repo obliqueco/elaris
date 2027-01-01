@@ -170,3 +170,28 @@ fn pause_caret_moved_clears_pending_wake_and_stale_attempt_is_ignored() {
     assert_eq!(settled, pause::Pause::Settled);
     assert_eq!(due_eff, Some(pause::Effect::Redraw));
 }
+
+#[test]
+fn learn_bumps_generation_and_known_eviction_rechecks_open_line_words() {
+    let before = generation();
+    learn("elaris_test_word_never_used");
+    assert!(generation() > before);
+
+    WORDS.with_borrow_mut(|w| {
+        *w = Words { generation: generation(), ..Words::default() };
+        for i in 0..MAX_WORDS {
+            w.known.insert(format!("w{i}").into_boxed_str(), Box::new([]));
+        }
+        w.known.insert("w0".into(), Box::new([(0, 2)]));
+    });
+    let _ = by_words("w0 brandnewword", None);
+    WORDS.with_borrow(|w| {
+        if platform::OFF_THREAD {
+            assert!(w.asked.contains("w0"));
+            assert!(w.asked.contains("brandnewword"));
+        } else {
+            assert!(w.known.contains_key("w0"));
+            assert!(w.known.contains_key("brandnewword"));
+        }
+    });
+}

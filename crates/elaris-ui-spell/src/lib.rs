@@ -313,6 +313,13 @@ fn by_words(text: &str, wake: Option<&std::sync::Arc<elaris_ui_core::live::Wake>
         if !fresh.is_empty() {
             if w.known.len() + fresh.len() > MAX_WORDS {
                 w.known.clear();
+                fresh = open
+                    .iter()
+                    .flat_map(|&(_, l, _)| words(l).map(|(_, s)| s))
+                    .filter(|s| !w.asked.contains(*s))
+                    .collect();
+                fresh.sort_unstable();
+                fresh.dedup();
             }
             if platform::OFF_THREAD {
                 w.asked.extend(fresh.iter().map(|&s| Box::<str>::from(s)));
@@ -498,8 +505,9 @@ pub fn suggest(word: &str) -> Vec<String> {
 /// misspelled and clears Rune's thread-local spellcheck cache.
 pub fn learn(word: &str) {
     platform::learn(word);
+    GENERATION.fetch_add(1, Ordering::Relaxed);
     CHECKED.with_borrow_mut(|(_, checked)| checked.clear());
-    WORDS.with_borrow_mut(|w| *w = Words::default());
+    WORDS.with_borrow_mut(|w| *w = Words { generation: generation(), ..Words::default() });
 }
 
 #[cfg(test)]
