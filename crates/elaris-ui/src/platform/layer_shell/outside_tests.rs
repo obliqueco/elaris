@@ -499,20 +499,22 @@ fn catcher_maps_after_own_configure_updates_holes_alone_and_destroys_in_order() 
     host_read_once(&host);
     let _ = layer.dispatch();
 
-    let s2 = log.wait_for(|s| {
-        s.events.iter().any(|e| matches!(e, WireEvent::SurfaceAttach { surface_id, buffer_id } if *surface_id == catcher_surface && *buffer_id != 0))
-    });
+    // The mock compositor logs each request separately. Attach precedes the viewport
+    // destination and the commit that applies both.
+    let commit = WireEvent::SurfaceCommit { surface_id: catcher_surface };
+    let s2 = log.wait_for(|s| s.events[s1.events.len()..].contains(&commit));
+    assert!(s2.events.iter().any(|e| matches!(e, WireEvent::SurfaceAttach { surface_id, buffer_id } if *surface_id == catcher_surface && *buffer_id != 0)));
     assert!(s2.events.iter().any(|e| matches!(e, WireEvent::CreateSinglePixel { rgba: [0, 0, 0, 0], .. })));
     assert!(s2.events.iter().any(|e| matches!(e, WireEvent::SetDestination { width: 1920, height: 1080, .. })));
 
     // Update holes: sends one commit of catcher alone, zero commits of overlay!
-    let overlay_commits_before = log
-        .events()
+    let overlay_commits_before = s2
+        .events
         .iter()
         .filter(|e| **e == WireEvent::SurfaceCommit { surface_id: overlay_surface })
         .count();
-    let catcher_commits_before = log
-        .events()
+    let catcher_commits_before = s2
+        .events
         .iter()
         .filter(|e| **e == WireEvent::SurfaceCommit { surface_id: catcher_surface })
         .count();
