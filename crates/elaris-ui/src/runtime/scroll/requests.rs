@@ -36,7 +36,7 @@ pub(crate) struct ScrollTables {
     trackpad: super::trackpad::State,
     /// Synthesize release coasting for hosts without OS momentum.
     trackpad_momentum: bool,
-    pub(super) trackpad_elastic: bool,
+    pub(in crate::runtime) trackpad_elastic: bool,
     /// The shared touch scroller keeps its input source after the trackpad goes idle on lift.
     pub(super) from_trackpad: bool,
     pub(super) host: super::host::HostScroll,

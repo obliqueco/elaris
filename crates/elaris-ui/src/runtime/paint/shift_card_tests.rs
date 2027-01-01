@@ -449,6 +449,9 @@ fn rect_of(rt: &Runtime<Page>, key: &str) -> [f32; 4] {
 fn copies_match_while_a_wheel_and_a_trackpad_pull_past_both_ends() {
     for (scale, faded_rows) in [(1.0, false), (1.25, false), (2.0, false), (1.25, true), (2.0, true)] {
         let mut rts = both(Page { noted: true, faded_rows, ..Page::default() }, scale);
+        for rt in &mut rts {
+            rt.core_mut().scroll.trackpad_elastic = true;
+        }
         step_both(&mut rts, |rt| rt.pointer_move(150.0, 200.0), "the pointer comes to rest");
         let (mut over_top, mut under_end, mut scrolled) = (false, false, 0);
         for (end, pull) in [(0.0, 1.0), (100_000.0, -1.0)] {
