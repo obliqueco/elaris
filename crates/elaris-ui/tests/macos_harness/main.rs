@@ -26,7 +26,7 @@ mod labels;
 #[cfg(target_os = "macos")]
 use labels::Label;
 #[cfg(target_os = "macos")]
-use elaris_ui::{Direction, PhysicalKeyCode, Shortcut};
+use elaris_ui::{Direction, Mods, PhysicalKeyCode, Shortcut};
 
 #[cfg(target_os = "macos")]
 mod accessibility_macos;
