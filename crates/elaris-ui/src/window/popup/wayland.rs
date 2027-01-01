@@ -16,6 +16,7 @@ use wayland_client::protocol::{
     wl_subcompositor::WlSubcompositor,
     wl_subsurface::WlSubsurface,
     wl_surface::WlSurface,
+    wl_touch::{self, WlTouch},
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::viewporter::client::{
@@ -23,7 +24,7 @@ use wayland_protocols::wp::viewporter::client::{
 };
 use winit::dpi::PhysicalPosition;
 use winit::event::{
-    DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
+    DeviceId, ElementState, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
 };
 use winit::raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
@@ -58,6 +59,8 @@ impl Input {
 struct State {
     surface: WlSurface,
     pointer: Option<WlPointer>,
+    touch: Option<WlTouch>,
+    contacts: Vec<Touch>,
     focused: bool,
     scale: (f64, f64),
     events: Vec<WindowEvent>,
@@ -112,6 +115,8 @@ impl Wayland {
         let state = State {
             surface,
             pointer: None,
+            touch: None,
+            contacts: Vec::new(),
             focused: false,
             scale: (1., 1.),
             events: Vec::new(),
@@ -206,6 +211,9 @@ impl Drop for Wayland {
         if let Some(pointer) = input.state.pointer.take() {
             pointer.release();
         }
+        if let Some(touch) = input.state.touch.take() {
+            touch.release();
+        }
         self.seat.release();
         if let Some(viewport) = &self.viewport {
             viewport.destroy();
@@ -249,6 +257,12 @@ impl Dispatch<WlSeat, ()> for State {
             capabilities: WEnum::Value(caps),
         } = event
         {
+            if caps.contains(wl_seat::Capability::Touch) {
+                state.touch.get_or_insert_with(|| seat.get_touch(qh, ()));
+            } else if let Some(touch) = state.touch.take() {
+                touch.release();
+                cancel_contacts(&mut state.contacts, &mut state.events);
+            }
             if caps.contains(wl_seat::Capability::Pointer) {
                 state
                     .pointer
@@ -293,11 +307,7 @@ impl Dispatch<WlPointer, ()> for State {
                 surface_y,
                 ..
             } => {
-                // Winit may already have dispatched the owner's enter and motion.
-                // A queued leave from a sibling must not erase that new position.
-                if matches!(state.events.last(), Some(WindowEvent::CursorLeft { .. })) {
-                    state.events.pop();
-                }
+                discard_departure(&mut state.events);
                 if surface != state.surface {
                     return;
                 }
@@ -357,5 +367,77 @@ impl Dispatch<WlPointer, ()> for State {
             _ => return,
         };
         state.events.push(event);
+    }
+}
+
+
+// A sibling may already have reported a newer position. Keep the positions
+// needed to dispatch earlier clicks and scrolls, but drop trailing motion.
+fn discard_departure(events: &mut Vec<WindowEvent>) {
+    if matches!(events.last(), Some(WindowEvent::CursorLeft { .. })) {
+        events.pop();
+        while matches!(events.last(), Some(WindowEvent::CursorMoved { .. } | WindowEvent::CursorEntered { .. })) {
+            events.pop();
+        }
+    }
+}
+
+fn cancel_contacts(contacts: &mut Vec<Touch>, events: &mut Vec<WindowEvent>) {
+    events.extend(contacts.drain(..).map(|touch| WindowEvent::Touch(Touch { phase: TouchPhase::Cancelled, ..touch })));
+}
+
+impl Dispatch<WlTouch, ()> for State {
+    fn event(state: &mut Self, touch: &WlTouch, event: wl_touch::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if state.touch.as_ref() != Some(touch) { return; }
+        let physical = |x, y| PhysicalPosition::new(x * state.scale.0, y * state.scale.1);
+        let contact = match event {
+            wl_touch::Event::Down { surface, id, x, y, .. } if surface == state.surface => {
+                let start = Touch { device_id: DeviceId::dummy(), phase: TouchPhase::Started,
+                    location: physical(x, y), force: None, id: id as u64 };
+                state.contacts.push(start);
+                start
+            }
+            wl_touch::Event::Motion { id, x, y, .. } => {
+                let Some(current) = state.contacts.iter_mut().find(|t| t.id == id as u64) else { return };
+                current.location = physical(x, y);
+                current.phase = TouchPhase::Moved;
+                *current
+            }
+            wl_touch::Event::Up { id, .. } => {
+                let Some(i) = state.contacts.iter().position(|t| t.id == id as u64) else { return };
+                Touch { phase: TouchPhase::Ended, ..state.contacts.swap_remove(i) }
+            }
+            wl_touch::Event::Cancel => return cancel_contacts(&mut state.contacts, &mut state.events),
+            _ => return,
+        };
+        state.events.push(WindowEvent::Touch(contact));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popup_departure_keeps_clicks_and_scrolls_without_replaying_stale_motion() {
+        let device_id = DeviceId::dummy();
+        let motion = |x| WindowEvent::CursorMoved { device_id, position: PhysicalPosition::new(x, 0.) };
+        let mut events = vec![motion(1.), WindowEvent::MouseInput { device_id, state: ElementState::Pressed, button: MouseButton::Left },
+            motion(2.), WindowEvent::MouseWheel { device_id, delta: MouseScrollDelta::LineDelta(0., 1.), phase: TouchPhase::Moved },
+            motion(3.), motion(4.), WindowEvent::CursorLeft { device_id }];
+        let expected = events[..4].to_vec();
+        discard_departure(&mut events);
+        assert_eq!(events, expected);
+    }
+
+    #[test]
+    fn popup_touch_cancellation_keeps_each_last_position() {
+        let mut contacts = vec![Touch { device_id: DeviceId::dummy(), phase: TouchPhase::Started,
+            location: PhysicalPosition::new(6., 7.), force: None, id: 9 }];
+        let mut events = Vec::new();
+        cancel_contacts(&mut contacts, &mut events);
+        assert!(contacts.is_empty());
+        let [WindowEvent::Touch(touch)] = &events[..] else { panic!("missing cancellation") };
+        assert_eq!((touch.phase, touch.id, touch.location.x), (TouchPhase::Cancelled, 9, 6.));
     }
 }

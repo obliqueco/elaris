@@ -5,6 +5,8 @@ mod desktop;
 mod wayland;
 
 use super::{host::Host, surface};
+#[cfg(target_os = "linux")]
+use super::driver_bridge::DriverBridge;
 use crate::render::{Gpu, Renderer};
 use crate::runtime::{RuntimeCore, SubtreeCapture};
 use std::sync::Arc;
@@ -19,6 +21,11 @@ pub(super) struct Popups {
     pub(super) dirty: bool,
     pub(super) moved: bool,
     failed: bool,
+    minimized: bool,
+    pending_leave: Option<WindowEvent>,
+    #[cfg(target_os = "linux")]
+    touches: Vec<(crate::NodeId, winit::event::Touch)>,
+    exclude: bool,
     scratch: crate::runtime::CaptureScratch,
 }
 
@@ -35,8 +42,8 @@ struct Panel {
 
 #[derive(PartialEq)]
 enum Content {
-    Element { key: String, passive: bool },
-    Tooltip,
+    Element { id: crate::NodeId, passive: bool },
+    Tooltip(usize),
 }
 
 enum Native {
@@ -46,12 +53,20 @@ enum Native {
 }
 
 impl Panel {
+    fn protect(&self, exclude: bool) -> bool {
+        match &self.window {
+            Native::Desktop(window) => desktop::protect(window, exclude),
+            #[cfg(target_os = "linux")]
+            Native::Wayland(_) => true,
+        }
+    }
+
     fn owns(&self, id: WindowId) -> bool {
         matches!(&self.window, Native::Desktop(w) if w.id() == id)
     }
 
     fn new(event_loop: &ActiveEventLoop, owner: &Arc<Window>, gpu: &Gpu, content: Content, rect: [i32; 4], wayland: bool, srgb: bool) -> Option<Self> {
-        let passive = matches!(content, Content::Tooltip | Content::Element { passive: true, .. });
+        let passive = matches!(content, Content::Tooltip(_) | Content::Element { passive: true, .. });
         let (window, surface) = if wayland {
             #[cfg(target_os = "linux")]
             {
@@ -138,17 +153,53 @@ impl Popups {
         self.panels.iter().any(|p| p.owns(id))
     }
 
+    // A crossing between surfaces arrives as leave followed by enter in one turn.
+    pub(super) fn defer_leave(&mut self, event: &WindowEvent) -> bool {
+        match event {
+            WindowEvent::CursorLeft { .. } if !self.panels.is_empty() => {
+                self.pending_leave = Some(event.clone());
+                return true;
+            }
+            WindowEvent::CursorEntered { .. } | WindowEvent::CursorMoved { .. } => self.pending_leave = None,
+            _ => {}
+        }
+        false
+    }
+
+    pub(super) fn set_exclusion(&mut self, exclude: bool) {
+        self.exclude = exclude;
+        self.panels.retain(|p| p.protect(exclude));
+        self.dirty = true;
+    }
+
+    #[cfg(target_os = "linux")]
+    fn track_touch(&mut self, id: crate::NodeId, touch: winit::event::Touch) {
+        use winit::event::TouchPhase;
+        self.touches.retain(|(_, old)| old.id != touch.id);
+        if matches!(touch.phase, TouchPhase::Started | TouchPhase::Moved) {
+            self.touches.push((id, touch));
+        }
+    }
+
     fn paint(&mut self, event_loop: &ActiveEventLoop, owner: &Arc<Window>, gpu: &Gpu,
              renderer: &mut Renderer, rt: &mut RuntimeCore, wayland: bool) -> Option<()> {
-        let panels = rt.popup_panels().into_iter().map(|(key, rect, passive)| {
-            (Content::Element { key, passive }, rect, None)
+        if !self.dirty {
+            for panel in &mut self.panels {
+                if !panel.place(owner, panel.rect) { return None; }
+            }
+            return Some(());
+        }
+        let panels = rt.popup_panels().into_iter().map(|(id, rect, passive)| {
+            (Content::Element { id, passive }, rect, None)
         });
-        let tip = rt.popup_tooltip().map(|(rect, capture)| (Content::Tooltip, rect, Some(capture)));
+        let tip = rt.popup_tooltips().into_iter().enumerate().map(|(slot, (rect, capture))| {
+            (Content::Tooltip(slot), rect, Some(capture))
+        });
         let mut old = std::mem::take(&mut self.panels);
         for (content, [x, y, _, _], tip) in panels.chain(tip) {
             let capture = match &content {
-                Content::Tooltip => tip?,
-                Content::Element { key, .. } => rt.capture_with_scratch(key, &mut self.scratch).ok()?,
+                Content::Tooltip(_) => tip?,
+                Content::Element { id, .. } => rt.capture_popup(*id, &mut self.scratch).ok()?,
             };
             if capture.has_surfaces { return None; }
             let s = rt.window_scale();
@@ -156,7 +207,9 @@ impl Popups {
             let mut panel = if let Some(i) = old.iter().position(|p| p.content == content && p.target == surface::blend_target(p.config.format, capture.srgb_blend)) {
                 old.remove(i)
             } else {
-                Panel::new(event_loop, owner, gpu, content, rect, wayland, capture.srgb_blend)?
+                let panel = Panel::new(event_loop, owner, gpu, content, rect, wayland, capture.srgb_blend)?;
+                if self.exclude && !panel.protect(true) { return None; }
+                panel
             };
             if (panel.rect != rect || self.moved) && !panel.place(owner, rect) { return None; }
             panel.draw(owner, gpu, renderer, rt, &capture, rect)?;
@@ -169,10 +222,30 @@ impl Popups {
 
 impl Host {
     pub(in crate::window) fn popup_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.popups.minimized || matches!(event, WindowEvent::MouseInput { .. } | WindowEvent::Touch(_))
+            && self.win.as_ref().is_none_or(|w| w.is_minimized_native()) { return; }
         let Some(panel) = self.popups.panels.iter().find(|p| p.owns(id)) else { return };
         if let Some(event) = translate(event, panel.rect)
             && let Some(owner) = self.popups.owner {
             self.handle_window_event(event_loop, owner, event);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn drain_popup_input(&mut self, event_loop: &ActiveEventLoop) {
+        if self.wayland && let Some(owner) = self.popups.owner {
+            let mut events = Vec::new();
+            for panel in &mut self.popups.panels {
+                if let Native::Wayland(w) = &mut panel.window
+                    && let Content::Element { id, passive: false } = panel.content {
+                    events.extend(w.poll().into_iter().filter_map(|e| translate(e, panel.rect).map(|event| (id, event))));
+                }
+            }
+            for (id, event) in events {
+                if self.popups.defer_leave(&event) { continue; }
+                if let WindowEvent::Touch(touch) = event { self.popups.track_touch(id, touch); }
+                self.handle_window_event(event_loop, owner, event);
+            }
         }
     }
 
@@ -184,7 +257,25 @@ impl Host {
         };
         let owner = win.window.clone();
         if self.popups.owner != Some(owner.id()) {
-            self.popups = Popups { owner: Some(owner.id()), moved: true, ..Default::default() };
+            #[cfg(target_os = "windows")]
+            let policy = self.windows_window.effective_exclude_from_capture(self.exclude_from_capture);
+            #[cfg(target_os = "macos")]
+            let policy = self.exclude_from_capture.or(self.macos_window.exclude_from_capture);
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            let policy = self.exclude_from_capture;
+            self.popups = Popups { owner: Some(owner.id()), moved: true, exclude: policy.unwrap_or(false), ..Default::default() };
+        }
+        if self.popups.minimized || !self.popups.panels.is_empty() || self.popups.dirty && !self.app.rt().paint.popup_rects.is_empty() {
+            if win.is_minimized_native() {
+                self.popups.panels.clear();
+                self.popups.pending_leave = None;
+                self.popups.minimized = true;
+                return;
+            }
+            if std::mem::take(&mut self.popups.minimized) {
+                self.popups.moved = true;
+                owner.request_redraw();
+            }
         }
         if self.popups.failed {
             // Keep this interaction stable, then retry on the next popup. A transient
@@ -197,16 +288,9 @@ impl Host {
             self.popups.moved = true;
         }
         #[cfg(target_os = "linux")]
-        if self.wayland {
-            let mut events = Vec::new();
-            for panel in &mut self.popups.panels {
-                if let Native::Wayland(w) = &mut panel.window {
-                    events.extend(w.poll().into_iter().filter_map(|e| translate(e, panel.rect)));
-                }
-            }
-            for event in events {
-                self.handle_window_event(event_loop, owner.id(), event);
-            }
+        self.drain_popup_input(event_loop);
+        if let Some(event) = self.popups.pending_leave.take() {
+            self.handle_window_event(event_loop, owner.id(), event);
         }
         let Some((gpu, renderer)) = &mut self.gpu else { return };
         let rt = self.app.rt_mut();
@@ -231,5 +315,12 @@ impl Host {
         }
         self.popups.dirty = false;
         self.popups.moved = false;
+        // wl_touch no longer delivers up/cancel once the child surface is gone.
+        #[cfg(target_os = "linux")]
+        self.popups.touches.retain(|(id, touch)| {
+            if self.popups.panels.iter().any(|p| p.content == (Content::Element { id: *id, passive: false })) { return true; }
+            self.app.touch(&winit::event::Touch { phase: winit::event::TouchPhase::Cancelled, ..*touch });
+            false
+        });
     }
 }

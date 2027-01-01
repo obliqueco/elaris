@@ -952,10 +952,28 @@ fn popup_tooltip_can_cross_the_bottom_edge_and_dismiss() {
     rt.frame(rt.help_delay);
     let (_, [_, y, _, h]) = rt.help_tooltip().unwrap();
     assert!(y + h > 224.);
-    let (rect, capture) = rt.core_mut().popup_tooltip().unwrap();
+    let (rect, capture) = rt.core_mut().popup_tooltips().pop().unwrap();
     assert_eq!(rect[3] * 2., capture.size.1 as f32);
     assert!(!capture.instances.is_empty());
     rt.observe_pointer(150., 150.);
     rt.frame(1.);
     assert!(rt.help_tooltip().is_none());
+}
+
+#[test]
+fn popup_tooltips_overlap_during_fade() {
+    let mut rt = Runtime::new((), |_, cx| {
+        cx.help_look(crate::HelpLook::system(true).delay(0.).fade(0., 0.3, 1.));
+        el().w_full().h_full().children(["one", "two"].into_iter().enumerate().map(|(i, key)| {
+            el().key(key).size(40., 20.).absolute(10. + 60. * i as f32, 80.).help(key)
+        }))
+    }, (150., 100.), Env::new(true, 1.));
+    rt.core_mut().set_popup_bounds(Some([0., 0., 600., 400.]));
+    rt.frame(0.);
+    for (x, count) in [(30., 1), (90., 2)] {
+        rt.pointer_move(x, 90.);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert_eq!(rt.core_mut().popup_tooltips().len(), count);
+    }
 }

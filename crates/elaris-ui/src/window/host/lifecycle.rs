@@ -212,6 +212,7 @@ impl Host {
 
     pub(in crate::window) fn set_exclude_from_capture(&mut self, exclude: bool) {
         self.exclude_from_capture = Some(exclude);
+        self.popups.set_exclusion(exclude);
         let Some(w) = &self.win else { return };
         #[cfg(target_os = "windows")]
         let _ = crate::platform::win32::set_exclude_from_capture(&w.window, exclude);
@@ -222,6 +223,7 @@ impl Host {
         }
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         let _ = w;
+        w.window.request_redraw();
     }
 
     pub(in crate::window) fn set_resize_anchor(&mut self, anchor: crate::ResizeAnchor) {

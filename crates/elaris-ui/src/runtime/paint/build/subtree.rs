@@ -107,7 +107,13 @@ pub(super) fn isolated_root_inh(core: &RuntimeCore, root_idx: usize) -> (Inh, In
         .and_then(|pr| core.paint.inh_scratch.get(pr).copied())
         .unwrap_or_else(|| core.root_inh());
     let mut pcold = *core.paint.inh_cold_of(&pinh);
-    (pinh.opacity, pinh.paint_opacity, pinh.hit_opacity, pinh.clip, pinh.paint_clip, pinh.turn) = (1.0, 1.0, 1.0, NO_CLIP, NO_CLIP, 0);
+    if core.tree.nodes[root_idx].above.as_ref().is_some_and(|a| a.popup_bounds.is_some()) {
+        // The owner's opacity layer does not composite the external surface.
+        pinh.paint_opacity = pinh.opacity;
+    } else {
+        (pinh.opacity, pinh.paint_opacity, pinh.hit_opacity) = (1.0, 1.0, 1.0);
+    }
+    (pinh.clip, pinh.paint_clip, pinh.turn) = (NO_CLIP, NO_CLIP, 0);
     pinh.popup = false;
     pinh.set_in_cache(false); pinh.set_skip_paint(false); pinh.set_anchor_hidden(false);
     (pcold.first_fade, pcold.fade, pcold.fade_origin, pcold.paint_fade, pcold.paint_fade_origin) = (1.0, [0.0; 4], NO_CLIP, [0.0; 4], NO_CLIP);
@@ -227,12 +233,12 @@ impl RuntimeCore {
     }
 
     /// Mounted popup surfaces in paint order, including shadow padding, in owner points.
-    pub(crate) fn popup_panels(&self) -> Vec<(String, [f32; 4], bool)> {
+    pub(crate) fn popup_panels(&self) -> Vec<(NodeId, [f32; 4], bool)> {
         let s = self.window_scale();
         self.paint.popup_rects.iter().filter_map(|&(i, [x, y, right, bottom])| {
-            let key = self.tree.nodes.get(i)?.key.as_ref()?;
-            if self.subtree_exiting(i) || self.subtree_unmounted(i) { return None; }
-            Some((key.clone(), [x / s, y / s, (right - x) / s, (bottom - y) / s], self.tree.nodes[i].inert))
+            let node = self.tree.nodes.get(i)?;
+            if self.subtree_unmounted(i) { return None; }
+            Some((node.id, [x / s, y / s, (right - x) / s, (bottom - y) / s], node.inert || self.subtree_exiting(i)))
         }).collect()
     }
 
@@ -250,6 +256,15 @@ impl RuntimeCore {
         let Some(root_idx) = self.live_named(None, key) else {
             return Err(format!("no mounted element with key {key:?}"));
         };
+        self.capture_index(root_idx, key, scratch)
+    }
+
+    pub(crate) fn capture_popup(&mut self, id: NodeId, scratch: &mut CaptureScratch) -> Result<SubtreeCapture, String> {
+        let &index = self.tree.node_index.get(&id).ok_or("popup was removed")?;
+        self.capture_index(index, "popup", scratch)
+    }
+
+    fn capture_index(&mut self, root_idx: usize, key: &str, scratch: &mut CaptureScratch) -> Result<SubtreeCapture, String> {
         let CaptureScratch { order, saved, instances } = scratch;
         self.fill_capture_order(root_idx, order);
         // A nested popup has its own surface, even when capturing its parent.

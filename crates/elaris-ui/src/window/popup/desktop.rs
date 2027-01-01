@@ -66,6 +66,17 @@ pub(super) fn create(event_loop: &ActiveEventLoop, owner: &Arc<Window>, rect: [i
     Some(window)
 }
 
+pub(super) fn protect(window: &Window, exclude: bool) -> bool {
+    #[cfg(target_os = "windows")]
+    return win32::set_exclude_from_capture(window, exclude);
+    #[cfg(target_os = "macos")]
+    crate::platform::macos::set_exclude_from_capture(window, exclude);
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let _ = (window, exclude);
+    #[cfg(not(target_os = "windows"))]
+    true
+}
+
 pub(super) fn reveal(window: &Window, owner: &Window) {
     #[cfg(target_os = "macos")]
     macos::reveal(window, owner);

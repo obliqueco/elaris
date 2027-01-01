@@ -706,6 +706,10 @@ impl RuntimeCore {
                     && f.alphas(f.destination, now, self.reduced_motion).0 > 0.0))
                 .and_then(|_| input_caret(n, r, sc, s, gliding, &mut self.edit.input_scroll));
             if let Some((_, area)) = input_caret {
+                // Popup capture observes the blink phase after finish_paint_frame.
+                if pinh.popup && self.caret_blink_eligible() && effective_opacity > 0.001 {
+                    self.paint.caret_blink_seen = true;
+                }
                 if n.input.as_ref().is_some_and(|input| !input.edit.is_secure()) && !self.is_node_read_only(i) {
                     self.ime_area = Some(area);
                     self.edit.ime_option_as_alt = crate::OptionAsAlt::None;

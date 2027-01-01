@@ -46,7 +46,7 @@ impl TargetRef<'_> {
 #[derive(Default)]
 pub(in crate::runtime) struct HelpState {
     state: Tip,
-    popup: Option<([f32; 4], SubtreeCapture)>,
+    popups: Vec<([f32; 4], SubtreeCapture)>,
     /// The tooltip showing this frame: its text and box in points.
     tip: Option<(String, [f32; 4])>,
     /// The open tooltip as it last drew, for its fade out.
@@ -377,13 +377,13 @@ impl RuntimeCore {
         parts
     }
 
-    pub(crate) fn popup_tooltip(&mut self) -> Option<([f32; 4], SubtreeCapture)> {
-        self.pointer.help.popup.take()
+    pub(crate) fn popup_tooltips(&mut self) -> Vec<([f32; 4], SubtreeCapture)> {
+        std::mem::take(&mut self.pointer.help.popups)
     }
 
     /// After `build`'s hits: track the rest, show or hide the tooltip and draw it.
     pub(in crate::runtime) fn update_help(&mut self) {
-        self.pointer.help.popup = None;
+        self.pointer.help.popups.clear();
         self.pointer.help.regions.clear();
         if self.pointer.native_help(self.commit.defaults.help.is_some()) {
             // Nothing behind a modal, and only where nothing else is drawn over the element.
@@ -740,7 +740,8 @@ impl RuntimeCore {
             let rect = [full[0] - pad, full[1] - pad, full[2] + 2.*pad, full[3] + 2.*pad];
             let mut instances = self.instances.split_off(first);
             for inst in &mut instances { inst.translate(-rect[0], -rect[1]); }
-            self.pointer.help.popup = Some((rect.map(|v| v / self.window_scale()), SubtreeCapture {
+            let scale = self.window_scale();
+            self.pointer.help.popups.push((rect.map(|v| v / scale), SubtreeCapture {
                 instances,
                 size: (rect[2] as u32, rect[3] as u32),
                 #[cfg(any(test, target_os = "macos"))]

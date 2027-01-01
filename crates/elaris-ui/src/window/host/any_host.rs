@@ -649,6 +649,12 @@ impl Host {
         let is_redraw = matches!(event, WindowEvent::RedrawRequested);
         let _stages = (!is_redraw).then(|| self.observability.scope_stages(None));
         if !is_redraw { self.meter.waited(); }
+        // Dispatch older subsurface input before winit's newer owner position.
+        #[cfg(target_os = "linux")]
+        if matches!(event, WindowEvent::CursorEntered { .. } | WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. }) {
+            self.drain_popup_input(event_loop);
+        }
+        if self.popups.defer_leave(&event) { return; }
         self.handle_window_event(event_loop, id, event);
         self.publish();
         #[cfg(target_os = "windows")]

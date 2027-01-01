@@ -242,7 +242,7 @@ fn external_popup_keeps_hits_and_captures_across_the_owner_edge() {
         assert!(core.instances.is_empty(), "neither the panel nor its raised item paints on the owner");
         let panels = core.popup_panels();
         assert_eq!(panels.len(), 1);
-        assert_eq!(panels[0].0, "popup");
+        assert_eq!(panels[0].0, core.tree.nodes[i].id);
         let [x, y, w, h] = panels[0].1;
         assert!(x < 104.0 && y < 20.0 && w > 60.0 && h > 40.0, "include the shadow");
         let capture = core.prepare_subtree_capture("popup").unwrap();
@@ -831,4 +831,90 @@ fn hosted_glass_caret_keeps_blinking() {
     assert_eq!(carets_at(&mut rt, 0.6), 0);
     assert_eq!(carets_at(&mut rt, 0.1), 0);
     assert_eq!(carets_at(&mut rt, 0.5), 1);
+}
+
+#[test]
+fn popup_caret_keeps_blinking() {
+    use crate::{TextEdit, TextStyle, col, text_input};
+    const CARET: Color = Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+    let mut edit = TextEdit::new("");
+    edit.focused = true;
+    let mut rt = Runtime::new(
+        edit,
+        |edit: &TextEdit, _: &mut Cx<TextEdit>| {
+            col().child(el().key("anchor").size(8., 8.)).child(col().key("root").size(240., 80.)
+                .anchored("anchor", crate::Side::Bottom, crate::Align::Start, 0.).popup_window().child(
+                text_input(edit, TextStyle::new(14.0, 400.0))
+                    .key("field")
+                    .label("field")
+                    .size(200.0, 40.0)
+                    .caret(CARET, CARET)
+                    .on_edit(|edit: &mut TextEdit| edit),
+            ))
+        },
+        (240.0, 80.0),
+        Env::new(true, 1.0),
+    );
+    rt.core_mut().set_popup_bounds(Some([0., 0., 600., 400.]));
+    rt.window_focus(true);
+    let carets_at = |rt: &mut Runtime<TextEdit>, dt: f64| {
+        rt.frame(dt);
+        let capture = rt.core_mut().prepare_subtree_capture("root").unwrap();
+        capture
+            .instances
+            .iter()
+            .filter(|q| q.fill.iter().zip([1.0, 0.0, 0.0, 1.0]).all(|(a, b)| (a - b).abs() < 0.02))
+            .count()
+    };
+    assert_eq!(carets_at(&mut rt, 0.0), 1);
+    // The main pass paints no caret of its own, yet the captured one still blinks off and on.
+    assert_eq!(carets_at(&mut rt, 0.6), 0);
+    assert_eq!(carets_at(&mut rt, 0.1), 0);
+    assert_eq!(carets_at(&mut rt, 0.5), 1);
+}
+
+#[test]
+fn popup_respects_invisible_ancestors() {
+    let mut rt = Runtime::new(false, |_, _| {
+        el().size(200., 100.).opacity(0.)
+            .child(el().key("anchor").size(10., 10.))
+            .child(el().key("panel").size(40., 40.).fill(Color::WHITE)
+                .anchored("anchor", crate::Side::Right, crate::Align::Start, 0.)
+                .popup_window().on_press(|clicked: &mut bool| *clicked = true))
+    }, (200., 100.), Env::new(true, 1.));
+    rt.core_mut().set_popup_bounds(Some([0., 0., 600., 400.]));
+    rt.frame(0.);
+    assert!(rt.core_mut().prepare_subtree_capture("panel").unwrap().instances.is_empty());
+    rt.pointer_down(25., 20.);
+    rt.pointer_up(25., 20.);
+    rt.frame(0.016);
+    assert!(!rt.state);
+}
+
+#[test]
+fn popup_capture_distinguishes_equal_keys_and_keeps_exiting_nodes() {
+    let mut rt = Runtime::new(true, |&both, _| {
+        let panel = |w| el().key("panel").size(w, 24.).fill(Color::WHITE)
+            .transition(crate::Transition::opacity())
+            .anchored("anchor", crate::Side::Right, crate::Align::Start, 0.).popup_window();
+        el().size(200., 100.).child(el().key("anchor").size(10., 10.))
+            .child(el().key("a").child(panel(30.)))
+            .child(el().key("b").children(both.then(|| panel(60.))))
+    }, (200., 100.), Env::new(true, 1.));
+    rt.core_mut().set_popup_bounds(Some([0., 0., 600., 400.]));
+    rt.frame(0.);
+    let mut scratch = super::CaptureScratch::default();
+    let panels = rt.core().popup_panels();
+    assert_eq!(panels.len(), 2);
+    for (id, rect, passive) in &panels {
+        assert!(!passive);
+        assert_eq!(rt.core_mut().capture_popup(*id, &mut scratch).unwrap().size.0, rect[2] as u32);
+    }
+    assert_ne!(panels[0].0, panels[1].0);
+    rt.update(|both, tx| { *both = false; tx.animated(); });
+    rt.frame(0.016);
+    let leaving = rt.core().popup_panels().into_iter().find(|p| p.2).unwrap();
+    assert!(!rt.core_mut().capture_popup(leaving.0, &mut scratch).unwrap().instances.is_empty());
+    rt.frame(1.);
+    assert_eq!(rt.core().popup_panels().len(), 1);
 }
