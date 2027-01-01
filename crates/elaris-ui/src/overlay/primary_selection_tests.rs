@@ -367,6 +367,7 @@ mod linux {
 
         drop(hosts);
         drop(_shutdown);
+        drop(host_queue);
         drop(host);
         drop(server_tx);
         server_thread.join().ok();
