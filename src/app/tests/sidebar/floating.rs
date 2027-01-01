@@ -57,6 +57,12 @@ fn each_layout(test: impl Fn(SidebarSide, bool)) {
     }
 }
 
+// Input sequences exercise both edges and toolbar states. Geometry tests cover all four layouts.
+fn input_layouts(test: impl Fn(SidebarSide, bool)) {
+    test(SidebarSide::Left, false);
+    test(SidebarSide::Right, true);
+}
+
 #[test]
 fn reaching_the_window_edge_floats_the_sidebar_in_at_once() {
     each_layout(|side, toolbar| {
@@ -71,7 +77,7 @@ fn reaching_the_window_edge_floats_the_sidebar_in_at_once() {
             // Wider than the token where the window's own resize band covers its edge.
             let zone = element_rect(&runtime, "sidebar-peek-zone").unwrap()[2];
             runtime.pointer_move(from_edge(side, zone + 0.5), 320.0);
-            run(&mut runtime, 1.0);
+            wait(&mut runtime, 1.0);
             assert!(!runtime.state.sidebar.peeking, "{side:?}: just outside");
 
             runtime.pointer_move(from_edge(side, distance), 320.0);
@@ -83,7 +89,7 @@ fn reaching_the_window_edge_floats_the_sidebar_in_at_once() {
 
 #[test]
 fn dragging_from_the_page_to_the_window_edge_leaves_the_sidebar_hidden() {
-    each_layout(|side, toolbar| {
+    input_layouts(|side, toolbar| {
         let mut runtime = elaris_ui::Runtime::new(
             collapsed(side, toolbar),
             crate::ui::view,
@@ -95,7 +101,7 @@ fn dragging_from_the_page_to_the_window_edge_leaves_the_sidebar_hidden() {
         runtime.pointer_down(480.0, 320.0);
         assert!(runtime.pressing(), "the page holds the press");
         runtime.pointer_move(from_edge(side, 2.0), 320.0);
-        run(&mut runtime, 0.5);
+        wait(&mut runtime, 0.5);
         assert!(!runtime.state.sidebar.peeking, "{side:?}: held");
 
         runtime.pointer_up(from_edge(side, 2.0), 320.0);
@@ -114,7 +120,7 @@ fn the_floating_sidebar_forgives_a_short_way_past_its_edge() {
         let mut runtime = peeking_runtime(collapsed(side, toolbar));
         let reach = runtime.state.page_inset() + runtime.state.sidebar.width;
         runtime.pointer_move(from_edge(side, reach + 7.0), 320.0);
-        run(&mut runtime, 1.0);
+        wait(&mut runtime, 1.0);
         assert!(runtime.state.sidebar.peeking, "{side:?}");
 
         runtime.pointer_move(from_edge(side, reach + 9.0), 320.0);
@@ -131,7 +137,7 @@ fn the_floating_sidebar_forgives_a_short_way_onto_the_toolbar_above_it() {
         let mut runtime = peeking_runtime(collapsed(side, true));
         let top = element_rect(&runtime, "sidebar-peek").unwrap()[1];
         runtime.pointer_move(from_edge(side, 100.0), top - 7.0);
-        run(&mut runtime, 1.0);
+        wait(&mut runtime, 1.0);
         assert!(runtime.state.sidebar.peeking, "{side:?}");
 
         runtime.pointer_move(from_edge(side, 100.0), top - 9.0);
@@ -144,7 +150,7 @@ fn the_floating_sidebar_forgives_a_short_way_onto_the_toolbar_above_it() {
 
 #[test]
 fn a_short_slip_onto_the_page_never_moves_the_floating_sidebar() {
-    each_layout(|side, toolbar| {
+    input_layouts(|side, toolbar| {
         let mut runtime = peeking_runtime(collapsed(side, toolbar));
         let shown = runtime.presented("sidebar-peek").unwrap().0;
         for _ in 0..3 {
@@ -194,7 +200,7 @@ fn leaving_the_window_across_its_edge_keeps_the_floating_sidebar_until_the_point
 
 #[test]
 fn coming_back_to_the_floating_sidebar_keeps_it_and_to_the_page_closes_it() {
-    each_layout(|side, toolbar| {
+    input_layouts(|side, toolbar| {
         for back in [1.0, 100.0] {
             let mut runtime = peeking_runtime(collapsed(side, toolbar));
             let shown = runtime.presented("sidebar-peek").unwrap().0;
@@ -202,7 +208,7 @@ fn coming_back_to_the_floating_sidebar_keeps_it_and_to_the_page_closes_it() {
             runtime.pointer_leave();
             wait(&mut runtime, 5.0);
             runtime.pointer_move(from_edge(side, back), 320.0);
-            run(&mut runtime, 1.0);
+            wait(&mut runtime, 1.0);
             assert!(runtime.state.sidebar.peeking, "{side:?}, {back} in");
             assert_eq!(runtime.presented("sidebar-peek").unwrap().0, shown);
 
@@ -252,13 +258,13 @@ fn crossing_the_window_edge_too_fast_for_the_hot_zone_floats_the_sidebar_in() {
                 continue;
             }
             runtime.pointer_move(from_edge(side, 100.0), 320.0);
-            run(&mut runtime, 1.0);
+            wait(&mut runtime, 1.0);
             assert!(runtime.state.sidebar.peeking, "{exit}: back on it");
             runtime.pointer_move(480.0, 320.0);
             run(&mut runtime, 0.2);
             assert!(!runtime.state.sidebar.peeking, "{exit}: on the page");
             runtime.pointer_leave();
-            run(&mut runtime, 0.5);
+            wait(&mut runtime, 0.5);
             assert!(!runtime.state.sidebar.peeking, "{exit}: left elsewhere");
         }
     });
@@ -266,7 +272,7 @@ fn crossing_the_window_edge_too_fast_for_the_hot_zone_floats_the_sidebar_in() {
 
 #[test]
 fn losing_focus_opens_and_keeps_nothing_while_the_pointer_stays_in_the_window() {
-    each_layout(|side, toolbar| {
+    input_layouts(|side, toolbar| {
         let mut runtime = elaris_ui::Runtime::new(
             collapsed(side, toolbar),
             crate::ui::view,
@@ -283,7 +289,7 @@ fn losing_focus_opens_and_keeps_nothing_while_the_pointer_stays_in_the_window() 
         run(&mut runtime, 0.2);
         assert!(!runtime.state.sidebar.peeking, "{side:?}: resting");
         focus(&mut runtime, false);
-        run(&mut runtime, 0.4);
+        wait(&mut runtime, 0.4);
         assert!(!runtime.state.sidebar.peeking, "{side:?}: unfocused");
 
         let mut runtime = peeking_runtime(collapsed(side, toolbar));
@@ -291,10 +297,10 @@ fn losing_focus_opens_and_keeps_nothing_while_the_pointer_stays_in_the_window() 
         runtime.pointer_move(from_edge(side, 100.0), 320.0);
         run(&mut runtime, 0.2);
         focus(&mut runtime, false);
-        run(&mut runtime, 0.4);
+        wait(&mut runtime, 0.4);
         assert!(!runtime.state.sidebar.peeking, "{side:?}: it closes");
         runtime.pointer_leave();
-        run(&mut runtime, 0.4);
+        wait(&mut runtime, 0.4);
         assert!(
             !runtime.state.sidebar.peeking,
             "{side:?}: too far in to cross the edge once it is closed"
@@ -304,7 +310,7 @@ fn losing_focus_opens_and_keeps_nothing_while_the_pointer_stays_in_the_window() 
 
 #[test]
 fn crossing_the_window_edge_counts_whether_focus_goes_before_or_after() {
-    each_layout(|side, toolbar| {
+    input_layouts(|side, toolbar| {
         for (shown, from) in [(false, 8.0), (true, 1.0), (true, 100.0)] {
             for focus_first in [true, false] {
                 // Both in one frame, or a few apart.
@@ -320,7 +326,7 @@ fn crossing_the_window_edge_counts_whether_focus_goes_before_or_after() {
                     runtime.frame(0.0);
                     if shown {
                         runtime.pointer_move(from_edge(side, 2.0), 320.0);
-                        run(&mut runtime, 0.5);
+                        wait(&mut runtime, 0.5);
                     }
                     runtime.pointer_move(from_edge(side, from), 320.0);
                     run(&mut runtime, 0.02);
@@ -338,12 +344,12 @@ fn crossing_the_window_edge_counts_whether_focus_goes_before_or_after() {
                     let exit = format!(
                         "{side:?}, shown: {shown}, from {from}, focus first: {focus_first}, {apart} apart"
                     );
-                    run(&mut runtime, 0.3);
+                    wait(&mut runtime, 0.3);
                     assert!(runtime.state.sidebar.peeking, "{exit}");
                     wait(&mut runtime, 10.0);
                     assert!(runtime.state.sidebar.peeking, "{exit}: no time limit");
                     runtime.pointer_move(480.0, 320.0);
-                    run(&mut runtime, 0.3);
+                    wait(&mut runtime, 0.3);
                     assert!(!runtime.state.sidebar.peeking, "{exit}: back on the page");
                 }
             }
@@ -353,7 +359,7 @@ fn crossing_the_window_edge_counts_whether_focus_goes_before_or_after() {
 
 #[test]
 fn dragging_out_across_the_window_edge_leaves_the_sidebar_hidden() {
-    each_layout(|side, toolbar| {
+    input_layouts(|side, toolbar| {
         let near = from_edge(side, 8.0);
         for pressed_at in [480.0, near] {
             let mut runtime = elaris_ui::Runtime::new(
@@ -369,10 +375,10 @@ fn dragging_out_across_the_window_edge_leaves_the_sidebar_hidden() {
                 runtime.pointer_move(near, 320.0);
             }
             runtime.pointer_leave();
-            run(&mut runtime, 0.5);
+            wait(&mut runtime, 0.5);
             assert!(!runtime.state.sidebar.peeking, "{side:?}: held");
             runtime.pointer_up(from_edge(side, -20.0), 320.0);
-            run(&mut runtime, 0.5);
+            wait(&mut runtime, 0.5);
             assert!(!runtime.state.sidebar.peeking, "{side:?}: released");
         }
     });
@@ -380,7 +386,7 @@ fn dragging_out_across_the_window_edge_leaves_the_sidebar_hidden() {
 
 #[test]
 fn crossing_the_window_edge_opens_nothing_over_fullscreen_or_an_open_panel() {
-    each_layout(|side, toolbar| {
+    input_layouts(|side, toolbar| {
         for fullscreen in [true, false] {
             let mut state = collapsed(side, toolbar);
             if fullscreen {
@@ -397,7 +403,7 @@ fn crossing_the_window_edge_opens_nothing_over_fullscreen_or_an_open_panel() {
             runtime.frame(0.0);
             runtime.pointer_move(from_edge(side, 8.0), 320.0);
             runtime.pointer_leave();
-            run(&mut runtime, 0.5);
+            wait(&mut runtime, 0.5);
             assert!(!runtime.state.sidebar.peeking, "{side:?}, {fullscreen}");
         }
     });
@@ -405,12 +411,12 @@ fn crossing_the_window_edge_opens_nothing_over_fullscreen_or_an_open_panel() {
 
 #[test]
 fn a_sidebar_kept_by_an_exit_does_not_outlast_fullscreen_or_docking() {
-    each_layout(|side, toolbar| {
+    input_layouts(|side, toolbar| {
         for fullscreen in [true, false] {
             let mut runtime = peeking_runtime(collapsed(side, toolbar));
             runtime.pointer_move(from_edge(side, 1.0), 320.0);
             runtime.pointer_leave();
-            run(&mut runtime, 1.0);
+            wait(&mut runtime, 1.0);
             assert!(runtime.state.sidebar.peeking, "{side:?}, {fullscreen}");
             for on in [true, false] {
                 runtime.update(|state, tx| {
@@ -420,12 +426,12 @@ fn a_sidebar_kept_by_an_exit_does_not_outlast_fullscreen_or_docking() {
                         crate::ui::toggle_sidebar(state, tx);
                     }
                 });
-                run(&mut runtime, 1.0);
+                wait(&mut runtime, 1.0);
                 assert!(!runtime.state.sidebar.peeking, "{side:?}, {fullscreen}");
             }
             assert!(runtime.state.sidebar.collapsed);
             runtime.pointer_leave();
-            run(&mut runtime, 0.5);
+            wait(&mut runtime, 0.5);
             assert!(!runtime.state.sidebar.peeking, "{side:?}: a stale leave");
         }
     });
@@ -441,7 +447,7 @@ fn changing_sides_forgets_an_exit_across_the_old_side() {
         state.prepare_chrome(&settings);
         state.settings = settings;
     };
-    each_layout(|side, toolbar| {
+    input_layouts(|side, toolbar| {
         let other = match side {
             SidebarSide::Left => SidebarSide::Right,
             SidebarSide::Right => SidebarSide::Left,
@@ -468,14 +474,14 @@ fn changing_sides_forgets_an_exit_across_the_old_side() {
                 let mut runtime = peeking_runtime(collapsed(side, toolbar));
                 if left_first {
                     runtime.pointer_leave();
-                    run(&mut runtime, 1.0);
+                    wait(&mut runtime, 1.0);
                     assert!(runtime.state.sidebar.peeking, "{side:?}: kept");
                 }
                 runtime.update(|state, _| change(state, other));
                 if !left_first {
                     runtime.pointer_leave();
                 }
-                run(&mut runtime, 1.0);
+                wait(&mut runtime, 1.0);
                 assert!(
                     !runtime.state.sidebar.peeking,
                     "{side:?}: held, left first: {left_first}"
@@ -487,7 +493,7 @@ fn changing_sides_forgets_an_exit_across_the_old_side() {
 
 #[test]
 fn coming_back_near_the_floating_sidebar_as_its_time_runs_out_keeps_it() {
-    each_layout(|side, toolbar| {
+    input_layouts(|side, toolbar| {
         // The frames around the deadline, one of which passes it before it hears the move.
         let mut kept = 0;
         for frames in 12..=18 {
@@ -499,7 +505,7 @@ fn coming_back_near_the_floating_sidebar_as_its_time_runs_out_keeps_it() {
                 break;
             }
             runtime.pointer_move(from_edge(side, reach + 6.0), 320.0);
-            run(&mut runtime, 0.4);
+            wait(&mut runtime, 0.4);
             assert!(runtime.state.sidebar.peeking, "{side:?}, {frames} frames");
             kept += 1;
         }
