@@ -265,7 +265,9 @@ pub(crate) const ICON_BUTTON_INSET: f32 = ROW_PADDING - (ICON_BUTTON - ICON) / 2
 pub(crate) const AUDIO_BUTTON: f32 = 20.0;
 pub(crate) const AUDIO_ICON: f32 = 14.0;
 pub(crate) const AUDIO_GAP: f32 = space::S1;
-pub(crate) const PLAYER_ARTIST: elaris_ui::TextStyle = elaris_ui::TextStyle::new(11.0, 400.0);
+pub(crate) const PLAYER_INSET: f32 = space::S1;
+pub(crate) const PLAYER_ICON: f32 = 20.0;
+pub(crate) const PLAYER_DISABLED_OPACITY: f32 = 0.35;
 /// Prevents crossing the player stack on the way to the sidebar footer from fanning it out.
 pub(crate) const PLAYER_STACK_OPEN_DELAY: std::time::Duration =
     std::time::Duration::from_millis(120);

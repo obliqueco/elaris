@@ -4,13 +4,13 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use elaris::engine_api::{Playback, PlaybackAction};
-use elaris_ui::tok::type_;
-use elaris_ui::{Cx, El, Key, Phase, ScrollSpec, Tx, col, el, row, text};
+use elaris_ui::{Cx, El, Key, Phase, ScrollSpec, Tx, col, el, icon, row, spacer};
 
 use crate::app::AppState;
 use crate::engine::ViewCommand;
 use crate::tab::{Tab, TabId};
-use crate::ui::components::controls::{icon_button, keyboard_reachable};
+use crate::ui::components::controls::icon_button_frame;
+use crate::ui::components::frosted::Frosted;
 use crate::ui::icons;
 use crate::ui::sidebar::tabs::Speaker;
 use crate::ui::theme::{self, Theme};
@@ -133,47 +133,23 @@ fn card(
     multiple: bool,
 ) -> El {
     let id = tab.id();
-    let sidebar_title = tab.sidebar_title();
     let title = match session.title.trim() {
-        "" => sidebar_title,
+        "" => tab.sidebar_title(),
         title => title,
     };
     let artist = match session.artist.trim() {
         "" => elaris_core::address::compact_address(&tab.url),
         artist => artist,
     };
-    // The tab's own title helps only where it says more than the card does.
-    let label = tab.label();
-    let told = title == label
-        || title == sidebar_title
-        || label
-            .rsplit_once(" | ")
-            .is_some_and(|(name, _)| name == title);
-    let name = text(title)
-        .font(type_::LABEL)
-        .color(theme.text)
-        .single_line()
-        .truncate();
-    let name = if told {
-        name.help_when_truncated(label)
-    } else {
-        name
-    };
+    let description = format!("{title} — {artist}");
     let size = theme::ICON_BUTTON;
-    let tile = el()
-        .size(size, size)
-        .center()
-        .radius(theme::COMPACT_BUTTON_RADIUS)
-        .continuous_corners();
     let artwork = match &tab.artwork {
-        Some(image) => tile.clip_soft(theme::COMPACT_BUTTON_RADIUS).pixels(image),
-        None => tile.fill(theme.hover).child(super::tabs::tab_icon(
-            state,
-            tab,
-            false,
-            theme::ICON,
-            theme,
-        )),
+        Some(image) => el()
+            .size(theme::PLAYER_ICON, theme::PLAYER_ICON)
+            .radius(theme::COMPACT_BUTTON_RADIUS)
+            .clip_soft(theme::COMPACT_BUTTON_RADIUS)
+            .pixels(image),
+        None => super::tabs::tab_icon(state, tab, false, theme::ICON, theme),
     };
     let key = |name: &str| {
         if multiple {
@@ -182,34 +158,32 @@ fn card(
             name.to_owned()
         }
     };
-    let source = keyboard_reachable(row())
-        .key(key("player-source"))
-        .role("button")
-        .label(format!("Go to tab: {title}"))
-        .help(if told { "" } else { label })
-        .grow(1.0)
-        .min_w(0.0)
-        .center_y()
-        .gap(theme::SIDEBAR_GAP)
-        .radius(theme::COMPACT_BUTTON_RADIUS)
-        .continuous_corners()
-        .hover(theme.hover)
-        .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
-        .child(artwork)
-        .child(
-            col().grow(1.0).min_w(0.0).child(name).child(
-                text(artist)
-                    .font(theme::PLAYER_ARTIST)
-                    .color(theme.control_muted())
-                    .single_line()
-                    .truncate(),
-            ),
-        )
-        .on_press(move |state: &mut AppState| state.activate(id));
+    let source = icon_button_frame(
+        &key("player-source"),
+        &format!("Go to tab: {description}"),
+        size,
+        theme,
+    )
+    .help(description)
+    .child(artwork)
+    .on_press(move |state: &mut AppState| state.activate(id));
     let button = |name, label, glyph, action| {
-        icon_button(&key(name), label, glyph, size, theme).on_press(move |state: &mut AppState| {
-            state.browser.send(id, ViewCommand::Playback(action))
-        })
+        let control = icon_button_frame(&key(name), label, size, theme)
+            .child(icon(glyph, theme::PLAYER_ICON).color(theme.icon));
+        let available = match action {
+            PlaybackAction::Previous => session.previous,
+            PlaybackAction::Next => session.next,
+            _ => true,
+        };
+        if available {
+            control.on_press(move |state: &mut AppState| {
+                state.browser.send(id, ViewCommand::Playback(action))
+            })
+        } else {
+            control
+                .disabled(true)
+                .opacity(theme::PLAYER_DISABLED_OPACITY)
+        }
     };
     let toggle = if session.playing {
         button(
@@ -223,68 +197,67 @@ fn card(
     };
     // A stream that is quiet for now can still be muted, so the button stays.
     let speaker = Speaker::of(tab).unwrap_or(Speaker::Playing);
-    let mute = icon_button(
-        &key("player-mute"),
-        speaker.label(),
-        speaker.glyph(),
-        size,
-        theme,
-    )
-    .on_press(move |state: &mut AppState| state.browser.toggle_muted(id));
+    let mute = icon_button_frame(&key("player-mute"), speaker.label(), size, theme)
+        .child(icon(speaker.glyph(), theme::PLAYER_ICON).color(theme.icon))
+        .on_press(move |state: &mut AppState| state.browser.toggle_muted(id));
     let controls = row()
         .w_full()
         .center_y()
+        .gap(theme::SIDEBAR_GAP)
         .child(source)
-        .children(session.previous.then(|| {
-            button(
-                "player-previous",
-                "Previous track",
-                &icons::PREVIOUS_TRACK,
-                PlaybackAction::Previous,
-            )
-        }))
+        .child(spacer())
+        .child(button(
+            "player-previous",
+            "Previous track",
+            &icons::PREVIOUS_TRACK,
+            PlaybackAction::Previous,
+        ))
         .child(toggle)
-        .children(session.next.then(|| {
-            button(
-                "player-next",
-                "Next track",
-                &icons::NEXT_TRACK,
-                PlaybackAction::Next,
-            )
-        }))
+        .child(button(
+            "player-next",
+            "Next track",
+            &icons::NEXT_TRACK,
+            PlaybackAction::Next,
+        ))
+        .child(spacer())
         .child(mute);
-    let padding = theme::SIDEBAR_GAP;
+    let glass = cfg!(elaris_ui = "macos")
+        && !cx.system_reduced_transparency()
+        && !cx.system_increased_contrast();
+    let fill = if multiple {
+        theme.tab_active
+    } else {
+        theme.address_field
+    };
     let player = col()
         .key(format!("player-card-{}", id.raw()))
         .w_full()
-        .px(padding)
-        .pt(padding)
-        .radius(state.chrome_radius())
+        .px(theme::PLAYER_INSET)
+        .pt(theme::PLAYER_INSET)
         .continuous_corners()
-        .fill(if multiple {
-            theme.tab_active
-        } else {
-            theme.address_field
-        })
+        .fill(fill)
+        .glass_surface(
+            glass,
+            fill,
+            theme::OMNIBOX_BACKDROP_BLUR,
+            state.chrome_radius(),
+        )
         .child(controls);
     match session.elapsed.zip(session.duration) {
         Some((elapsed, duration))
             if duration.is_finite() && duration > 0.0 && elapsed.is_finite() =>
         {
-            player.child(scrubber(state, cx, theme, id, elapsed, duration))
+            player.child(
+                el().w_full()
+                    .px(theme::SIDEBAR_GAP)
+                    .child(scrubber(state, theme, id, elapsed, duration)),
+            )
         }
-        _ => player.pb(padding),
+        _ => player.pb(theme::PLAYER_INSET),
     }
 }
 
-fn scrubber(
-    state: &AppState,
-    _cx: &mut Cx<AppState>,
-    theme: &Theme,
-    id: TabId,
-    elapsed: f64,
-    duration: f64,
-) -> El {
+fn scrubber(state: &AppState, theme: &Theme, id: TabId, elapsed: f64, duration: f64) -> El {
     const STEP: f64 = 5.0;
     let key = format!("player-seek-{}", id.raw());
     let label = "Playback position in seconds";
@@ -313,7 +286,7 @@ fn scrubber(
             ViewCommand::Playback(PlaybackAction::Seek(seconds.clamp(0.0, duration))),
         );
     };
-    let fallback = el()
+    el().key(key)
         .role("slider")
         .label(label)
         .range_value(position, 0.0, duration)
@@ -321,7 +294,7 @@ fn scrubber(
         .focusable(true)
         .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
         .w_full()
-        .h(theme::AUDIO_ICON)
+        .h(theme::SIDEBAR_GAP)
         .center_y()
         .child(track)
         .on_drag(move |state: &mut AppState, drag, tx| {
@@ -341,25 +314,5 @@ fn scrubber(
             };
             seek(state, seconds);
             true
-        });
-    #[cfg(elaris_ui = "macos")]
-    {
-        use elaris_ui::{NativeControlSize, NativeValue, SwiftView};
-
-        let slider = SwiftView::scrubber(label, position, 0.0..=duration)
-            .keyboard_step(STEP)
-            .control_size(NativeControlSize::Small)
-            .height(theme::AUDIO_BUTTON)
-            .color_scheme(theme.glass_scheme())
-            .tint(theme.accent)
-            .fallback(fallback);
-        _cx.native_view(key, slider)
-            .on_native_value_change(move |state: &mut AppState, value| {
-                if let NativeValue::Number(seconds) = value {
-                    seek(state, seconds);
-                }
-            })
-    }
-    #[cfg(not(elaris_ui = "macos"))]
-    fallback.key(key)
+        })
 }
