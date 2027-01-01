@@ -524,14 +524,20 @@ mod os {
     /// GPU driver's and the system DLLs' heaps).
     #[allow(clippy::type_complexity)]
     pub(super) fn nt_heaps() -> Vec<(usize, Vec<(usize, u32, u32)>, u64, u64, Vec<(usize, usize)>)> {
+        const MAX_REGIONS: usize = 256;
+        const MAX_BIG: usize = 4096;
         let mut heaps = vec![std::ptr::null_mut(); 256];
         // SAFETY: the buffer holds as many handles as passed.
         let n = unsafe { GetProcessHeaps(heaps.len() as u32, heaps.as_mut_ptr()) } as usize;
         heaps.truncate(n.min(256));
         heaps
             .into_iter()
-            .map(|h| {
-                let (mut regions, mut busy, mut blocks, mut big) = (Vec::new(), 0u64, 0u64, Vec::new());
+            .filter_map(|h| {
+                // Pre-allocate before locking so walking the process's default heap never
+                // allocates or reallocates into the heap currently being walked.
+                let mut regions = Vec::with_capacity(MAX_REGIONS);
+                let mut big = Vec::with_capacity(MAX_BIG);
+                let (mut busy, mut blocks) = (0u64, 0u64);
                 let null = std::ptr::null_mut();
                 let mut e = HeapEntry {
                     data: null,
@@ -544,24 +550,35 @@ mod os {
                     first_block: null,
                     last_block: null,
                 };
-                // SAFETY: a heap of this process, locked while it's walked; `e` starts with a null `data`.
-                unsafe {
-                    HeapLock(h);
-                    while HeapWalk(h, &mut e) != 0 {
-                        let (data, size) = (e.data as usize, e.size as usize);
-                        if e.flags & 1 != 0 {
-                            regions.push((data, e.committed, e.uncommitted));
-                        } else if e.flags & 4 != 0 {
-                            busy += size as u64;
-                            blocks += 1;
-                            if size >= 256 << 10 {
-                                big.push((data, size));
+                // SAFETY: a heap of this process, locked while it's walked; `e` starts with a null
+                // `data`. No heap allocation happens while locked because pushes stop at capacity.
+                let locked = unsafe {
+                    if HeapLock(h) == 0 {
+                        false
+                    } else {
+                        while HeapWalk(h, &mut e) != 0 {
+                            let (data, size) = (e.data as usize, e.size as usize);
+                            if e.flags & 1 != 0 {
+                                if regions.len() < regions.capacity() {
+                                    regions.push((data, e.committed, e.uncommitted));
+                                }
+                            } else if e.flags & 4 != 0 {
+                                busy += size as u64;
+                                blocks += 1;
+                                if size >= 256 << 10 && big.len() < big.capacity() {
+                                    big.push((data, size));
+                                }
                             }
                         }
+                        HeapUnlock(h);
+                        true
                     }
-                    HeapUnlock(h);
-                }
-                (h as usize, regions, busy, blocks, big)
+                };
+                locked.then(|| {
+                    regions.shrink_to_fit();
+                    big.shrink_to_fit();
+                    (h as usize, regions, busy, blocks, big)
+                })
             })
             .collect()
     }
