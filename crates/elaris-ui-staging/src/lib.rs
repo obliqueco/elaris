@@ -237,8 +237,11 @@ impl Staging {
         }
         let mut s = self.lock();
         let size = data.len() as u64;
-        let (src, at) = s.stage(size, wgpu::MAP_ALIGNMENT, self, |view| view.slice(..data.len()).copy_from_slice(data));
-        s.pending.push(Pending { src, offset: at, size, dst: Dst::Buffer(buffer.clone(), offset) });
+        if let Some((src, at)) =
+            s.stage(size, wgpu::MAP_ALIGNMENT, self, |view| view.slice(..data.len()).copy_from_slice(data))
+        {
+            s.pending.push(Pending { src, offset: at, size, dst: Dst::Buffer(buffer.clone(), offset) });
+        }
     }
 
     /// Stages a write of full-width rows of `texture` from row `y`. `rows` holds them tightly
@@ -313,7 +316,7 @@ impl Staging {
         let mut s = self.lock();
         let padded = u64::from(row).next_multiple_of(ROW_ALIGN);
         let size = padded * u64::from(height);
-        let (src, at) = s.stage(size, ROW_ALIGN, self, |view| {
+        if let Some((src, at)) = s.stage(size, ROW_ALIGN, self, |view| {
             if padded == u64::from(row) {
                 return view.copy_from_slice(data);
             }
@@ -321,13 +324,14 @@ impl Staging {
                 let start = r * padded as usize;
                 view.slice(start..start + line.len()).copy_from_slice(line);
             }
-        });
-        s.pending.push(Pending {
-            src,
-            offset: at,
-            size,
-            dst: Dst::Rect { texture: texture.clone(), x, y, width, height, bytes_per_row: padded as u32 },
-        });
+        }) {
+            s.pending.push(Pending {
+                src,
+                offset: at,
+                size,
+                dst: Dst::Rect { texture: texture.clone(), x, y, width, height, bytes_per_row: padded as u32 },
+            });
+        }
     }
 
     /// Records the pending writes into `encoder` here, ahead of what is recorded after them.
@@ -443,7 +447,7 @@ impl Inner {
         align: u64,
         staging: &Staging,
         fill: impl FnOnce(&mut wgpu::WriteOnly<'_, [u8]>),
-    ) -> (wgpu::Buffer, u64) {
+    ) -> Option<(wgpu::Buffer, u64)> {
         let size = size.next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
         if self.pending_bytes + size > MAX_PENDING {
             self.submit(staging);
@@ -520,8 +524,9 @@ impl Inner {
                 self.active.len() - 1
             }
         };
+        let prev_used = self.active[index].used;
+        let at = prev_used.next_multiple_of(align);
         let chunk = &mut self.active[index];
-        let at = chunk.used.next_multiple_of(align);
         chunk.used = at + size;
         let view = match chunk.view.take() {
             Some(view) => chunk.view.insert(view),
@@ -529,7 +534,13 @@ impl Inner {
                 Ok(view) => chunk.view.insert(view),
                 // A lost device's new chunk can't map. Its frame draws nothing and the renderer
                 // is made again on a new device, so the write has nowhere to go.
-                Err(_) => return (chunk.buffer.clone(), at),
+                Err(_) => {
+                    chunk.used = prev_used;
+                    if prev_used == 0 {
+                        self.active.remove(index);
+                    }
+                    return None;
+                }
             },
         };
         fill(&mut view.slice(at as usize..(at + size) as usize));
@@ -537,7 +548,7 @@ impl Inner {
         self.stats.writes += 1;
         self.stats.bytes += size;
         staging.busy.store(true, Ordering::Release);
-        (chunk.buffer.clone(), at)
+        Some((chunk.buffer.clone(), at))
     }
 
     /// Moves chunks the GPU is done with to the free lists, within their keep bounds.
