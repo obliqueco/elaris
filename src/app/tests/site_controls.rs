@@ -1082,6 +1082,7 @@ fn check_site_removal(close_tab: bool) {
     for command in commands {
         if let Command::Extensions(id, generation, target, ExtensionManagement::List) = command {
             let list = ExtensionList {
+                options_url: None,
                 extensions: vec![installed("Other", false)],
                 prompt: None,
             };

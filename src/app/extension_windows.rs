@@ -728,6 +728,66 @@ mod tests {
     }
 
     #[test]
+    fn startup_queries_wait_for_each_restored_window_but_not_for_page_loads() {
+        let (engine, fake) = Engine::fake();
+        let mut first = AppState::new(Some("elaris://settings"));
+        let mut saved = AppState::new(Some("https://active.example"));
+        saved
+            .browser
+            .restore_tab("later.example", "Later", true)
+            .unwrap();
+        let mut other = first
+            .new_window_from_session(saved.session_snapshot())
+            .unwrap();
+        let active = other.browser.active_tab().unwrap().id();
+        let poll = |window: &mut AppState| {
+            let restarted = window.browser.poll().engine_restarted;
+            window.poll_extension_windows(restarted, &mut Tx::default());
+            fake.commands
+                .try_iter()
+                .filter(|command| {
+                    matches!(
+                        command,
+                        Command::Open(..)
+                            | Command::ReportWindow(_)
+                            | Command::ExtensionWindowsReady
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        first.browser.connect(engine.clone());
+        assert!(matches!(poll(&mut first).as_slice(), [Command::ReportWindow(r)] if r.tabs == [0]));
+        assert!(poll(&mut other).is_empty());
+        other.browser.connect(engine);
+        assert!(matches!(poll(&mut other).as_slice(),
+            [Command::Open(id, ..), Command::ReportWindow(r), Command::ExtensionWindowsReady]
+                if *id == active && r.tabs == [active.raw(), 0]));
+        assert!(poll(&mut first).is_empty());
+        first.close_extension_window();
+        other.close_extension_window();
+        super::super::unregister_window(other.window_id);
+        super::super::unregister_window(first.window_id);
+    }
+
+    #[test]
+    fn startup_finishes_even_when_no_window_participates_in_extensions() {
+        let (_root, _host, mut state, home, _, fake) = mixed_window();
+        let personal = state.browser.tab(home).unwrap().space();
+        state.browser.close_tab(home);
+        state.browser.delete_space(personal);
+        state.browser.retire_unused_profiles(|_| false);
+        assert!(state.extension_containers().is_empty());
+        fake.commands.try_iter().for_each(drop);
+        state.poll_extension_windows(false, &mut Tx::default());
+        assert_eq!(
+            fake.commands.try_iter().collect::<Vec<_>>(),
+            [Command::ExtensionWindowsReady]
+        );
+        state.close_extension_window();
+        super::super::unregister_window(state.window_id);
+    }
+
+    #[test]
     fn startup_waits_for_the_last_restored_window_to_report_or_close() {
         for close in [false, true] {
             let mut first = AppState::new(Some("https://first.example"));

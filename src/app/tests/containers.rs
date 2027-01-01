@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::pinned_tabs::{approve_close, show_leave_prompt};
 use super::*;
-use crate::engine::{Command, Engine, SessionCommand, ViewCommand};
+use crate::engine::{Command, Engine, FakeEngine, SessionCommand, ViewCommand};
 use crate::tab::TabSection;
 use elaris_core::context::{ContainerId, ContextKey, ProfileId};
 use elaris_core::paths::Paths;
@@ -576,6 +577,516 @@ fn a_cancelled_container_change_keeps_the_default_and_every_tab() {
     state.poll_tab_close(&polled, &mut tx);
     assert_eq!(state.browser.active_tab().unwrap().id(), tab);
     assert_eq!(state.browser.space_container(), None);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn moving_spaces_back_reloads_each_profiles_tabs_and_keeps_the_containers() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let school = host.create("School").unwrap();
+    let mut state = AppState::new(Some("elaris://settings"));
+    state.represent_profile(school.raw()).unwrap();
+    let first = state.browser.active_space();
+    let second = state
+        .browser
+        .create_space("School", None, None, school)
+        .unwrap();
+    let pages = [(first, home), (second, school)].map(|(space, profile)| {
+        let lease = host.services(profile).unwrap().lease();
+        let named = lease.create_container("Work", "blue").unwrap();
+        state.browser.set_space_container(space, Some(named.raw()));
+        state.browser.focus_space(space);
+        let tab = state.browser.open_tab(MAIL).unwrap();
+        (space, profile, named, tab)
+    });
+    state.browser.focus_space(first);
+    state.publish_spaces();
+    state.set_containers_enabled(true);
+    assert_eq!(state.container_space_count(), 0);
+    state.set_containers_enabled(false);
+    assert_eq!(state.container_space_count(), 2);
+    for (_, _, named, tab) in pages {
+        assert_eq!(state.browser.tab(tab).unwrap().container_id(), named);
+    }
+    state.ask_move_spaces();
+    state.move_spaces_back(&mut Tx::default());
+    assert_eq!(state.container_space_count(), 0);
+    for (space, profile, named, tab) in pages {
+        assert!(state.browser.tab(tab).is_none());
+        let page = state
+            .browser
+            .tabs()
+            .iter()
+            .find(|t| t.space() == space && t.url == MAIL)
+            .unwrap();
+        assert_eq!(
+            (page.profile(), page.container_id()),
+            (profile, ContainerId::DEFAULT)
+        );
+        assert!(
+            host.services(profile)
+                .unwrap()
+                .lease()
+                .in_container(named)
+                .is_ok()
+        );
+    }
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn moving_spaces_back_includes_saved_spaces_beyond_the_window_limit() {
+    use elaris_session::spaces::Spaces;
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let named = host
+        .services(home)
+        .unwrap()
+        .lease()
+        .create_container("Work", "blue")
+        .unwrap();
+    let mut state = AppState::new(Some("elaris://settings"));
+    while state.browser.spaces().can_create() {
+        state
+            .browser
+            .create_space("Local", None, None, home)
+            .unwrap();
+    }
+    state.publish_spaces();
+    let mut closed = Spaces::starting_in(home.raw());
+    let id = closed.first();
+    closed.rename(id, "Closed");
+    closed.set_default_container(id, Some(named.raw()));
+    let shared = state.session_shared();
+    std::sync::Arc::make_mut(&mut shared.sessions().catalog).publish(&mut closed, None, id);
+    state.sync_space_catalog();
+    assert!(
+        !state
+            .browser
+            .spaces()
+            .all()
+            .iter()
+            .any(|s| s.name == "Closed")
+    );
+    assert_eq!(state.container_space_count(), 1);
+    state.ask_move_spaces();
+    state.move_spaces_back(&mut Tx::default());
+    let sessions = shared.sessions();
+    let saved = sessions
+        .catalog
+        .entries()
+        .iter()
+        .find(|s| s.name == "Closed")
+        .unwrap();
+    assert_eq!(saved.default_container, None);
+    drop(sessions);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn declining_a_reload_keeps_this_windows_tabs_and_explains_why() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let named = host
+        .services(home)
+        .unwrap()
+        .lease()
+        .create_container("Work", "blue")
+        .unwrap();
+    let mut state = AppState::new(Some("elaris://settings"));
+    let second = state
+        .browser
+        .create_space("Work", None, None, home)
+        .unwrap();
+    for space in [state.browser.active_space(), second] {
+        state.browser.set_space_container(space, Some(named.raw()));
+    }
+    state.publish_spaces();
+    let tab = state.browser.open_tab(MAIL).unwrap();
+    state.browser.activate_tab(tab);
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
+    let mut tx = Tx::default();
+    state.ask_move_spaces();
+    state.move_spaces_back(&mut tx);
+    assert!(
+        fake.commands
+            .try_iter()
+            .any(|c| c == Command::PreflightClose(tab))
+    );
+    assert_eq!(state.container_space_count(), 2);
+    fake.updates
+        .send(crate::engine::Update::CloseDecision(tab, false))
+        .unwrap();
+    let polled = state.browser.poll();
+    state.poll_tab_close(&polled, &mut tx);
+    assert!(state.poll_container_move(&mut tx));
+    assert_eq!(state.container_space_count(), 2);
+    assert_eq!(state.browser.tab(tab).unwrap().container_id(), named);
+    assert!(
+        state
+            .toasts
+            .shown
+            .last()
+            .unwrap()
+            .toast
+            .message
+            .contains("stayed open")
+    );
+    crate::app::unregister_window(state.window_id);
+}
+
+fn accept_leave_prompt(state: &mut AppState, fake: &FakeEngine, tab: TabId) {
+    let page = state.browser.tab_mut(tab).unwrap();
+    let dialog = page.page_dialog.take().unwrap();
+    state.page_prompt_answered(tab, false);
+    state.browser.send(
+        tab,
+        ViewCommand::ReplyToDialog {
+            request_id: dialog.request_id,
+            response: Some(String::new()),
+        },
+    );
+    approve_close(state, fake, tab);
+}
+
+fn move_back_pages(
+    host: &crate::profiles::Profiles,
+) -> (AppState, FakeEngine, ContainerId, [TabId; 2]) {
+    let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
+    let named = lease.create_container("Work", "blue").unwrap();
+    let mut state = AppState::new(Some("elaris://settings"));
+    let space = state.browser.active_space();
+    state.browser.set_space_container(space, Some(named.raw()));
+    let first = state.browser.open_tab(MAIL).unwrap();
+    let second = state.browser.open_tab("https://other.example/").unwrap();
+    state.publish_spaces();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    for id in [first, second] {
+        let tab = state.browser.tab_mut(id).unwrap();
+        assert!(tab.engine.opened);
+        tab.engine.pending_load = None;
+    }
+    (state, fake, named, [first, second])
+}
+
+#[test]
+fn moving_spaces_back_preserves_an_ordinary_page_prompt() {
+    use crate::engine::{TabUpdate, Update};
+    use elaris::engine_api::{PageDialog, PageDialogKind};
+
+    for already_moving in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+        let (mut state, fake, named, [first, second]) = move_back_pages(&host);
+        let mut tx = Tx::default();
+        if already_moving {
+            state.ask_move_spaces();
+            state.move_spaces_back(&mut tx);
+            show_leave_prompt(&mut state, &fake, first);
+        }
+        let prompt = PageDialog {
+            request_id: 42,
+            kind: PageDialogKind::Prompt,
+            message: "Subject".into(),
+            default_text: String::new(),
+        };
+        fake.updates
+            .send(Update::Tab(second, TabUpdate::PageDialog(Some(prompt))))
+            .unwrap();
+        let polled = state.browser.poll();
+        state.poll_tab_close(&polled, &mut tx);
+        let page = state.browser.tab_mut(second).unwrap();
+        let dialog = page.page_dialog.as_mut().unwrap();
+        dialog.response.replace_text("draft");
+        if already_moving {
+            accept_leave_prompt(&mut state, &fake, first);
+            state.poll_container_move(&mut tx);
+        } else {
+            state.ask_move_spaces();
+            state.move_spaces_back(&mut tx);
+        }
+        // Native preflight can dismiss an ordinary prompt before asking the page to leave.
+        let mut commands = fake.commands.try_iter();
+        assert!(!commands.any(|c| matches!(c, Command::PreflightClose(_))));
+        assert!(!state.moving_spaces());
+        assert_eq!(state.container_space_count(), 1);
+        let page = state.browser.tab(second).unwrap();
+        assert_eq!(page.container_id(), named);
+        let dialog = page.page_dialog.as_ref().unwrap();
+        assert_eq!(dialog.request_id, 42);
+        assert_eq!(dialog.response.text, "draft");
+        crate::app::unregister_window(state.window_id);
+    }
+}
+
+#[test]
+fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
+    use elaris::engine_api::devtools::{Command as DevTools, Event};
+
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let (mut state, fake, named, [first, second]) = move_back_pages(&host);
+
+    let mut tx = Tx::default();
+    for (asking, edited) in [(first, second), (second, first)] {
+        state.ask_move_spaces();
+        state.move_spaces_back(&mut tx);
+        if asking == second {
+            approve_close(&mut state, &fake, first);
+        }
+        assert!(state.browser.tab(asking).unwrap().awaiting_close);
+        assert!(!state.browser.tab(edited).unwrap().awaiting_close);
+        show_leave_prompt(&mut state, &fake, asking);
+        assert_eq!(state.browser.active_tab().unwrap().id(), asking);
+        state.activate(edited);
+        let key = KeyEvent {
+            key: Key::Text("x".into()),
+            mods: Default::default(),
+        };
+        assert!(state.browser.key(&key, true, false, None));
+        state.activate(asking);
+        accept_leave_prompt(&mut state, &fake, asking);
+        assert!(fake.commands.try_iter().any(
+            |command| matches!(command, Command::View(id, ViewCommand::Key(_)) if id == edited)
+        ));
+        assert!(state.poll_container_move(&mut tx));
+        assert_eq!(state.container_space_count(), 1);
+        for id in [first, second] {
+            assert_eq!(state.browser.tab(id).unwrap().container_id(), named);
+        }
+    }
+
+    // A Favourite stays in the container, but its extension can still edit either target.
+    let favourite = state.browser.open_tab("https://fav.example/").unwrap();
+    state
+        .browser
+        .move_tab_to(favourite, TabSection::Favourite, 0)
+        .unwrap();
+    let page = state.browser.tab_mut(favourite).unwrap();
+    assert!(page.engine.opened);
+    page.engine.pending_load = None;
+    for source in [first, favourite] {
+        for command in [
+            ViewCommand::ExtensionShortcut("Alt+Shift+Y".into()),
+            ViewCommand::ExtensionMenuItem(41),
+            ViewCommand::Extension(elaris::ladybird::ExtensionCommand::Click(7)),
+        ] {
+            state.ask_move_spaces();
+            state.move_spaces_back(&mut tx);
+            approve_close(&mut state, &fake, first);
+            show_leave_prompt(&mut state, &fake, second);
+            state.activate(source);
+            state.browser.send(source, command);
+            state.activate(second);
+            accept_leave_prompt(&mut state, &fake, second);
+            assert!(state.poll_container_move(&mut tx));
+            assert_eq!(state.container_space_count(), 1);
+            for id in [first, second] {
+                assert_eq!(state.browser.tab(id).unwrap().container_id(), named);
+            }
+        }
+    }
+
+    state.browser.toggle_devtools(first, false);
+    state
+        .browser
+        .devtools_mut(first)
+        .unwrap()
+        .receive(9, Event::Reset);
+    for edit in [
+        DevTools::Evaluate {
+            text: "document.title = 'draft'".into(),
+        },
+        DevTools::Attribute {
+            node: 1,
+            name: "title".into(),
+            text: "draft".into(),
+        },
+        DevTools::Text {
+            node: 2,
+            text: "draft".into(),
+        },
+    ] {
+        state.ask_move_spaces();
+        state.move_spaces_back(&mut tx);
+        approve_close(&mut state, &fake, first);
+        show_leave_prompt(&mut state, &fake, second);
+        state.browser.inspect(first, edit);
+        accept_leave_prompt(&mut state, &fake, second);
+        assert!(state.poll_container_move(&mut tx));
+        assert_eq!(state.container_space_count(), 1);
+        assert_eq!(state.browser.tab(first).unwrap().container_id(), named);
+    }
+
+    state.ask_move_spaces();
+    state.move_spaces_back(&mut tx);
+    approve_close(&mut state, &fake, first);
+    show_leave_prompt(&mut state, &fake, second);
+    state.browser.inspect(first, DevTools::Inspect { node: 1 });
+    accept_leave_prompt(&mut state, &fake, second);
+    assert!(state.poll_container_move(&mut tx));
+    assert_eq!(state.container_space_count(), 0);
+    for id in [first, second] {
+        assert!(state.browser.tab(id).is_none());
+    }
+    assert_eq!(state.browser.tab(favourite).unwrap().container_id(), named);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn moving_spaces_back_cancels_on_input_in_another_windows_extension_views() {
+    use crate::engine::Update;
+    use elaris::engine_api::Edit;
+
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let (mut state, fake, named, [first, second]) = move_back_pages(&host);
+    let mut other = crate::browser::Browser::default();
+    let ordinary = other.open_tab(MAIL).unwrap();
+    let options = other.insert_tab(
+        "moz-extension://00000000-0000-4000-8000-000000000001/options.html".into(),
+        ProfileId::DEFAULT,
+    );
+    let (engine, views) = Engine::fake();
+    other.connect(engine);
+    views
+        .updates
+        .send(Update::ExtensionSidebarOpen(ordinary, 1, "Notes".into()))
+        .unwrap();
+    views
+        .updates
+        .send(Update::ExtensionPopup(ordinary, 2, "Notes".into()))
+        .unwrap();
+    other.poll();
+    let sidebar = other.shown_sidebar().unwrap().page.id();
+    let popup = other.peek.as_ref().unwrap().page.id();
+
+    let mut tx = Tx::default();
+    for source in [sidebar, popup, options, ordinary] {
+        state.ask_move_spaces();
+        state.move_spaces_back(&mut tx);
+        approve_close(&mut state, &fake, first);
+        show_leave_prompt(&mut state, &fake, second);
+        other.send(sidebar, ViewCommand::Focus(true));
+        other.send(source, ViewCommand::Edit(Edit::Commit("draft".into())));
+        accept_leave_prompt(&mut state, &fake, second);
+        assert!(state.poll_container_move(&mut tx));
+        if source != ordinary {
+            assert_eq!(state.browser.tab(first).unwrap().container_id(), named);
+            assert_eq!(state.browser.tab(second).unwrap().container_id(), named);
+        }
+    }
+    assert_eq!(state.container_space_count(), 0);
+    assert!(state.browser.tab(first).is_none());
+    assert!(state.browser.tab(second).is_none());
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn moving_spaces_back_checks_the_initiating_profiles_current_setting_after_a_prompt() {
+    for reenabled in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+        let home = ProfileId::DEFAULT;
+        let school = host.create("School").unwrap();
+        let lease = host.services(home).unwrap().lease();
+        let named = lease.create_container("Work", "blue").unwrap();
+        let mut state = AppState::new(None);
+        state.set_containers_enabled(!reenabled);
+        let first = state.browser.active_space();
+        state.browser.set_space_container(first, Some(named.raw()));
+        let asking = state.browser.open_tab(MAIL).unwrap();
+        state.represent_profile(school.raw()).unwrap();
+        let second = state
+            .browser
+            .create_space("School", None, None, school)
+            .unwrap();
+        let mut tx = Tx::default();
+        state.switch_space(second, &mut tx);
+        state.follow_space_profile();
+        assert_eq!(state.window_profile(), school);
+        state.browser.open_tab("elaris://settings").unwrap();
+        state.publish_spaces();
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        state.browser.tab_mut(asking).unwrap().engine.pending_load = None;
+
+        state.ask_move_spaces();
+        state.move_spaces_back(&mut tx);
+        show_leave_prompt(&mut state, &fake, asking);
+        state.follow_space_profile();
+        assert_eq!(state.window_profile(), home);
+        assert_eq!(state.settings.containers_enabled, !reenabled);
+        if reenabled {
+            state.change_profile_settings(school, |settings| {
+                settings.containers_enabled = true;
+                Some(elaris_core::settings::SettingsChange::Containers(true))
+            });
+        }
+        accept_leave_prompt(&mut state, &fake, asking);
+        assert!(state.poll_container_move(&mut tx));
+        assert!(state.browser.tab(asking).is_none());
+        assert_eq!(state.browser.space_container(), reenabled.then_some(named));
+        crate::app::unregister_window(state.window_id);
+    }
+}
+
+#[test]
+fn an_unfinished_move_keeps_the_shared_containers_so_it_can_be_repeated() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let lease = host.services(home).unwrap().lease();
+    let named = Some(lease.create_container("Work", "blue").unwrap().raw());
+    let mut state = AppState::new(Some("elaris://settings"));
+    let space = state.browser.active_space();
+    state.browser.set_space_container(space, named);
+    let tab = state.browser.open_tab(MAIL).unwrap();
+    state.publish_spaces();
+    // This window never runs, so it never answers.
+    let mut silent = AppState::new_window();
+    let other = silent.window_id;
+    let app = elaris_ui::App::new(crate::app_spec(AppState::new_window, false))
+        .init(AppState::new_window);
+    crate::app::register_app_handle(other, app.handle());
+
+    let mut tx = Tx::default();
+    state.ask_move_spaces();
+    silent.ask_move_spaces();
+    state.move_spaces_back(&mut tx);
+    // Only one window can run the move. Closing a window that had started one would end it.
+    silent.move_spaces_back(&mut tx);
+    assert!(silent.moving_spaces());
+    drop(silent);
+    assert!(state.moving_spaces());
+    assert!(state.browser.tab(tab).is_none());
+    let page = state.browser.open_tab(MAIL).unwrap();
+    assert!(state.browser.tab(page).unwrap().default_context());
+    state.publish_spaces();
+    let shared = state.session_shared();
+    let saved = || shared.sessions().catalog.entries()[0].default_container;
+    assert_eq!(saved(), named);
+    assert!(!state.poll_container_move(&mut tx));
+
+    crate::app::unregister_window(other);
+    drop(app);
+    assert!(state.poll_container_move(&mut tx));
+    let toast = &state.toasts.shown.last().unwrap().toast.message;
+    assert!(toast.contains("Try again"));
+    assert_eq!(saved(), named);
+    let current = state.browser.spaces().get(space).unwrap();
+    assert_eq!(current.default_container, named);
+
+    state.ask_move_spaces();
+    state.move_spaces_back(&mut tx);
+    assert_eq!((state.container_space_count(), saved()), (0, None));
     crate::app::unregister_window(state.window_id);
 }
 

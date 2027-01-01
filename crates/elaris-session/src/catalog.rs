@@ -63,6 +63,29 @@ impl SpaceCatalog {
         &self.entries
     }
 
+    fn uses_named_container(space: &Space) -> bool {
+        space
+            .default_container
+            .is_some_and(|id| id != crate::SessionIdentity::DEFAULT.container)
+    }
+
+    pub fn container_spaces(&self) -> impl Iterator<Item = &Space> {
+        self.entries
+            .iter()
+            .filter(|s| Self::uses_named_container(s))
+    }
+
+    /// A saved Space need not fit in any open window.
+    pub fn reset_containers(&mut self) {
+        for space in self
+            .entries
+            .iter_mut()
+            .filter(|s| Self::uses_named_container(s))
+        {
+            space.default_container = None;
+        }
+    }
+
     pub fn was_deleted(&self, space: &Space) -> bool {
         space.catalog_id.is_some_and(|key| {
             key <= self.next

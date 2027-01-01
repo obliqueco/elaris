@@ -732,6 +732,7 @@ impl AppState {
         self.memory_saver.clear_site_draft();
         self.shortcut_recorder = Default::default();
         self.settings_reset_confirm = false;
+        self.spaces_ui.move_confirm = None;
         self.sharing_editor = None;
         self.history_page.bind(self.window_profile());
         self.bind_history_page();

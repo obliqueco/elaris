@@ -179,7 +179,7 @@ typedef enum {
  * wrong, or what takes effect later. `argument` is the extension ID, or the package path for INSTALL; `request`
  * names the install for an answer. REVIEW requests an install prompt for an eligible installed ID.
  * An install that is not answered here is declined, so only this call can install.
- * OPTIONS needs a website open in the default session to open the tab from. Free the string with
+ * OPTIONS returns "options_url" for the requesting window to open in the default session. Free the string with
  * elaris_ladybird_free_string(). */
 int32_t elaris_ladybird_manage_extensions(ElarisLadybird*, int32_t action, char const* argument, uint64_t request,
                                           char** out_json);

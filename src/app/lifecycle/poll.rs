@@ -77,6 +77,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     recover_from_crashes(state, &mut polled, tx);
     changed |= crate::ui::settle_downloads_shelf(state, clock, tx);
     state.poll_tab_close(&polled, tx);
+    changed |= state.poll_container_move(tx);
     polled.changed |= state.poll_archive(tx);
     let page_fullscreen = state.browser.fullscreen_tab().is_some();
     let fullscreen_changed = previous_fullscreen != page_fullscreen;

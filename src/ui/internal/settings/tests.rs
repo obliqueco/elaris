@@ -42,6 +42,39 @@ fn containers_are_opt_in_and_searchable_without_exposing_management() {
 }
 
 #[test]
+fn search_finds_move_back_only_when_available_and_does_not_start_it() {
+    let mut state = settings_state("settings-general");
+    let found = |state: &AppState| {
+        search("move back", state, CATEGORIES)
+            .iter()
+            .any(|hit| hit.target == "setting-move-spaces")
+    };
+    assert!(!found(&state));
+    let space = state.browser.active_space();
+    state.browser.set_space_container(space, Some(2));
+    state.persist_session_if_changed();
+    let spaces = state.browser.spaces().clone();
+    state.settings.containers_enabled = true;
+    assert!(!found(&state));
+    state.settings.containers_enabled = false;
+    state.browser.private = true;
+    assert!(!found(&state));
+    state.browser.private = false;
+
+    state.settings_search.replace_text("move back");
+    let mut ui = runtime(state);
+    click(&mut ui, "result-setting-move-spaces");
+    assert_eq!(ui.state.settings_category(), "settings-experimental");
+    assert!(rect(&ui, "setting-move-spaces").is_some());
+    assert!(rect(&ui, "setting-highlight").is_some());
+    assert!(rect(&ui, "move-spaces").is_some());
+    assert!(ui.state.spaces_ui.move_confirm.is_none());
+    assert!(!ui.state.moving_spaces());
+    assert_eq!(ui.state.container_space_count(), 1);
+    assert_eq!(ui.state.browser.spaces(), &spaces);
+}
+
+#[test]
 fn spacing_aligns_switches_and_dialog_actions() {
     let dir = tempfile::tempdir().unwrap();
     let _host =

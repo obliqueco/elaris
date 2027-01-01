@@ -22,6 +22,10 @@ pub(super) enum CloseAction {
     DeleteSpace(Box<super::space_delete::DeleteSpace>),
     Archive,
     ReloadAs(SpaceId, crate::tab::Site),
+    MoveSpaces(
+        std::sync::Arc<elaris_session::SpaceCatalog>,
+        std::sync::mpsc::Sender<u64>,
+    ),
     /// Reopen the Space’s tabs with fresh identities after all their pages agree.
     SpaceProfile {
         edit: Box<elaris_session::spaces::Space>,
@@ -783,6 +787,7 @@ impl super::AppState {
         let (closes, keep) = match action {
             CloseAction::Tabs { keep } => (true, keep),
             CloseAction::Archive
+            | CloseAction::MoveSpaces(..)
             | CloseAction::SpaceProfile { .. }
             | CloseAction::DeleteSpace(_)
             | CloseAction::ReloadAs(..)
@@ -813,7 +818,10 @@ impl super::AppState {
                 }
             }
         }
-        let extension_actions_at_preflight = if matches!(action, CloseAction::SpaceProfile { .. }) {
+        let extension_actions_at_preflight = if matches!(
+            action,
+            CloseAction::MoveSpaces(..) | CloseAction::SpaceProfile { .. }
+        ) {
             // Ladybird may dismiss an existing dialog when asked to check beforeunload.
             let tabs = targets.iter().map(|&id| self.browser.tab(id));
             if tabs
@@ -858,6 +866,10 @@ impl super::AppState {
         }
 
         let keep = match close.action {
+            CloseAction::MoveSpaces(catalog, moved) => {
+                self.finish_container_move(&catalog, &close.targets, &moved);
+                return false;
+            }
             CloseAction::DeleteSpace(delete) => {
                 self.spaces_ui.approved_delete = Some(delete);
                 return false;
@@ -1048,6 +1060,7 @@ impl super::AppState {
                     !matches!(
                         close.action,
                         CloseAction::Archive
+                            | CloseAction::MoveSpaces(..)
                             | CloseAction::SpaceProfile { .. }
                             | CloseAction::DeleteSpace(_)
                             | CloseAction::ReloadAs(..)

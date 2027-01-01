@@ -177,6 +177,70 @@ fn a_window_with_an_old_extension_list_cannot_grant_access_after_removal() {
 }
 
 #[test]
+fn options_use_the_original_session_and_reuse_the_tab_in_the_requesting_window() {
+    const URL: &str = "moz-extension://00000000-0000-4000-8000-000000000001/options.html";
+    let mut signed = containers();
+    let page = &mut signed.page;
+    let browser = &mut page.runtime.state.browser;
+    let space = browser.active_space();
+    browser.set_space_container(space, Some(signed.office.raw()));
+    let website = browser.open_tab("https://example.org/").unwrap();
+    assert_eq!(browser.tab(website).unwrap().container_id(), signed.office);
+    let other = browser.site(ProfileId::DEFAULT, signed.office).unwrap();
+    browser.insert_tab(URL.into(), other);
+    page.sent();
+    page.press(&format!("extension-permissions-{NOTES}"));
+    let mut opened = None;
+    for _ in 0..2 {
+        page.runtime
+            .update(|_, tx| tx.scroll_into_view(format!("extension-options-{NOTES}")));
+        page.frame();
+        page.press(&format!("extension-options-{NOTES}"));
+        assert_eq!(page.sent(), [ExtensionManagement::Options(NOTES.into())]);
+        page.answer(Ok(ExtensionList {
+            extensions: vec![extension(NOTES, true)],
+            options_url: Some(URL.into()),
+            prompt: None,
+        }));
+        page.frame();
+        let browser = &mut page.runtime.state.browser;
+        let options = browser.active_tab().unwrap();
+        assert!(options.default_context());
+        assert_eq!(options.space(), space);
+        let id = options.id();
+        assert_eq!(*opened.get_or_insert(id), id);
+        assert_eq!(browser.tabs().len(), 4);
+        browser.tab_mut(id).unwrap().url = format!("{URL}#advanced");
+        browser.activate_tab(page.tab);
+        page.frame();
+        assert_eq!(page.sent(), [ExtensionManagement::List]);
+        page.answer(list(vec![extension(NOTES, true)]));
+    }
+    // A Favourite stays hidden while no Space has its profile, so it can't be the tab shown.
+    let hidden = opened.unwrap();
+    let state = &mut page.runtime.state;
+    state.represent_profile(signed.work.raw()).unwrap();
+    let browser = &mut state.browser;
+    let tab = browser.tab_mut(hidden).unwrap();
+    tab.set_section(crate::tab::TabSection::Favourite);
+    browser.set_space_profile(space, signed.work);
+    assert_eq!(browser.home_space(browser.tab(hidden).unwrap()), None);
+    page.runtime
+        .update(|_, tx| tx.scroll_into_view(format!("extension-options-{NOTES}")));
+    page.frame();
+    page.press(&format!("extension-options-{NOTES}"));
+    page.answer(Ok(ExtensionList {
+        extensions: vec![extension(NOTES, true)],
+        options_url: Some(URL.into()),
+        prompt: None,
+    }));
+    let shown = page.runtime.state.browser.active_tab().unwrap();
+    assert_ne!(shown.id(), hidden);
+    assert_eq!((shown.url.as_str(), shown.space()), (URL, space));
+    signed.close();
+}
+
+#[test]
 fn another_container_shows_only_its_own_buttons_without_management_controls() {
     let mut signed = containers();
     let office = signed.page.runtime.state.containers()[1].key();

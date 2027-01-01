@@ -225,7 +225,7 @@ pub enum ExtensionManagement {
     SetEnabled(String, bool),
     SetPrivateBrowsingAllowed(String, bool),
     Remove(String),
-    /// Open the extension's options page in a tab.
+    /// Resolve the installed extension's options page for the requesting window.
     Options(String),
     /// Read the package at this path, which the engine answers with an install to accept.
     Install(std::path::PathBuf),
@@ -239,6 +239,8 @@ pub enum ExtensionManagement {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct ExtensionList {
     pub extensions: Vec<InstalledExtension>,
+    /// Only present in a successful reply to [`ExtensionManagement::Options`].
+    pub options_url: Option<String>,
     #[serde(default)]
     pub prompt: Option<ManagedPrompt>,
 }

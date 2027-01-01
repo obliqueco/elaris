@@ -19,6 +19,8 @@ use crate::platform::haptics::{self, Haptic};
 use crate::tab::{Tab, TabSection};
 use crate::ui::theme;
 
+mod containers;
+
 const CANNOT_OPEN: &str = "This profile is unavailable. Choose another Space.";
 const CANNOT_RELOAD: &str = "Could not reload the tabs in this Space.";
 
@@ -75,6 +77,8 @@ fn offered_engine(engine: Option<String>, settings: &Settings) -> Option<String>
 /// What the window keeps about spaces besides the spaces themselves.
 #[derive(Default)]
 pub(crate) struct SpaceUi {
+    pub(crate) move_confirm: Option<std::sync::Arc<elaris_session::SpaceCatalog>>,
+    moving: Option<containers::PendingMove>,
     pub(super) approved_delete: Option<Box<super::space_delete::DeleteSpace>>,
     pub(super) erasing: Option<super::space_delete::PendingErase>,
     pub(super) published: Option<(elaris_session::spaces::Spaces, SpaceId)>,

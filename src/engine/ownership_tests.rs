@@ -651,6 +651,7 @@ fn only_the_default_profiles_application_handle_reports_and_answers_for_windows(
     let done = || Command::WindowRequestDone(1, Ok(None));
     for handle in [first.clone(), second.application()] {
         handle.send(report(false));
+        handle.send(Command::ExtensionWindowsReady);
         handle.send(done());
     }
     // A window reports its own privacy mode only.
@@ -659,8 +660,12 @@ fn only_the_default_profiles_application_handle_reports_and_answers_for_windows(
     assert!(queued(&fake).is_empty());
     first.application().send(report(false));
     first.in_mode(true).application().send(report(true));
+    first
+        .in_mode(true)
+        .application()
+        .send(Command::ExtensionWindowsReady);
     first.in_mode(true).application().send(done());
-    assert_eq!(queued(&fake).len(), 3);
+    assert_eq!(queued(&fake).len(), 4);
 }
 
 /// Extensions of another container hear of windows only from its own handle, which speaks for no
@@ -797,6 +802,7 @@ fn a_removal_reply_outlives_the_tab_only_in_the_default_ordinary_session() {
                 visit: Some(1),
             },
             Ok(elaris::ladybird::ExtensionList {
+                options_url: None,
                 extensions: vec![],
                 prompt: None,
             }),

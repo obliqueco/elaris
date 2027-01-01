@@ -140,7 +140,7 @@ jobs:
       - name: Run C++ bridge integration tests
         if: inputs.native
         timeout-minutes: 15
-        run: ctest --test-dir build/cpp-ladybird --output-on-failure --timeout 180 --no-tests=error -R '^elaris_ladybird_(admission|smoke|session_tls|download_smoke|engine_features)$'
+        run: ctest --test-dir build/cpp-ladybird --output-on-failure --timeout 180 --no-tests=error -R '^elaris_ladybird_(admission|smoke|session_tls|download_smoke|engine_features|extension_startup)$'
 
       - name: Link Elaris and test HTTP authentication, datalist and session cookies
         if: inputs.native

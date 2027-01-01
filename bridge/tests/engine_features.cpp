@@ -37,6 +37,7 @@
 #include "../src/file_drag.h"
 #include "../src/shields/YouTubeFilter.h"
 #include "dev_options.h"
+#include "private_session.h"
 
 namespace {
 
@@ -50,6 +51,7 @@ struct Events {
     uint64_t popup{};
     uint64_t sidebar{};
     bool sidebar_loaded{};
+    bool options_loaded{};
     bool sidebar_closed{};
     uint64_t source_request{};
     uint64_t activated{};
@@ -171,6 +173,7 @@ void on_event(void* context, ElarisLadybirdEvent const* event) {
     events.popup_loaded |= events.title == "Extension popup";
     events.windows_completed |= events.title == "Window requests completed";
     events.sidebar_loaded |= event->view_id == 7 && events.title == "Extension sidebar";
+    events.options_loaded |= event->view_id == 2 && events.title == "Extension sidebar";
     events.picker_ready |= events.title == "Picker ready";
     events.login_filled |= events.title == "Login filled";
     events.page_wrote |= events.title == "Page wrote";
@@ -853,8 +856,45 @@ bool extension_runs_only_in_granted_sessions(ElarisLadybird* bridge, Events& eve
     return again.has_value() && count(*again, "runs"sv) == 2 && count(*again, "cookies"sv) == 1;
 }
 
+bool extension_startup(ElarisLadybird* bridge) {
+    elaris_ladybird_watch_extension_windows(bridge);
+    if (!check(elaris_ladybird_test_disable_extension_startup_fallback(bridge), "disable extension startup fallback"))
+        return false;
+    auto extension = WebView::Application::extension_registry().find_by_id("toolbar@example.com"sv);
+    if (!extension)
+        return false;
+    auto wait_for_badge = [&](AK::StringView expected) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (!check(elaris_ladybird_pump(bridge), "pump"))
+                return false;
+            if (auto action = extension->action_state({}); action.has_value() && action->badge_text == expected)
+                return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        auto action = extension->action_state({});
+        std::cerr << "startup tabs.query and windows.getAll: expected " << expected.to_byte_string().characters()
+                  << ", got " << (action.has_value() ? action->badge_text.to_byte_string().characters() : "no action")
+                  << '\n';
+        return false;
+    };
+    // The background page has issued both calls before the UI opens either of its windows.
+    if (!wait_for_badge("wait"sv))
+        return false;
+    int32_t bounds[] = {20, 30, 900, 700};
+    for (uint64_t id : {1, 2}) {
+        ElarisLadybirdView* tab{};
+        if (!check(elaris_ladybird_create_view(bridge, id, &tab), "startup tab") ||
+            !check(elaris_ladybird_report_window(bridge, 0, 100 + id, &id, 1, 0, 0, bounds, 0, 0, id == 1, 0, 0, 0),
+                   "startup window"))
+            return false;
+    }
+    elaris_ladybird_extension_windows_ready(bridge);
+    return wait_for_badge("both"sv);
+}
+
 bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* package, char const* resources,
-                         std::string const& profile) {
+                         std::string const& profile, bool startup_only) {
     auto wait = [&](bool const& condition, char const* step) {
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (!condition && std::chrono::steady_clock::now() < deadline) {
@@ -866,9 +906,6 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
             std::cerr << step << " failed, last title " << events.title << '\n';
         return condition;
     };
-    ElarisLadybirdView* tab{};
-    if (!check(elaris_ladybird_create_view(bridge, 2, &tab), "create tab"))
-        return false;
     // The extensions page installs through one call that answers with the list and what the user is asked.
     auto manage = [&](ElarisExtensionManagement action, char const* argument, uint64_t request) {
         char* text{};
@@ -900,6 +937,18 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
         // An answered install is not asked again.
         return !done.empty() && done.find("\"prompt\"") == std::string::npos;
     };
+    if (startup_only) {
+        if (!install(ELARIS_EXTENSION_ANSWER_ACCEPT))
+            return false;
+        elaris_ladybird_destroy(bridge);
+        bridge = nullptr;
+        events = {};
+        return check(elaris_ladybird_create(resources, profile.c_str(), on_event, &events, &bridge), "restart") &&
+               extension_startup(bridge);
+    }
+    ElarisLadybirdView* tab{};
+    if (!check(elaris_ladybird_create_view(bridge, 2, &tab), "create tab"))
+        return false;
     if (!check(elaris_ladybird_set_visible(tab, 0), "hide tab") || !install(ELARIS_EXTENSION_ANSWER_DECLINE) ||
         events.serial || !install(ELARIS_EXTENSION_ANSWER_ACCEPT) || events.serial ||
         !wait(events.installed_icon, "installed icon while the web tab is hidden") ||
@@ -951,23 +1000,44 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
     elaris_ladybird_destroy(bridge);
     bridge = nullptr;
     events = {};
-    if (!check(elaris_ladybird_create(resources, profile.c_str(), on_event, &events, &bridge), "restart") ||
-        !check(elaris_ladybird_create_view(bridge, 2, &tab), "new tab after restart") ||
-        !wait(events.icon, "restored icon"))
+    if (!check(elaris_ladybird_create(resources, profile.c_str(), on_event, &events, &bridge), "restart"))
         return false;
 
-    // The same load serial gives neither a private view nor a different persistent session an action.
+    // The manager is a native page. It has no view to use as an opener.
+    auto options = [&] { return manage(ELARIS_EXTENSION_OPTIONS, "toolbar@example.com", 0); };
+    auto without_tabs = options();
     auto root = fs::path(profile) / "other";
     fs::create_directories(root);
     fs::permissions(root, fs::perms::owner_all);
     uint64_t session{};
     ElarisLadybirdView* other{};
     ElarisLadybirdView* private_tab{};
-    if (!check(elaris_ladybird_create_private_view(bridge, 4, &private_tab), "private tab") ||
-        !check(elaris_ladybird_open_session_at(bridge, (root / "Identity-data").c_str(),
+    if (!check(elaris_ladybird_open_session_at(bridge, (root / "Identity-data").c_str(),
                                                (root / "Identity-cache").c_str(), &session),
                "other session") ||
-        !check(elaris_ladybird_session_view(bridge, session, 5, &other), "other tab") || events.isolated_event ||
+        !check(elaris_ladybird_session_view(bridge, session, 5, &other), "other tab"))
+        return false;
+    auto other_only = options();
+    auto installed = WebView::Application::extension_registry().find_by_id("toolbar@example.com"sv);
+    if (!installed || !installed->options_url().has_value())
+        return false;
+    std::string url = installed->options_url()->serialize().to_byte_string().characters();
+    auto expected = "\"options_url\":\"" + url + "\"";
+    if (without_tabs.find(expected) == std::string::npos || other_only.find(expected) == std::string::npos) {
+        std::cerr << "Options without tabs: " << without_tabs << "\nOptions with another session: " << other_only
+                  << '\n';
+        return false;
+    }
+    if (manage(ELARIS_EXTENSION_OPTIONS, "missing", 0).find("This extension has no options page.") == std::string::npos)
+        return false;
+
+    if (!check(elaris_ladybird_create_view(bridge, 2, &tab), "new tab after restart") ||
+        !wait(events.icon, "restored icon") || !check(elaris_ladybird_load(tab, url.c_str()), "open options") ||
+        !wait(events.options_loaded, "options content"))
+        return false;
+
+    // The same load serial gives neither a private view nor a different persistent session an action.
+    if (!check(elaris_ladybird_create_private_view(bridge, 4, &private_tab), "private tab") || events.isolated_event ||
         elaris_ladybird_extension(private_tab, ELARIS_EXTENSION_CLICK, events.serial) == 0 ||
         elaris_ladybird_extension(other, ELARIS_EXTENSION_REMOVE, events.serial) == 0 ||
         !shields_isolate_sessions(bridge, tab, private_tab, session))
@@ -1263,7 +1333,8 @@ bool sync_writer_delays_profile_reuse(ElarisLadybird*& bridge, Events& events, c
 int main(int argc, char** argv) {
     apply_dev_options_from_environment();
     if (argc != 5) {
-        std::cerr << "usage: elaris_ladybird_engine_features RESOURCE_DIR PROFILE_DIR PDF_FILE EXTENSION\n";
+        std::cerr << "usage: elaris_ladybird_engine_features RESOURCE_DIR PROFILE_DIR PDF_FILE|--extension-startup "
+                     "EXTENSION\n";
         return 2;
     }
 
@@ -1300,11 +1371,15 @@ int main(int argc, char** argv) {
                     events.extension_bindings.find(R"("enabled":["missing@example.com"])") != std::string::npos;
     if (!restored)
         std::cerr << "unexpected enabled extensions after restore: " << events.extension_bindings << '\n';
-    bool passed = restored && site_compatibility_loads() && pdf_opens_and_saves(bridge, events, argv[3], downloads) &&
-                  content_blocker_settings_apply(bridge) && custom_content_blocker_filters_apply(bridge) &&
-                  shared_filters_match_rules(bridge, events, profile_dir) &&
-                  extension_lifecycle(bridge, events, argv[4], argv[1], profile_dir) &&
-                  sync_writer_delays_profile_reuse(bridge, events, argv[1], profile_dir);
+    bool startup_only = std::string_view(argv[3]) == "--extension-startup";
+    auto extensions = [&] { return extension_lifecycle(bridge, events, argv[4], argv[1], profile_dir, startup_only); };
+    bool passed = startup_only
+                      ? extensions()
+                      : restored && site_compatibility_loads() &&
+                            pdf_opens_and_saves(bridge, events, argv[3], downloads) &&
+                            content_blocker_settings_apply(bridge) && custom_content_blocker_filters_apply(bridge) &&
+                            shared_filters_match_rules(bridge, events, profile_dir) && extensions() &&
+                            sync_writer_delays_profile_reuse(bridge, events, argv[1], profile_dir);
     elaris_ladybird_destroy(bridge);
     std::filesystem::remove_all(profile_dir);
     return passed ? 0 : 1;

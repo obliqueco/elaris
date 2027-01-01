@@ -71,8 +71,10 @@ the copy under its session's directory now or when the session next opens. An un
 package list skips cleanup. Drop these patches when Ladybird runs extensions per session.
 
 Ladybird now captures the hosted extension at navigation start and checks that it is still loaded.
-The extensions page is native (`elaris://extensions`) and drives the registry through
-`elaris_ladybird_manage_extensions`; installs and reviews are only raised by that call.
+The native extensions page (`elaris://extensions`) drives the registry through
+`elaris_ladybird_manage_extensions`. Only that call raises installs and reviews.
+For Options it returns the installed extension’s verified URL. The requesting
+window opens or selects the tab in the default session without a website opener.
 For legacy packages without approval, the registry decides whether to offer review. It checks
 the installed package again and requires explicit acceptance before it can run.
 The host presents Ladybird's install and permission text as plain text. Toolbar actions use

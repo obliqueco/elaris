@@ -33,6 +33,7 @@ impl Page {
 
 fn review(request: u64) -> Result<ExtensionList, String> {
     Ok(ExtensionList {
+        options_url: None,
         extensions: vec![],
         prompt: Some(ManagedPrompt {
             kind: ManagedPromptKind::Install,

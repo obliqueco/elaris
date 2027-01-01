@@ -1,3 +1,14 @@
+const startup = Promise.all([
+    browser.tabs.query({ discarded: false }),
+    browser.windows.getAll({ populate: true }),
+]);
+browser.action.setBadgeText({ text: "wait" });
+startup.then(([tabs, windows]) => {
+    const complete = tabs.length === 2 && windows.length === 2 && windows.every(window =>
+        window.tabs.length === 1 && tabs.some(tab => tab.id === window.tabs[0].id && tab.windowId === window.id));
+    return browser.action.setBadgeText({ text: complete ? "both" : "miss" });
+}, () => browser.action.setBadgeText({ text: "fail" }));
+
 const url = "https://elaris.test/";
 const whatISee = async () => {
     const { runs = 0 } = await browser.storage.local.get("runs");

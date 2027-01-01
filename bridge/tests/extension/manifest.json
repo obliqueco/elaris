@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "Elaris fixture",
   "version": "1",
+  "options_ui": { "page": "sidebar.html" },
   "sidebar_action": {
     "default_panel": "sidebar.html"
   },

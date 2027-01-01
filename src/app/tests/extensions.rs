@@ -33,6 +33,7 @@ fn extension(id: &str, enabled: bool) -> InstalledExtension {
 
 fn list(extensions: Vec<InstalledExtension>) -> Result<ExtensionList, String> {
     Ok(ExtensionList {
+        options_url: None,
         extensions,
         prompt: None,
     })
@@ -206,6 +207,7 @@ fn live_catalog_download_uses_the_existing_review_queue() {
     };
     assert!(std::fs::read(path).unwrap().starts_with(b"PK"));
     page.answer(Ok(ExtensionList {
+        options_url: None,
         extensions: vec![],
         prompt: Some(ManagedPrompt {
             kind: ManagedPromptKind::Install,
@@ -236,6 +238,7 @@ fn packages_wait_for_each_decision_and_notice_even_with_a_list_in_flight() {
     assert_eq!(page.sent(), [Install("first.xpi".into())]);
     let prompt = |request| {
         Ok(ExtensionList {
+            options_url: None,
             extensions: vec![],
             prompt: Some(ManagedPrompt {
                 kind: ManagedPromptKind::Install,
@@ -294,6 +297,7 @@ fn leaving_and_returning_cancels_queued_packages_and_declines_late_prompts() {
         .resolve_file_dialog_files(Some(vec!["late.zip".into()]))
         .unwrap();
     page.answer(Ok(ExtensionList {
+        options_url: None,
         extensions: vec![],
         prompt: Some(ManagedPrompt {
             kind: ManagedPromptKind::Install,
@@ -378,6 +382,7 @@ fn a_late_old_registry_prompt_cannot_decline_a_reused_request_number() {
     assert_eq!(page.sent(), [ExtensionManagement::List]);
     let prompt = || {
         Ok(ExtensionList {
+            options_url: None,
             extensions: vec![],
             prompt: Some(ManagedPrompt {
                 kind: ManagedPromptKind::Install,
@@ -467,6 +472,7 @@ fn restart_clears_unanswered_requests_and_prompts_before_the_next_pick() {
         assert_eq!(page.sent(), [List, Install("first.zip".into())]);
         if showing_prompt {
             page.answer(Ok(ExtensionList {
+                options_url: None,
                 extensions: vec![],
                 prompt: Some(ManagedPrompt {
                     kind: ManagedPromptKind::Install,
@@ -601,6 +607,7 @@ fn pending_install() -> Page {
     let mut page = Page::open();
     let _ = page.sent();
     page.answer(Ok(ExtensionList {
+        options_url: None,
         extensions: vec![],
         prompt: Some(ManagedPrompt {
             kind: ManagedPromptKind::Install,
@@ -1019,6 +1026,7 @@ fn a_notice_is_dismissed_without_asking_the_engine() {
     let mut page = Page::open();
     let _ = page.sent();
     page.answer(Ok(ExtensionList {
+        options_url: None,
         extensions: vec![extension("a@x", true)],
         prompt: Some(ManagedPrompt {
             kind: ManagedPromptKind::Notice,
@@ -1134,6 +1142,8 @@ fn private_windows_do_not_manage_extensions() {
     );
     runtime.poll = Some(crate::app::poll);
     runtime.frame(0.0);
+    runtime.state.open_extension_options("example");
+    assert_eq!(runtime.state.browser.tabs().len(), 1);
     assert!(
         !fake
             .commands

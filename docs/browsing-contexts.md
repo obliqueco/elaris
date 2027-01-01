@@ -6,8 +6,15 @@ and cache. Regular windows share the list of Spaces and keep their own tabs and
 folders.
 
 To show container controls, turn on **Settings → Experimental → Containers**
-for the current profile. The switch is off by default. Turning it off again
-keeps existing tabs and Spaces in their assigned containers.
+for the current profile. The switch is off by default. Turning it off keeps
+existing tabs and Spaces in their assigned containers. If any Spaces still use
+named containers, choose **Move Back…** to return each Space to its profile’s
+original container. This includes Spaces that aren’t open.
+
+Save unfinished work before confirming. Eligible regular and pinned tabs reload
+in every window and you may need to sign in again. Favourites keep their logins.
+The named containers and their data stay saved. To use those logins again,
+turn Containers on and choose the container for the Space.
 
 ## Choose what to share
 
@@ -50,7 +57,8 @@ as do private and mini windows.
 
 Links and popups use the container of the tab that opened them. **Move to
 Space** moves the live tab without reloading it. When its container differs from
-the Space's default, a colour fade and icon identify the container on the tab.
+the Space's default, a colour fade and icon identify the container on the tab
+even when Containers is off.
 Hover over the tab for the name. To switch to the destination Space's container,
 choose **Reload as** followed by its name. Save unfinished work first.
 

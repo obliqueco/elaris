@@ -1,4 +1,16 @@
 #ifdef ELARIS_BUILD_SMOKE_TESTS
+extern "C" int32_t elaris_ladybird_test_disable_extension_startup_fallback(ElarisLadybird* bridge) {
+    if (!bridge || !on_owner_thread(bridge) || !s_application || s_application->host != bridge)
+        return fail("invalid extension startup probe");
+    auto& timer = s_application->extension_startup_timer;
+    if (!timer || !timer->is_active())
+        return fail("extension startup timer not armed");
+    // The ready signal needs an active timer even if setup spans a timer tick.
+    timer->set_single_shot(false);
+    timer->on_timeout = nullptr;
+    return 0;
+}
+
 extern "C" int32_t elaris_ladybird_test_create_private_view(ElarisLadybird* bridge, uint64_t view_id,
                                                             ElarisLadybirdView** out_view) {
     return elaris_ladybird_create_private_view(bridge, view_id, out_view);

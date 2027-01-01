@@ -550,10 +550,10 @@ extern "C" int32_t elaris_ladybird_extension(ElarisLadybirdView* handle, int32_t
     return succeed();
 }
 
-static RefPtr<WebView::Extension> extension_with_options_page(StringView id) {
+static Optional<URL::URL> extension_options_url(StringView id) {
     for (auto const& extension : WebView::Application::extension_registry().extensions())
-        if (extension->is_loaded() && extension->id() == id && extension->options_url().has_value())
-            return extension;
+        if (extension->is_loaded() && !extension->realm() && extension->id() == id)
+            return extension->options_url();
     return {};
 }
 
@@ -577,7 +577,7 @@ AK::JsonArray ElarisApplication::installed_extensions_json() {
             object.set("load_error"sv, *extension.load_error);
         object.set("update_pending"sv, extension.is_update_pending);
         object.set("removal_pending"sv, extension.removed || extension.is_removal_pending);
-        object.set("has_options"sv, extension_with_options_page(extension.id) != nullptr);
+        object.set("has_options"sv, extension_options_url(extension.id).has_value());
         // The page shows what the extension may do as the engine words it. An extension whose package can't be read
         // lists none, and the page says so.
         auto cached = previous.take(extension.id);
@@ -616,6 +616,7 @@ extern "C" int32_t elaris_ladybird_manage_extensions(ElarisLadybird* bridge, int
     auto& app = *s_application;
     StringView target = argument ? StringView(argument, strlen(argument)) : StringView{};
     ElarisApplication::ManagerPrompt prompt;
+    AK::JsonObject result;
     app.manager_prompt = &prompt;
     switch (action) {
     case ELARIS_EXTENSION_LIST:
@@ -633,18 +634,11 @@ extern "C" int32_t elaris_ladybird_manage_extensions(ElarisLadybird* bridge, int
         app.remove_installed_extension(target);
         break;
     case ELARIS_EXTENSION_OPTIONS: {
-        auto extension = extension_with_options_page(target);
-        // The tab for the options page opens from a page of the same session, as an extension's own call does.
-        auto* opener = app.extension_target();
-        if (!extension || !opener) {
-            app.show_extension_notice(extension ? extension->name() : "Extension"_string,
-                                      extension ? "Open a website, then try again."_string
-                                                : "This extension has no options page."_string);
-            break;
-        }
-        if (auto result = WebView::ExtensionActions::open_options_page(*opener->view, extension->id());
-            result.is_error())
-            app.show_extension_notice(extension->name(), result.error());
+        // The native manager has no opener. Its window owns tab selection and the original session.
+        if (auto url = extension_options_url(target); url.has_value())
+            result.set("options_url"sv, url->serialize());
+        else
+            app.show_extension_notice("Extension"_string, "This extension has no options page."_string);
         break;
     }
     case ELARIS_EXTENSION_INSTALL:
@@ -669,7 +663,6 @@ extern "C" int32_t elaris_ladybird_manage_extensions(ElarisLadybird* bridge, int
         action == ELARIS_EXTENSION_UNINSTALL || action == ELARIS_EXTENSION_ANSWER_ACCEPT ||
         action == ELARIS_EXTENSION_ALLOW_PRIVATE || action == ELARIS_EXTENSION_DENY_PRIVATE)
         app.publish_extension_bindings();
-    AK::JsonObject result;
     result.set("extensions"sv, app.installed_extensions_json());
     if (prompt.active) {
         AK::JsonObject entry;

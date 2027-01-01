@@ -1137,6 +1137,7 @@ impl super::AppState {
     pub(crate) fn set_containers_enabled(&mut self, enabled: bool) {
         if self.settings.containers_enabled != enabled {
             self.settings.containers_enabled = enabled;
+            self.spaces_ui.move_confirm = None;
             self.container_delete = None;
             self.save_setting(SettingsChange::Containers(enabled));
         }

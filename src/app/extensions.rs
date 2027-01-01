@@ -270,6 +270,12 @@ impl AppState {
                     });
                     page.list = Some(list.extensions);
                     self.sync_pinned_extensions();
+                    if let Some(url) = list.options_url
+                        && self.active_extensions_tab() == Some(tab)
+                        && self.browser.extensions_allowed(tab)
+                    {
+                        self.show_extension_options(url, tx);
+                    }
                 }
                 Err(error)
                     if self.extensions_page.list.is_some() || !review.packages.is_empty() =>
@@ -396,6 +402,25 @@ impl AppState {
 
     pub(crate) fn open_extension_options(&mut self, id: &str) {
         self.send_extension_action(ExtensionManagement::Options(id.to_owned()));
+    }
+
+    fn show_extension_options(&mut self, url: String, tx: &mut Tx) {
+        let existing = self.browser.tabs().iter().find(|tab| {
+            tab.default_context()
+                && self.browser.home_space(tab).is_some()
+                && tab.url.split('#').next() == url.split('#').next()
+        });
+        if let Some(tab) = existing {
+            self.activate(tab.id());
+        } else {
+            // Like an extension new-tab override, this is a package URL verified by Ladybird.
+            let tab = self.browser.insert_tab(url, ProfileId::DEFAULT);
+            if let Err(error) = self.bring_to_front(tab, true) {
+                self.address_error = Some(error.to_string());
+                return;
+            }
+        }
+        super::focus_opened_tab(self, tx);
     }
 
     pub(crate) fn toggle_extension_permissions(&mut self, id: &str) {

@@ -291,7 +291,7 @@ pub(crate) struct Tab {
     pub(crate) navigated_at: std::time::Instant,
     pub(crate) permissions_in_use: [bool; PermissionKind::ALL.len()],
     pub(crate) awaiting_close: bool,
-    /// A Space reload can leave this page interactive while another page decides.
+    /// Move Back and Space reloads can leave this page interactive while another page decides.
     pub(crate) move_preflight_intact: Cell<bool>,
     pub(crate) favicon: Option<Pixels>,
     pub(crate) colors: WebpageColors,

@@ -485,19 +485,33 @@ impl Browser {
         EXTENSION_ACTIONS.get()
     }
 
+    fn is_extension_view(&self, tab: &Tab) -> bool {
+        self.extension_sidebar
+            .as_ref()
+            .is_some_and(|panel| panel.page.id() == tab.id())
+            || self
+                .peek
+                .as_ref()
+                .is_some_and(|peek| peek.page.id() == tab.id() && peek.extension.is_some())
+            || tab.document_url.starts_with("moz-extension://")
+            || tab.url.starts_with("moz-extension://")
+    }
+
     /// Sends `command` to the tab's view, if the tab is open and there is an engine.
     pub(crate) fn send(&self, id: TabId, command: ViewCommand) {
         if let Some(tab) = self.page(id)
             && let Some(engine) = tab.handle(&self.engines)
         {
+            let input = command.invalidates_move_preflight();
             if matches!(
                 command,
                 ViewCommand::ExtensionShortcut(_)
                     | ViewCommand::ExtensionMenuItem(_)
                     | ViewCommand::Extension(elaris::ladybird::ExtensionCommand::Click(_))
-            ) {
+            ) || (input && self.is_extension_view(tab))
+            {
                 EXTENSION_ACTIONS.set(EXTENSION_ACTIONS.get().wrapping_add(1));
-            } else if tab.move_preflight_intact.get() && command.invalidates_move_preflight() {
+            } else if input {
                 tab.move_preflight_intact.set(false);
             }
             if command.invalidates_preview()
