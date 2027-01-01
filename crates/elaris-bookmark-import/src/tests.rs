@@ -82,6 +82,20 @@ fn netscape_imports_only_the_visible_toolbar_links() {
 }
 
 #[test]
+fn netscape_decodes_long_numeric_references_in_urls_and_titles() {
+    let html =
+        r#"<A HREF="https://a.test/a&#00000047;b">&#x0001F680; &#1114111; &#1114112; &amp;</A>"#;
+    assert_eq!(
+        netscape::parse(html).other,
+        vec![Node::link(
+            "🚀 \u{10ffff} &#1114112; &",
+            "https://a.test/a/b",
+            0
+        )]
+    );
+}
+
+#[test]
 fn netscape_reads_whole_attributes_and_unquoted_urls() {
     let html = r#"<A title='see HREF="wrong" ADD_DATE=1'>No link</A>
         <A disabled title='a > b' HrEf = https://a.test/it's?q=a&amp;b=2 ADD_DATE = 7>Real</A>"#;

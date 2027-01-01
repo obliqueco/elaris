@@ -200,21 +200,16 @@ fn decode(text: &str) -> String {
     let mut rest = text;
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let entity = rest
-            .bytes()
-            .take(9)
-            .position(|b| b == b';')
-            .and_then(|end| Some((end, entity(&rest[1..end])?)));
-        match entity {
-            Some((end, c)) => {
-                out.push(c);
-                rest = &rest[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
+        rest = &rest[at + 1..];
+        // Stop at the next ampersand so malformed runs are scanned only once.
+        if let Some(end) = rest.find(['&', ';'])
+            && rest.as_bytes()[end] == b';'
+            && let Some(c) = entity(&rest[..end])
+        {
+            out.push(c);
+            rest = &rest[end + 1..];
+        } else {
+            out.push('&');
         }
     }
     out.push_str(rest);
