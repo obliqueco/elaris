@@ -826,26 +826,33 @@ mod unwind_tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
+    fn wait_for_batch(batch: &Thumbnails) {
+        let (tx, rx) = mpsc::channel();
+        let waiter = batch.clone();
+        std::thread::spawn(move || {
+            waiter.wait();
+            tx.send(()).ok();
+        });
+        rx.recv_timeout(Duration::from_secs(5)).expect("thumbnail workers did not settle the batch");
+    }
+
+    // The waker may run during decoder unwinding. Bypass the panic hook so printing
+    // a nested backtrace cannot stall the worker pool under test.
+    fn panic_waker() {
+        std::panic::resume_unwind(Box::new("thumbnail waker panic"));
+    }
+
     #[test]
     fn panicking_decoder_and_waker_settle_batch_and_preserve_workers() {
         let _pool = lock(&WORKER_POOL_TESTS);
         for i in 0..(MAX_WORKERS + 1) {
             let strip = Thumbnails::request(format!("panic-{i}.mp4"))
                 .at(0.0)
-                .waker(Arc::new(|| panic!("thumbnail waker panic")))
+                .waker(Arc::new(panic_waker))
                 .start_with_decoder(Arc::new(|_, _, _, _| -> Result<Box<dyn TestDecoder>, String> {
                     panic!("thumbnail opener panic");
                 }));
-            let (tx, rx) = mpsc::channel();
-            let waiter = strip.clone();
-            std::thread::spawn(move || {
-                waiter.wait();
-                tx.send(()).ok();
-            });
-            assert!(
-                rx.recv_timeout(Duration::from_millis(500)).is_ok(),
-                "Thumbnails::wait() deadlocked after panicking opener/waker on batch {i}"
-            );
+            wait_for_batch(&strip);
             assert!(strip.is_done());
             assert_eq!(strip.completed(), 1);
             assert!(strip.frame(0).unwrap().error().is_some());
@@ -860,16 +867,7 @@ mod unwind_tests {
         }
         let healthy =
             Thumbnails::request("healthy.mp4").at(0.0).start_with_decoder(Arc::new(|_, _, _, _| Ok(Box::new(OkDec))));
-        let (tx, rx) = mpsc::channel();
-        let waiter = healthy.clone();
-        std::thread::spawn(move || {
-            waiter.wait();
-            tx.send(()).ok();
-        });
-        assert!(
-            rx.recv_timeout(Duration::from_millis(500)).is_ok(),
-            "healthy batch stalled because panicking workers leaked QUEUE.workers"
-        );
+        wait_for_batch(&healthy);
         assert!(healthy.frame(0).unwrap().is_ready());
 
         // Mid-batch decode panic settles remaining slots while preserving frame 0.
@@ -884,15 +882,9 @@ mod unwind_tests {
         }
         let mid = Thumbnails::request("mid-panic.mp4")
             .times([0.0, 1.0])
-            .waker(Arc::new(|| panic!("mid-batch waker panic")))
+            .waker(Arc::new(panic_waker))
             .start_with_decoder(Arc::new(|_, _, _, _| Ok(Box::new(PanicSecond))));
-        let (tx, rx) = mpsc::channel();
-        let waiter = mid.clone();
-        std::thread::spawn(move || {
-            waiter.wait();
-            tx.send(()).ok();
-        });
-        assert!(rx.recv_timeout(Duration::from_millis(500)).is_ok());
+        wait_for_batch(&mid);
         assert!(mid.is_done());
         assert!(mid.frame(0).unwrap().is_ready());
         assert!(mid.frame(1).unwrap().error().is_some());

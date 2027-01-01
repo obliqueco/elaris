@@ -3,7 +3,8 @@ use super::thumbnails::{DecodedFrame, TestDecoder, TestOpener};
 use super::{MediaSource, Player, ThumbnailPrecision, ThumbnailRequest, Thumbnails};
 use crate::native_surface::{ByteFrame, ColorInfo, Format, Matrix, Orient, Transfer};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, Condvar, Mutex};
+use std::sync::{Arc, Barrier, Condvar, Mutex, mpsc};
+use std::time::Duration;
 
 fn solid_frame(r: u8, g: u8, b: u8, actual_time: f64) -> DecodedFrame {
     DecodedFrame {
@@ -484,18 +485,19 @@ fn edge_cases_empty_non_finite_max_size_headers_and_errors() {
     assert!(!debug.contains("hidden-token"), "{debug}");
 
     // Open failure settles all slots once with the error and never writes blank pixels.
-    let fail_wakes = Arc::new(AtomicUsize::new(0));
-    let fw = fail_wakes.clone();
+    let (wake, wakes) = mpsc::channel();
     let failed = Thumbnails::request("missing.mp4")
         .times([0.0, 1.0, 2.0])
         .waker(Arc::new(move || {
-            fw.fetch_add(1, Ordering::SeqCst);
+            wake.send(()).ok();
         }))
         .start_with_decoder(Arc::new(|_, _, _, _| Err("open exploded".into())));
     failed.wait();
     assert!(failed.is_done());
     assert_eq!(failed.completed(), 3);
-    assert_eq!(fail_wakes.load(Ordering::SeqCst), 1);
+    // wait() unblocks before the final notification so the callback can itself wait.
+    wakes.recv_timeout(Duration::from_secs(5)).expect("missing failure notification");
+    assert_eq!(wakes.try_recv(), Err(mpsc::TryRecvError::Empty));
     for f in failed.frames() {
         assert!(!f.is_ready());
         assert_eq!(f.error(), Some("open exploded"));
