@@ -445,6 +445,9 @@ impl ViewCommand {
             }
             Self::Key(_)
             | Self::Edit(_)
+            | Self::ExtensionShortcut(_)
+            | Self::ExtensionMenuItem(_)
+            | Self::Extension(elaris::ladybird::ExtensionCommand::Click(_))
             | Self::DevTools(_, Evaluate { .. } | Text { .. } | Attribute { .. })
             | Self::Pinch(_)
             | Self::FileDrag { .. }

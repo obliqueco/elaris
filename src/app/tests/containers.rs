@@ -1703,6 +1703,12 @@ fn reselecting_the_container_keeps_a_page_edited_while_another_prompts() {
     use super::pinned_tabs::{approve_close, show_leave_prompt};
     use elaris::engine_api::devtools::{Command as DevTools, Event};
 
+    enum Edit {
+        Key,
+        DevTools,
+        Shortcut,
+    }
+
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
     let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
@@ -1732,14 +1738,11 @@ fn reselecting_the_container_keeps_a_page_edited_while_another_prompts() {
         .devtools_mut(first)
         .unwrap()
         .receive(9, Event::Reset);
-    let edit = DevTools::Text {
-        node: 5,
-        text: "edited".into(),
-    };
-    for (asking, edited, command) in [
-        (second, first, None),
-        (first, second, None),
-        (second, first, Some(edit)),
+    for (asking, edited, edit) in [
+        (second, first, Edit::Key),
+        (first, second, Edit::Key),
+        (second, first, Edit::DevTools),
+        (second, first, Edit::Shortcut),
     ] {
         reload(&mut state);
         if asking == second {
@@ -1747,14 +1750,24 @@ fn reselecting_the_container_keeps_a_page_edited_while_another_prompts() {
         }
         show_leave_prompt(&mut state, &fake, asking);
         state.activate(edited);
-        if let Some(command) = command {
-            state.browser.inspect(edited, command);
-        } else {
-            let key = KeyEvent {
-                key: Key::Text("x".into()),
-                mods: Default::default(),
-            };
-            assert!(state.browser.key(&key, true, false, None));
+        match edit {
+            Edit::Key => {
+                let key = KeyEvent {
+                    key: Key::Text("x".into()),
+                    mods: Default::default(),
+                };
+                assert!(state.browser.key(&key, true, false, None));
+            }
+            Edit::DevTools => state.browser.inspect(
+                edited,
+                DevTools::Text {
+                    node: 5,
+                    text: "edited".into(),
+                },
+            ),
+            Edit::Shortcut => state
+                .browser
+                .send(edited, ViewCommand::ExtensionShortcut("Alt+Shift+Y".into())),
         }
         state.activate(asking);
         let dialog = state
