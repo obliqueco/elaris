@@ -58,7 +58,9 @@ class DevEngine(unittest.TestCase):
             (self.root / "src/ui.rs").write_text("fn repaint() {}")
             commit()
             self.assertEqual(dev.source_key(), key)
-            for path in (bridge, ffi, bridge.parent / "new.patch"):
+            profile = self.root / "tools/pgo/pin/linux-x86_64.zip"
+            profile.parent.mkdir(parents=True)
+            for path in (bridge, ffi, bridge.parent / "new.patch", profile):
                 path.write_text("change")
                 with self.assertRaises(ValueError):
                     dev.source_key()

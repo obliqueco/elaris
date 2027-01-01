@@ -189,8 +189,7 @@ def _build_host(versions: dict, *, artifact: bool, record: bool) -> str:
 def key(*, artifact: bool = False, record_host: bool = False, bridge_tests: bool = False) -> str:
     """Hash native build inputs only, so ordinary browser Rust edits can reuse the engine.
 
-    `bridge_tests` leaves out `TEST_ONLY`, for a caller that builds and runs the current tests on every hit. A macOS
-    release runs them only when it compiles the engine, so a release key must cover them.
+    Bridge jobs rebuild TEST_ONLY on every hit and never enable release PGO. Release keys cover both inputs.
     """
     pin = _output("git", "rev-parse", "HEAD:vendor/ladybird")
     if pin != AUDITED_PIN:
@@ -255,7 +254,8 @@ def key(*, artifact: bool = False, record_host: bool = False, bridge_tests: bool
     ).split("\0")
     sources = {
         name: [stat.S_IMODE((ROOT / name).stat().st_mode), _hash(ROOT / name)]
-        for name in native_files if name and not name.endswith(".md") and not (bridge_tests and name in TEST_ONLY)
+        for name in native_files if name and not name.endswith(".md")
+        and not (bridge_tests and (name in TEST_ONLY or name.startswith("tools/pgo/")))
     }
     # The helper is itself an input, including before it has been staged.
     inputs_file = Path(__file__)

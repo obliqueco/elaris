@@ -505,6 +505,9 @@ class ExactReleaseEngine(unittest.TestCase):
         bridge_test = native.ROOT / "bridge/tests/smoke.cpp"
         bridge_test.parent.mkdir()
         bridge_test.write_text("bridge test")
+        profile = native.ROOT / "tools/pgo/pin/linux-x86_64.zip"
+        profile.parent.mkdir(parents=True)
+        profile.write_bytes(b"profile")
         signer = native.ROOT / "macos_sign.py"
         signer.write_text("Local signing")
 
@@ -522,7 +525,8 @@ class ExactReleaseEngine(unittest.TestCase):
                 self.assertNotIn("tools/elaris_cli", paths)
                 self.assertNotIn("tools/elaris_cli/macos_sign.py", paths)
                 self.assertIn("tools/elaris_cli/project.py", paths)
-                return "bridge.cpp\0bridge/README.md\0bridge/tests/smoke.cpp\0"
+                self.assertIn("tools/pgo", paths)
+                return "bridge.cpp\0bridge/README.md\0bridge/tests/smoke.cpp\0tools/pgo/pin/linux-x86_64.zip\0"
             return "toolchain identity"
 
         with patch.object(native.sys, "platform", "linux"), \
@@ -543,8 +547,12 @@ class ExactReleaseEngine(unittest.TestCase):
             readme.write_text("Updated bridge documentation")
             signer.write_text("Updated signing command")
             self.assertEqual(native.key(), original)
-            # Only the bridge workflows run the current tests on a hit. A release engine must be rebuilt and retested.
             reusable = native.key(bridge_tests=True)
+            profile.write_bytes(b"new profile")
+            self.assertEqual(native.key(bridge_tests=True), reusable)
+            self.assertNotEqual(native.key(artifact=True), original)
+            original = native.key()
+            # Only the bridge workflows run the current tests on a hit. A release engine must be rebuilt and retested.
             bridge_test.write_text("updated bridge test")
             self.assertEqual(native.key(bridge_tests=True), reusable)
             self.assertNotEqual(native.key(artifact=True), original)
