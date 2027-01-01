@@ -1414,6 +1414,20 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 .unwrap();
             let tab = state.browser.tab_mut(id).unwrap();
             tab.title = "Radio".into();
+            if key.starts_with("sidebar-player-stack") {
+                let logo = (0..16)
+                    .flat_map(|y| {
+                        (0..16).flat_map(move |x| {
+                            if x >= 5 && x + 2 * (y - 8_i32).abs() <= 12 {
+                                [255; 4]
+                            } else {
+                                [220, 30, 45, 255]
+                            }
+                        })
+                    })
+                    .collect();
+                tab.favicon = Some(elaris_ui::Pixels::from_rgba(16, 16, logo));
+            }
             tab.set_playback(Some(elaris::engine_api::Playback {
                 activation: 1,
                 title: if live {

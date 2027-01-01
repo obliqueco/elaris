@@ -143,14 +143,15 @@ fn card(
     };
     let description = format!("{title} — {artist}");
     let size = theme::ICON_BUTTON;
-    let artwork = match &tab.artwork {
-        Some(image) => el()
+    let source_icon = match (&tab.favicon, &tab.artwork) {
+        (Some(favicon), _) => el().size(theme::ICON, theme::ICON).pixels(favicon),
+        (None, Some(image)) => el()
             .size(theme::PLAYER_ICON, theme::PLAYER_ICON)
             .radius(theme::PLAYER_ARTWORK_RADIUS)
             .continuous_corners()
             .clip_soft(theme::PLAYER_ARTWORK_RADIUS)
             .pixels(image),
-        None => super::tabs::tab_icon(state, tab, false, theme::ICON, theme),
+        _ => super::tabs::tab_icon(state, tab, false, theme::ICON, theme),
     };
     let key = |name: &str| {
         if multiple {
@@ -163,7 +164,7 @@ fn card(
         |name, label: &str| icon_button_frame(&key(name), label, size, theme).continuous_corners();
     let source = frame("player-source", &format!("Go to tab: {description}"))
         .help(description)
-        .child(artwork)
+        .child(source_icon)
         .on_press(move |state: &mut AppState| state.activate(id));
     let button = |name, label, glyph, action| {
         let (available, x, y) = match action {
