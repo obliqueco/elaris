@@ -1301,3 +1301,54 @@ fn the_panel_and_the_right_click_menu_follow_the_space_theme() {
         }
     }
 }
+
+#[test]
+fn website_keeps_extensions_visible_until_its_buttons_arrive() {
+    use crate::engine::{Command, Engine, Update};
+    use elaris::ladybird::{ExtensionButton, ExtensionList, ExtensionManagement};
+
+    let mut state = AppState::new(Some(ORIGIN));
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.site_permissions_open = true;
+    let mut ui = runtime(state);
+    ui.poll = Some(crate::app::poll);
+    ui.frame(0.016);
+    assert!(ui.find("site-extensions-add").is_some());
+    let (tab, generation, target) = fake
+        .commands
+        .try_iter()
+        .find_map(|command| match command {
+            Command::Extensions(id, generation, target, ExtensionManagement::List) => {
+                Some((id, generation, target))
+            }
+            _ => None,
+        })
+        .expect("request installed extensions while the view is loading");
+    let list = ExtensionList {
+        extensions: vec![installed("Alpha", true), installed("Beta", false)],
+        prompt: None,
+    };
+    fake.updates
+        .send(Update::Extensions(tab, generation, target, Ok(list)))
+        .unwrap();
+    ui.frame(0.016);
+    assert!(ui.find("extension-installed-0").is_some());
+    assert!(ui.find("extension-installed-1").is_none());
+
+    let button = ExtensionButton {
+        serial: 7,
+        id: "alpha".into(),
+        name: "Alpha".into(),
+        enabled: true,
+        icon: None,
+    };
+    for update in [None, Some(button)] {
+        fake.updates
+            .send(Update::Tab(tab, TabUpdate::Extension(update)))
+            .unwrap();
+    }
+    ui.frame(0.016);
+    assert!(ui.find("extension-7").is_some());
+    assert!(ui.find("extension-installed-0").is_none());
+}

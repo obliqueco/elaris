@@ -59,8 +59,7 @@ pub(crate) struct ExtensionsPage {
     /// Extensions showing what they may do, by ID.
     pub(crate) expanded: BTreeSet<String>,
     active: Option<TabId>,
-    /// The other Elaris page last shown, which asked the engine for the list so the site controls
-    /// can name the installed extensions there.
+    /// The last tab that requested installed extensions for site controls.
     listed_for: Option<TabId>,
     pins: BTreeMap<String, pins::PinIcon>,
     pub(super) installed_icons: Option<crate::engine::ExtensionIcons>,
@@ -199,7 +198,13 @@ impl AppState {
         let other = self
             .browser
             .active_tab()
-            .filter(|tab| tab.is_internal() && Some(tab.id()) != active)
+            .filter(|tab| {
+                Some(tab.id()) != active
+                    && (tab.is_internal()
+                        || (self.site_permissions_open
+                            && tab.extensions.is_none()
+                            && self.extensions_manageable()))
+            })
             .map(|tab| tab.id());
         if other != self.extensions_page.listed_for || (other.is_some() && (stale || needs_list)) {
             self.extensions_page.listed_for = other;
