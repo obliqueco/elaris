@@ -110,11 +110,6 @@ impl super::AppState {
             .collect()
     }
 
-    #[cfg(test)]
-    pub(crate) fn default_search_engine(&self) -> SearchEngine {
-        self.plain_search(self.browser.active_profile()).1
-    }
-
     /// The provider a plain search in `profile` uses, with the settings it is one of: the one the
     /// space on screen chose, or else the browser's. A space whose provider was removed since
     /// follows the browser's too, and its choice is only for pages of its own profile.

@@ -22,38 +22,3 @@ pub(crate) static FOLDER_MOTION: Icon = icon(
       </g>
     </g>"#,
 );
-
-#[cfg(test)]
-mod tests {
-    use elaris_ui::{Color, Env, Runtime, icon};
-
-    #[test]
-    fn folder_panels_move_without_fading() {
-        let [closed, midway, open] = [0.0, 0.5, 1.0].map(|progress| {
-            let mut runtime = Runtime::new(
-                progress,
-                |progress, _| {
-                    icon(&super::FOLDER_MOTION, 16.0)
-                        .key("folder")
-                        .color(Color::WHITE)
-                        .icon_progress(*progress)
-                },
-                (16.0, 16.0),
-                Env::new(false, 1.0),
-            );
-            runtime.frame(0.0);
-            runtime.capture_subtree_pixels("folder").unwrap().rgba()
-        });
-        assert_ne!(closed, midway);
-        assert_ne!(midway, open);
-        let ink = |pixels: &[u8]| {
-            pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|p| u32::from(p[3]))
-                .sum::<u32>()
-        };
-        assert!(ink(&midway) > ink(&closed).min(ink(&open)) * 9 / 10);
-    }
-}

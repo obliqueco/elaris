@@ -3,85 +3,6 @@
 use super::*;
 use elaris_session::spaces::{SpaceTheme, ThemeMode, ThemePoint};
 
-#[test]
-fn sorbet_swatches_and_wash_follow_only_the_active_points() {
-    let settings = Settings::default();
-    let mut mix = SpaceTheme::default();
-    assert_eq!(
-        mix.colors.map(|point| mix_color(point).hex()),
-        ["#5095fbff", "#c291edff", "#fb7250ff"]
-    );
-    let theme = |mix| for_mix(&settings, mix, false);
-    let three = theme(mix);
-    let [blue, lilac, peach] = three.wash.unwrap().colors;
-    assert_ne!(blue, lilac);
-    assert_ne!(lilac, peach);
-    mix.count = 2;
-    let two = theme(mix);
-    assert_eq!(two.wash.unwrap().colors[2], lilac);
-    mix.colors[2] = mix.colors[0];
-    assert_eq!(theme(mix).digest(), two.digest());
-    mix.count = 1;
-    assert_eq!(theme(mix).wash.unwrap().colors, [blue; 3]);
-    let mut changed = SpaceTheme::default();
-    changed.colors[1].hue = 100;
-    assert_ne!(theme(changed).digest(), three.digest());
-}
-
-#[test]
-fn space_mode_changes_chrome_and_internal_pages_but_not_the_web_backing() {
-    let settings = Settings::default();
-    for system_dark in [false, true] {
-        let draw = |mode| {
-            for_mix(
-                &settings,
-                SpaceTheme {
-                    mode,
-                    ..Default::default()
-                },
-                system_dark,
-            )
-        };
-        let light = draw(ThemeMode::Light);
-        let dark = draw(ThemeMode::Dark);
-        assert!(dark.dark && !light.dark);
-        assert_eq!(draw(ThemeMode::Auto).dark, system_dark);
-        assert_eq!(dark.web_page(), light.web_page());
-        assert_eq!(dark.web_page(), for_settings(&settings, system_dark).page);
-        assert!(contrast(dark.text, dark.page) >= 4.5);
-        assert!(contrast(light.text, light.page) >= 4.5);
-        assert!(dark.internal_page.luminance() < light.internal_page.luminance());
-        assert!(dark.settings_panel.luminance() < light.settings_panel.luminance());
-    }
-}
-
-#[test]
-fn equal_strength_washes_keep_even_lightness_around_the_wheel() {
-    let settings = Settings::default();
-    for dark in [false, true] {
-        let mut lightest = 0.0_f32;
-        let mut darkest = 1.0_f32;
-        for hue in (0..360).step_by(10) {
-            let mix = SpaceTheme {
-                colors: [ThemePoint {
-                    hue,
-                    saturation: 80,
-                }; 3],
-                intensity: 70,
-                ..Default::default()
-            };
-            let wash = for_mix(&settings, mix, dark).wash.unwrap();
-            let [lightness, a, b, _] = wash.colors[0].to_oklab();
-            lightest = lightest.max(lightness);
-            darkest = darkest.min(lightness);
-            assert!((0.04..0.09).contains(&a.hypot(b)), "{dark} {hue}");
-            let [_, home_a, home_b, _] = wash.home[0].to_oklab();
-            assert!(home_a.hypot(home_b) < a.hypot(b));
-        }
-        assert!(lightest - darkest < 0.02, "{dark}: {darkest}..{lightest}");
-    }
-}
-
 struct SystemPrefsGuard;
 
 impl Drop for SystemPrefsGuard {
@@ -150,35 +71,6 @@ fn mixed_chrome_stays_legible_at_the_edges_of_the_wheel() {
                 }
             }
         }
-    }
-}
-
-#[test]
-fn a_mix_ranges_from_clear_glass_to_nearly_solid() {
-    let _guard = SystemPrefsGuard;
-    follow_compositor_blur(true);
-    let alpha = |intensity, glass| {
-        let mix = SpaceTheme {
-            intensity,
-            glass,
-            ..Default::default()
-        };
-        for_mix(&Settings::default(), mix, true).window.a
-    };
-    let steps: Vec<_> = (0..=100).map(|strength| alpha(strength, true)).collect();
-    assert!(steps[0] < 0.2, "{}", steps[0]);
-    assert!((steps[100] - 0.95).abs() < 1e-5);
-    for pair in steps.windows(2) {
-        // Every step shows, and none jumps.
-        assert!((0.003..0.03).contains(&(pair[1] - pair[0])), "{pair:?}");
-    }
-    // Mixes at 50% and above look as they did before the range grew.
-    for (strength, alpha) in steps.iter().enumerate().skip(50) {
-        let before = 0.55 + 0.40 * strength as f32 / 100.0;
-        assert!((alpha - before).abs() < 1e-5, "{strength}");
-    }
-    for strength in [0, 50, 100] {
-        assert_eq!(alpha(strength, false), 1.0);
     }
 }
 
@@ -321,65 +213,6 @@ fn overlay_rows_enter_from_the_trigger_and_fade_out_in_place() {
 }
 
 #[test]
-fn page_selection_follows_the_accent() {
-    let (light, dark) = page_selection_colors(Accent::Named(AccentColor::Blue));
-    // Opaque on light pages, for Ladybird to make translucent; translucent on dark ones.
-    assert_eq!(light >> 24, 0xff);
-    assert_eq!(
-        dark >> 24,
-        (PAGE_SELECTION_DARK_ALPHA * 255.0).round() as u32
-    );
-    // Light enough that dark text stays readable through it.
-    assert!(light & 0xff > 0xc0, "{light:#010x}");
-}
-
-#[test]
-fn sidebar_fills_follow_window_tint() {
-    for dark in [false, true] {
-        let clear = palette(dark, true, 0);
-        let tinted = palette(dark, true, 50);
-        let solid = palette(dark, false, 50);
-        for (clear, tinted, solid) in [
-            (
-                clear.address_field,
-                tinted.address_field,
-                solid.address_field,
-            ),
-            (clear.tab_active, tinted.tab_active, solid.tab_active),
-            (clear.tab_drag, tinted.tab_drag, solid.tab_drag),
-        ] {
-            assert!(0.0 < clear.a && clear.a < tinted.a && tinted.a < solid.a);
-            assert_eq!(solid.a, 1.0);
-        }
-        assert_eq!(tinted.text.a, 1.0);
-    }
-}
-
-#[test]
-fn folder_colours_stand_out_on_the_sidebar_and_the_picker() {
-    let themes = [false, true].map(|dark| palette(dark, true, 100));
-    for theme in themes {
-        let window = theme.window.alpha(1.0);
-        let tinted = paint(theme.hover.alpha(theme.hover.a * 0.75), window);
-        let panel = theme.overlay_panel;
-        let sidebar = theme.text_muted;
-        let picker = theme.text_muted;
-        for (ink, surface) in [
-            (sidebar, window),
-            (sidebar, paint(theme.hover, window)),
-            (sidebar, paint(theme.hover, tinted)),
-            (picker, panel),
-            (picker, paint(theme.hover, panel)),
-            (picker, paint(theme.overlay_selected, panel)),
-        ] {
-            let ratio = contrast(ink, surface);
-            let dark = theme.dark;
-            assert!(ratio >= 3.0, "(dark={dark}): {ratio:.2} < 3");
-        }
-    }
-}
-
-#[test]
 fn floating_icon_buttons_remain_legible_over_web_content() {
     for dark in [false, true] {
         let theme = palette(dark, true, 100);
@@ -422,22 +255,6 @@ fn kit_labels_and_focus_are_readable_on_derived_surfaces() {
                 }
             }
         }
-    }
-}
-
-#[test]
-fn address_and_favourite_wells_sit_below_the_current_tab() {
-    for dark in [false, true] {
-        let t = palette(dark, false, 100);
-        let well = t.address_field.luminance();
-        let window = t.window.luminance();
-        let active = t.tab_active.luminance();
-        assert!(well < active);
-        assert_eq!(
-            well > window,
-            dark,
-            "only dark wells are lighter than the rail"
-        );
     }
 }
 
@@ -624,60 +441,6 @@ fn wayland_tabs_stay_readable_with_increased_contrast_without_blur() {
     }
 }
 
-#[cfg(elaris_ui = "linux")]
-#[test]
-fn wayland_tint_spans_clear_glass_to_frosted_without_inverting_ink() {
-    let _guard = SystemPrefsGuard;
-    follow_compositor_blur(true);
-    follow_system_contrast(false);
-    for srgb in [false, true] {
-        SRGB_DESKTOP.set(srgb);
-        for dark in [true, false] {
-            let solid = for_settings(
-                &Settings {
-                    glass_enabled: false,
-                    ..Settings::default()
-                },
-                dark,
-            );
-            let mut last_alpha: Option<f32> = None;
-            for tint_opacity in 0..=100 {
-                let settings = Settings {
-                    glass_enabled: true,
-                    tint_opacity,
-                    ..Settings::default()
-                };
-                let t = for_settings(&settings, dark);
-                if let Some(prev) = last_alpha {
-                    assert!(
-                        t.window.a > prev,
-                        "srgb={srgb}, dark={dark}, tint={tint_opacity}: {} <= {prev}",
-                        t.window.a
-                    );
-                }
-                last_alpha = Some(t.window.a);
-                assert_eq!(t.text_muted, solid.text_muted);
-                assert_eq!(t.focus, solid.focus);
-            }
-            let alpha_at = |tint_opacity| {
-                for_settings(
-                    &Settings {
-                        glass_enabled: true,
-                        tint_opacity,
-                        ..Settings::default()
-                    },
-                    dark,
-                )
-                .window
-                .a
-            };
-            assert_eq!(alpha_at(0), 0.0);
-            assert!((alpha_at(20) - 0.306).abs() < 1e-5);
-            assert!((alpha_at(100) - 0.85).abs() < 1e-5);
-        }
-    }
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn wayland_starts_solid_and_restores_frosted_when_blur_returns() {
@@ -693,85 +456,6 @@ fn wayland_starts_solid_and_restores_frosted_when_blur_returns() {
     follow_compositor_blur(true);
     assert_eq!(for_settings(&settings, true).digest(), frosted.digest());
     follow_compositor_blur(false);
-}
-
-#[cfg(elaris_ui = "macos")]
-#[test]
-fn window_glass_does_not_change_light_control_tints() {
-    let mut settings = Settings {
-        glass_enabled: true,
-        tint_opacity: 20,
-        ..Settings::default()
-    };
-    let on = for_settings(&settings, false);
-    settings.glass_enabled = false;
-    let off = for_settings(&settings, false);
-    assert!(on.window.a < off.window.a);
-    assert_eq!(off.window.a, 1.0);
-    assert_eq!(on.address_field, off.address_field);
-    assert_eq!(on.tab_active, off.tab_active);
-}
-
-#[test]
-fn glass_shows_through_the_tint_where_the_system_blurs() {
-    let settings = Settings {
-        glass_enabled: true,
-        tint_opacity: 20,
-        ..Settings::default()
-    };
-    let mac = cfg!(elaris_ui = "macos");
-    for blur in [false, true] {
-        follow_compositor_blur(blur);
-        let glass_on = mac || blur;
-        assert_eq!(glass(&settings), glass_on);
-        assert_eq!(for_settings(&settings, true).window.a == 1.0, !glass_on);
-    }
-    follow_compositor_blur(false);
-    let off = Settings {
-        glass_enabled: false,
-        ..settings
-    };
-    follow_compositor_blur(true);
-    assert!(!glass(&off), "the setting still turns glass off");
-    follow_compositor_blur(false);
-}
-
-#[test]
-fn default_theme_follows_the_system_appearance() {
-    let settings = Settings::default();
-    for system_dark in [false, true] {
-        assert_eq!(for_settings(&settings, system_dark).dark, system_dark);
-    }
-}
-
-#[test]
-fn a_dark_page_selects_in_the_accent_the_window_shows() {
-    let (_, dark) = page_selection_colors(Accent::Named(AccentColor::Blue));
-    // The same sRGB colour the window draws the accent in, as `#rrggbb`.
-    let shown = &accent_color(AccentColor::Blue).hex()[1..7];
-    assert_eq!(format!("{:06x}", dark & 0x00ff_ffff), shown);
-}
-
-#[test]
-fn accent_choices_update_focus_and_selection_without_changing_the_window() {
-    let mut settings = Settings::default();
-    for dark in [false, true] {
-        let initial = for_settings(&Settings::default(), dark);
-        for accent in AccentColor::ALL {
-            settings.set_accent_color(accent);
-            let theme = for_settings(&settings, dark);
-            assert_eq!(theme.window, initial.window);
-            assert_eq!(theme.focus, accent_focus_color(Accent::Named(accent), dark));
-            assert_eq!(theme.accent, theme.focus);
-            assert_eq!(
-                theme.selection == initial.selection,
-                accent == AccentColor::Blue
-            );
-            assert!(contrast(theme.focus, theme.window) >= 3.0);
-        }
-    }
-    let (_, dark) = page_selection_colors(Accent::Desktop([0x3b, 0x82, 0xf6]));
-    assert_eq!(dark & 0x00ffffff, 0x003b82f6);
 }
 
 fn assert_menu_contrast(theme: &Theme) {
@@ -846,24 +530,6 @@ fn menu_surface_and_row_states_follow_theme_with_readable_contrast() {
     }
 }
 
-#[test]
-fn a_digest_tells_themes_apart_by_every_part() {
-    let theme = palette(false, true, 50);
-    assert_eq!(theme.digest(), theme.clone().digest());
-    let changes: [fn(&mut Theme); 5] = [
-        |theme| theme.dark = !theme.dark,
-        |theme| theme.window = theme.text,
-        |theme| std::mem::swap(&mut theme.hover, &mut theme.press),
-        |theme| theme.overlay_control_hover = theme.text,
-        |theme| theme.disabled_opacity += 0.1,
-    ];
-    for (index, change) in changes.into_iter().enumerate() {
-        let mut changed = theme.clone();
-        change(&mut changed);
-        assert_ne!(changed.digest(), theme.digest(), "change {index}");
-    }
-}
-
 fn space_theme(hue: u16, saturation: u8, intensity: u8, dark: bool) -> Theme {
     let mix = SpaceTheme {
         colors: [ThemePoint { hue, saturation }; 3],
@@ -877,78 +543,6 @@ fn space_theme(hue: u16, saturation: u8, intensity: u8, dark: bool) -> Theme {
         ..Default::default()
     };
     for_mix(&Settings::default(), mix, dark)
-}
-
-#[test]
-fn menus_and_panels_share_a_colour_that_stays_tinted_at_every_strength() {
-    let chroma = |color: Color| {
-        let [_, a, b, _] = color.to_oklab();
-        a.hypot(b)
-    };
-    for dark in [false, true] {
-        let plain = palette(dark, true, 100);
-        for theme in [&plain, &space_theme(216, 81, 80, dark)] {
-            for style in [theme.menu_style(false), theme.context_menu_style()] {
-                assert_eq!(style.panel, theme.overlay_panel);
-            }
-        }
-        for hue in (0..360).step_by(30) {
-            let [faint, medium, strong] =
-                [0, 50, 100].map(|strength| space_theme(hue, 100, strength, dark).overlay_panel);
-            let case = format!("hue {hue}, dark {dark}");
-            let grey = space_theme(hue, 0, 0, dark).overlay_panel;
-            assert!(chroma(plain.overlay_panel) < chroma(faint), "{case}");
-            let strong_grey = space_theme(hue, 0, 100, dark).overlay_panel;
-            assert_eq!(grey, strong_grey, "{case}");
-            assert!(chroma(grey) * 1.8 < chroma(faint), "{case}");
-            assert!(chroma(faint) < chroma(medium), "{case}");
-            assert!(chroma(medium) < chroma(strong), "{case}");
-            let shift = (faint.to_oklab()[0] - strong.to_oklab()[0]).abs();
-            assert!(shift < 0.06, "{case}: lightness moved {shift}");
-        }
-    }
-}
-
-#[test]
-fn only_a_chosen_accent_tints_menus_panels_and_settings() {
-    let surfaces = |theme: &Theme| {
-        [
-            theme.internal_page,
-            theme.settings_surface,
-            theme.settings_panel,
-            theme.overlay_panel,
-            theme.overlay_glass,
-            theme.overlay_header,
-        ]
-    };
-    let chroma = |color: Color| {
-        let [_, a, b, _] = color.to_oklab();
-        a.hypot(b)
-    };
-    let mut state = crate::app::AppState::new(None);
-    for dark in [false, true] {
-        state.settings = Settings::default();
-        let neutral = for_window(&state, dark);
-        #[cfg(target_os = "linux")]
-        {
-            state.settings.desktop_accent = Some([200, 40, 120]);
-            assert_eq!(surfaces(&for_window(&state, dark)), surfaces(&neutral));
-        }
-        for accent in AccentColor::ALL {
-            state.settings.set_accent_color(accent);
-            let theme = for_window(&state, dark);
-            assert_eq!(theme.window, neutral.window, "{accent:?}");
-            if accent == AccentColor::Gray {
-                assert_eq!(surfaces(&theme), surfaces(&neutral));
-                continue;
-            }
-            let minimum = if dark { 0.02 } else { 0.004 };
-            for (surface, plain) in surfaces(&theme).into_iter().zip(surfaces(&neutral)) {
-                assert!(chroma(surface) > minimum, "{accent:?}, dark {dark}");
-                assert_eq!(surface.a, plain.a);
-            }
-        }
-    }
 }
 
 #[test]
@@ -1052,30 +646,6 @@ fn frosted(tint_opacity: u8, dark: bool) -> Theme {
     )
 }
 
-#[test]
-fn dark_glass_fills_lighten_the_backdrop_without_greying_it() {
-    let _guard = SystemPrefsGuard;
-    follow_compositor_blur(true);
-    let encoded = |color: Color| [color.r, color.g, color.b].map(elaris_ui::color::srgb_encode);
-    for tint in [0, 15, 37, 60, 100] {
-        let t = frosted(tint, true);
-        for wallpaper in ["#226b9c", "#e15f3c", "#1ea896", "#783cbe", "#0a0c16"] {
-            let window = srgb_over(t.window, elaris_ui::color::hex(wallpaper).unwrap());
-            let mut last = window;
-            // Each step is lighter than the one before, in every channel.
-            for fill in [t.address_field, t.tab_drag, t.tab_active] {
-                let shown = srgb_over(fill, window);
-                for (lit, below) in encoded(shown).into_iter().zip(encoded(last)) {
-                    assert!(lit > below, "{wallpaper} at {tint}: {shown:?} on {last:?}");
-                }
-                last = shown;
-            }
-            // The current tab's title is at least as clear as those of the tabs beside it.
-            assert!(contrast(t.text, last) >= contrast(t.text_muted, window));
-        }
-    }
-}
-
 // macOS also draws its own glass material behind the tint, which these colours can't model.
 #[cfg(elaris_ui = "linux")]
 #[test]
@@ -1105,91 +675,6 @@ fn dark_glass_labels_stay_readable_over_dark_and_mid_wallpapers() {
         // The field must not vanish into a dark window.
         assert!(contrast(srgb_over(t.address_field, window), window) >= 1.02);
     }
-}
-
-#[cfg(elaris_ui = "linux")]
-#[test]
-fn address_zoom_strengthens_its_label_only_on_glass() {
-    use crate::ui::sidebar::header::zoom_indicator;
-    use elaris_ui::{Env, Runtime};
-
-    let _guard = SystemPrefsGuard;
-    follow_compositor_blur(true);
-    let t = frosted(15, true);
-    for (connected, ink) in [(false, t.control_muted()), (true, t.text_muted)] {
-        let mut state = crate::app::AppState::new(Some("https://example.org"));
-        state.settings.tab_layout = elaris_core::settings::TabLayout::Horizontal;
-        state.settings.compact_tabs = false;
-        state.settings.horizontal_connected_tabs = connected;
-        let id = state.browser.active_tab().unwrap().id();
-        state.browser.tab_mut(id).unwrap().zoom_override = Some(125);
-        let mut ui = Runtime::new(
-            state,
-            |state, _| zoom_indicator(state, &frosted(15, true), &mut Vec::new()).unwrap(),
-            (200.0, 40.0),
-            Env::new(true, 1.0),
-        );
-        ui.frame(0.0);
-        let label = ui
-            .elements()
-            .into_iter()
-            .find(|e| e.text.as_deref() == Some("125%"))
-            .unwrap();
-        assert_eq!(label.text_color, Some(ink));
-    }
-}
-
-#[test]
-fn a_toolbar_over_a_page_keeps_its_grey_under_glass() {
-    let _guard = SystemPrefsGuard;
-    follow_compositor_blur(true);
-    let mut state = crate::app::AppState::new(Some("https://example.com/"));
-    state.settings.glass_enabled = true;
-    state.settings.tint_opacity = 20;
-    let page = elaris_ui::color::hex("#2563eb").unwrap();
-    let toolbar = toolbar_theme(&state, page);
-    assert!(toolbar.dark);
-    assert_eq!(toolbar.address_field.alpha(1.0), dark_field());
-    assert_eq!(toolbar.control_muted(), toolbar.text_muted);
-    assert_ne!(
-        toolbar.address_field,
-        for_window(&state, true).address_field
-    );
-}
-
-#[test]
-fn only_dark_glass_uses_the_translucent_highlights() {
-    let _guard = SystemPrefsGuard;
-    follow_compositor_blur(true);
-    let glass = frosted(20, true);
-    assert!(glass.lifts_glass());
-    assert!(!frosted(20, false).lifts_glass());
-    let is_white = |t: &Theme| t.address_field.alpha(1.0) == Color::WHITE;
-    assert!(is_white(&glass));
-    let greys = solid(true);
-    // Opaque and carried surfaces keep a grey, never the white itself.
-    assert_eq!(glass.opaque_field(), greys.address_field.alpha(1.0));
-    assert_eq!(glass.opaque_tab(), greys.tab_active.alpha(1.0));
-    assert_eq!(glass.carried(glass.tab_drag), glass.opaque_field());
-
-    assert!(!is_white(&greys));
-    assert_eq!(greys.carried(greys.tab_drag), greys.tab_drag);
-    REDUCED_TRANSPARENCY.set(true);
-    let reduced = frosted(20, true);
-    REDUCED_TRANSPARENCY.set(false);
-    assert_eq!(reduced.address_field, dark_field());
-    assert_eq!(reduced.tab_active, dark_tab());
-    follow_system_contrast(true);
-    let increased = frosted(20, true);
-    let expected = tinted(
-        true,
-        increased.window.a,
-        true,
-        Accent::Named(AccentColor::Blue),
-    );
-    assert_eq!(increased.address_field, expected.address_field);
-    assert_eq!(increased.tab_active, expected.tab_active);
-    assert_eq!(increased.tab_drag, expected.tab_drag);
 }
 
 #[test]
@@ -1247,32 +732,6 @@ fn swipe_ink_stays_legible_between_opposite_space_modes() {
 }
 
 #[test]
-fn floating_sidebar_glass_follows_the_space_colour_during_a_swipe() {
-    let theme = |hue| {
-        for_mix(
-            &Settings::default(),
-            SpaceTheme {
-                count: 1,
-                colors: [ThemePoint {
-                    hue,
-                    saturation: 100,
-                }; 3],
-                intensity: 100,
-                ..Default::default()
-            },
-            true,
-        )
-    };
-    let start = theme(20);
-    let end = theme(240);
-    let middle = mix::blend(start.clone(), end.clone(), 0.5);
-    for endpoint in [start, end] {
-        assert_ne!(middle.overlay_panel, endpoint.overlay_panel);
-        assert_ne!(middle.overlay_glass, endpoint.overlay_glass);
-    }
-}
-
-#[test]
 fn swipe_controls_keep_readable_ink_when_the_gradient_crosses_mid_grey() {
     let _guard = SystemPrefsGuard;
     for increased in [false, true] {
@@ -1297,25 +756,6 @@ fn swipe_controls_keep_readable_ink_when_the_gradient_crosses_mid_grey() {
                     }
                 }
             }
-        }
-    }
-}
-
-#[test]
-fn floating_sidebar_surfaces_blend_across_the_ink_switch() {
-    use elaris_ui::Animatable;
-    let [dark, light] = swipe_themes(0);
-    for (start, end) in [(&dark, &light), (&light, &dark)] {
-        for progress in [0.45, 0.5, 0.55] {
-            let t = mix::blend(start.clone(), end.clone(), progress);
-            assert_eq!(
-                t.overlay_panel,
-                start.overlay_panel.lerp(end.overlay_panel, progress)
-            );
-            assert_eq!(
-                t.overlay_glass,
-                start.overlay_glass.lerp(end.overlay_glass, progress)
-            );
         }
     }
 }

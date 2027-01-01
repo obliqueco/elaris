@@ -51,11 +51,6 @@ impl Browser {
             })
     }
 
-    #[cfg(test)]
-    pub(crate) fn background_player(&self) -> Option<(&Tab, &elaris::engine_api::Playback)> {
-        self.background_players().into_iter().next()
-    }
-
     pub(crate) fn background_players(&self) -> Vec<(&Tab, &elaris::engine_api::Playback)> {
         let mut players: Vec<_> = self
             .tabs()
@@ -193,31 +188,6 @@ impl Browser {
         let index = self.tab_slot(id).filter(|&slot| slot < shown.len())?;
         let step = offset.rem_euclid(shown.len() as isize) as usize;
         Some(shown[(index + step) % shown.len()].id())
-    }
-
-    /// Moves an open tab to its zero-based position without touching its page or active state.
-    #[cfg(test)]
-    pub(crate) fn move_tab(&mut self, id: TabId, target_index: usize) -> Result<(), Error> {
-        let Some(source_index) = self.tab_slot(id) else {
-            return Err(Error::NoSuchTab(id));
-        };
-        let section = self.tabs[source_index].section();
-        let section_index = self.tabs[..source_index]
-            .iter()
-            .filter(|tab| tab.section() == section)
-            .count();
-        let section_len = self
-            .tabs
-            .iter()
-            .filter(|tab| tab.section() == section)
-            .count();
-        if target_index >= section_len {
-            return Err(Error::InvalidTabIndex(target_index));
-        }
-        if target_index == section_index {
-            return Ok(());
-        }
-        self.move_tab_to(id, section, target_index)
     }
 
     /// Moves a live tab into `section` at its zero-based position without changing its page or

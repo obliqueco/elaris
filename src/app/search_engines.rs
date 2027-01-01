@@ -29,12 +29,6 @@ pub(crate) struct KeywordForm {
 }
 
 impl AppState {
-    /// Adds the engine the form describes, or says what is wrong with it.
-    #[cfg(test)]
-    pub(crate) fn add_search_engine(&mut self) {
-        self.add_search_engine_change();
-    }
-
     pub(crate) fn add_search_engine_with_toast(&mut self, tx: &mut Tx) {
         if self.add_search_engine_change() {
             self.toasts.show(tx, "Search engine added");

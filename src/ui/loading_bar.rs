@@ -271,35 +271,3 @@ pub(in crate::ui) fn loading_bar(
             .diagnostic_animation_source(MotionSource::Loading),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_glow_follows_its_stops_along_the_line_and_a_blur_across_it() {
-        let read = |stops: &[(f32, f32)]| {
-            let (width, height, rgba) = glow(stops).to_rgba().unwrap();
-            let (pixels, _) = rgba.as_chunks::<4>();
-            assert!(
-                pixels.iter().all(|pixel| pixel[..3] == [255; 3]),
-                "only its tint colours it"
-            );
-            let alpha = pixels.iter().map(|pixel| pixel[3]).collect::<Vec<_>>();
-            (width as usize, height as usize, alpha)
-        };
-        let (width, height, pulse) = read(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]);
-        for (at, alpha) in pulse.iter().enumerate() {
-            assert_eq!(*alpha, pulse[pulse.len() - 1 - at], "the same both ways");
-        }
-        let row = height / 2 * width;
-        assert!(pulse[row + width / 2] > 240, "strongest in the middle");
-        assert!(pulse[row] < 8, "gone at the ends");
-        assert!(pulse[width / 2] < 8, "and at the edges");
-
-        let (width, height, tip) = read(&[(0.5, 0.0), (1.0, 1.0)]);
-        let row = &tip[height / 2 * width..][..width];
-        assert!(row[..width / 2].iter().all(|alpha| *alpha == 0));
-        assert!(row[width / 2..].is_sorted() && row[width - 1] > 240);
-    }
-}

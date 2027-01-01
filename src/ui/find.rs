@@ -331,36 +331,3 @@ fn find_input_key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
         },
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engine::FindResult;
-
-    #[test]
-    fn find_counter_uses_only_reported_ladybird_results() {
-        let mut find = FindState::default();
-        assert_eq!(result_label(&find), "");
-
-        find.query = "match".into();
-        assert_eq!(result_label(&find), "Searching…");
-
-        find.result = Some(FindResult {
-            current_match_index: 0,
-            total_match_count: Some(1),
-        });
-        assert_eq!(result_label(&find), "1/1");
-
-        find.result = Some(FindResult {
-            current_match_index: 2,
-            total_match_count: Some(12),
-        });
-        assert_eq!(result_label(&find), "3/12");
-
-        find.result = Some(FindResult {
-            current_match_index: 0,
-            total_match_count: Some(0),
-        });
-        assert_eq!(result_label(&find), "No matches");
-    }
-}

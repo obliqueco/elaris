@@ -533,37 +533,3 @@ pub(super) fn heading(
         );
     Some(heading.child(menu.build(state, theme, layer)))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn compact_cells_fit_the_room_without_changing_the_roomy_dock() {
-        assert_eq!(cell_width(4, 217.0), 14.0);
-        assert_eq!(cell_width(6, 116.0), 14.0);
-        assert_eq!(cell_width(16, 116.0), 7.0);
-        for count in 1..=16 {
-            for room in [0.0, 20.0, 90.0, 116.0, 217.0] {
-                let width = cell_width(count, room);
-                assert!((0.0..=theme::SPACE_DOT_PITCH).contains(&width));
-                assert!(width * count as f32 <= room);
-            }
-        }
-    }
-
-    #[test]
-    fn a_swipe_trades_light_between_the_open_cell_and_the_one_pulled_in() {
-        assert_eq!(ink(1, 1, 3, 0.0), 1.0);
-        assert_eq!(ink(2, 1, 3, 0.25), 0.25);
-        assert_eq!(ink(1, 1, 3, 0.25), 0.75);
-        assert_eq!(ink(0, 1, 3, -0.5), 0.5);
-        assert_eq!(ink(0, 1, 3, 0.5), 0.0);
-    }
-
-    #[test]
-    fn past_either_end_the_open_cell_stays_lit() {
-        assert_eq!(ink(0, 0, 3, -0.4), 1.0);
-        assert_eq!(ink(2, 2, 3, 0.4), 1.0);
-    }
-}

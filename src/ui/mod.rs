@@ -96,9 +96,7 @@ pub(crate) const BOOKMARKS_SEARCH: &str = "bookmarks-search";
 pub(crate) const BOOKMARKS_SCROLL: &str = "bookmarks-scroll";
 pub(crate) const TASK_MANAGER_SCROLL: &str = "task-manager-scroll";
 pub(crate) const FIND_INPUT: &str = "find-input";
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) use sidebar::tabs::floating_drag_preview;
-#[cfg(test)]
-pub(crate) use sidebar::tabs::folder_icon_open;
 pub(crate) use theme::FIND_MOTION;
 mod onboarding;

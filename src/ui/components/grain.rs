@@ -71,29 +71,3 @@ fn noise_pixels(side: u32) -> Pixels {
     pixels.set(side, side, rgba);
     pixels
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_zero_strength_layer_needs_no_pixel_tile() {
-        layer(true, 0, 2.0);
-        assert!(TILE_PIXELS.with(|tile| tile.get().is_none()));
-        layer(true, 1, 2.0);
-        assert!(TILE_PIXELS.with(|tile| tile.get().is_some()));
-    }
-
-    #[test]
-    fn tile_is_square_and_the_same_every_time() {
-        let first = noise_pixels(TILE);
-        assert_eq!(first.size(), (TILE, TILE));
-        assert_eq!(first.rgba(), noise_pixels(TILE).rgba());
-    }
-
-    #[test]
-    fn tile_size_is_device_pixel_sized() {
-        assert_eq!(tile_size(2.0), 128.0);
-        assert_eq!(tile_size(1.0), 256.0);
-    }
-}

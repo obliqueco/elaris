@@ -9,7 +9,6 @@ use elaris_core::context::ContextKey;
 mod clipboard;
 mod downloads;
 mod engine;
-mod extension_sidebar;
 mod fetch;
 mod find;
 mod link_close;

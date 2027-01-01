@@ -16,9 +16,6 @@ pub(crate) enum Error {
     NoSuchTab(TabId),
     /// Find in Page is not available on Elaris-owned internal pages.
     InternalPage(TabId),
-    /// The requested position is outside the current tab order.
-    #[cfg(test)]
-    InvalidTabIndex(usize),
     /// The requested position is outside the destination section.
     InvalidSectionIndex(usize),
     /// Private windows keep no favourites or pinned tabs.
@@ -35,8 +32,6 @@ impl fmt::Display for Error {
             Self::Address(reason) => f.write_str(reason),
             Self::NoSuchTab(_) => f.write_str("The tab has closed"),
             Self::InternalPage(_) => f.write_str("Find in Page is unavailable on internal pages"),
-            #[cfg(test)]
-            Self::InvalidTabIndex(_) => f.write_str("The tab position is out of range"),
             Self::InvalidSectionIndex(_) => f.write_str("The section position is out of range"),
             Self::PrivateSection => {
                 f.write_str("Private windows keep no favourites or pinned tabs")

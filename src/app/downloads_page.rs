@@ -108,14 +108,6 @@ impl DownloadsPage {
         *cache = Some(Rc::clone(&rows));
         rows
     }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.cache(self.input.text.trim())
-            .borrow()
-            .as_ref()
-            .map_or(0, |rows| rows.len())
-    }
 }
 
 impl AppState {
