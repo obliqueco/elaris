@@ -267,11 +267,16 @@ pub(crate) const AUDIO_ICON: f32 = 14.0;
 pub(crate) const AUDIO_GAP: f32 = space::S1;
 pub(crate) const PLAYER_INSET: f32 = space::S1;
 pub(crate) const PLAYER_ICON: f32 = 20.0;
+// Optical offsets for the 20 pt Lunicons glyphs inside the player buttons.
+pub(crate) const PLAYER_PLAY_X: f32 = 1.0;
+pub(crate) const PLAYER_SKIP_X: f32 = 1.0;
+pub(crate) const PLAYER_SKIP_Y: f32 = -0.5;
+pub(crate) const PLAYER_VOLUME_X: f32 = 1.5;
+pub(crate) const PLAYER_MUTED_X: f32 = 1.0;
 pub(crate) const PLAYER_DISABLED_OPACITY: f32 = 0.35;
 /// Prevents crossing the player stack on the way to the sidebar footer from fanning it out.
 pub(crate) const PLAYER_STACK_OPEN_DELAY: std::time::Duration =
     std::time::Duration::from_millis(120);
-pub(crate) const PLAYER_TRACK_HEIGHT: f32 = space::S1 / 2.0;
 pub(crate) const NAV_GAP: f32 = space::S1;
 pub(crate) const HEADER_GROUP_GAP: f32 = space::S3;
 

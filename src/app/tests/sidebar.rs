@@ -66,24 +66,11 @@ fn sidebar_player_controls_only_the_background_tab() {
         runtime.pointer_down(x, y);
         runtime.pointer_up(x, y);
     }
-    let (x, y) = runtime
-        .find(&format!("player-seek-{}", source.raw()))
-        .unwrap();
-    runtime.pointer_move(x, y);
-    runtime.pointer_down(x, y);
-    runtime.pointer_up(x, y);
-    settle(&mut runtime);
-    let playback: Vec<_> = fake
-        .commands
-        .try_iter()
-        .filter_map(|command| match command {
-            Command::View(id, ViewCommand::Playback(action)) => Some((id, action)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        playback,
-        [(source, elaris::engine_api::PlaybackAction::Seek(60.0))]
+    assert!(
+        !fake
+            .commands
+            .try_iter()
+            .any(|command| matches!(command, Command::View(_, ViewCommand::Playback(_))))
     );
 
     for (muted, label) in [(true, "Unmute tab"), (false, "Mute tab")] {
@@ -153,7 +140,8 @@ fn sidebar_player_stack_keeps_controls_centered_and_targets_each_tab() {
     for id in [radio, music] {
         let key = |name: &str| format!("player-{name}-{}", id.raw());
         let [left, _, width, height] = element_rect(&runtime, &key("card")).unwrap();
-        assert!(height <= 40.0);
+        assert_eq!(height, 36.0);
+        assert!(element_rect(&runtime, &key("seek")).is_none());
         let (center, _) = runtime.find(&key("pause")).unwrap();
         assert!((center - left - width / 2.0).abs() < 1.0);
         let mut edge = left;

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use elaris::engine_api::{Playback, PlaybackAction};
-use elaris_ui::{Cx, El, Key, Phase, ScrollSpec, Tx, col, el, icon, row, spacer};
+use elaris_ui::{Cx, El, ScrollSpec, Tx, col, el, icon, row, spacer};
 
 use crate::app::AppState;
 use crate::engine::ViewCommand;
@@ -168,13 +168,21 @@ fn card(
     .child(artwork)
     .on_press(move |state: &mut AppState| state.activate(id));
     let button = |name, label, glyph, action| {
-        let control = icon_button_frame(&key(name), label, size, theme)
-            .child(icon(glyph, theme::PLAYER_ICON).color(theme.icon));
-        let available = match action {
-            PlaybackAction::Previous => session.previous,
-            PlaybackAction::Next => session.next,
-            _ => true,
+        let (available, x, y) = match action {
+            PlaybackAction::Previous => (
+                session.previous,
+                -theme::PLAYER_SKIP_X,
+                theme::PLAYER_SKIP_Y,
+            ),
+            PlaybackAction::Next => (session.next, theme::PLAYER_SKIP_X, theme::PLAYER_SKIP_Y),
+            PlaybackAction::Play => (true, theme::PLAYER_PLAY_X, 0.0),
+            _ => (true, 0.0, 0.0),
         };
+        let control = icon_button_frame(&key(name), label, size, theme).child(
+            icon(glyph, theme::PLAYER_ICON)
+                .color(theme.icon)
+                .offset(x, y),
+        );
         if available {
             control.on_press(move |state: &mut AppState| {
                 state.browser.send(id, ViewCommand::Playback(action))
@@ -197,8 +205,16 @@ fn card(
     };
     // A stream that is quiet for now can still be muted, so the button stays.
     let speaker = Speaker::of(tab).unwrap_or(Speaker::Playing);
+    let speaker_x = match speaker {
+        Speaker::Playing => theme::PLAYER_VOLUME_X,
+        Speaker::Muted => theme::PLAYER_MUTED_X,
+    };
     let mute = icon_button_frame(&key("player-mute"), speaker.label(), size, theme)
-        .child(icon(speaker.glyph(), theme::PLAYER_ICON).color(theme.icon))
+        .child(
+            icon(speaker.glyph(), theme::PLAYER_ICON)
+                .color(theme.icon)
+                .offset(speaker_x, 0.0),
+        )
         .on_press(move |state: &mut AppState| state.browser.toggle_muted(id));
     let controls = row()
         .w_full()
@@ -229,11 +245,9 @@ fn card(
     } else {
         theme.address_field
     };
-    let player = col()
+    controls
         .key(format!("player-card-{}", id.raw()))
-        .w_full()
-        .px(theme::PLAYER_INSET)
-        .pt(theme::PLAYER_INSET)
+        .padding(theme::PLAYER_INSET)
         .continuous_corners()
         .fill(fill)
         .glass_surface(
@@ -242,77 +256,4 @@ fn card(
             theme::OMNIBOX_BACKDROP_BLUR,
             state.chrome_radius(),
         )
-        .child(controls);
-    match session.elapsed.zip(session.duration) {
-        Some((elapsed, duration))
-            if duration.is_finite() && duration > 0.0 && elapsed.is_finite() =>
-        {
-            player.child(
-                el().w_full()
-                    .px(theme::SIDEBAR_GAP)
-                    .child(scrubber(state, theme, id, elapsed, duration)),
-            )
-        }
-        _ => player.pb(theme::PLAYER_INSET),
-    }
-}
-
-fn scrubber(state: &AppState, theme: &Theme, id: TabId, elapsed: f64, duration: f64) -> El {
-    const STEP: f64 = 5.0;
-    let key = format!("player-seek-{}", id.raw());
-    let label = "Playback position in seconds";
-    let position = state
-        .sidebar
-        .scrub
-        .filter(|(tab, _)| *tab == id)
-        .map_or(elapsed, |(_, seconds)| seconds)
-        .clamp(0.0, duration);
-    let height = theme::PLAYER_TRACK_HEIGHT;
-    let track = el()
-        .w_full()
-        .h(height)
-        .radius(height / 2.0)
-        .fill(theme.overlay_border)
-        .child(
-            el().h_full()
-                .w_frac((position / duration) as f32)
-                .radius(height / 2.0)
-                .fill(theme.icon),
-        );
-    let seek = move |state: &mut AppState, seconds: f64| {
-        state.sidebar.scrub = None;
-        state.browser.send(
-            id,
-            ViewCommand::Playback(PlaybackAction::Seek(seconds.clamp(0.0, duration))),
-        );
-    };
-    el().key(key)
-        .role("slider")
-        .label(label)
-        .range_value(position, 0.0, duration)
-        .range_step(STEP)
-        .focusable(true)
-        .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
-        .w_full()
-        .h(theme::SIDEBAR_GAP)
-        .center_y()
-        .child(track)
-        .on_drag(move |state: &mut AppState, drag, tx| {
-            let seconds = f64::from((drag.x / drag.w.max(1.0)).clamp(0.0, 1.0)) * duration;
-            tx.instant();
-            if drag.phase == Phase::Up {
-                seek(state, seconds);
-            } else {
-                state.sidebar.scrub = Some((id, seconds));
-            }
-        })
-        .on_key(move |state: &mut AppState, event, _| {
-            let seconds = match event.key {
-                Key::Left | Key::Down => position - STEP,
-                Key::Right | Key::Up => position + STEP,
-                _ => return false,
-            };
-            seek(state, seconds);
-            true
-        })
 }
