@@ -361,7 +361,7 @@ class DevEngine(unittest.TestCase):
                         project._development_engine(args)
 
     def test_setup_decline_does_not_install_prerequisites(self):
-        with patch.object(dev, "resolve", return_value=None), \
+        with patch.object(project, "ROOT", self.root), patch.object(dev, "resolve", return_value=None), \
              patch.object(project.engine, "local_runtime_is_current", return_value=False), \
              patch.object(project.sys.stdin, "isatty", return_value=False), \
              patch.object(project, "dependencies") as deps, patch.object(project, "build") as build:

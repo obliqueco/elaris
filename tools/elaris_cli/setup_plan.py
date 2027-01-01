@@ -51,9 +51,12 @@ def show(args: argparse.Namespace) -> None:
     toolchains = f"stable and {pinned}" if pinned and pinned != "stable" else "stable"
     ui.info(f"Ensure rustup and Rust ({toolchains}) with rustfmt and Clippy.")
     if args.ui:
-        ui.info("Disable automatic submodule updates in this worktree if submodules are uninitialized.")
+        ui.info("Repair any broken submodule stub and disable automatic submodule updates in this worktree if submodules are uninitialized.")
+    elif args.run:
+        ui.info("Repair any broken Ladybird stub if present, then use a prebuilt Ladybird runtime if available (source-build tools are only needed if compiling from source).")
+        ui.info("Configure automatic submodule updates for this worktree based on whether Ladybird is initialized.")
     else:
-        ui.info("Update the pinned Ladybird submodule, check its compiler and prepare its Rust toolchain.")
+        ui.info("Repair any broken Ladybird stub if present, update the pinned Ladybird submodule, check its compiler and prepare its Rust toolchain.")
         ui.info("Enable automatic submodule updates in this worktree if submodule.recurse is unset.")
     if args.build or args.run:
         command.append("--run" if args.run else "--build")
