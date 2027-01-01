@@ -316,7 +316,7 @@ impl MenuItem {
         };
         entry = entry.child(
             label
-                .font(style.label_font())
+                .font(type_::BODY)
                 .color(ink)
                 .single_line()
                 .a11y_hidden(),

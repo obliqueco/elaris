@@ -175,9 +175,9 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
         overlays: &mut Vec<El>,
     ) -> El {
         let native = if state.open_dropdown == Some(self.key) {
-            state.native_menus.platform_picker
+            state.native_menus.platform_picker == Some(self.key)
         } else {
-            super::native_menus(state)
+            super::native::screen_reader_menu(state)
         };
         if !native {
             return self.build(state, theme, overlays);
@@ -194,7 +194,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
                 return;
             }
             let generation = state.open_keyed_dropdown(key);
-            state.native_menus.platform_picker = true;
+            state.native_menus.platform_picker = Some(key);
             if let Some(on_open) = self.on_open {
                 on_open(state, tx);
             }
@@ -221,6 +221,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
                     if !state.finish_keyed_dropdown(key, generation) {
                         return;
                     }
+                    state.native_menus.platform_picker = None;
                     if let (Some(choose), Some(value)) = (
                         self.choose,
                         picked
@@ -244,7 +245,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
                 state.open_dropdown = None;
             } else {
                 state.open_keyed_dropdown(key);
-                state.native_menus.platform_picker = false;
+                state.native_menus.platform_picker = None;
                 if let Some(on_open) = self.on_open {
                     on_open(state, tx);
                 }

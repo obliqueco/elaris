@@ -330,7 +330,7 @@ fn zoom(state: &AppState, style: MenuStyle<'_>) -> El {
         )
         .child(
             text("Zoom")
-                .font(style.label_font())
+                .font(type_::BODY)
                 .color(style.text)
                 .single_line(),
         )

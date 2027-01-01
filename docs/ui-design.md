@@ -427,7 +427,7 @@ row alignment. With reduced motion the picker opens and closes immediately.
 A row shows a shortcut only when pressing it runs the row's command on the row's target. Shortcuts
 mostly act on the active tab, so the menu of another tab, or of a folder, leaves them out
 (`MenuItem::shortcut_if`).
-Custom context menus use 35-point action rows with a neutral highlight and a separate inset
+Custom context menus use 28-point action rows with a neutral highlight and a separate inset
 for the action list below a header. The browser menu puts New tab, Window and Private in one
 row. A tab menu shows the tab title and site above Pin, Mute and Duplicate when available.
 These actions become ordinary rows in system menus. The browser menu uses shorter rows when
@@ -439,8 +439,9 @@ the movement and stagger.
 The shared panel uses [owned popup surfaces](native-surfaces.md#anchored-panels) for menus,
 submenus, dropdowns and popovers. Keep their controls in the browser tree so a submenu can
 anchor to a row, follow hover and return keyboard focus to its trigger across a window edge.
-With a screen reader active on macOS or Windows, point menus that opt in with `.native()`
-use the system menu through `Tx::popup_menu`. The page header's Back, Forward and Reload
+Point menus that opt in with `.native()` use the system menu through `Tx::popup_menu` by
+default on macOS and when a screen reader is active on Windows. The toolbar menu stays
+custom on every platform. The page header's Back, Forward and Reload
 become rows, group labels become disabled rows and shortcuts become key equivalents.
 Dismissal runs the same `on_close` handler.
 

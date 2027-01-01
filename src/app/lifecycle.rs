@@ -435,7 +435,7 @@ pub(crate) fn on_window_focus(state: &mut AppState, focused: bool, tx: &mut Tx) 
         }
         // The window can return before Rune delivers the queued focus loss to the page.
         state.cancel_pending_key_menu(tx);
-        if !crate::ui::components::menu::native_menus(state) {
+        if !state.native_menus.tracking(state.open_dropdown) {
             state.dismiss_context_menu();
             state.dismiss_page_menus();
             state.open_dropdown = None;

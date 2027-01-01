@@ -27,14 +27,6 @@ impl MenuStyle<'_> {
         self
     }
 
-    pub fn label_font(self) -> elaris_ui::TextStyle {
-        if self.context {
-            elaris_ui::TextStyle::new(14.0, 500.0)
-        } else {
-            elaris_ui::tok::type_::BODY
-        }
-    }
-
     pub fn row_radius(self) -> f32 {
         (self.radius - self.inset).max(0.0)
     }
@@ -156,7 +148,7 @@ impl Theme {
     }
 
     pub(crate) fn context_menu_style(&self) -> MenuStyle<'_> {
-        let inset = 8.0;
+        let inset = 6.0;
         let panel = if self.dark && !super::INCREASED_CONTRAST.get() {
             self.overlay_panel.mix(self.text, 0.03)
         } else {
@@ -166,11 +158,11 @@ impl Theme {
         let mut style = MenuStyle {
             theme: self,
             context: true,
-            radius: 17.0,
+            radius: 14.0,
             inset,
-            row_height: 35.0,
-            row_padding: 12.0,
-            separator_gap: 6.0,
+            row_height: 28.0,
+            row_padding: 9.0,
+            separator_gap: 4.0,
             submenu_gap: inset + theme::MENU_GAP,
             panel,
             text: self.text,

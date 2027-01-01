@@ -410,7 +410,7 @@ impl Menu {
     /// the top when it fits, then use whichever side has more room for a scrolling menu.
     fn point_side(&self, y: f32, window_height: f32, style: MenuStyle<'_>) -> Side {
         let row_height = |label: &str| {
-            let (_, line) = elaris_ui::text::measure(label, &[], style.label_font(), None);
+            let (_, line) = elaris_ui::text::measure(label, &[], type_::BODY, None);
             style.row_height.max(line + 2.0 * style.separator_gap)
         };
         let rows_height: f32 = self

@@ -33,7 +33,9 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
         return;
     };
     let window_height = crate::ui::window::size(state)[1];
-    let menu = menu_at("sidebar-context-menu", el(), Some(point), window_height)
+    let opening = state.context_menu_opening();
+    let mut menu = menu_at("sidebar-context-menu", el(), Some(point), window_height)
+        .native(move |state| state.context_menu_opening() == opening)
         .on_close(|state: &mut AppState| state.dismiss_context_menu());
     if state.new_tab_menu_open() {
         crate::ui::profiles::container_menu(
@@ -45,8 +47,6 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
         .build(state, theme, layer);
         return;
     }
-    let opening = state.context_menu_opening();
-    let mut menu = menu.native(move |state| state.context_menu_opening() == opening);
     if let Some(folder) = state.context_folder() {
         let menu = menu.focus_return(super::folder_key(folder));
         folder_menu(state, theme, menu, folder).build(state, theme, layer);

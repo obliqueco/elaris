@@ -946,6 +946,21 @@ fn the_find_count_is_a_polite_live_region_with_a_spoken_name() {
 }
 
 #[test]
+fn sidebar_context_menu_fits_a_short_window_and_queues_native_commands() {
+    let mut state = AppState::new(Some("example.com"));
+    state.open_context_menu(None, elaris_ui::PointerPress { x: 100.0, y: 30.0 });
+    let mut runtime = scene(state, (900.0, 800.0));
+    let [_, _, _, height] = runtime.presented("sidebar-context-menu-menu").unwrap().0;
+    assert!(height <= 450.0, "sidebar menu height {height}");
+    assert!(runtime.presented("sidebar-context-menu-item0").is_some());
+
+    let menu = crate::ui::components::menu::queued_native(&mut runtime);
+    runtime.update(|state, tx| menu.answer(state, Some("Customize Toolbar…"), tx));
+    assert!(runtime.state.context_menu().is_none());
+    assert!(runtime.state.toolbar_customize.is_some());
+}
+
+#[test]
 fn custom_menu_dismisses_on_escape_and_window_deactivation() {
     let mut runtime = scene(AppState::new(Some("example.com")), (900.0, 620.0));
     runtime.set_full_keyboard_access(true);
@@ -964,7 +979,9 @@ fn custom_menu_dismisses_on_escape_and_window_deactivation() {
     runtime.settle_all();
     assert_eq!(runtime.state.open_dropdown, Some("toolbar-menu"));
     crate::ui::components::menu::open_submenu(&mut runtime, "toolbar-menu", "More tools");
-    runtime.update(|state, tx| crate::app::on_window_focus(state, false, tx));
+    crate::ui::components::menu::with_native(|| {
+        runtime.update(|state, tx| crate::app::on_window_focus(state, false, tx));
+    });
     runtime.settle_all();
     assert!(runtime.state.open_menu_submenu.is_none());
     assert!(runtime.state.open_dropdown.is_none());

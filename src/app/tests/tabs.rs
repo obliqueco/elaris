@@ -150,7 +150,7 @@ fn tab_menu_quick_actions_share_a_row_and_mute_the_target() {
     let duplicate = rect("Duplicate");
     assert_eq!((pin[1], duplicate[1]), (y, y));
     assert!(pin[0] + pin[2] < x && x + w < duplicate[0]);
-    assert!(h >= 32.0 && rect("Reload")[3] >= 32.0);
+    assert_eq!((h, rect("Reload")[3]), (28.0, 28.0));
     ui.pointer_down(x + w / 2.0, y + h / 2.0);
     ui.pointer_up(x + w / 2.0, y + h / 2.0);
     ui.frame(0.5);

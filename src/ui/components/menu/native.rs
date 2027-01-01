@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! System context menus for screen readers on platforms with native menu support.
+//! System context menus on macOS and for screen readers on other supported platforms.
 //!
 //! A view cannot open a menu, so [`Menu::build`](super::Menu::build) queues the request and
 //! [`present`], which runs where a `Tx` is at hand, shows it. Choosing a row, or dismissing the
@@ -15,6 +15,12 @@ use super::{Close, Current, Entry};
 use crate::app::AppState;
 
 pub(crate) fn enabled(state: &AppState) -> bool {
+    // Tests inspect the rendered tree unless they explicitly request a platform menu.
+    cfg!(all(elaris_ui = "macos", not(test))) && elaris_ui::popup_menu_supported()
+        || screen_reader_menu(state)
+}
+
+pub(super) fn screen_reader_menu(state: &AppState) -> bool {
     #[cfg(test)]
     if FORCED.get() {
         return true;
@@ -73,12 +79,18 @@ impl Answer {
 #[derive(Default)]
 pub(crate) struct NativeMenus {
     pub(crate) screen_reader: Cell<bool>,
-    pub(super) platform_picker: bool,
+    pub(super) platform_picker: Option<&'static str>,
     pending: RefCell<Option<Request>>,
     /// The platform menu tracks the pointer until it closes, and the view draws meanwhile.
     showing: Cell<bool>,
     /// Polls spent waiting for the view to queue the menu of an open context menu.
     waits: Cell<u8>,
+}
+
+impl NativeMenus {
+    pub(crate) fn tracking(&self, dropdown: Option<&str>) -> bool {
+        self.showing.get() || (dropdown.is_some() && self.platform_picker == dropdown)
+    }
 }
 
 /// How many polls wait for the view to queue a menu, in case it never does, such as for a tab
