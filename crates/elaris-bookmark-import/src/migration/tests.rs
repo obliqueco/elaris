@@ -11,6 +11,60 @@ const ALL: Categories = Categories {
 };
 
 #[test]
+fn arc_imports_skip_only_the_container_after_an_incognito_marker() {
+    use serde_json::json;
+
+    let container = |name: &str| {
+        let tab = |id: &str| {
+            let url = format!("https://{name}.test/{id}");
+            json!({"id": id, "data": {"tab": {"savedURL": url}}})
+        };
+        json!({
+            "topAppsContainerIDs": ["top"],
+            "spaces": [{"title": name, "containerIDs": ["pinned", "p", "unpinned", "u"]}],
+            "items": [
+                {"id": "top", "childrenIds": ["fav"]},
+                {"id": "p", "childrenIds": ["pin"]},
+                {"id": "u", "childrenIds": ["tab"]},
+                tab("fav"), tab("pin"), tab("tab")
+            ]
+        })
+    };
+    let sidebar = json!({"sidebar": {"containers": [
+        container("first"), {"incognito": {}}, container("private"),
+        container("next"), {"global": {}}, container("last")
+    ]}})
+    .to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("StorableSidebar.json");
+    fs::write(&path, &sidebar).unwrap();
+    let bookmarks = crate::read_file(&path).unwrap();
+    let recovered = crate::recover_arc_tabs(&path).unwrap();
+    let tabs = Source::Arc.read_tabs(&path).unwrap();
+    let data = arc::migrate(sidebar.as_bytes(), ALL).unwrap();
+    assert_eq!(data.spaces.len(), 3);
+    assert_eq!(data.profiles[0].bookmarks.link_count(), 6);
+    assert_eq!(
+        (bookmarks.link_count(), recovered.link_count(), tabs.len()),
+        (6, 3, 9)
+    );
+    for (i, (name, key)) in [("first", "0:0"), ("next", "3:0"), ("last", "5:0")]
+        .into_iter()
+        .enumerate()
+    {
+        let url = |item| format!("https://{name}.test/{item}");
+        assert_eq!(bookmarks.other[2 * i].children[0].url, Some(url("fav")));
+        assert_eq!(bookmarks.other[2 * i + 1].url, Some(url("pin")));
+        assert_eq!(recovered.other[i].children[0].url, Some(url("tab")));
+        assert_eq!(data.spaces[i].key, key);
+        for (j, item) in ["fav", "pin", "tab"].into_iter().enumerate() {
+            assert_eq!(tabs[3 * i + j].url, url(item));
+            assert_eq!(data.spaces[i].tabs[j].url, url(item));
+        }
+    }
+}
+
+#[test]
 fn arc_keeps_profile_favorites_space_order_and_nested_pins() {
     let json = br#"{"sidebar":{"containers":[{"global":{}},{
         "topAppsContainerIDs":[{"default":true},"one",{"custom":{"_0":{"directoryBasename":"Profile 1"}}},"two"],
