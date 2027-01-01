@@ -108,10 +108,7 @@ fn collect(
             visit_count: row.get::<_, i64>(3)?.max(1),
         })
     })?;
-    Ok(rows
-        .flatten()
-        .filter(|visit| visit.url.starts_with("http://") || visit.url.starts_with("https://"))
-        .collect())
+    Ok(rows.flatten().collect())
 }
 
 pub(crate) fn chromium(database: &Connection) -> rusqlite::Result<Vec<Visit>> {
@@ -119,6 +116,7 @@ pub(crate) fn chromium(database: &Connection) -> rusqlite::Result<Vec<Visit>> {
         database,
         "SELECT url, title, CAST(last_visit_time AS REAL), visit_count FROM urls
          WHERE last_visit_time > 0 AND hidden = 0
+           AND (url LIKE 'http://%' OR url LIKE 'https://%')
          ORDER BY last_visit_time DESC LIMIT ?1",
         |time| time as i64 - CHROMIUM_EPOCH_US,
     )
@@ -129,6 +127,7 @@ pub(crate) fn firefox(database: &Connection) -> rusqlite::Result<Vec<Visit>> {
         database,
         "SELECT url, title, CAST(last_visit_date AS REAL), visit_count FROM moz_places
          WHERE last_visit_date IS NOT NULL AND visit_count > 0 AND hidden = 0
+           AND (url LIKE 'http://%' OR url LIKE 'https://%')
          ORDER BY last_visit_date DESC LIMIT ?1",
         |time| time as i64,
     )
@@ -141,6 +140,7 @@ pub(crate) fn safari(database: &Connection) -> rusqlite::Result<Vec<Visit>> {
                         ORDER BY v2.visit_time DESC LIMIT 1),
                 MAX(v.visit_time), i.visit_count
          FROM history_items i JOIN history_visits v ON v.history_item = i.id
+         WHERE i.url LIKE 'http://%' OR i.url LIKE 'https://%'
          GROUP BY i.id ORDER BY MAX(v.visit_time) DESC LIMIT ?1",
         |time| ((time + SAFARI_EPOCH_S) * 1e6) as i64,
     )
@@ -172,6 +172,23 @@ mod tests {
             visits[0].last_visited,
             13_350_000_000_000_000 - CHROMIUM_EPOCH_US
         );
+    }
+
+    #[test]
+    fn non_web_visits_do_not_use_up_the_history_limit() {
+        let database = database(
+            "CREATE TABLE urls (url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER, hidden INTEGER);
+             INSERT INTO urls VALUES ('https://older.example/', NULL, 1, 1, 0);
+             INSERT INTO urls VALUES ('HTTPS://newer.example/', NULL, 1, 2, 0);",
+        );
+        database.execute(
+            "WITH RECURSIVE files(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM files WHERE n < ?1)
+             INSERT INTO urls SELECT 'file:///tmp/' || n, NULL, 1, n + 2, 0 FROM files",
+            [MAX_VISITS as i64],
+        ).unwrap();
+        let visits = chromium(&database).unwrap();
+        let urls: Vec<_> = visits.iter().map(|v| v.url.as_str()).collect();
+        assert_eq!(urls, ["HTTPS://newer.example/", "https://older.example/"]);
     }
 
     #[test]
