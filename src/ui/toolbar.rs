@@ -165,7 +165,7 @@ pub(in crate::ui) fn area_with_glass(
             } else {
                 Some(state.sidebar.width - reserved.unwrap_or_else(|| row_padding(state)))
             };
-            size.dock_width(budget, spacing, minimum_dock, count * theme::ICON_BUTTON)
+            size.dock_width(budget, spacing, minimum_dock, count * theme::SPACE_CELL_MAX)
         } else {
             theme::ICON_BUTTON
         };
@@ -1417,7 +1417,7 @@ mod shortcut_tests {
             Some(minimum_row),
             spacing,
             minimum,
-            16.0 * theme::ICON_BUTTON,
+            16.0 * theme::SPACE_CELL_MAX,
         );
         assert_eq!(dock, minimum);
         assert_eq!(row.dock_width(Some(0.0), spacing, minimum, 384.0), minimum);
