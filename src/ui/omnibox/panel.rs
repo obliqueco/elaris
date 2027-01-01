@@ -3,7 +3,7 @@
 //! The omnibox panel, centred or expanding from the compact toolbar.
 
 use super::editor::{editor, leading};
-use super::results::{DROPDOWN_RADIUS, PANEL_RADIUS, results};
+use super::results::{PANEL_RADIUS, results};
 use crate::app::AppState;
 use crate::omnibox::Scope;
 use crate::ui::components::anchored_panel::{AnchoredPanel, place};
@@ -14,6 +14,8 @@ use elaris_ui::{Cx, El, col, el, icon, row, text};
 pub(in crate::ui) fn compact_editor(state: &AppState) -> bool {
     state.compact_toolbar()
         && state.browser.fullscreen_tab().is_none()
+        && state.browser.peek.is_none()
+        && state.tab_switcher.is_none()
         && state.omnibox.open
         && state.omnibox.mode == crate::omnibox::Mode::Current
 }
@@ -51,10 +53,23 @@ impl AppState {
 
 pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme, frontmost: bool) -> El {
     let place = place("omnibox-place");
-    if !state.omnibox.open {
+    if !state.omnibox.open || compact_editor(state) {
         return place;
     }
 
+    let anchor =
+        AnchoredPanel::new(state, cx, "omnibox-panel", frontmost).with_radius(PANEL_RADIUS);
+    let panel = editor_panel(state, cx, theme, &anchor, anchor.raised_surface(theme));
+    anchor.float(cx, theme, "omnibox-dim", state.omnibox.mode, place, panel)
+}
+
+pub(super) fn editor_panel(
+    state: &AppState,
+    cx: &Cx<AppState>,
+    theme: &Theme,
+    anchor: &AnchoredPanel,
+    panel: El,
+) -> El {
     let reduced_motion = cx.is_reduced_motion();
     let suggestions = state.suggestions();
     let (input_height, status) = state.omnibox_header(state.omnibox.scope, suggestions.len());
@@ -84,29 +99,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme, front
             .center_y()
             .child(text(message).font(type_::LABEL).color(theme.text_muted))
     });
-    let compact = compact_editor(state);
-    let (anchor, place) = if compact {
-        let width = cx.window_size().0;
-        let [left, y, room, _] = cx
-            .window_layout("compact-toolbar-slot")
-            .unwrap_or([0.0, 0.0, width, 0.0]);
-        let top = y
-            + state.page_inset()
-            + (theme::COMPACT_TOOLBAR_HEIGHT - theme::COMPACT_FIELD_HEIGHT) / 2.0;
-        let anchor = AnchoredPanel::at_top(state, cx, "omnibox-panel", frontmost, top)
-            .with_radius(DROPDOWN_RADIUS);
-        let place = place
-            .pt(top)
-            .pl(left + theme::ROW_PADDING)
-            .pr((width - left - room).max(0.0) + theme::ROW_PADDING);
-        (anchor, place)
-    } else {
-        (
-            AnchoredPanel::new(state, cx, "omnibox-panel", frontmost).with_radius(PANEL_RADIUS),
-            place,
-        )
-    };
-    let results_limit = anchor.list_limit(if compact {
+    let results_limit = anchor.list_limit(if compact_editor(state) {
         input_height
     } else {
         theme::OMNIBOX_INPUT_HEIGHT
@@ -121,13 +114,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme, front
         .child(input)
         .child(results.instant_changes())
         .children(status);
-    let contents = if compact && !reduced_motion {
-        contents.sequence(elaris_ui::Sequence::new(theme::COMPACT_OMNIBOX_REVEAL))
-    } else {
-        contents
-    };
-    let panel = anchor
-        .raised_surface(theme)
+    panel
         .preserve_focus_on_press(true)
         .modal_tx(true, |state: &mut AppState, tx| {
             state.omnibox.close();
@@ -142,10 +129,5 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme, front
             Scope::Commands => "Command palette",
             Scope::Engine => "Search with one engine",
         })
-        .child(contents);
-    if compact {
-        let panel = super::compact_morph(panel.max_w(theme::COMPACT_OMNIBOX_WIDTH));
-        return place.child(anchor.host(cx, theme, panel));
-    }
-    anchor.float(cx, theme, "omnibox-dim", state.omnibox.mode, place, panel)
+        .child(contents)
 }

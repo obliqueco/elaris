@@ -288,7 +288,7 @@ fn compact_address_reverses_when_dismissed_during_expansion() {
     let mut ui = compact_window(false, (1100.0, 640.0));
     let original = click_address(&mut ui);
     ui.frame(0.032);
-    let (opening, _) = ui.presented("omnibox-panel").unwrap();
+    let (opening, _) = ui.presented("compact-toolbar-surface").unwrap();
     assert!(
         opening[2] > original[2] && opening[2] < crate::ui::theme::COMPACT_OMNIBOX_WIDTH,
         "{opening:?}"
@@ -298,7 +298,7 @@ fn compact_address_reverses_when_dismissed_during_expansion() {
         mods: Mods::default(),
     });
     ui.frame(0.016);
-    let (closing, _) = ui.presented("toolbar-address-bar").unwrap();
+    let (closing, _) = ui.presented("compact-toolbar-surface").unwrap();
     assert!(closing[2] > original[2], "{closing:?}");
     settle_frames(&mut ui);
     assert_eq!(ui.presented("toolbar-address-bar").unwrap().0, original);
@@ -312,12 +312,15 @@ fn compact_address_contents_stay_put_while_the_surface_resizes() {
     let address = rect(&ui, "compact-address");
     let navigation = rect(&ui, "toolbar-navigation");
     click_address(&mut ui);
+    let surface = "compact-toolbar-surface";
     let mut frames = Vec::new();
     for _ in 0..20 {
         frames.push(rect(&ui, "omnibox-input-row"));
         ui.frame(0.016);
     }
     let input = rect(&ui, "omnibox-input-row");
+    let expanded = rect(&ui, surface);
+    let mut previous = expanded;
     ui.key(KeyEvent {
         key: Key::Escape,
         mods: Mods::default(),
@@ -328,8 +331,27 @@ fn compact_address_contents_stay_put_while_the_surface_resizes() {
             "expected {expected:?}, got {actual:?}"
         );
     };
-    for _ in 0..20 {
+    for frame in 0..20 {
         ui.frame(0.016);
+        let current = rect(&ui, surface);
+        assert!(current[2] <= previous[2] && current[3] <= previous[3]);
+        if frame == 1 {
+            assert!(
+                current[3] > crate::ui::theme::COMPACT_FIELD_HEIGHT && current[3] < expanded[3]
+            );
+            for key in ["omnibox-panel", "toolbar-address-bar"] {
+                let layer = ui
+                    .elements()
+                    .into_iter()
+                    .find(|el| el.key.as_deref() == Some(key))
+                    .unwrap();
+                assert!(
+                    layer.blur > 0.0 && layer.opacity > 0.0 && layer.opacity < 1.0,
+                    "{key}"
+                );
+            }
+        }
+        previous = current;
         stationary(address, rect(&ui, "compact-address"));
         stationary(navigation, rect(&ui, "toolbar-navigation"));
     }

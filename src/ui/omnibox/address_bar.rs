@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The compact toolbar launches the floating omnibox. Other toolbars edit in place.
+//! The compact toolbar expands around the shared editor. Other toolbars edit in place.
 
 use super::editor::{editor, leading};
 use super::results::{DROPDOWN_RADIUS, results};
@@ -60,6 +60,161 @@ fn launcher_minimum(state: &AppState, width: f32) -> Option<f32> {
         .then_some(theme::ICON_BUTTON + theme::CLOSE_BUTTON + actions)
 }
 
+/// One stationary slot holds the backing and both sets of controls. Only the backing
+/// changes width. The slot clips the two layers as they crossfade and retract.
+pub(in crate::ui) fn compact_bar(
+    state: &AppState,
+    cx: &mut Cx<AppState>,
+    theme: &Theme,
+    reduced: bool,
+    overlays: &mut Vec<El>,
+) -> El {
+    use crate::ui::components::anchored_panel::AnchoredPanel;
+    use crate::ui::components::frosted::Frosted;
+    let expanded = super::compact_editor(state);
+    let floating = viewport::floating_toolbar(state);
+    let motion = theme::spatial_motion(reduced, theme::COMPACT_OMNIBOX_MOTION);
+    let increased_contrast = cx.system_increased_contrast();
+    let blurred =
+        cfg!(target_os = "macos") && !increased_contrast && !cx.system_reduced_transparency();
+    let height = if viewport::toolbar_shrunk(state) {
+        theme::COMPACT_PILL_HEIGHT
+    } else {
+        theme::COMPACT_FIELD_HEIGHT
+    };
+    let top = state.page_inset() + (theme::COMPACT_TOOLBAR_HEIGHT - height) / 2.0;
+    let width = if expanded {
+        theme::COMPACT_OMNIBOX_WIDTH
+    } else {
+        viewport::field_width(state)
+    };
+    let key = "compact-toolbar-surface";
+    let (surface, controls) = if expanded {
+        let anchor = AnchoredPanel::at_top(state, cx, key, true, top).with_radius(DROPDOWN_RADIUS);
+        let surface = anchor.raised_surface(theme).padding(0.0);
+        let panel = col()
+            .key("omnibox-panel")
+            .no_window_drag()
+            .padding(theme::OMNIBOX_PADDING);
+        let controls = super::panel::editor_panel(state, cx, theme, &anchor, panel);
+        (surface, controls)
+    } else {
+        let radius = if viewport::toolbar_shrunk(state) {
+            height / 2.0
+        } else {
+            state.chrome_radius()
+        };
+        let page_background = state
+            .browser
+            .active_tab()
+            .filter(|tab| !tab.is_internal())
+            .map(|tab| tab.surface.toolbar_background(theme.web_page()));
+        let page_theme = page_background.map(|background| theme::toolbar_theme(state, background));
+        let theme = page_theme.as_ref().unwrap_or(theme);
+        // Over the page, a field that does not blur it is opaque, so the page cannot show through.
+        let field = match page_background {
+            _ if increased_contrast => theme.opaque_field(),
+            Some(background) if floating && !blurred => {
+                viewport::opaque_over(theme.address_field, background)
+            }
+            _ => theme.address_field,
+        };
+
+        let field = if state.sidebar.compact_bar_hovered {
+            field.mix(theme.hover.alpha(1.0), theme.hover.a)
+        } else {
+            field
+        };
+        let surface = el()
+            .key(key)
+            .radius(radius)
+            .continuous_corners()
+            .fill(field);
+        // Keep the shadow layers present so their ink can ease away on retraction.
+        let surface = theme::OMNIBOX_DEPTH
+            .into_iter()
+            .fold(surface, |surface, (y, blur, _)| {
+                surface.shadow(y, blur, theme.overlay_shadow.alpha(0.0))
+            });
+        // A separate AppKit overlay would cover the controls painted above this backing.
+        let surface = surface.liquid_glass(blurred, field, theme::OMNIBOX_BACKDROP_BLUR);
+        let bar = row()
+            .key("toolbar-address-bar")
+            .no_window_drag()
+            .h(height)
+            .px(theme::NAV_GAP)
+            .center_y()
+            .radius(radius)
+            .continuous_corners();
+        let bar = launcher(bar, state, theme, reduced, f32::INFINITY, overlays).on_hover_change(
+            move |state: &mut AppState, inside, tx| {
+                if state.sidebar.compact_bar_hovered != inside {
+                    state.sidebar.compact_bar_hovered = inside;
+                    if !inside {
+                        state.sidebar.link_tick_shown = false;
+                    }
+                    tx.animated();
+                }
+                if floating {
+                    viewport::toolbar_hovered(state, inside, tx);
+                }
+            },
+        );
+        let bar = if floating {
+            bar.on_pointer_move_local(|state: &mut AppState, _, tx| {
+                viewport::toolbar_hovered(state, true, tx);
+            })
+        } else {
+            bar
+        };
+
+        (surface, bar)
+    };
+    let surface = surface
+        .w_full()
+        .max_w(width)
+        .h_full()
+        .frame_motion(motion)
+        .token_motion(motion)
+        .transition(Transition::none())
+        .inert();
+    let backdrop = col()
+        .key("compact-backdrop")
+        .w_full()
+        .h_full()
+        .absolute(0.0, 0.0)
+        .px(theme::ROW_PADDING)
+        .items_center()
+        .frame_motion(motion)
+        .child(surface);
+    let layers = col()
+        .key("compact-layers")
+        .w_full()
+        .px(theme::ROW_PADDING)
+        .items_center()
+        .clip_soft(0.0)
+        .frame_motion(motion)
+        .child(
+            controls
+                .w_full()
+                .max_w(width)
+                .mount_together()
+                .transition(theme::compact_content_swap(reduced))
+                .enter_delay(if expanded && !reduced {
+                    theme::COMPACT_EDITOR_DELAY
+                } else {
+                    0.0
+                }),
+        );
+    col()
+        .key("compact-toolbar-slot")
+        .w_full()
+        .absolute(0.0, top)
+        .frame_motion(motion)
+        .child(backdrop)
+        .child(layers)
+}
+
 /// Compact tabs pass the field's available width so the idle bar can leave out controls
 /// that menus also offer. Elsewhere `width` is infinite.
 pub(in crate::ui) fn address_bar(
@@ -82,10 +237,8 @@ pub(in crate::ui) fn address_bar(
         (false, false) => theme.address_field,
         (false, true) => theme.opaque_field(),
     };
-    let blurred = !horizontal
-        && cfg!(target_os = "macos")
-        && !increased_contrast
-        && !cx.system_reduced_transparency();
+    #[cfg(target_os = "macos")]
+    let blurred = !horizontal && !increased_contrast && !cx.system_reduced_transparency();
     let mut bar = row()
         .key("toolbar-address-bar")
         .no_window_drag()
@@ -118,77 +271,6 @@ pub(in crate::ui) fn address_bar(
         if editing {
             bar = bar.pl(theme::TOOLBAR_EDIT_PADDING);
         }
-    }
-    if state.compact_toolbar() {
-        // Shrunk, the field is a small, fully rounded pill.
-        let (height, radius) = if viewport::toolbar_shrunk(state) {
-            (theme::COMPACT_PILL_HEIGHT, theme::COMPACT_PILL_HEIGHT / 2.0)
-        } else {
-            (theme::COMPACT_FIELD_HEIGHT, state.chrome_radius())
-        };
-        let floating = viewport::floating_toolbar(state);
-        let bar = bar.h(height).radius(radius).px(theme::NAV_GAP).gap(0.0);
-        // Floating, the field scales with its contents clipped to it.
-        let bar = if floating {
-            bar.clip_rounded(radius)
-                .token_motion(theme::spatial_motion(reduced, theme::TOOLBAR_FLOAT_MOTION))
-        } else {
-            bar
-        };
-        let page_background = state
-            .browser
-            .active_tab()
-            .filter(|tab| !tab.is_internal())
-            .map(|tab| tab.surface.toolbar_background(theme.web_page()));
-        let page_theme = page_background.map(|background| theme::toolbar_theme(state, background));
-        let theme = page_theme.as_ref().unwrap_or(theme);
-        // Over the page, a field that does not blur it is opaque, so the page cannot show through.
-        let field = match page_background {
-            _ if increased_contrast => theme.opaque_field(),
-            Some(background) if floating && !blurred => {
-                viewport::opaque_over(theme.address_field, background)
-            }
-            _ => theme.address_field,
-        };
-        let bar = launcher(
-            super::compact_morph(bar.fill(field).hover(theme.hover)),
-            state,
-            theme,
-            reduced,
-            width,
-            overlays,
-        )
-        .on_hover_change(move |state: &mut AppState, inside, tx| {
-            if state.sidebar.compact_bar_hovered != inside {
-                state.sidebar.compact_bar_hovered = inside;
-                if !inside {
-                    state.sidebar.link_tick_shown = false;
-                }
-                tx.animated();
-            }
-            if floating {
-                viewport::toolbar_hovered(state, inside, tx);
-            }
-        });
-        let bar = if floating {
-            bar.on_pointer_move_local(|state: &mut AppState, _, tx| {
-                viewport::toolbar_hovered(state, true, tx);
-            })
-        } else {
-            bar
-        };
-        #[cfg(target_os = "macos")]
-        if blurred {
-            let scheme = theme.glass_scheme();
-            let radius = radius.round() as u32;
-            let key = "toolbar-address-bar";
-            return if floating {
-                cx.native_glass_overlay(key, radius, scheme, bar)
-            } else {
-                cx.native_glass_with_scheme(key, radius, scheme, bar)
-            };
-        }
-        return bar;
     }
     if !editing {
         #[cfg(target_os = "macos")]
@@ -351,11 +433,13 @@ fn launcher(
         .help(state.status().or(address).unwrap_or("Search or type a URL"))
         .focusable(true)
         .command_hint(crate::shortcuts::Shortcut::FocusOmnibox)
-        .press_scale(if reduced || state.horizontal_bar() {
-            1.0
-        } else {
-            theme::PRESS_SCALE
-        })
+        .press_scale(
+            if reduced || state.horizontal_bar() || state.compact_toolbar() {
+                1.0
+            } else {
+                theme::PRESS_SCALE
+            },
+        )
         .on_press_tx(app::open_from_launcher);
     let bar = if state.horizontal_bar() {
         bar.press_on_down()

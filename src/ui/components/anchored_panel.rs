@@ -199,7 +199,7 @@ impl AnchoredPanel {
     }
 
     /// Hosts the panel in Liquid Glass where the platform has it.
-    pub(in crate::ui) fn host(&self, cx: &mut Cx<AppState>, theme: &Theme, panel: El) -> El {
+    fn host(&self, cx: &mut Cx<AppState>, theme: &Theme, panel: El) -> El {
         #[cfg(target_os = "macos")]
         if self.native_glass() {
             return cx.native_glass_overlay(
