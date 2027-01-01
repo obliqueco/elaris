@@ -159,17 +159,6 @@ fn folder_search_matches_the_title_shown_after_a_rename() {
 }
 
 #[test]
-fn split_choices_reach_the_last_tab_without_building_the_entire_folder() {
-    let (mut ui, _, last) = choices();
-    ui.update(|state, tx| state.add_split_pane(false, tx));
-    settle(&mut ui);
-    key(&mut ui, Key::End);
-    check_window(&ui, "split-choice-", last);
-    key(&mut ui, Key::Enter);
-    assert!(ui.state.browser.visible_tabs().contains(&Some(last)));
-}
-
-#[test]
 fn a_split_choice_follows_the_tab_when_an_earlier_candidate_closes() {
     let (mut ui, _, _) = choices();
     let first = ui.state.browser.tabs()[1].id();

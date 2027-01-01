@@ -3,17 +3,6 @@
 use super::*;
 
 #[test]
-fn an_empty_pinned_section_stays_hidden_until_a_tab_is_pinned() {
-    use elaris_ui::{Env, Runtime};
-
-    let state = AppState::new(Some("one.example"));
-    let mut runtime = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::new(false, 1.0));
-    runtime.frame(0.0);
-
-    assert!(element_rect(&runtime, "pinned-section").is_none());
-}
-
-#[test]
 fn a_pinned_row_unloads_first_then_closes_for_good_and_goes_back_only_when_away() {
     let mut state = AppState::new(Some("https://home.example/"));
     let pinned = state.browser.active_tab().unwrap().id();

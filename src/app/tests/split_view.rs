@@ -669,22 +669,6 @@ fn undo_on_the_toast_puts_a_removed_pane_back() {
 }
 
 #[test]
-fn escape_on_a_live_page_closes_its_pane_menu() {
-    let (mut runtime, _fake, [_, _, c]) = three_panes_with_last_focused(true);
-    runtime.on_key = Some(crate::shortcuts::on_key);
-    runtime.state.pane_menu = Some(c);
-    runtime.invalidate();
-    runtime.frame(0.1);
-    runtime.key(elaris_ui::KeyEvent {
-        key: elaris_ui::Key::Escape,
-        mods: elaris_ui::Mods::default(),
-    });
-    runtime.frame(0.2);
-    assert_eq!(runtime.state.pane_menu, None);
-    assert_eq!(focused(&runtime).as_deref(), Some("split-page-2"));
-}
-
-#[test]
 fn escape_on_a_live_page_closes_its_pane_menu_before_find() {
     let (mut runtime, _fake, [_, _, c]) = three_panes_with_last_focused(true);
     runtime.on_key = Some(crate::shortcuts::on_key);

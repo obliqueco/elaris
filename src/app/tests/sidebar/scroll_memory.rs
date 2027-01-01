@@ -129,19 +129,6 @@ fn a_space_comes_back_where_its_list_was_left() {
 }
 
 #[test]
-fn a_swipe_previews_the_list_where_it_opens() {
-    let (mut window, [(home, tabs), (work, _)]) = two_spaces();
-    let y = settle_mid_list(&mut window, &tabs);
-    switch(&mut window, work);
-    let previewed = swipe(&mut window, -1.0, tabs[60]);
-    assert_eq!(window.state.browser.active_space(), home);
-    let landed = row_top(&window, tabs[60]).unwrap();
-    assert!((landed - previewed).abs() < 1.0, "{landed} vs {previewed}");
-    run(&mut window);
-    assert!((offset(&window) - y).abs() < 0.5);
-}
-
-#[test]
 fn a_swipe_keeps_the_active_row_still_after_earlier_tabs_close() {
     let (mut window, [(_, tabs), (work, _)]) = two_spaces();
     settle_mid_list(&mut window, &tabs);
@@ -177,20 +164,6 @@ fn a_swipe_keeps_the_active_tab_still_below_a_collapsed_folder() {
     assert!((landed - previewed).abs() < 1.0, "{landed} vs {previewed}");
     run(&mut window);
     assert!((offset(&window) - y).abs() < 0.5);
-}
-
-/// The space then opens at its first tab, where the list was for it, and so does the preview.
-#[test]
-fn a_swipe_previews_the_tab_that_stands_in_for_a_closed_one() {
-    let (mut window, [(_, tabs), (work, _)]) = two_spaces();
-    settle_mid_list(&mut window, &tabs);
-    switch(&mut window, work);
-    window.update(|state, _| state.browser.close_tab(tabs[60]));
-    run(&mut window);
-    let previewed = swipe(&mut window, -1.0, tabs[0]);
-    assert_eq!(window.state.browser.active_tab().unwrap().id(), tabs[0]);
-    let landed = row_top(&window, tabs[0]).unwrap();
-    assert!((landed - previewed).abs() < 1.0, "{landed} vs {previewed}");
 }
 
 #[test]

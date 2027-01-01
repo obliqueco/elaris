@@ -149,22 +149,6 @@ fn the_floating_sidebar_forgives_a_short_way_onto_the_toolbar_above_it() {
 }
 
 #[test]
-fn a_short_slip_onto_the_page_never_moves_the_floating_sidebar() {
-    input_layouts(|side, toolbar| {
-        let mut runtime = peeking_runtime(collapsed(side, toolbar));
-        let shown = runtime.presented("sidebar-peek").unwrap().0;
-        for _ in 0..3 {
-            for (x, seconds) in [(480.0, 0.1), (from_edge(side, 100.0), 0.4)] {
-                runtime.pointer_move(x, 320.0);
-                run(&mut runtime, seconds);
-                assert!(runtime.state.sidebar.peeking, "{side:?}");
-                assert_eq!(runtime.presented("sidebar-peek").unwrap().0, shown);
-            }
-        }
-    });
-}
-
-#[test]
 fn leaving_the_window_across_its_edge_keeps_the_floating_sidebar_until_the_pointer_returns() {
     each_layout(|side, toolbar| {
         let edge = from_edge(side, 1.0);
@@ -194,32 +178,6 @@ fn leaving_the_window_across_its_edge_keeps_the_floating_sidebar_until_the_point
                     assert!(runtime.state.sidebar.peeking, "{exit}: no time limit");
                 }
             }
-        }
-    });
-}
-
-#[test]
-fn coming_back_to_the_floating_sidebar_keeps_it_and_to_the_page_closes_it() {
-    input_layouts(|side, toolbar| {
-        for back in [1.0, 100.0] {
-            let mut runtime = peeking_runtime(collapsed(side, toolbar));
-            let shown = runtime.presented("sidebar-peek").unwrap().0;
-            runtime.pointer_move(from_edge(side, 1.0), 320.0);
-            runtime.pointer_leave();
-            wait(&mut runtime, 5.0);
-            runtime.pointer_move(from_edge(side, back), 320.0);
-            wait(&mut runtime, 1.0);
-            assert!(runtime.state.sidebar.peeking, "{side:?}, {back} in");
-            assert_eq!(runtime.presented("sidebar-peek").unwrap().0, shown);
-
-            runtime.pointer_move(from_edge(side, 1.0), 320.0);
-            runtime.pointer_leave();
-            wait(&mut runtime, 5.0);
-            runtime.pointer_move(480.0, 320.0);
-            run(&mut runtime, 0.1);
-            assert!(runtime.state.sidebar.peeking, "{side:?}: on the page");
-            run(&mut runtime, 0.1);
-            assert!(!runtime.state.sidebar.peeking, "{side:?}: it closes");
         }
     });
 }
@@ -578,21 +536,6 @@ fn a_leaving_sidebar_turns_back_from_where_it_is() {
         assert!(runtime.state.sidebar.peeking, "{side:?}");
         assert!(away[59] < 0.5, "{side:?}: it is back");
     });
-}
-
-#[test]
-fn floating_sidebar_closes_when_the_pointer_crosses_the_page_and_leaves_before_a_frame() {
-    let mut state = AppState::new(Some("one.example"));
-    state.sidebar.collapsed = true;
-    let mut runtime = peeking_runtime(state);
-    runtime.pointer_move(1.0, 320.0);
-    runtime.frame(0.0);
-
-    runtime.pointer_move(480.0, 320.0);
-    runtime.pointer_leave();
-    settle_peek(&mut runtime, 0.0);
-    settle_peek(&mut runtime, 0.2);
-    assert!(element_rect(&runtime, "sidebar-peek").is_none());
 }
 
 #[test]

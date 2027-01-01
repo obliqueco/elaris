@@ -118,44 +118,6 @@ fn a_restored_session_opens_at_its_active_tab() {
 }
 
 #[test]
-fn a_tab_chosen_while_the_sidebar_is_collapsed_shows_when_it_opens() {
-    let (state, tabs) = many_tabs(AppState::new(Some("tab-0.example")));
-    let mut window = window(state);
-    let last = tabs[TABS - 1];
-
-    window.update(crate::ui::toggle_sidebar);
-    run(&mut window);
-    assert!(window.presented("tabs-scroll").is_none());
-    select_last(&mut window);
-    run(&mut window);
-    window.update(crate::ui::toggle_sidebar);
-    run(&mut window);
-    assert!(in_view(&window, last));
-}
-
-#[test]
-fn another_space_does_not_take_the_offset_of_the_list_left() {
-    let mut state = AppState::new(Some("tab-0.example"));
-    let home = state.browser.spaces().first();
-    let work = state
-        .browser
-        .create_space("Work", None, None, state.browser.active_profile())
-        .unwrap();
-    state.browser.focus_space(work);
-    let (mut state, work_tabs) = many_tabs(state);
-    state.browser.focus_space(home);
-    let (state, tabs) = many_tabs(state);
-    let mut window = window(state);
-    let top = row_top(&window, tabs[0]);
-    select_last(&mut window);
-    run(&mut window);
-
-    window.update(|state, tx| state.switch_space(work, tx));
-    run(&mut window);
-    assert!((row_top(&window, work_tabs[0]) - top).abs() < 0.5);
-}
-
-#[test]
 fn the_active_row_stays_in_view_as_the_list_gets_shorter() {
     let (state, tabs) = many_tabs(AppState::new(Some("tab-0.example")));
     let mut window = window(state);

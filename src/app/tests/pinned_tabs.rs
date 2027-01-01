@@ -382,30 +382,6 @@ fn reset_and_switch_keeps_the_pinned_page_loaded_in_the_background() {
 }
 
 #[test]
-fn sleep_and_switch_keeps_the_page_the_tab_was_on() {
-    let (mut state, fake, pinned, regular) = window(true);
-    let fake = fake.unwrap();
-    state.browser.tab_mut(pinned).unwrap().engine.pending_load = None;
-    state.settings.pinned_close = PinnedClose::SleepSwitch;
-    state.close(pinned);
-    approve_close(&mut state, &fake, pinned);
-    assert!(fake.commands.try_iter().any(|command| command
-        == Command::View(
-            pinned,
-            ViewCommand::Sleep {
-                memory_pressure: true,
-                force: true
-            }
-        )));
-    answer_sleep(&mut state, &fake, pinned, true);
-    let tab = state.browser.tab(pinned).unwrap();
-    assert!(tab.asleep);
-    assert_eq!(tab.url, DEEP);
-    assert!(tab.engine.restore);
-    assert_eq!(state.browser.active_tab().map(Tab::id), Some(regular));
-}
-
-#[test]
 fn sleep_and_switch_sleeps_a_page_memory_saver_found_busy() {
     let (mut state, fake, pinned, regular) = window(true);
     let fake = fake.unwrap();

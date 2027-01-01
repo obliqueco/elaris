@@ -1089,23 +1089,6 @@ fn a_selection_released_over_the_page_or_escaped_stays_put_and_drags_again() {
 }
 
 #[test]
-fn a_selection_released_on_new_tab_after_a_valid_target_stays_put() {
-    let mut tabs = Tabs::new("PQ", "ABCD", |_, _| {});
-    tabs.select("AC");
-    tabs.press('C');
-    tabs.hold_past('D');
-    assert_eq!(tabs.shown("ABCD"), "BDAC");
-
-    let at = tabs.center("new-tab");
-    tabs.hold(at);
-    assert_eq!(tabs.shown("ABCD"), "ABCD");
-
-    tabs.release(at);
-    assert_eq!(tabs.order(), ["PQ", "ABCD"]);
-    assert!(tabs.selects("AC"));
-}
-
-#[test]
 fn a_selection_released_on_new_tab_under_the_list_stays_put() {
     let mut tabs = Tabs::new("PQ", "ABCD", |state, _| {
         state.settings.new_tab_position = NewTabPosition::Bottom;

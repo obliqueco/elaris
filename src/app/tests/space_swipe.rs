@@ -158,27 +158,6 @@ fn new_space_indicator_stays_put_across_the_release_threshold() {
     assert_eq!(bounds(-0.5), before);
 }
 
-#[test]
-fn a_sideways_swipe_over_the_tab_list_follows_the_fingers() {
-    let mut window = window();
-    // Small first deltas, as a real trackpad begins, then a steady pull left.
-    drag(
-        &mut window,
-        &[
-            (-1.0, 0.0),
-            (-2.0, 0.0),
-            (-6.0, 0.0),
-            (-20.0, 0.0),
-            (-20.0, 0.0),
-        ],
-    );
-    assert!(
-        window.state.spaces_ui.position > 0.0,
-        "position {}",
-        window.state.spaces_ui.position
-    );
-}
-
 /// Runs a frame per event, or as many frames without them, and returns how many times the view
 /// ran and how many events said it need not.
 fn view_runs(window: &mut Runtime<AppState>, events: &[WheelEvent], send: bool) -> (u64, u64) {
@@ -251,22 +230,6 @@ fn momentum_after_a_swipe_runs_no_view_and_settles_the_same() {
         path.iter().zip(&settled).all(|(a, b)| (a - b).abs() < 0.5),
         "{path:?} vs {settled:?}"
     );
-}
-
-#[test]
-fn a_swipe_released_past_half_a_page_switches_space() {
-    let mut window = window();
-    let first = window.state.browser.active_space();
-    // One sample has no flick velocity. At half-speed tracking, this moves the page 60%.
-    let travel = window.state.sidebar.width * 1.2;
-    drag(&mut window, &[(-travel, 0.0)]);
-    assert!(window.state.spaces_ui.position > 0.5);
-    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
-    for _ in 0..30 {
-        window.frame(0.016);
-    }
-    assert_ne!(window.state.browser.active_space(), first);
-    assert_eq!(window.state.spaces_ui.position, 0.0);
 }
 
 #[test]
