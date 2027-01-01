@@ -572,3 +572,46 @@ fn press_key(ui: &mut Runtime<AppState>, key: elaris_ui::Key) {
         ui.frame(0.016);
     }
 }
+
+#[test]
+fn page_blur_tracks_hidden_content_at_each_edge() {
+    use elaris_ui::render::{Kind, unpack_fade};
+
+    let mut ui = runtime_sized(settings_state("settings-general"), (1100.0, 700.0));
+    let check = |ui: &mut Runtime<AppState>, offset, top, bottom| {
+        ui.update(|_, tx| tx.scroll_to_instant(SCROLL, 0.0, offset));
+        ui.frame(0.016);
+        let [x, y, width, height] = rect(ui, SCROLL).unwrap();
+        let mut edges = [0.0_f32; 2];
+        for blur in ui
+            .instances
+            .iter()
+            .filter(|i| i.kind() == Some(Kind::BackdropBlur))
+        {
+            let fade = unpack_fade(blur.fade).0;
+            let radius = -(crate::ui::theme::PAGE_SECTION_RADIUS - 1.0);
+            if fade[3] > fade[1] && blur.rect[1] == y + 1.0 {
+                assert_eq!(blur.radii, [radius, radius, 0.0, 0.0]);
+                edges[0] = edges[0].max(blur.fill[3]);
+            }
+            if fade[1] > fade[3] && (blur.rect[1] + blur.rect[3] - y - height + 1.0).abs() < 0.5 {
+                assert_eq!(blur.radii, [0.0, 0.0, radius, radius]);
+                assert_eq!([blur.rect[0], blur.rect[2]], [x + 1.0, width - 2.0]);
+                edges[1] = edges[1].max(blur.fill[3]);
+            }
+        }
+        assert_eq!(edges, [top, bottom], "at offset {offset}");
+    };
+    check(&mut ui, 0.0, 0.0, 1.0);
+    check(&mut ui, 6.0, 0.5, 1.0);
+    check(&mut ui, 80.0, 1.0, 1.0);
+    check(&mut ui, 1.0e6, 1.0, 0.0);
+    check(&mut ui, 0.0, 0.0, 1.0);
+
+    ui.set_system_reduced_transparency(true);
+    check(&mut ui, 80.0, 0.0, 0.0);
+    ui.set_system_reduced_transparency(false);
+    ui.set_viewport((1100.0, 1600.0), 1.0);
+    ui.frame(1.0);
+    check(&mut ui, 0.0, 0.0, 0.0);
+}

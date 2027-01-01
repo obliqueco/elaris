@@ -14,7 +14,7 @@
 use crate::app::AppState;
 use crate::toast::Toast;
 use crate::ui::{
-    components::{controls, widgets},
+    components::{controls, menu::Dropdown, widgets},
     icons, theme,
 };
 use elaris_ui::{Cx, El, ScrollSpec, col, icon, row, text};
@@ -54,6 +54,15 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let compact = cx.window_size().0 < theme::PAGE_CONTENT_WIDTH;
     let mut overlays = Vec::new();
     let menu = crate::ui::toolbar::gallery_menu(state, t, false, &mut overlays);
+    let appearance_picker = Dropdown::setting("gallery-appearance-picker", "Colour scheme")
+        .current(DARK.get())
+        .options([
+            (None, "System"),
+            (Some(false), "Light"),
+            (Some(true), "Dark"),
+        ])
+        .on_choose(|_, value| DARK.set(value))
+        .build(state, t, &mut overlays);
     let sheet = col()
         .w_full()
         .max_w(theme::PAGE_CONTENT_WIDTH)
@@ -76,6 +85,12 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         ))
         .child(switches(t, compact))
         .child(selection(t))
+        .child(section(
+            "gallery-dropdown",
+            "Dropdown",
+            t,
+            [state_row(t, compact, "Colour scheme", appearance_picker)],
+        ))
         .child(long_content(t))
         .child(feedback(t, compact))
         .child(internal_pages(t))

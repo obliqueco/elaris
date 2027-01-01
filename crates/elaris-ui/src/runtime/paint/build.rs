@@ -120,14 +120,14 @@ impl RuntimeCore {
             if let Some(a) = self.tree.nodes[i].above.as_ref() {
                 if let Some(j) = anchor_index_live_in(&self.tree.nodes, self.tree.key_index_for(&self.tree.nodes, self.commit.commit_gen()), i, a, |idx| self.subtree_exiting(idx)) {
                     let mut pc = pcold_buf.unwrap_or_else(|| *self.paint.inh_cold_of(&pinh));
-                    let saved = self.anchored_inh(i, j, a, &p, &mut pinh, &mut pc);
+                    let saved = self.anchored_inh(i, j, a, &mut p, &mut pinh, &mut pc);
                     pcold_buf = Some(pc);
                     self.paint.last_anchor_targets.insert(node_id, saved);
                 } else if self.subtree_exiting(i)
                     && let Some((target, k, bounds)) = self.paint.last_anchor_targets.get(&node_id).copied()
                 {
                     let mut pc = pcold_buf.unwrap_or_else(|| *self.paint.inh_cold_of(&pinh));
-                    self.anchored_inh_at(i, a, target, k, bounds, ScaleMotion::Still, &p, &mut pinh, &mut pc);
+                    self.anchored_inh_at(i, a, target, k, bounds, ScaleMotion::Still, &mut p, &mut pinh, &mut pc);
                     pcold_buf = Some(pc);
                 } else {
                     // Never draw an anchored overlay at (0, 0) when its anchor cannot be resolved.

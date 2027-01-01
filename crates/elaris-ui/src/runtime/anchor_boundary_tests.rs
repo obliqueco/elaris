@@ -274,3 +274,29 @@ fn popup_window_tracks_the_work_area_and_respects_explicit_boundaries() {
     rt.frame(0.);
     assert!(rt.core().popup_panels().is_empty());
 }
+
+#[test]
+fn picker_uses_measured_rows_and_clamps_to_the_entire_boundary() {
+    fn view(_: &(), _: &mut Cx<()>) -> El {
+        let picker = |key: &str, anchor: &str| col().key(key).w(160.0).padding(4.0)
+            .child(el().h(42.0))
+            .child(el().h(24.0).focus_selected(true))
+            .child(el().h(30.0))
+            .anchored_picker(anchor, Align::Start);
+        col().size(480.0, 240.0)
+            .child(el().key("middle").absolute(50.0, 100.0).size(100.0, 30.0))
+            .child(el().key("corner").absolute(370.0, 202.0).size(100.0, 30.0))
+            .child(picker("aligned", "middle"))
+            .child(picker("clamped", "corner").popup_window())
+    }
+
+    let mut rt = Runtime::new((), view, (480.0, 240.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    assert_eq!(rt.presented("aligned").unwrap().0, [50.0, 57.0, 160.0, 104.0]);
+    assert_eq!(rt.presented("clamped").unwrap().0, [312.0, 128.0, 160.0, 104.0]);
+    rt.core_mut().set_popup_bounds(Some([0., 0., 800., 600.]));
+    rt.frame(0.);
+    rt.settle_all();
+    assert_eq!(rt.presented("clamped").unwrap().0, [370.0, 159.0, 160.0, 104.0]);
+    assert_eq!(rt.core().popup_panels().len(), 1);
+}

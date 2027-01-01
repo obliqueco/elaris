@@ -19,6 +19,8 @@ pub struct Anchor {
     pub gap: f32,
     /// [`El::anchored_fit`]: at most as long as the room on the side it goes to.
     pub fit: bool,
+    /// Measured centre of the selected row or search input in a picker.
+    pub picker_y: Option<f32>,
     /// [`El::anchored_unscaled`]: at window scale, not its anchor's zoom.
     pub unscaled: bool,
     /// [`El::anchored_round`]: at whole points.
@@ -46,7 +48,7 @@ impl El {
     pub fn anchored(mut self, key: impl Into<String>, side: Side, align: Align, gap: f32) -> Self {
         self.style.set_position_absolute();
         let cold = self.cold_mut();
-        cold.above = Some(Anchor { key: key.into(), side, align, gap, fit: false, unscaled: false, round: false, popup: false, popup_bounds: None });
+        cold.above = Some(Anchor { key: key.into(), side, align, gap, fit: false, picker_y: None, unscaled: false, round: false, popup: false, popup_bounds: None });
         cold.above_boundary = None;
         self
     }
@@ -73,6 +75,15 @@ impl El {
             a.popup = true;
         }
         self
+    }
+    /// Fit a picker over its trigger. Align the selected row or search input with the
+    /// trigger and use the panel's presence transition to expand its frame around the rows.
+    pub fn anchored_picker(self, key: impl Into<String>, align: Align) -> Self {
+        let mut panel = self.anchored_fit(key, Side::Bottom, align, 0.0);
+        if let Some(a) = panel.cold_mut().above.as_mut() {
+            a.picker_y = Some(0.0);
+        }
+        panel.mount_together()
     }
     /// Keep this [`El::anchored`] overlay at window scale instead of its anchor's zoom, for an
     /// overlay that zooms its own content (or must not zoom). Call it after `anchored`.
@@ -137,7 +148,7 @@ pub fn anchor_rect(trigger: [f32; 4], size: (f32, f32), side: Side, align: Align
 /// assert_eq!(r, [120.0, 100.0, 376.0, 180.0]);
 /// ```
 pub fn anchor_rect_in(trigger: [f32; 4], size: (f32, f32), side: Side, align: Align, gap: f32, bounds: [f32; 4]) -> [f32; 4] {
-    let a = Anchor { key: String::new(), side, align, gap, fit: false, unscaled: false, round: false, popup: false, popup_bounds: None };
+    let a = Anchor { key: String::new(), side, align, gap, fit: false, picker_y: None, unscaled: false, round: false, popup: false, popup_bounds: None };
     let (x, y, _, _) = crate::runtime::anchor_position(&a, trigger, size, bounds);
     [x, y, x + size.0, y + size.1]
 }

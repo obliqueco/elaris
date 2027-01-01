@@ -111,19 +111,22 @@ impl Speaker {
         }
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub(in crate::ui) fn label(self) -> &'static str {
         match self {
             Self::Muted => "Unmute tab",
             Self::Playing => "Mute tab",
         }
     }
 
-    /// Pressing it mutes or unmutes tab `id`.
-    fn button(self, id: TabId, active: bool, theme: &Theme) -> El {
-        let glyph = match self {
+    pub(in crate::ui) fn glyph(self) -> &'static Icon {
+        match self {
             Self::Muted => &icons::MUTED,
             Self::Playing => &icons::AUTOPLAY,
-        };
+        }
+    }
+
+    /// Pressing it mutes or unmutes tab `id`.
+    fn button(self, id: TabId, active: bool, theme: &Theme) -> El {
         icon_button_frame(
             &format!("audio-{}", id.raw()),
             self.label(),
@@ -131,7 +134,7 @@ impl Speaker {
             theme,
         )
         .hover(theme.hover)
-        .child(icon(glyph, theme::AUDIO_ICON).color(ink(active, theme)))
+        .child(icon(self.glyph(), theme::AUDIO_ICON).color(ink(active, theme)))
         .on_press(move |state: &mut AppState| state.browser.toggle_muted(id))
     }
 }

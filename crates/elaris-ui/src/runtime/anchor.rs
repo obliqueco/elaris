@@ -187,6 +187,11 @@ pub(crate) fn anchor_position(a: &Anchor, t: [f32; 4], size: (f32, f32), bounds:
         Align::Center => (lo + hi - len) * 0.5,
         Align::End => hi - len,
     };
+    if let Some(offset) = a.picker_y {
+        let x = along(t[0], t[2], w).clamp(left_min, (right_max - w).max(left_min));
+        let y = ((t[1] + t[3]) * 0.5 - offset).clamp(top_min, (bottom_max - h).max(top_min));
+        return (x, y, a.side, a.align);
+    }
     let (mut side, mut align) = (a.side, a.align);
     let (mut x, mut y) = match a.side {
         Side::Top => (along(t[0], t[2], w), t[1] - h - a.gap),
@@ -248,6 +253,10 @@ pub(crate) fn anchor_position(a: &Anchor, t: [f32; 4], size: (f32, f32), bounds:
 /// side's on a tie), a little short of it so [`anchor_position`] puts the bounded overlay on
 /// that side.
 fn fit_bound(a: &Anchor, t: [f32; 4], len: f32, bounds: [f32; 4]) -> Option<f32> {
+    if a.picker_y.is_some() {
+        let room = (bounds[3] - bounds[1] - 2.0 * MARGIN).max(0.0);
+        return (len > room).then_some(room);
+    }
     let (before, after) = match a.side {
         Side::Top | Side::Bottom => (t[1] - a.gap - (bounds[1] + MARGIN), bounds[3] - MARGIN - (t[3] + a.gap)),
         Side::Left | Side::Right => (t[0] - a.gap - (bounds[0] + MARGIN), bounds[2] - MARGIN - (t[2] + a.gap)),
@@ -340,6 +349,19 @@ impl RuntimeCore {
     }
 }
 
+// Use measured rows so a taller font or a leading icon cannot shift the selection.
+fn picker_offset(taffy: &LayoutEngine, nodes: &[Node], panel: usize) -> f32 {
+    let mut rows = (panel + 1..nodes.len()).take_while(|&i| in_subtree(nodes, i, panel));
+    let Some(mut i) = rows.find(|&i| nodes[i].input.is_some() || nodes[i].focus.selected) else { return 0.0 };
+    let mut y = taffy.box_layout(nodes[i].taffy).h * 0.5;
+    while i != panel {
+        y += taffy.box_layout(nodes[i].taffy).y;
+        let Some(parent) = nodes[i].parent else { break };
+        i = parent;
+    }
+    y
+}
+
 impl Measurement<'_> {
     /// Places every node from `taffy`'s layout: ids, local and window rects, insets, and
     /// anchored overlays beside their anchors.
@@ -371,6 +393,10 @@ impl Measurement<'_> {
             let eligible = nodes[i].key.is_some() && nodes[i].above_boundary.is_none();
             if nodes[i].above.is_some() && let Some(a) = nodes[i].cold_mut().above.as_mut() {
                 a.popup_bounds = if a.popup && eligible { self.popup_bounds } else { None };
+            }
+            if nodes[i].above.as_ref().is_some_and(|a| a.picker_y.is_some()) {
+                let offset = picker_offset(taffy, nodes, i);
+                if let Some(a) = nodes[i].cold_mut().above.as_mut() { a.picker_y = Some(offset); }
             }
             if let Some(a) = &nodes[i].above {
                 if let Some(j) = anchor_index(nodes, i, a) {
@@ -600,7 +626,7 @@ fn zoomed_rect(nodes: &[Node], scrolls: &HashMap<NodeId, ScrollState>, virtuals:
 /// `a` with its gap at zoom `k`; the window margin stays in window points. Placing reads no
 /// key, so it has none.
 fn zoomed_gap(a: &Anchor, k: f32) -> Anchor {
-    Anchor { key: String::new(), gap: a.gap * k, ..*a }
+    Anchor { key: String::new(), gap: a.gap * k, picker_y: a.picker_y.map(|y| y * k), ..*a }
 }
 
 /// The point on drawn box `d` that touches its anchor `t`: the middle of the edge facing the
@@ -658,7 +684,7 @@ impl RuntimeCore {
     /// still apply on top; its ancestors' positions and scales don't. Returns
     /// `(target, zoom, bounds)` so an exiting overlay can hold its last valid position if its
     /// anchor unmounts.
-    pub(super) fn anchored_inh(&self, i: usize, j: usize, a: &Anchor, p: &elaris_ui_motion::Presented, pinh: &mut Inh, pcold: &mut InhCold) -> ([f32; 4], f32, [f32; 4]) {
+    pub(super) fn anchored_inh(&self, i: usize, j: usize, a: &Anchor, p: &mut elaris_ui_motion::Presented, pinh: &mut Inh, pcold: &mut InhCold) -> ([f32; 4], f32, [f32; 4]) {
         let tracked = |m: &Node| if m.scale_track { self.scene.get(m.id, P_SCALE).unwrap_or(m.static_scale) } else { m.static_scale };
         let k = inherited_zoom_inner(&self.tree.nodes, self.key_index_for(&self.tree.nodes), i, &tracked, 0).max(MIN_ZOOM);
         let d = self.paint.drawn[j];
@@ -678,7 +704,7 @@ impl RuntimeCore {
 
     /// Places anchored overlay `i` against a resolved `(target, k, bounds)` rect, zoom and bounds.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn anchored_inh_at(&self, i: usize, a: &Anchor, target: [f32; 4], k: f32, bounds: [f32; 4], motion: ScaleMotion, p: &elaris_ui_motion::Presented, pinh: &mut Inh, pcold: &mut InhCold) {
+    pub(super) fn anchored_inh_at(&self, i: usize, a: &Anchor, target: [f32; 4], k: f32, bounds: [f32; 4], motion: ScaleMotion, p: &mut elaris_ui_motion::Presented, pinh: &mut Inh, pcold: &mut InhCold) {
         let zoomed;
         let a = if k == 1.0 { a } else { zoomed = zoomed_gap(a, k); &zoomed };
         let (w, h) = (p.rect.w * k, p.rect.h * k);
@@ -691,6 +717,18 @@ impl RuntimeCore {
         };
         let pivot = attach_point(a, target, [ax, ay, ax + w, ay + h]);
         let world = self.scene.world(self.tree.nodes[i].id).unwrap_or(p.rect);
+        if a.picker_y.is_some() && !self.reduced_motion
+            && let Some(progress) = self.scene.get(p.node, prop::PRESENCE)
+            && progress < 1.0
+        {
+            // Only the frame moves. Descendants retain their final transform and are
+            // revealed by the panel's rounded clip, including when dismissal reverses.
+            let closed = 1.0 - progress.max(0.0);
+            p.rect.x += (target[0] - ax) * closed / k;
+            p.rect.y += (target[1] - ay) * closed / k;
+            p.rect.w += (target[2] - target[0] - w) * closed / k;
+            p.rect.h += (target[3] - target[1] - h) * closed / k;
+        }
         (pinh.rigid, pcold.snap_steady, pcold.snap_contain, pcold.snap_offset, pcold.snap_phase, pcold.snap_layer) = ([0.0; 2], [0.0; 2], [0.0; 2], [0.0; 2], 0.0, 0);
         pcold.snap_parent = None;
         // Snap the anchored overlay and its subtree as one rigid unit at (ax, ay) (for both k == 1

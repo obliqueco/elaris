@@ -257,6 +257,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
                 state.open_dropdown.take_if(|current| *current == key);
             })
             .min_width(width);
+        menu.picker = true;
         if let Some(field) = self.search {
             menu = menu.search(field);
         }
@@ -265,12 +266,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
         }
         for (value, label) in self.options {
             let selected = Some(&value) == self.current.as_ref();
-            let item = MenuItem::new(label);
-            let mut item = if matches!(self.style, FieldStyle::Pill(_)) {
-                item.checked(selected)
-            } else {
-                item.selected(selected)
-            };
+            let mut item = MenuItem::new(label).checked(selected);
             if let Some(lead) = self.lead.and_then(|lead| lead(state, theme, &value)) {
                 item = item.lead(lead);
             }

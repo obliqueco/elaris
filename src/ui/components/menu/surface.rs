@@ -16,6 +16,7 @@ use crate::ui::theme::{self, MENU_SCALE_FROM, Theme};
 /// What a menu or popover shares with its trigger: where it sits and how it is dismissed.
 pub(super) struct Anchored {
     pub(super) key: String,
+    pub(super) picker: bool,
     pub(super) trigger: Option<El>,
     pub(super) open: bool,
     /// A window rect `[x, y, w, h]` to sit beside, and the gap to it, in place of the trigger.
@@ -70,9 +71,13 @@ impl Anchored {
         if pointer {
             panel = panel.instant_changes();
         }
+        let panel = if self.picker {
+            panel.anchored_picker(anchor_at, self.align)
+        } else {
+            panel.anchored_fit(anchor_at, self.side, self.align, gap)
+        };
         layer.push(
             panel
-                .anchored_fit(anchor_at, self.side, self.align, gap)
                 .popup_window()
                 .focus_return(self.return_to.unwrap_or(anchor_key)),
         );
@@ -180,6 +185,19 @@ pub(crate) fn reveal(reduced: bool, origin: Vec2) -> Transition {
     .springs(SpringPair::new(
         Spring::new(0.2, 0.0),
         Spring::new(0.15, 0.0),
+    ))
+}
+
+pub(super) fn picker_reveal(reduced: bool) -> Transition {
+    if reduced {
+        return Transition::none();
+    }
+    // Cover the controls beneath the picker before their labels overlap the revealed rows.
+    let mut reveal = Transition::opacity().fade_last(0.3);
+    reveal.insertion.opacity_window = reveal.removal.opacity_window;
+    reveal.springs(SpringPair::new(
+        Spring::new(0.24, 0.0),
+        Spring::new(0.18, 0.0),
     ))
 }
 

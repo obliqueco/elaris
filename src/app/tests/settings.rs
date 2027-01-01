@@ -684,3 +684,56 @@ fn clear_data_shows_each_option_label_once() {
         assert_eq!(shown, 1, "{label}");
     }
 }
+
+#[test]
+fn dropdown_expands_around_the_choice_and_reverses_on_escape() {
+    for reduced in [false, true] {
+        let mut state = settings_shots::fixture("settings-preview-page");
+        state.settings.reduce_motion = reduced;
+        let mut ui = ripple_window(state);
+        ui.update(|_, tx| tx.scroll_into_view("ui-scale-field"));
+        settle(&mut ui);
+        let (x, y) = ui.find("ui-scale-field").unwrap();
+        let field_height = ui.presented("ui-scale-field").unwrap().0[3];
+        let open = |ui: &mut elaris_ui::Runtime<AppState>| {
+            ui.pointer_down(x, y);
+            ui.pointer_up(x, y);
+            ui.frame(0.0);
+            ui.frame(0.05);
+        };
+        open(&mut ui);
+        let height =
+            |ui: &elaris_ui::Runtime<AppState>| ui.presented("ui-scale-menu").unwrap().0[3];
+        let opening = height(&ui);
+        assert!(opening > field_height);
+        ui.key(KeyEvent {
+            key: Key::Escape,
+            mods: Default::default(),
+        });
+        ui.frame(0.0);
+        assert_eq!(ui.state.open_dropdown, None);
+        if !reduced {
+            ui.frame(0.06);
+            assert!(height(&ui) < opening);
+        }
+        settle(&mut ui);
+        assert!(ui.presented("ui-scale-menu").is_none());
+
+        open(&mut ui);
+        settle(&mut ui);
+        let expanded = height(&ui);
+        if reduced {
+            assert_eq!(opening, expanded);
+        } else {
+            assert!(opening < expanded);
+        }
+        let (_, selected_y) = ui.find("ui-scale-item5").unwrap();
+        assert!((selected_y - y).abs() <= 1.0);
+        let (x, y) = ui.find("ui-scale-item6").unwrap();
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        settle(&mut ui);
+        assert_eq!(ui.state.settings.ui_scale, 105);
+        assert_eq!(ui.state.open_dropdown, None);
+    }
+}

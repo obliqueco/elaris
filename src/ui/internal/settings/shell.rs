@@ -113,10 +113,7 @@ fn content(
     clicked: bool,
 ) -> El {
     let inset = inset(cx);
-    let scroll = col()
-        .key(SCROLL)
-        .scroll(ScrollSpec::default())
-        .scroll_margin(theme::PAGE_ROW_PADDING);
+    let scroll = col().key(SCROLL).scroll(ScrollSpec::default());
     let mut scroll =
         layout::resume_scroll(scroll, SCROLL, cx.state.settings_search.text.trim(), cx);
     let column = || col().w_full().max_w(theme::PAGE_CONTENT_WIDTH).px(inset);
@@ -153,7 +150,7 @@ fn content(
     col()
         .min_h(0.0)
         .children(header)
-        .child(scroll.w_full().grow(1.0).min_h(0.0))
+        .child(layout::page_scroll(scroll, cx, cx.side_nav))
 }
 
 /// A control's width on a page that scrolls sideways once it is narrower than its minimum.

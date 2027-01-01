@@ -420,6 +420,10 @@ choices, `<select>` lists, the Downloads popover and the Settings dropdowns (`Dr
 category list is. Each highlight is concentric with the panel, so `MENU_ITEM_RADIUS` is
 `MENU_RADIUS - MENU_INSET`. Opening reveals the panel, and rows fade and move in from the edge
 nearest the trigger, using `OVERLAY_ROW_STAGGER` up to `OVERLAY_ROW_MAX_DELAY`.
+Dropdowns expand over the field with the checked row aligned to the current value, or the
+search input aligned to the field for filterable lists. The frame clips the rows at their
+final size and contracts back to the field on dismissal. Window edges take precedence over
+row alignment. With reduced motion the picker opens and closes immediately.
 A row shows a shortcut only when pressing it runs the row's command on the row's target. Shortcuts
 mostly act on the active tab, so the menu of another tab, or of a folder, leaves them out
 (`MenuItem::shortcut_if`).

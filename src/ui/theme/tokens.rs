@@ -96,7 +96,6 @@ pub(crate) const TOOLBAR_SCROLL: crate::tab::ToolbarScroll = crate::tab::Toolbar
 };
 pub(crate) const COMPACT_TOOLBAR_HEIGHT: f32 = COMPACT_FIELD_HEIGHT + 2.0 * space::S1;
 pub(crate) const TOOLBAR_ADDRESS_MIN: f32 = 160.0;
-pub(crate) const COMPACT_BUTTON_RADIUS: f32 = radius::SM;
 /// Rounder than `FIELD_RADIUS` so the sidebar URL bar stays concentric with its inner controls.
 pub(crate) const TOOLBAR_FIELD_RADIUS: f32 = radius::LG;
 /// Matches the idle field inset so entering edit mode shifts nothing.
@@ -265,11 +264,21 @@ pub(crate) const ICON_BUTTON_INSET: f32 = ROW_PADDING - (ICON_BUTTON - ICON) / 2
 pub(crate) const AUDIO_BUTTON: f32 = 20.0;
 pub(crate) const AUDIO_ICON: f32 = 14.0;
 pub(crate) const AUDIO_GAP: f32 = space::S1;
-pub(crate) const PLAYER_ARTIST: elaris_ui::TextStyle = elaris_ui::TextStyle::new(11.0, 400.0);
+pub(crate) const PLAYER_INSET: f32 = space::S1;
+pub(crate) const PLAYER_RADIUS: f32 = ICON_BUTTON_RADIUS + PLAYER_INSET;
+pub(crate) const PLAYER_ICON: f32 = 20.0;
+pub(crate) const PLAYER_ARTWORK_RADIUS: f32 =
+    ICON_BUTTON_RADIUS - (ICON_BUTTON - PLAYER_ICON) / 2.0;
+// Optical offsets for the 20 pt Lunicons glyphs inside the player buttons.
+pub(crate) const PLAYER_PLAY_X: f32 = 1.0;
+pub(crate) const PLAYER_SKIP_X: f32 = 1.0;
+pub(crate) const PLAYER_SKIP_Y: f32 = -0.5;
+pub(crate) const PLAYER_VOLUME_X: f32 = 1.5;
+pub(crate) const PLAYER_MUTED_X: f32 = 1.0;
+pub(crate) const PLAYER_DISABLED_OPACITY: f32 = 0.35;
 /// Prevents crossing the player stack on the way to the sidebar footer from fanning it out.
 pub(crate) const PLAYER_STACK_OPEN_DELAY: std::time::Duration =
     std::time::Duration::from_millis(120);
-pub(crate) const PLAYER_TRACK_HEIGHT: f32 = space::S1 / 2.0;
 pub(crate) const NAV_GAP: f32 = space::S1;
 pub(crate) const HEADER_GROUP_GAP: f32 = space::S3;
 
@@ -390,6 +399,7 @@ pub(crate) const DIALOG_TITLE: elaris_ui::TextStyle =
 
 pub(crate) const PAGE_DIALOG_WIDTH: f32 = 400.0;
 pub(crate) const PAGE_CATEGORY_GAP: f32 = PAGE_SECTION_GAP * 2.0;
+pub(crate) const PAGE_EDGE_HEIGHT: f32 = 2.0 * space::S6;
 pub(crate) const PAGE_ROW_PADDING: f32 = space::S3;
 pub(crate) const PAGE_ROW_MIN_HEIGHT: f32 = 48.0;
 pub(crate) const PAGE_ROW_GAP: f32 = space::S3 + space::S1;

@@ -3,7 +3,7 @@
 //! The shared frame around every native page: header, optional toolbar and scrolling content.
 
 use elaris_ui::tok::{space, type_};
-use elaris_ui::{El, ScrollSpec, Transition, col, row, text};
+use elaris_ui::{El, Live, ScrollFade, ScrollSpec, Transition, col, el, row, text};
 
 use crate::app::AppState;
 use crate::tab::TabId;
@@ -98,9 +98,6 @@ impl PageLayout {
             .child(self.content);
         let scroll = col()
             .key(self.scroll_key)
-            .w_full()
-            .grow(1.0)
-            .min_h(theme::PAGE_MIN_LIST_HEIGHT)
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
@@ -116,7 +113,7 @@ impl PageLayout {
                 stick_bottom: false,
             })
             .child(centered(header, inset))
-            .child(scroll);
+            .child(page_scroll(scroll, cx, side.is_some()).min_h(theme::PAGE_MIN_LIST_HEIGHT));
         let Some(nav) = side else {
             return detail.key("internal-page").w_full();
         };
@@ -135,6 +132,77 @@ impl PageLayout {
             .child(tree);
         with_sidebar(cx.theme, nav, detail).key("internal-page")
     }
+}
+
+const PANEL_BORDER: f32 = 1.0;
+
+/// Overlap a broad, soft blur with a stronger one close to the edge. Both stay outside
+/// the scrolling content so the masks stay pinned as rows pass underneath.
+pub(super) fn page_scroll(scroll: El, cx: &super::PageContext, bordered: bool) -> El {
+    // Each strip cuts through the panel clip, so the backdrop needs its own inner corners.
+    let (inset, radius) = if bordered {
+        (PANEL_BORDER, theme::PAGE_SECTION_RADIUS - PANEL_BORDER)
+    } else {
+        (0.0, cx.state.page_radius())
+    };
+    let top = Live::new(0.0);
+    let bottom = Live::new(0.0);
+    let edge = |start: bool, opacity: &Live<f32>| {
+        let corners = if start {
+            [radius, radius, 0.0, 0.0]
+        } else {
+            [0.0, 0.0, radius, radius]
+        };
+        let band = |height: f32, sigma: f32| {
+            let height = height - inset;
+            let (fade_top, fade_bottom) = if start {
+                (space::S2, height)
+            } else {
+                (height, space::S2)
+            };
+            el().pin(
+                Some(inset),
+                start.then_some(inset),
+                Some(inset),
+                (!start).then_some(inset),
+            )
+            .h(height)
+            .clip_fade(space::S2, fade_top, space::S2, fade_bottom)
+            .inert()
+            .a11y_hidden()
+            .child(
+                el().w_full()
+                    .h_full()
+                    .corners(corners)
+                    .continuous_corners()
+                    .backdrop_blur(sigma)
+                    .live_opacity(opacity),
+            )
+        };
+        [
+            band(theme::PAGE_EDGE_HEIGHT, 1.5),
+            band(theme::PAGE_EDGE_HEIGHT * 0.65, 3.5),
+        ]
+    };
+    let masks = edge(true, &top).into_iter().chain(edge(false, &bottom));
+    let scroll = scroll
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .scroll_margin(theme::PAGE_EDGE_HEIGHT)
+        .scroll_fade(ScrollFade::strength(theme::PAGE_EDGE_HEIGHT).full_at(theme::PAGE_ROW_PADDING))
+        .chain_scroll_offset(move |pos| {
+            let strength = |hidden: f32| (hidden / theme::PAGE_ROW_PADDING).clamp(0.0, 1.0);
+            top.set(strength(pos.offset[1]));
+            bottom.set(strength(pos.max[1] - pos.offset[1]));
+        });
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .clip_soft(0.0)
+        .child(scroll)
+        .children(masks)
 }
 
 /// Names what scrolls in `tab`'s page. Panes showing the same page share its scroll key, so a
@@ -187,7 +255,7 @@ pub(super) fn with_sidebar(theme: &Theme, sidebar: El, content: El) -> El {
                         .mix(theme.settings_panel, 0.4)
                         .alpha(1.0),
                 )
-                .border(1.0, theme.separator)
+                .border(PANEL_BORDER, theme.separator)
                 .radius(theme::PAGE_SECTION_RADIUS)
                 .continuous_corners()
                 .clip_rounded(theme::PAGE_SECTION_RADIUS),
