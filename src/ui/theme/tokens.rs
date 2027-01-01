@@ -96,7 +96,6 @@ pub(crate) const TOOLBAR_SCROLL: crate::tab::ToolbarScroll = crate::tab::Toolbar
 };
 pub(crate) const COMPACT_TOOLBAR_HEIGHT: f32 = COMPACT_FIELD_HEIGHT + 2.0 * space::S1;
 pub(crate) const TOOLBAR_ADDRESS_MIN: f32 = 160.0;
-pub(crate) const COMPACT_BUTTON_RADIUS: f32 = radius::SM;
 /// Rounder than `FIELD_RADIUS` so the sidebar URL bar stays concentric with its inner controls.
 pub(crate) const TOOLBAR_FIELD_RADIUS: f32 = radius::LG;
 /// Matches the idle field inset so entering edit mode shifts nothing.
@@ -266,7 +265,10 @@ pub(crate) const AUDIO_BUTTON: f32 = 20.0;
 pub(crate) const AUDIO_ICON: f32 = 14.0;
 pub(crate) const AUDIO_GAP: f32 = space::S1;
 pub(crate) const PLAYER_INSET: f32 = space::S1;
+pub(crate) const PLAYER_RADIUS: f32 = ICON_BUTTON_RADIUS + PLAYER_INSET;
 pub(crate) const PLAYER_ICON: f32 = 20.0;
+pub(crate) const PLAYER_ARTWORK_RADIUS: f32 =
+    ICON_BUTTON_RADIUS - (ICON_BUTTON - PLAYER_ICON) / 2.0;
 // Optical offsets for the 20 pt Lunicons glyphs inside the player buttons.
 pub(crate) const PLAYER_PLAY_X: f32 = 1.0;
 pub(crate) const PLAYER_SKIP_X: f32 = 1.0;

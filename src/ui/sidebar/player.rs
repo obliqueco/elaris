@@ -60,7 +60,7 @@ pub(super) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme) -> Op
                 .child(
                     el().w_full()
                         .h(theme::ICON_BUTTON)
-                        .radius(state.chrome_radius())
+                        .radius(theme::PLAYER_RADIUS)
                         .continuous_corners()
                         .fill(theme.overlay_border)
                         .opacity(1.0 - depth * theme::TOAST_STACK_FADE),
@@ -146,8 +146,9 @@ fn card(
     let artwork = match &tab.artwork {
         Some(image) => el()
             .size(theme::PLAYER_ICON, theme::PLAYER_ICON)
-            .radius(theme::COMPACT_BUTTON_RADIUS)
-            .clip_soft(theme::COMPACT_BUTTON_RADIUS)
+            .radius(theme::PLAYER_ARTWORK_RADIUS)
+            .continuous_corners()
+            .clip_soft(theme::PLAYER_ARTWORK_RADIUS)
             .pixels(image),
         None => super::tabs::tab_icon(state, tab, false, theme::ICON, theme),
     };
@@ -158,15 +159,12 @@ fn card(
             name.to_owned()
         }
     };
-    let source = icon_button_frame(
-        &key("player-source"),
-        &format!("Go to tab: {description}"),
-        size,
-        theme,
-    )
-    .help(description)
-    .child(artwork)
-    .on_press(move |state: &mut AppState| state.activate(id));
+    let frame =
+        |name, label: &str| icon_button_frame(&key(name), label, size, theme).continuous_corners();
+    let source = frame("player-source", &format!("Go to tab: {description}"))
+        .help(description)
+        .child(artwork)
+        .on_press(move |state: &mut AppState| state.activate(id));
     let button = |name, label, glyph, action| {
         let (available, x, y) = match action {
             PlaybackAction::Previous => (
@@ -178,7 +176,7 @@ fn card(
             PlaybackAction::Play => (true, theme::PLAYER_PLAY_X, 0.0),
             _ => (true, 0.0, 0.0),
         };
-        let control = icon_button_frame(&key(name), label, size, theme).child(
+        let control = frame(name, label).child(
             icon(glyph, theme::PLAYER_ICON)
                 .color(theme.icon)
                 .offset(x, y),
@@ -209,7 +207,7 @@ fn card(
         Speaker::Playing => theme::PLAYER_VOLUME_X,
         Speaker::Muted => theme::PLAYER_MUTED_X,
     };
-    let mute = icon_button_frame(&key("player-mute"), speaker.label(), size, theme)
+    let mute = frame("player-mute", speaker.label())
         .child(
             icon(speaker.glyph(), theme::PLAYER_ICON)
                 .color(theme.icon)
@@ -254,6 +252,6 @@ fn card(
             glass,
             fill,
             theme::OMNIBOX_BACKDROP_BLUR,
-            state.chrome_radius(),
+            theme::PLAYER_RADIUS,
         )
 }

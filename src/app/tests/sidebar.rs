@@ -137,16 +137,34 @@ fn sidebar_player_stack_keeps_controls_centered_and_targets_each_tab() {
     for _ in 0..30 {
         runtime.frame(0.016);
     }
+    let elements = runtime.elements();
     for id in [radio, music] {
         let key = |name: &str| format!("player-{name}-{}", id.raw());
-        let [left, _, width, height] = element_rect(&runtime, &key("card")).unwrap();
+        let element = |name| {
+            let key = key(name);
+            elements
+                .iter()
+                .find(|item| item.key.as_deref() == Some(&key))
+                .unwrap()
+        };
+        let card = element("card");
+        let [left, top, width, height] = card.rect;
+        assert_eq!(card.radius, 12.0);
         assert_eq!(height, 36.0);
         assert!(element_rect(&runtime, &key("seek")).is_none());
         let (center, _) = runtime.find(&key("pause")).unwrap();
         assert!((center - left - width / 2.0).abs() < 1.0);
         let mut edge = left;
         for name in ["source", "previous", "pause", "next", "mute"] {
-            let [x, _, w, _] = element_rect(&runtime, &key(name)).unwrap();
+            let button = element(name);
+            let [x, y, w, _] = button.rect;
+            let inset = card.radius - button.radius;
+            assert_eq!(y - top, inset);
+            if name == "source" {
+                assert_eq!(x - left, inset);
+            } else if name == "mute" {
+                assert_eq!(left + width - x - w, inset);
+            }
             assert!(x >= edge && x + w <= left + width);
             edge = x + w;
         }
