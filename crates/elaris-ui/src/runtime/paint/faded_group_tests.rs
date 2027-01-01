@@ -73,7 +73,8 @@ fn a_faded_row_looks_as_it_does_in_a_layer_of_its_own() {
         ("Sleeping tab", LABEL.tracking(3.0), OFFSCREEN_FORMAT, thin, (1, 0, 1)),
         ("Sleeping tab", LABEL.tracking(3.0), OFFSCREEN_FORMAT_LINEAR, thin, (1, 0, 1)),
         ("Weekly planning", LABEL, OFFSCREEN_FORMAT, thin, (1, 0, 1)),
-        ("Weekly planning", LABEL, OFFSCREEN_FORMAT, fat, (1, 0, 1)),
+        // With dilation the 1× folded and layered paths can round one pixel two levels apart.
+        ("Weekly planning", LABEL, OFFSCREEN_FORMAT, fat, (1, 1, 2)),
         ("Fjord, ff fi 1471", LABEL, OFFSCREEN_FORMAT, thin, (2, 8, 64)),
         ("Fjord, ff fi 1471", LABEL, OFFSCREEN_FORMAT, fat, (2, 8, 64)),
     ] {
