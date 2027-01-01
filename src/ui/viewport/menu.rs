@@ -2,14 +2,14 @@
 
 use crate::site_controls::SiteControlAction;
 use crate::ui::components::menu::{Menu, MenuItem, context_menu, native_menus};
-use crate::ui::components::tab_panel::{tab_labels, tab_symbol};
+use crate::ui::components::tab_panel::menu_identity;
 use crate::ui::icons;
 use crate::ui::theme;
 use elaris::engine_api::{Edit, MediaAction, PageMenu};
 use elaris_core::settings::PageStyle;
 use elaris_ui::FileDialogOptions;
 use elaris_ui::tok::type_;
-use elaris_ui::{El, Icon, PointerPress, Tx, col, el, icon, row, text};
+use elaris_ui::{El, Icon, PointerPress, Tx, el, icon, row, text};
 
 mod extensions;
 
@@ -270,43 +270,11 @@ pub(crate) fn with_header(
             .item(item(id, "Reload", move |s, _| s.browser.reload(id)))
             .separator();
     }
-    menu.header(identity(tab, theme), navigation(tab, theme, back))
-}
-
-fn identity(tab: &Tab, theme: &Theme) -> El {
-    let (title, address) = tab_labels(tab);
-    let mut labels = col().min_w(0.0).grow(1.0).child(
-        text(title)
-            .font(theme::MENU_HEADER_TITLE)
-            .color(theme.text)
-            .single_line()
-            .truncate(),
-    );
-    if !address.is_empty() && address != title {
-        labels = labels.child(
-            text(address)
-                .font(type_::LABEL.lh(theme::MENU_ADDRESS_LINE))
-                .color(theme.text_muted)
-                .single_line()
-                .truncate(),
-        );
-    }
-    row()
-        .key(format!("{KEY}-identity"))
-        .h(theme::MENU_IDENTITY_HEIGHT)
-        .padding(theme::MENU_HEADER_PADDING)
-        .gap(theme::MENU_ROW_PADDING)
-        .center_y()
-        .a11y_hidden()
-        .child(
-            el().size(theme::MENU_HEADER_TILE, theme::MENU_HEADER_TILE)
-                .center()
-                .radius(theme::MENU_ITEM_RADIUS)
-                .continuous_corners()
-                .fill(theme.overlay_control)
-                .child(tab_symbol(tab, theme::MENU_HEADER_ICON, theme)),
-        )
-        .child(labels)
+    menu.header(
+        menu_identity(KEY, tab, theme),
+        Some(navigation(tab, theme, back)),
+        theme::MENU_IDENTITY_HEIGHT + theme::MENU_NAV_HEIGHT + theme::MENU_NAV_GAP,
+    )
 }
 
 fn navigation(tab: &Tab, theme: &Theme, back: bool) -> El {

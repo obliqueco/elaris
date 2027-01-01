@@ -52,6 +52,8 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let t = &theme::for_settings(&state.settings, dark);
     // Narrow windows stack each row's control under its label, as the settings pages do.
     let compact = cx.window_size().0 < theme::PAGE_CONTENT_WIDTH;
+    let mut overlays = Vec::new();
+    let menu = crate::ui::toolbar::gallery_menu(state, t, false, &mut overlays);
     let sheet = col()
         .w_full()
         .max_w(theme::PAGE_CONTENT_WIDTH)
@@ -66,6 +68,12 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(appearance(state, t, compact, dark))
         .child(search(state, t))
         .child(buttons(t, compact))
+        .child(section(
+            "gallery-menu",
+            "Menus",
+            t,
+            [state_row(t, compact, "Browser menu", menu)],
+        ))
         .child(switches(t, compact))
         .child(selection(t))
         .child(long_content(t))
@@ -95,7 +103,8 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
                 .child(sheet),
         );
     let toasts = crate::ui::toast::view(state, t, cx.window_size().0, cx.is_reduced_motion());
-    elaris_ui_kit::root(page, toasts)
+    overlays.extend(toasts);
+    elaris_ui_kit::root(page, overlays)
 }
 
 /// A page section holding labelled rows, so every state of one control sits together.

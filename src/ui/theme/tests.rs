@@ -465,7 +465,12 @@ fn assert_menu_contrast(theme: &Theme) {
         Color::BLACK
     };
     for style in [theme.menu_style(false), theme.context_menu_style()] {
-        assert_eq!(style.hover, theme.accent.alpha(style.hover.a));
+        let tint = if style.context {
+            theme.text_muted
+        } else {
+            theme.accent
+        };
+        assert_eq!(style.hover, tint.alpha(style.hover.a));
         assert!(style.press.a > style.hover.a);
         let tick = style.accent_ink();
         let check = |bg| {

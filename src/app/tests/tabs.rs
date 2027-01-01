@@ -118,6 +118,48 @@ fn closing_the_last_tab_returns_to_the_empty_omnibox() {
 }
 
 #[test]
+fn tab_menu_quick_actions_share_a_row_and_mute_the_target() {
+    let mut state = AppState::new(Some("one.example"));
+    let first = state.browser.active_tab().unwrap().id();
+    let second = state.browser.open_tab("two.example").unwrap();
+    state.open_context_menu(Some(second), elaris_ui::PointerPress { x: 70.0, y: 120.0 });
+    let mut ui = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1000.0, 800.0),
+        elaris_ui::Env::new(true, 1.0),
+    );
+    for frame in 0..30 {
+        ui.frame(frame as f64 * 0.016);
+    }
+    let rect = |label| {
+        ui.elements()
+            .into_iter()
+            .find(|node| {
+                node.label.as_deref() == Some(label)
+                    && node.key.as_deref().is_some_and(|key| {
+                        key.starts_with("tab-action-")
+                            || key.starts_with("sidebar-context-menu-item")
+                    })
+            })
+            .unwrap()
+            .rect
+    };
+    let [x, y, w, h] = rect("Mute Tab");
+    let pin = rect("Pin Tab");
+    let duplicate = rect("Duplicate");
+    assert_eq!((pin[1], duplicate[1]), (y, y));
+    assert!(pin[0] + pin[2] < x && x + w < duplicate[0]);
+    assert!(h >= 32.0 && rect("Reload")[3] >= 32.0);
+    ui.pointer_down(x + w / 2.0, y + h / 2.0);
+    ui.pointer_up(x + w / 2.0, y + h / 2.0);
+    ui.frame(0.5);
+    assert!(ui.state.context_menu().is_none());
+    assert!(ui.state.browser.tab(second).unwrap().muted);
+    assert!(!ui.state.browser.tab(first).unwrap().muted);
+}
+
+#[test]
 fn ctrl_clicked_tabs_split_from_the_context_menu() {
     use elaris_ui::PhysicalInput;
 

@@ -423,6 +423,11 @@ nearest the trigger, using `OVERLAY_ROW_STAGGER` up to `OVERLAY_ROW_MAX_DELAY`.
 A row shows a shortcut only when pressing it runs the row's command on the row's target. Shortcuts
 mostly act on the active tab, so the menu of another tab, or of a folder, leaves them out
 (`MenuItem::shortcut_if`).
+Custom context menus use 35-point action rows with a neutral highlight and a separate inset
+for the action list below a header. The browser menu puts New tab, Window and Private in one
+row. A tab menu shows the tab title and site above Pin, Mute and Duplicate when available.
+These actions become ordinary rows in system menus. The browser menu uses shorter rows when
+the window is near its minimum height.
 Point-anchored context menus choose
 the side that fits, or the side with more room when the menu must scroll. Reduced motion removes
 the movement and stagger.

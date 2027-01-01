@@ -1258,7 +1258,7 @@ fn moving_a_tab_between_spaces_keeps_its_extension_actions() {
 // macOS shows both natively.
 #[cfg(not(elaris_ui = "macos"))]
 #[test]
-fn the_panel_and_the_right_click_menu_share_one_look() {
+fn the_panel_and_the_right_click_menu_follow_the_space_theme() {
     use elaris_session::spaces::SpaceTheme;
 
     for dark in [false, true] {
@@ -1296,7 +1296,7 @@ fn the_panel_and_the_right_click_menu_share_one_look() {
             });
             assert_eq!(
                 fill(&mut ui, "sidebar-context-menu-menu"),
-                theme.overlay_panel
+                theme.context_menu_style().panel
             );
         }
     }

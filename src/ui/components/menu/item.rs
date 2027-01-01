@@ -207,6 +207,25 @@ impl MenuItem {
         self.select.clone().filter(|_| !self.disabled)
     }
 
+    pub(crate) fn quick_button(self, title: &'static str, style: MenuStyle<'_>) -> El {
+        let select = self.selection();
+        let mut button =
+            super::quick_button(title, self.icon.expect("quick actions have icons"), style)
+                .key(format!("tab-action-{title}"))
+                .label(self.label)
+                .role("menuitem")
+                .disabled(self.disabled)
+                .focusable(!self.disabled);
+        if let Some(keys) = self.shortcut {
+            button = button.shortcut_hint(keys);
+        }
+        if let Some(select) = select {
+            button.on_press_tx(move |state: &mut AppState, tx| select(state, tx))
+        } else {
+            button.opacity(style.theme.disabled_opacity)
+        }
+    }
+
     pub(super) fn build(
         self,
         key: &str,
@@ -304,7 +323,7 @@ impl MenuItem {
         };
         entry = entry.child(
             label
-                .font(type_::BODY)
+                .font(style.label_font())
                 .color(ink)
                 .single_line()
                 .a11y_hidden(),

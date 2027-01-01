@@ -21,6 +21,42 @@ pub(in crate::ui) fn tab_panel(key: &str, theme: &Theme) -> El {
         .padding(space::S2)
 }
 
+pub(in crate::ui) fn menu_identity(key: &str, tab: &Tab, theme: &Theme) -> El {
+    let (title, address) = tab_labels(tab);
+    let mut labels = col().min_w(0.0).grow(1.0).child(
+        text(title)
+            .font(theme::MENU_HEADER_TITLE)
+            .color(theme.text)
+            .single_line()
+            .truncate(),
+    );
+    if !address.is_empty() && address != title {
+        labels = labels.child(
+            text(address)
+                .font(type_::LABEL.lh(theme::MENU_ADDRESS_LINE))
+                .color(theme.text_muted)
+                .single_line()
+                .truncate(),
+        );
+    }
+    row()
+        .key(format!("{key}-identity"))
+        .h(theme::MENU_IDENTITY_HEIGHT)
+        .padding(theme::MENU_HEADER_PADDING)
+        .gap(theme::MENU_ROW_PADDING)
+        .center_y()
+        .a11y_hidden()
+        .child(
+            el().size(theme::MENU_HEADER_TILE, theme::MENU_HEADER_TILE)
+                .center()
+                .radius(theme::MENU_ITEM_RADIUS)
+                .continuous_corners()
+                .fill(theme.overlay_control)
+                .child(tab_symbol(tab, theme::MENU_HEADER_ICON, theme)),
+        )
+        .child(labels)
+}
+
 pub(in crate::ui) fn tab_filter(query: &str) -> impl Fn(&Tab) -> bool {
     let query = query.trim().to_lowercase();
     move |tab| {

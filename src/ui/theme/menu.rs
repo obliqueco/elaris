@@ -27,6 +27,14 @@ impl MenuStyle<'_> {
         self
     }
 
+    pub fn label_font(self) -> elaris_ui::TextStyle {
+        if self.context {
+            elaris_ui::TextStyle::new(14.0, 500.0)
+        } else {
+            elaris_ui::tok::type_::BODY
+        }
+    }
+
     pub fn row_radius(self) -> f32 {
         (self.radius - self.inset).max(0.0)
     }
@@ -62,7 +70,7 @@ impl MenuStyle<'_> {
 }
 
 impl Theme {
-    fn menu_highlights(&self, panel: Color) -> (Color, Color) {
+    fn menu_highlights(&self, panel: Color, tint: Color) -> (Color, Color) {
         if !self.dark {
             // A space can pair a much darker accent with lighter checkmarks and chevrons.
             let (hover, press) = if self.wash.is_some() {
@@ -70,7 +78,7 @@ impl Theme {
             } else {
                 (0.12, 0.18)
             };
-            return (self.accent.alpha(hover), self.accent.alpha(press));
+            return (tint.alpha(hover), tint.alpha(press));
         }
 
         // The expanded fill, focus and hover all use the hover tint. Their alphas plus
@@ -79,17 +87,14 @@ impl Theme {
         let base = paint(self.menu_glass(panel), Color::WHITE).luminance();
         let icon = self.icon.luminance().min(self.text_muted.luminance());
         let limit = ((self.text.luminance() + 0.05) / 4.5).min((icon + 0.05) / 3.0) - 0.05;
-        let gain = (self.accent.luminance() - base) * (3.0 * hover + press);
+        let gain = (tint.luminance() - base) * (3.0 * hover + press);
         let scale = ((limit - base) / gain.max(f32::EPSILON)).clamp(0.0, 1.0);
-        (
-            self.accent.alpha(hover * scale),
-            self.accent.alpha(press * scale),
-        )
+        (tint.alpha(hover * scale), tint.alpha(press * scale))
     }
 
     /// This theme for a floating panel's content, whose rows and buttons highlight as a menu's do.
     pub(crate) fn for_panel(&self) -> Theme {
-        let (hover, press) = self.menu_highlights(self.overlay_panel);
+        let (hover, press) = self.menu_highlights(self.overlay_panel, self.accent);
         // As in pressed_background, the worst glass backdrop also bounds solid panels.
         let over: fn(Color, Color) -> Color = if self.dark { paint } else { srgb_over };
         let backdrop = if self.dark {
@@ -129,9 +134,8 @@ impl Theme {
     }
 
     pub(crate) fn menu_style(&self, context: bool) -> MenuStyle<'_> {
-        let context = context && !cfg!(elaris_ui = "macos");
         if !context {
-            let (hover, press) = self.menu_highlights(self.overlay_panel);
+            let (hover, press) = self.menu_highlights(self.overlay_panel, self.accent);
             return MenuStyle {
                 theme: self,
                 context,
@@ -152,18 +156,22 @@ impl Theme {
     }
 
     pub(crate) fn context_menu_style(&self) -> MenuStyle<'_> {
-        let inset = 4.0;
-        let panel = self.overlay_panel;
-        let (hover, press) = self.menu_highlights(panel);
+        let inset = 8.0;
+        let panel = if self.dark && !super::INCREASED_CONTRAST.get() {
+            self.overlay_panel.mix(self.text, 0.03)
+        } else {
+            self.overlay_panel
+        };
+        let (hover, press) = self.menu_highlights(panel, self.text_muted);
         let mut style = MenuStyle {
             theme: self,
             context: true,
-            radius: 11.0,
+            radius: 17.0,
             inset,
-            row_height: 24.0,
-            row_padding: 7.0,
-            separator_gap: 2.0,
-            submenu_gap: inset + 3.0,
+            row_height: 35.0,
+            row_padding: 12.0,
+            separator_gap: 6.0,
+            submenu_gap: inset + theme::MENU_GAP,
             panel,
             text: self.text,
             hover,
@@ -172,7 +180,7 @@ impl Theme {
         };
         if self.dark && !super::INCREASED_CONTRAST.get() {
             style.text = ink_on(
-                self.text.mix(panel, 0.14),
+                self.text.mix(panel, 0.04),
                 &[style.pressed_background()],
                 4.5,
             );

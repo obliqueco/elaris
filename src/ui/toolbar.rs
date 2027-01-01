@@ -5,6 +5,8 @@
 
 mod extensions;
 mod menu;
+#[cfg(any(debug_assertions, test))]
+pub(in crate::ui) use menu::button as gallery_menu;
 mod preview;
 
 use elaris_ui::tok::{space, type_};

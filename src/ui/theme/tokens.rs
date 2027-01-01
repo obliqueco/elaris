@@ -615,7 +615,7 @@ pub(crate) const MENU_RADIUS: f32 = radius::LG;
 pub(crate) const MENU_INSET: f32 = PAGE_NAV_INSET;
 pub(crate) const MENU_ITEM_RADIUS: f32 = MENU_RADIUS - MENU_INSET;
 pub(crate) const MENU_MIN_WIDTH: f32 = 160.0;
-pub(crate) const BROWSER_MENU_WIDTH: f32 = 304.0;
+pub(crate) const BROWSER_MENU_WIDTH: f32 = 336.0;
 pub(crate) const MENU_GAP: f32 = 6.0;
 /// Matches Elaris UI's anchored-overlay window margin when choosing a side for point-anchored menus.
 pub(crate) const MENU_WINDOW_MARGIN: f32 = 8.0;
@@ -632,13 +632,13 @@ pub(crate) const MENU_GLASS_DARK_ALPHA: f32 = 0.96;
 pub(crate) const MENU_GLASS_LIGHT_ALPHA: f32 = 0.86;
 pub(crate) const MENU_BACKDROP_BLUR: f32 = OMNIBOX_BACKDROP_BLUR;
 pub(crate) const MENU_SCALE_FROM: f32 = 0.985;
-pub(crate) const MENU_HEADER_TILE: f32 = 28.0;
+pub(crate) const MENU_HEADER_TILE: f32 = 34.0;
 pub(crate) const MENU_HEADER_ICON: f32 = 16.0;
 const MENU_TITLE_LINE: f32 = 19.0;
 pub(crate) const MENU_ADDRESS_LINE: f32 = 15.0;
 pub(crate) const MENU_HEADER_TITLE: elaris_ui::TextStyle =
     elaris_ui::TextStyle::new(14.0, 600.0).lh(19.0);
-pub(crate) const MENU_HEADER_PADDING: f32 = 5.0;
+pub(crate) const MENU_HEADER_PADDING: f32 = 8.0;
 // Reserve both text lines even when the page icon is smaller.
 pub(crate) const MENU_IDENTITY_HEIGHT: f32 =
     MENU_TITLE_LINE + MENU_ADDRESS_LINE + 2.0 * MENU_HEADER_PADDING;

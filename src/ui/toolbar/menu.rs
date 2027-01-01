@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use elaris_core::settings::ToolbarItem;
-use elaris_ui::tok::{radius, space, type_};
+use elaris_ui::tok::{space, type_};
 use elaris_ui::{Align, El, HasPopup, Icon, Side, Tx, col, el, icon, row, text};
 
 use crate::app::{self, AppState};
@@ -21,7 +21,7 @@ fn close(state: &mut AppState) {
     state.open_dropdown = None;
 }
 
-pub(super) fn button(state: &AppState, theme: &Theme, up: bool, layer: &mut Vec<El>) -> El {
+pub(in crate::ui) fn button(state: &AppState, theme: &Theme, up: bool, layer: &mut Vec<El>) -> El {
     let managing = state.open_dropdown == Some(MANAGE);
     let open = managing || state.open_dropdown == Some(KEY);
     let mut trigger = controls::icon_button(
@@ -69,24 +69,29 @@ pub(super) fn button(state: &AppState, theme: &Theme, up: bool, layer: &mut Vec<
         style.row_height = theme::MENU_ROW_HEIGHT;
         style.separator_gap = theme::MENU_SEPARATOR_GAP;
     }
-    style.radius = style.inset + radius::LG;
     let mut flyout = Vec::new();
-    let mut menu = menu.fixed_width(theme::BROWSER_MENU_WIDTH);
-    if state.has_spaces() {
-        menu = menu.control(
-            space_header(state, style, &mut flyout),
-            theme::MENU_HEADER_TILE + 2.0 * space::S1,
-        );
-    }
-    let actions_height = if compact {
+    let menu = menu.fixed_width(theme::BROWSER_MENU_WIDTH);
+    let gap = if compact { space::S1 } else { style.inset };
+    let height = if compact {
         theme::ICON_BUTTON
     } else {
-        theme::ICON_BUTTON + space::S6
+        style.row_height
     };
-    let gap = if compact { space::S1 } else { style.inset };
-    let actions = quick_actions(style, compact, gap)
-        .mt(if state.has_spaces() { gap } else { 0.0 })
-        .mb(gap);
+    let actions = quick_actions(style, gap).h(height).mb(gap);
+    let header_height = if state.has_spaces() {
+        theme::MENU_HEADER_TILE + 2.0 * space::S1 + gap
+    } else {
+        0.0
+    };
+    let band = col()
+        .items_stretch()
+        .children(
+            state
+                .has_spaces()
+                .then(|| space_header(state, style, &mut flyout).mb(gap)),
+        )
+        .child(actions);
+    let menu = menu.header(band, None, header_height + height + gap);
     let history = Submenu::new("History")
         .icon(&icons::HISTORY)
         .item(
@@ -105,13 +110,9 @@ pub(super) fn button(state: &AppState, theme: &Theme, up: bool, layer: &mut Vec<
         .item(action("Clear browsing data…", Shortcut::OpenClearData));
     let tools = Submenu::new("More tools")
         .icon(&icons::SLIDERS)
-        .item(action("Customize Toolbar…", Shortcut::CustomizeToolbar))
-        .item(action(
-            "Customize Appearance…",
-            Shortcut::CustomizeAppearance,
-        ));
+        .item(action("Customize Toolbar…", Shortcut::CustomizeToolbar).icon(&icons::SLIDERS))
+        .item(action("Customize Appearance…", Shortcut::CustomizeAppearance).icon(&icons::PALETTE));
     let trigger = menu
-        .control(actions, actions_height)
         .nested(history)
         .item(action("Downloads", Shortcut::OpenDownloads).icon(&icons::DOWNLOAD))
         .item(action("Extensions", Shortcut::OpenExtensions).icon(&icons::EXTENSION))
@@ -186,7 +187,7 @@ fn space_header(state: &AppState, style: MenuStyle<'_>, layer: &mut Vec<El>) -> 
         );
     let trigger = row()
         .center_y()
-        .gap(theme::MENU_ICON_GAP)
+        .gap(style.row_padding)
         .padding(space::S1)
         .pr(style.row_padding)
         .child(tile.a11y_hidden())
@@ -232,34 +233,12 @@ fn control(base: El, style: MenuStyle<'_>) -> El {
         .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
 }
 
-fn quick_actions(style: MenuStyle<'_>, compact: bool, gap: f32) -> El {
-    let theme = style.theme;
+fn quick_actions(style: MenuStyle<'_>, gap: f32) -> El {
     let button = |key: &str, title: &'static str, label: &str, glyph: &'static Icon, command| {
-        control(if compact { row() } else { col() }, style)
+        crate::ui::components::menu::quick_button(title, glyph, style)
             .key(key)
-            .grow(1.0)
-            .gap(space::S1)
             .label(label)
             .command_hint(command)
-            .child(
-                icon(
-                    glyph,
-                    if compact {
-                        theme::MENU_ICON
-                    } else {
-                        theme::ICON
-                    },
-                )
-                .color(theme.icon)
-                .a11y_hidden(),
-            )
-            .child(
-                text(title)
-                    .font(type_::LABEL)
-                    .color(style.text)
-                    .single_line()
-                    .a11y_hidden(),
-            )
             .on_press_tx(run(command))
     };
     row()
@@ -343,7 +322,7 @@ fn zoom(state: &AppState, style: MenuStyle<'_>) -> El {
     row()
         .pl(style.row_padding)
         .center_y()
-        .gap(theme::MENU_ICON_GAP)
+        .gap(style.row_padding)
         .child(
             icon(&icons::ZOOM, theme::MENU_ICON)
                 .color(theme.icon)
@@ -351,7 +330,7 @@ fn zoom(state: &AppState, style: MenuStyle<'_>) -> El {
         )
         .child(
             text("Zoom")
-                .font(type_::BODY)
+                .font(style.label_font())
                 .color(style.text)
                 .single_line(),
         )

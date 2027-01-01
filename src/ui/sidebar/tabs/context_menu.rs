@@ -69,6 +69,102 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             TabSection::Pinned => ("Unpin Tab", TabSection::Regular),
             TabSection::Favourite | TabSection::Regular => ("Pin Tab", TabSection::Pinned),
         };
+        let mut actions = Vec::new();
+        if !state.browser.private {
+            actions.push((
+                if section == TabSection::Pinned {
+                    "Unpin"
+                } else {
+                    "Pin"
+                },
+                MenuItem::new(pin_action.0)
+                    .icon(&icons::PIN)
+                    .shortcut_if(active, Shortcut::TogglePin)
+                    .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+                        state.dismiss_context_menu();
+                        state.move_tab_to_section_animated(tab, pin_action.1, tx);
+                    }),
+            ));
+        }
+        if let Some(muted) = state
+            .browser
+            .tab(tab)
+            .filter(|candidate| !candidate.is_internal())
+            .map(|candidate| candidate.muted)
+        {
+            actions.push((
+                if muted { "Unmute" } else { "Mute" },
+                MenuItem::new(if muted { "Unmute Tab" } else { "Mute Tab" })
+                    .icon(&icons::MUTED)
+                    .shortcut_if(active, Shortcut::ToggleMute)
+                    .on_select(move |state: &mut AppState| {
+                        state.dismiss_context_menu();
+                        state.browser.toggle_muted(tab);
+                    }),
+            ));
+        }
+        actions.push((
+            "Duplicate",
+            MenuItem::new("Duplicate")
+                .icon(&icons::DUPLICATE)
+                .shortcut_if(active, Shortcut::DuplicateTab)
+                .disabled(
+                    state
+                        .browser
+                        .internal_tab(elaris_session::internal::InternalPage::Settings)
+                        == Some(tab),
+                )
+                .on_select(move |state: &mut AppState| {
+                    state.dismiss_context_menu();
+                    state.duplicate(tab);
+                }),
+        ));
+        if crate::ui::components::menu::native_menus(state) {
+            for (_, item) in actions {
+                menu = menu.item(item);
+            }
+        } else if let Some(page) = state.browser.tab(tab) {
+            let style = theme.context_menu_style();
+            let buttons = row()
+                .items_stretch()
+                .gap(style.inset)
+                .h(style.row_height)
+                .mb(style.inset)
+                .children(
+                    actions
+                        .into_iter()
+                        .map(|(title, item)| item.quick_button(title, style)),
+                );
+            let band = elaris_ui::col()
+                .items_stretch()
+                .child(crate::ui::components::tab_panel::menu_identity(
+                    "sidebar-context-menu",
+                    page,
+                    theme,
+                ))
+                .child(buttons);
+            menu = menu.min_width(theme::BROWSER_MENU_WIDTH).header(
+                band,
+                None,
+                theme::MENU_IDENTITY_HEIGHT + style.row_height + style.inset,
+            );
+        }
+        if state
+            .splittable_selection()
+            .is_some_and(|tabs| tabs.contains(&tab))
+        {
+            menu = menu.item(
+                MenuItem::new("Split Tabs")
+                    .icon(&icons::SPLIT_VIEW)
+                    .on_select_tx(|state: &mut AppState, tx| {
+                        state.dismiss_context_menu();
+                        state.split_selected_tabs();
+                        tx.focus(crate::ui::viewport::focus_key(&state.browser), false);
+                        tx.animated();
+                        tx.motion(theme::TAB_REORDER_MOTION);
+                    }),
+            );
+        }
         // Replace is offered for any other address, a different fragment included.
         let left_pinned_page = state.browser.tab(tab).map(|tab| {
             tab.pinned_page()
@@ -77,47 +173,19 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
         menu = menu
             .item(
                 MenuItem::new("Reload")
+                    .icon(&icons::RELOAD)
                     .shortcut_if(active, Shortcut::Reload)
                     .on_select(move |state: &mut AppState| {
                         state.dismiss_context_menu();
                         state.reload(tab);
                     }),
             )
-            .item(
-                MenuItem::new("Duplicate")
-                    .shortcut_if(active, Shortcut::DuplicateTab)
-                    .disabled(
-                        state
-                            .browser
-                            .internal_tab(elaris_session::internal::InternalPage::Settings)
-                            == Some(tab),
-                    )
-                    .on_select(move |state: &mut AppState| {
-                        state.dismiss_context_menu();
-                        state.duplicate(tab);
-                    }),
-            )
-            .item(MenuItem::new("Rename Tab").on_select_tx(
+            .item(MenuItem::new("Rename Tab").icon(&icons::EDIT).on_select_tx(
                 move |state: &mut AppState, tx: &mut Tx| {
                     state.dismiss_context_menu();
                     state.start_tab_rename(tab, tx);
                 },
             ));
-        if let Some(muted) = state
-            .browser
-            .tab(tab)
-            .filter(|candidate| !candidate.is_internal())
-            .map(|candidate| candidate.muted)
-        {
-            menu = menu.item(
-                MenuItem::new(if muted { "Unmute Tab" } else { "Mute Tab" })
-                    .shortcut_if(active, Shortcut::ToggleMute)
-                    .on_select(move |state: &mut AppState| {
-                        state.dismiss_context_menu();
-                        state.browser.toggle_muted(tab);
-                    }),
-            );
-        }
         menu = menu.separator();
         let bookmarkable = state
             .browser
@@ -131,6 +199,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 } else {
                     "Bookmark Tab"
                 })
+                .icon(&icons::BOOK)
                 // On a bookmarked page the shortcut edits the bookmark instead.
                 .shortcut_if(active && bookmarked.is_none(), Shortcut::BookmarkPage)
                 .on_select_tx(move |state: &mut AppState, tx| {
@@ -150,6 +219,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 } else {
                     "Hibernate"
                 })
+                .icon(&icons::BED)
                 .shortcut_if(
                     active && targets == state.hibernate_targets(None),
                     Shortcut::SleepTab,
@@ -174,13 +244,13 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 let id = space.id;
                 let url = page.url.clone();
                 menu = menu.item(
-                    MenuItem::new(format!("Reload as {}", space.name)).on_select_tx(
-                        move |state: &mut AppState, tx| {
+                    MenuItem::new(format!("Reload as {}", space.name))
+                        .icon(&icons::RELOAD)
+                        .on_select_tx(move |state: &mut AppState, tx| {
                             state.copy_address(source, &url, tx, |state, _| {
                                 state.reload_as_space(tab, id)
                             });
-                        },
-                    ),
+                        }),
                 );
             }
             menu = crate::ui::profiles::container_menu(state, menu, source, &page.url);
@@ -195,19 +265,12 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                     .is_none();
             menu = menu.item(
                 MenuItem::new(section_action.0)
+                    .icon(&icons::STAR)
                     .shortcut_if(active, Shortcut::ToggleFavourite)
                     .disabled(missing_space)
                     .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
                         state.dismiss_context_menu();
                         state.move_tab_to_section_animated(tab, section_action.1, tx);
-                    }),
-            );
-            menu = menu.item(
-                MenuItem::new(pin_action.0)
-                    .shortcut_if(active, Shortcut::TogglePin)
-                    .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
-                        state.dismiss_context_menu();
-                        state.move_tab_to_section_animated(tab, pin_action.1, tx);
                     }),
             );
         }
@@ -222,6 +285,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             menu = menu
                 .item(
                     MenuItem::new("Reset Pinned Tab")
+                        .icon(&icons::RELOAD)
                         .shortcut_if(active, Shortcut::BackToPinnedPage)
                         .on_select(move |state: &mut AppState| {
                             state.dismiss_context_menu();
@@ -230,6 +294,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 )
                 .item(
                     MenuItem::new("Replace Pinned URL with Current")
+                        .icon(&icons::LINK)
                         .disabled(!left)
                         .on_select(move |state: &mut AppState| {
                             state.dismiss_context_menu();
@@ -247,6 +312,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             .separator()
             .item(
                 MenuItem::new("Close Tab")
+                    .icon(&icons::CLOSE)
                     .shortcut_if(active, Shortcut::Close)
                     .on_select(move |state: &mut AppState| {
                         state.dismiss_context_menu();
@@ -255,6 +321,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             )
             .item(
                 MenuItem::new("Close Other Tabs")
+                    .icon(&icons::LAYERS)
                     .shortcut_if(active, Shortcut::CloseOtherTabs)
                     .on_select(move |state: &mut AppState| {
                         state.dismiss_context_menu();
@@ -359,22 +426,8 @@ fn is_active(state: &AppState, tab: TabId) -> bool {
     state.browser.active_tab().map(Tab::id) == Some(tab)
 }
 
-fn split_items(state: &AppState, mut menu: Menu, tab: TabId) -> Menu {
-    if state
-        .splittable_selection()
-        .is_some_and(|tabs| tabs.contains(&tab))
-    {
-        menu = menu.item(
-            MenuItem::new("Split Tabs").on_select_tx(|state: &mut AppState, tx| {
-                state.dismiss_context_menu();
-                state.split_selected_tabs();
-                tx.focus(crate::ui::viewport::focus_key(&state.browser), false);
-                tx.animated();
-                tx.motion(theme::TAB_REORDER_MOTION);
-            }),
-        );
-    }
-    let mut sub = Submenu::new("Split View");
+fn split_items(state: &AppState, menu: Menu, tab: TabId) -> Menu {
+    let mut sub = Submenu::new("Split View").icon(&icons::SPLIT_VIEW);
     for (side, label) in ["Split Left", "Split Right"].into_iter().enumerate() {
         sub = sub.item(
             MenuItem::new(label).on_select_tx(move |state: &mut AppState, tx| {
@@ -504,7 +557,7 @@ fn move_to(
             tx.motion(theme::TAB_REORDER_MOTION);
         })
     };
-    let mut submenu = Submenu::new(title);
+    let mut submenu = Submenu::new(title).icon(&icons::FOLDER);
     let searchable = offered.len() as f32 > theme::MENU_SEARCH_ROWS;
     let needle = state.folder_move_search.text.trim().to_lowercase();
     if searchable {
@@ -599,6 +652,7 @@ fn folder_items(
     let same = is_active(state, tab) && state.has_spaces();
     let mut menu = menu.item(
         MenuItem::new("New Folder with Tab")
+            .icon(&icons::FOLDER)
             .shortcut_if(same, Shortcut::FolderWithTab)
             .disabled(current.is_some_and(|folder| !state.browser.can_add_subfolder(folder)))
             .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
@@ -614,6 +668,7 @@ fn folder_items(
     if current.is_some() {
         menu = menu.item(
             MenuItem::new("Remove from Folder")
+                .icon(&icons::FOLDER)
                 .shortcut_if(same, Shortcut::RemoveFromFolder)
                 .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
                     state.dismiss_context_menu();
@@ -634,7 +689,7 @@ fn space_submenu(state: &AppState, menu: Menu, tab: TabId) -> Menu {
     }
     let spaces = state.browser.spaces();
     let current = state.browser.tab(tab).map(Tab::space);
-    let mut list = Submenu::new("Move to Space");
+    let mut list = Submenu::new("Move to Space").icon(&icons::SPACES);
     for space in spaces.all() {
         let id = space.id;
         let mut item = MenuItem::new(space.name.clone());

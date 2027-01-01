@@ -5,7 +5,6 @@
 
 use std::time::Duration;
 
-use elaris_ui::tok::type_;
 use elaris_ui::{Align, El, HasPopup, Key, KeyEvent, Side, Tx, el, icon, text};
 
 use super::{Entry, Submenu, item::Slot, surface};
@@ -114,7 +113,7 @@ pub(super) fn trigger_row(
     let trigger = trigger
         .child(
             text(nested.title.clone())
-                .font(type_::BODY)
+                .font(style.label_font())
                 .color(style.text)
                 .single_line()
                 .a11y_hidden(),

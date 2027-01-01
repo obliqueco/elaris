@@ -78,7 +78,7 @@ pub(crate) struct Menu {
     /// Set when the platform draws the menu where it has one. See [`Menu::native`].
     native: Option<Current>,
     /// The band above the rows, and what leads the rows inside the body card below it.
-    header: Option<(El, El)>,
+    header: Option<Header>,
     /// What keyboard focus returns to when the menu closes. See [`Menu::focus_return`].
     return_to: Option<String>,
     /// A field above the rows that stays put while they scroll, such as a search field.
@@ -260,8 +260,8 @@ impl Menu {
 
     /// Puts `band` above the rows on the panel itself, and the rows in a raised card led by
     /// `lead`, as the page menu's title and navigation buttons are.
-    pub(crate) fn header(mut self, band: El, lead: El) -> Self {
-        self.header = Some((band, lead));
+    pub(crate) fn header(mut self, band: El, lead: Option<El>, height: f32) -> Self {
+        self.header = Some(Header { band, lead, height });
         self
     }
 
@@ -334,9 +334,10 @@ impl Menu {
 
     /// Adds the menu to `layer` when open and returns the trigger in its place.
     pub(crate) fn build(self, state: &AppState, theme: &Theme, layer: &mut Vec<El>) -> El {
-        let style = theme
-            .menu_style(self.context_style)
-            .with_radius(surface::menu_radius(state));
+        let mut style = theme.menu_style(self.context_style);
+        if !style.context {
+            style = style.with_radius(surface::menu_radius(state));
+        }
         self.build_styled(state, style, layer)
     }
 
@@ -368,6 +369,10 @@ impl Menu {
         let fixed_width = self.fixed_width;
         let side = self.side;
         let header = self.header.take();
+        let mut flyout_style = style;
+        if header.is_some() {
+            flyout_style.submenu_gap += style.inset;
+        }
         let search = self.search.take();
         let trigger = self.anchored().attach(layer, |origin| {
             let panel = panel(
@@ -385,8 +390,9 @@ impl Menu {
                 panel
             })
         });
-        layer
-            .extend(submenu.map(|(index, items)| submenu::panel(&key, index, items, state, style)));
+        layer.extend(
+            submenu.map(|(index, items)| submenu::panel(&key, index, items, state, flyout_style)),
+        );
         trigger
     }
 
@@ -394,7 +400,7 @@ impl Menu {
     /// the top when it fits, then use whichever side has more room for a scrolling menu.
     fn point_side(&self, y: f32, window_height: f32, style: MenuStyle<'_>) -> Side {
         let row_height = |label: &str| {
-            let (_, line) = elaris_ui::text::measure(label, &[], type_::BODY, None);
+            let (_, line) = elaris_ui::text::measure(label, &[], style.label_font(), None);
             style.row_height.max(line + 2.0 * style.separator_gap)
         };
         let rows_height: f32 = self
@@ -404,19 +410,14 @@ impl Menu {
                 Entry::Control(_, height) => *height,
                 Entry::Separator => 1.0 + 2.0 * style.separator_gap,
                 Entry::Item(item) => row_height(&item.label),
+                Entry::Label(_, _) if style.context => theme::MENU_ROW_HEIGHT,
                 Entry::Label(label, _) => row_height(label),
                 Entry::Submenu(submenu) => row_height(&submenu.title),
             })
             .sum();
-        let header_height = if self.header.is_some() {
-            theme::MENU_IDENTITY_HEIGHT
-                + theme::MENU_BODY_BOTTOM_GAP
-                + theme::MENU_NAV_HEIGHT
-                + theme::MENU_NAV_GAP
-                + 2.0 * style.inset
-        } else {
-            0.0
-        };
+        let header_height = self.header.as_ref().map_or(0.0, |header| {
+            header.height + theme::MENU_BODY_BOTTOM_GAP + 2.0 * style.inset
+        });
         let (rows_height, search_height) = if self.search.is_some() {
             (
                 rows_height.min(theme::MENU_SEARCH_ROWS * style.row_height),
@@ -449,21 +450,63 @@ impl Menu {
     }
 }
 
+pub(crate) fn quick_button(
+    title: &'static str,
+    glyph: &'static elaris_ui::Icon,
+    style: MenuStyle<'_>,
+) -> El {
+    let theme = style.theme;
+    row()
+        .role("button")
+        .center()
+        .grow(1.0)
+        .gap(theme::MENU_GAP)
+        .radius(style.row_radius())
+        .continuous_corners()
+        .fill(theme.overlay_control.mix(theme.text, 0.16))
+        .hover(style.hover)
+        .press(style.press)
+        .focusable(true)
+        .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
+        .child(
+            elaris_ui::icon(glyph, theme::ICON)
+                .color(theme.icon)
+                .a11y_hidden(),
+        )
+        .child(
+            text(title)
+                .font(type_::TITLE)
+                .color(style.text)
+                .single_line()
+                .a11y_hidden(),
+        )
+}
+
+struct Header {
+    band: El,
+    lead: Option<El>,
+    height: f32,
+}
+
 /// Keep the same clearance around labels when a font needs a taller line box.
 fn menu_row(style: MenuStyle<'_>) -> El {
     row()
         .min_h(style.row_height)
         .px(style.row_padding)
         .py(style.separator_gap)
-        .gap(theme::MENU_ICON_GAP)
+        .gap(if style.context {
+            style.row_padding
+        } else {
+            theme::MENU_ICON_GAP
+        })
         .center_y()
 }
 
 /// The rows' panel: a rounded container whose content sits inset inside it, under the header
 /// and the search field when the menu has them.
-pub(crate) fn panel(
+fn panel(
     entries: Vec<Entry>,
-    (header, search): (Option<(El, El)>, Option<El>),
+    (header, search): (Option<Header>, Option<El>),
     key: &str,
     min_width: f32,
     state: &AppState,
@@ -503,11 +546,25 @@ pub(crate) fn panel(
                 .fill(theme.separator)
                 .a11y_hidden(),
             Entry::Label(label, levels) => menu_row(style)
+                .min_h(if style.context {
+                    theme::MENU_ROW_HEIGHT
+                } else {
+                    style.row_height
+                })
+                .py(if style.context {
+                    theme::MENU_SEPARATOR_GAP
+                } else {
+                    style.separator_gap
+                })
                 .key(format!("{key}-label{index}"))
                 .pl(style.row_padding + levels as f32 * theme::MENU_INDENT)
                 .child(
                     text(label)
-                        .font(type_::BODY)
+                        .font(if style.context {
+                            type_::TITLE
+                        } else {
+                            type_::BODY
+                        })
                         .single_line()
                         .color(theme.text_muted)
                         .a11y_hidden(),
@@ -541,7 +598,7 @@ pub(crate) fn panel(
     };
     let (fill, content) = match header {
         None => (style.panel, rows),
-        Some((band, lead)) => (
+        Some(Header { band, lead, .. }) => (
             theme.overlay_header,
             col().items_stretch().shrink().min_h(0.0).child(band).child(
                 col()
@@ -554,7 +611,7 @@ pub(crate) fn panel(
                     .radius((radius - style.inset).max(0.0))
                     .continuous_corners()
                     .fill(body_fill)
-                    .child(lead)
+                    .children(lead)
                     .child(rows),
             ),
         ),
