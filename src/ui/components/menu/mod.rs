@@ -346,7 +346,9 @@ impl Menu {
         style: MenuStyle<'_>,
         layer: &mut Vec<El>,
     ) -> El {
-        if let (Some(current), true, Some(at)) = (self.native.take(), native::enabled(), self.at) {
+        if let (Some(current), true, Some(at)) =
+            (self.native.take(), native::enabled(state), self.at)
+        {
             if self.open {
                 let menus = &state.native_menus;
                 native::request(menus, &self.entries, at, self.close.take(), current);

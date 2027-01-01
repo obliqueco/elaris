@@ -8,10 +8,27 @@ behavior; browser state and component rendering remain in Rust.
 | Mode | Implementation | Ownership and limits |
 | --- | --- | --- |
 | Application window | The normal Elaris UI window host | One window runtime and wgpu surface. |
+| Anchored panel | `El::popup_window` | An owned surface draws a keyed subtree of the browser window and forwards pointer input to it. |
 | Native popover | `OverlayOptions::popover` on macOS | The overlay backend moves its existing Elaris view into an AppKit `NSPopover` controller. AppKit manages presentation, outside-click dismissal, and popover animation. The hidden source window and its bridge remain alive so the original wgpu surface and input path are reused. |
 | Embedded renderer | `LayerHost` over a caller-owned `CAMetalLayer` | Renders a real Elaris runtime into an external layer. It currently creates its own runtime, renderer, and GPU device; it is not a shared browser-window overlay host. The caller owns native view creation and event delivery. |
 | In-window overlay | Ordinary Elaris elements in the window tree | Shares the browser runtime, layout, state, input and animation clock. |
 | Embedded native glass | `Cx::native_glass` on macOS | Each mounted key can draw into its own AppKit view in the same window. The window shares the runtime and GPU and paints the subtree itself if hosting fails. |
+
+## Anchored panels
+
+Give the panel a unique key, attach it to the overlay layer and call `.popup_window()`
+after `.anchored_fit(...)`. Each open panel draws on its own transparent surface with the
+owner's GPU and animation clock. Its placement, hit regions, keyboard focus and accessibility
+stay in the original tree. Keep the dismissal layer in the owner. Use `.inert()` for a
+preview that should pass pointer input through. Tooltips crossing a window edge use a
+pointer-transparent surface automatically.
+
+macOS, Windows and X11 use the work area of the owner's display. On Wayland a
+`wl_subsurface` follows the owner. The compositor withholds global window coordinates,
+so placement uses the output size relative to the window origin and a panel can run off
+the display near its edges. Explicit `.anchored_in(...)` boundaries, headless runtimes
+and hosts without a usable GPU popup surface keep the panel in the window. Use ordinary
+Elaris controls in a popup. Embedded native surfaces require the main window compositor.
 
 ## Native popovers
 
@@ -110,10 +127,10 @@ Use disjoint rectangles where pointer targets or fallback content could overlap.
 forwards hits and accessibility queries to embedded controls, but passes through the rest of
 the panel so Elaris still handles its own elements.
 
-Edit Space uses the centered dialog and an anchored `Tx::popup_menu` on macOS.
-AppKit tracks that menu above native surfaces, including glass. On platforms without
-native menus the picker and its dismissal layer follow the panel inside the dialog's
-focus scope. Escape and outside presses dismiss the picker before the dialog.
+Edit Space keeps its picker in the dialog's focus scope. Its menu can extend
+beyond the dialog and browser. With a screen reader active, macOS and Windows
+use `Tx::popup_menu` for the picker. Escape and outside presses dismiss the picker
+before the dialog.
 
 The panel's `contentView` hosts both the Metal layer and its descendant native controls.
 If the panel falls back to drawing on the parent surface, the controls move to the parent

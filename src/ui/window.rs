@@ -28,6 +28,10 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     crate::platform::macos::menu::refresh(state);
     state.system_reduced_motion.set(cx.system_reduced_motion());
     state.hover_none.set(cx.hover_none());
+    state
+        .native_menus
+        .screen_reader
+        .set(cx.system_screen_reader());
     // `./elaris run --ui --gallery`: the component sheet in place of the browser, for UI work.
     #[cfg(debug_assertions)]
     if gallery::requested() {

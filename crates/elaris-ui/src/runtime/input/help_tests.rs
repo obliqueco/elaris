@@ -941,3 +941,21 @@ fn el_help_delay_updates_cleanly_across_memo_reuse() {
     rt.frame(0.3);
     assert_eq!(rt.help_tooltip().map(|(t, _)| t), Some("Memo tip"));
 }
+#[test]
+fn popup_tooltip_can_cross_the_bottom_edge_and_dismiss() {
+    let mut rt = runtime(S::default(), false);
+    rt.set_viewport((300., 224.), 2.);
+    rt.core_mut().set_popup_bounds(Some([0., 0., 600., 450.]));
+    rt.frame(0.);
+    rt.observe_pointer(30., 210.);
+    rt.frame(1. / 60.);
+    rt.frame(rt.help_delay);
+    let (_, [_, y, _, h]) = rt.help_tooltip().unwrap();
+    assert!(y + h > 224.);
+    let (rect, capture) = rt.core_mut().popup_tooltip().unwrap();
+    assert_eq!(rect[3] * 2., capture.size.1 as f32);
+    assert!(!capture.instances.is_empty());
+    rt.observe_pointer(150., 150.);
+    rt.frame(1.);
+    assert!(rt.help_tooltip().is_none());
+}

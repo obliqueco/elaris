@@ -85,7 +85,7 @@ pub(super) fn profile_picker(
         .on_choose(AppState::pick_space_profile)
         .width(theme.widen(122.0))
         .pill(24.0);
-    if crate::ui::components::menu::native_menus() {
+    if crate::ui::components::menu::native_menus(state) {
         control.build_platform_popup(state, theme)
     } else {
         control.build(state, theme, overlays)

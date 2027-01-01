@@ -161,6 +161,7 @@ pub(in crate::window) struct Host {
     pub(in crate::window) meter: SurfaceMeter,
     /// Before `win`: drops and releases the platform hold (including Wayland `zwp_idle_inhibitor_v1`) before `Win` drops.
     pub(in crate::window) idle_inhibit: crate::platform::idle_inhibit::IdleInhibit,
+    pub(in crate::window) popups: super::popup::Popups,
     pub(in crate::window) win: Option<Win>,
     pub(in crate::window) gpu: Option<(Arc<Gpu>, Renderer)>,
     pub(in crate::window) initial_gpu: Option<Arc<Gpu>>,
@@ -759,6 +760,7 @@ impl Host {
             popup,
             file_dialog,
             app,
+            popups: Default::default(),
             win: None,
             gpu: None, initial_gpu, gpu_pool,
             shown: false,

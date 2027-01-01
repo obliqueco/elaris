@@ -220,6 +220,52 @@ fn assert_isolated_card_pixels(pixels: &Pixels, scale: u32) {
 }
 
 #[test]
+fn external_popup_keeps_hits_and_captures_across_the_owner_edge() {
+    for scale in [1.0, 1.5, 2.0] {
+        let mut rt = Runtime::new(false, |_, _| {
+            el().key("owner").size(120.0, 100.0).clip_soft(0.0)
+                .child(el().key("trigger").absolute(84.0, 20.0).size(16.0, 16.0))
+                .child(el().key("popup").size(60.0, 40.0)
+                    .anchored("trigger", crate::Side::Right, crate::Align::Start, 4.0).popup_window()
+                    .fill(Color::BLACK).shadow(2.0, 4.0, Color::BLACK)
+                    .child(el().key("item").absolute(24.0, 8.0).size(24.0, 24.0)
+                        .raise().fill(Color::WHITE).on_press(|clicked: &mut bool| *clicked = true)))
+        }, (120.0, 100.0), Env::new(true, scale));
+        rt.frame(0.0);
+        assert!(rt.core().popup_panels().is_empty());
+        assert!(!rt.instances.is_empty());
+
+        rt.core_mut().set_popup_bounds(Some([0.0, 0.0, 600.0, 400.0]));
+        rt.frame(1.0 / 60.0);
+        let core = rt.core_mut();
+        let i = core.live_named(None, "popup").unwrap();
+        assert!(core.instances.is_empty(), "neither the panel nor its raised item paints on the owner");
+        let panels = core.popup_panels();
+        assert_eq!(panels.len(), 1);
+        assert_eq!(panels[0].0, "popup");
+        let [x, y, w, h] = panels[0].1;
+        assert!(x < 104.0 && y < 20.0 && w > 60.0 && h > 40.0, "include the shadow");
+        let capture = core.prepare_subtree_capture("popup").unwrap();
+        assert_eq!(capture.origin_px, [x * scale, y * scale]);
+        assert_eq!(capture.size, ((w * scale) as u32, (h * scale) as u32));
+        assert!(core.prepare_subtree_capture("owner").unwrap().instances.is_empty());
+        assert!(core.in_viewport(140.0, 40.0));
+        assert!(core.node_contains(i, 140.0, 40.0));
+        assert!(!core.in_viewport(200.0, 40.0));
+        let pixels = rt.capture_subtree_pixels("popup").unwrap();
+        pixels.with_rgba(|width, _, rgba| {
+            let at = |px: f32| pixel_at(rgba, width, ((px - x) * scale) as u32, ((40.0 - y) * scale) as u32);
+            assert_eq!(at(110.0), [0, 0, 0, 255]);
+            assert_eq!(at(140.0), [255; 4]);
+        }).unwrap();
+        rt.pointer_down(140.0, 40.0);
+        rt.pointer_up(140.0, 40.0);
+        rt.frame(0.016);
+        assert!(rt.state);
+    }
+}
+
+#[test]
 fn subtree_capture_isolates_keyed_element_at_1x_and_2x() {
     for scale in [1.0f32, 2.0f32] {
         let mut rt = Runtime::new((), isolated_scene_view, (200.0, 120.0), Env::new(true, scale));

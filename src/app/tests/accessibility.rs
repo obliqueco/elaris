@@ -946,6 +946,31 @@ fn the_find_count_is_a_polite_live_region_with_a_spoken_name() {
 }
 
 #[test]
+fn custom_menu_dismisses_on_escape_and_window_deactivation() {
+    let mut runtime = scene(AppState::new(Some("example.com")), (900.0, 620.0));
+    runtime.set_full_keyboard_access(true);
+    runtime.update(|_, tx| tx.focus("toolbar-menu", true));
+    runtime.frame(1.0 / 60.0);
+    press(&mut runtime, elaris_ui::Key::Enter, false);
+    runtime.settle_all();
+    assert_eq!(runtime.state.open_dropdown, Some("toolbar-menu"));
+    assert_named("browser menu", &runtime);
+    press(&mut runtime, elaris_ui::Key::Escape, false);
+    runtime.settle_all();
+    assert_eq!(runtime.state.open_dropdown, None);
+    assert_eq!(focused_key(&runtime).as_deref(), Some("toolbar-menu"));
+
+    press(&mut runtime, elaris_ui::Key::Enter, false);
+    runtime.settle_all();
+    assert_eq!(runtime.state.open_dropdown, Some("toolbar-menu"));
+    crate::ui::components::menu::open_submenu(&mut runtime, "toolbar-menu", "More tools");
+    runtime.update(|state, tx| crate::app::on_window_focus(state, false, tx));
+    runtime.settle_all();
+    assert!(runtime.state.open_menu_submenu.is_none());
+    assert!(runtime.state.open_dropdown.is_none());
+}
+
+#[test]
 fn dismissing_the_omnibox_returns_focus_to_the_page() {
     let mut runtime = scene(AppState::new(Some("example.com")), (1280.0, 800.0));
     runtime.on_key = Some(crate::shortcuts::on_key);

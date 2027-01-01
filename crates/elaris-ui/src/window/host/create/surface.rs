@@ -15,6 +15,7 @@ impl Host {
         // made: a DX12 surface takes the window's one DirectComposition target
         // (`Dx12SwapchainKind::DxgiFromVisual`), so the replacement can only be configured once
         // the old swapchain has let go of it.
+        self.popups = Default::default();
         w.alpha = None;
         // A pass made on the device that went with it draws nothing: it goes too.
         w.corners = None;

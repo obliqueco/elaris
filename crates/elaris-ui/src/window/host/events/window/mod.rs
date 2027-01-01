@@ -13,7 +13,11 @@ mod pointer;
 impl Host {
     pub(in crate::window) fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if self.win.as_ref().is_none_or(|w| w.window.id() != id) {
+            self.popup_event(event_loop, id, event);
             return;
+        }
+        if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true)) {
+            self.popups.moved = true;
         }
         // A window replaying `--window-script` takes its pointer from the script alone.
         if crate::window::host::window_script::drops(self.window_script.is_some(), &event) {
@@ -117,7 +121,7 @@ impl Host {
             if !(self.macos_window.launcher && cfg!(target_os = "macos")) { self.set_cover(Cover::System, occluded); }
             return;
         }
-        if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
+        if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true) | WindowEvent::MouseInput { state: winit::event::ElementState::Pressed, .. }) {
             self.placement_watch.mark_dirty();
         }
         if matches!(event, WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. }) { self.sync_origin(); }

@@ -509,6 +509,7 @@ impl Pass {
 /// Measurement capabilities: text/layout caches and virtual geometry only. In particular this
 /// type has no Scene, growth tracks, reveal tracks, draw instances, or mutable app state.
 pub(super) struct Measurement<'a> {
+    pub(super) popup_bounds: Option<[f32; 4]>,
     pub(super) app: &'a dyn ViewDriver,
     pub(super) env: Env,
     pub(super) viewport: (f32, f32),

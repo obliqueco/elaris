@@ -220,6 +220,7 @@ pub(super) fn panel(
         (surface::origin(side, Align::Start), side),
     )
     .anchored_fit(anchor.clone(), side, Align::Start, style.submenu_gap)
+    .popup_window()
     .offset(0.0, if style.context { -style.inset } else { 0.0 })
     .hover_safe_corridor(anchor.clone())
     .on_hover_change(move |state: &mut AppState, inside, tx| {

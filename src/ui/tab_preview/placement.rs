@@ -61,6 +61,7 @@ impl Placement {
     pub(super) fn place(self, card: El) -> El {
         card.w(self.width)
             .anchored_fit(self.key, self.side, Align::Center, self.gap)
+            .popup_window()
             .anchored_unscaled()
     }
 }

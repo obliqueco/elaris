@@ -56,6 +56,7 @@ pub(crate) fn context_menu(
     let current = route.page();
     let window_height = crate::ui::window::size(state)[1];
     let mut menu = with_header(
+        state,
         menu(KEY, el(), Some(point), window_height)
             .native(move |state| state.page_menu.internal_at(id, point))
             .on_close(|state: &mut AppState| state.dismiss_page_menu()),

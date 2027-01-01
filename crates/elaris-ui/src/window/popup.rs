@@ -1,0 +1,235 @@
+//! Owned surfaces for anchored panels. Each panel draws from the owner's live
+//! tree after its frame submits. Only pointer coordinates cross the boundary.
+mod desktop;
+#[cfg(target_os = "linux")]
+mod wayland;
+
+use super::{host::Host, surface};
+use crate::render::{Gpu, Renderer};
+use crate::runtime::{RuntimeCore, SubtreeCapture};
+use std::sync::Arc;
+use winit::event::WindowEvent;
+use winit::event_loop::ActiveEventLoop;
+use winit::window::{Window, WindowId};
+
+#[derive(Default)]
+pub(super) struct Popups {
+    panels: Vec<Panel>,
+    owner: Option<WindowId>,
+    pub(super) dirty: bool,
+    pub(super) moved: bool,
+    failed: bool,
+    scratch: crate::runtime::CaptureScratch,
+}
+
+struct Panel {
+    content: Content,
+    // Drop the GPU surface before releasing its native handles.
+    surface: wgpu::Surface<'static>,
+    window: Native,
+    config: wgpu::SurfaceConfiguration,
+    alpha: Option<crate::render::surface_alpha::AlphaSurface>,
+    target: wgpu::TextureFormat,
+    rect: [i32; 4],
+}
+
+#[derive(PartialEq)]
+enum Content {
+    Element { key: String, passive: bool },
+    Tooltip,
+}
+
+enum Native {
+    Desktop(Arc<Window>),
+    #[cfg(target_os = "linux")]
+    Wayland(Box<wayland::Wayland>),
+}
+
+impl Panel {
+    fn owns(&self, id: WindowId) -> bool {
+        matches!(&self.window, Native::Desktop(w) if w.id() == id)
+    }
+
+    fn new(event_loop: &ActiveEventLoop, owner: &Arc<Window>, gpu: &Gpu, content: Content, rect: [i32; 4], wayland: bool, srgb: bool) -> Option<Self> {
+        let passive = matches!(content, Content::Tooltip | Content::Element { passive: true, .. });
+        let (window, surface) = if wayland {
+            #[cfg(target_os = "linux")]
+            {
+                let panel = wayland::Wayland::new(owner, passive)?;
+                // SAFETY: Panel owns the child and its owner until after surface drops.
+                #[allow(unsafe_code)]
+                let surface = unsafe {
+                    let target = wgpu::SurfaceTargetUnsafe::from_display_and_window(&panel, &panel).ok()?;
+                    gpu.instance.create_surface_unsafe(target).ok()?
+                };
+                (Native::Wayland(Box::new(panel)), surface)
+            }
+            #[cfg(not(target_os = "linux"))]
+            return None;
+        } else {
+            let window = desktop::create(event_loop, owner, rect)?;
+            if passive { window.set_cursor_hittest(false).ok()?; }
+            let surface = gpu.instance.create_surface(window.clone()).ok()?;
+            (Native::Desktop(window), surface)
+        };
+        let (mut config, alpha) = surface::surface_config(&surface, &gpu.adapter, (rect[2] as u32, rect[3] as u32), srgb, wayland)?;
+        if let Some(mode) = alpha { config.alpha_mode = mode; }
+        let target = surface::blend_target(config.format, srgb);
+        let alpha = surface::alpha_pass(gpu, true, &config, target);
+        Some(Self { content, surface, window, config, alpha, target, rect: [0; 4] })
+    }
+
+    fn place(&mut self, owner: &Window, rect: [i32; 4]) -> bool {
+        match &mut self.window {
+            Native::Desktop(window) => self.rect == [0; 4] || desktop::place(window, owner, rect),
+            #[cfg(target_os = "linux")]
+            Native::Wayland(window) => window.show(rect, owner.scale_factor()),
+        }
+    }
+
+    fn draw(&mut self, owner: &Window, gpu: &Gpu, renderer: &mut Renderer, rt: &mut RuntimeCore,
+            capture: &SubtreeCapture, rect: [i32; 4]) -> Option<()> {
+        let first = self.rect == [0; 4];
+        if first || self.rect[2..] != rect[2..] {
+            (self.config.width, self.config.height) = capture.size;
+            surface::configure_checked(&self.surface, gpu, &self.config).ok()?;
+            if let Some(alpha) = &mut self.alpha { alpha.resize(&gpu.device, capture.size); }
+        }
+        #[cfg(target_os = "macos")]
+        let _shown = crate::platform::macos::PresumeShown::new(&self.surface);
+        use wgpu::CurrentSurfaceTexture as Frame;
+        let frame = match self.surface.get_current_texture() {
+            Frame::Success(f) | Frame::Suboptimal(f) => f,
+            _ => return None,
+        };
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.target), ..Default::default() });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        renderer.draw_subtree(&gpu.device, &gpu.queue, &mut rt.images, &mut rt.text.atlas, capture, self.target, self.alpha.as_ref().map_or(&view, |a| &a.view), &mut encoder);
+        if let Some(alpha) = &self.alpha { alpha.draw(&mut encoder, &view); }
+        renderer.submit(&gpu.queue, encoder);
+        gpu.queue.present(frame);
+        if first {
+            match &self.window {
+                Native::Desktop(window) => desktop::reveal(window, owner),
+                #[cfg(target_os = "linux")]
+                Native::Wayland(_) => (),
+            }
+        }
+        self.rect = rect;
+        Some(())
+    }
+}
+
+fn translate(mut event: WindowEvent, [x,y,_,_]: [i32;4]) -> Option<WindowEvent> {
+    let point = match &mut event {
+        WindowEvent::CursorMoved { position, .. } => position,
+        WindowEvent::Touch(t) => &mut t.location,
+        WindowEvent::CursorEntered { .. } | WindowEvent::CursorLeft { .. } |
+        WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => return Some(event),
+        _ => return None,
+    };
+    point.x += f64::from(x);
+    point.y += f64::from(y);
+    Some(event)
+}
+
+impl Popups {
+    pub(super) fn owns(&self, id: WindowId) -> bool {
+        self.panels.iter().any(|p| p.owns(id))
+    }
+
+    fn paint(&mut self, event_loop: &ActiveEventLoop, owner: &Arc<Window>, gpu: &Gpu,
+             renderer: &mut Renderer, rt: &mut RuntimeCore, wayland: bool) -> Option<()> {
+        let panels = rt.popup_panels().into_iter().map(|(key, rect, passive)| {
+            (Content::Element { key, passive }, rect, None)
+        });
+        let tip = rt.popup_tooltip().map(|(rect, capture)| (Content::Tooltip, rect, Some(capture)));
+        let mut old = std::mem::take(&mut self.panels);
+        for (content, [x, y, _, _], tip) in panels.chain(tip) {
+            let capture = match &content {
+                Content::Tooltip => tip?,
+                Content::Element { key, .. } => rt.capture_with_scratch(key, &mut self.scratch).ok()?,
+            };
+            if capture.has_surfaces { return None; }
+            let s = rt.window_scale();
+            let rect = [(x*s).round() as i32, (y*s).round() as i32, capture.size.0 as i32, capture.size.1 as i32];
+            let mut panel = if let Some(i) = old.iter().position(|p| p.content == content && p.target == surface::blend_target(p.config.format, capture.srgb_blend)) {
+                old.remove(i)
+            } else {
+                Panel::new(event_loop, owner, gpu, content, rect, wayland, capture.srgb_blend)?
+            };
+            if (panel.rect != rect || self.moved) && !panel.place(owner, rect) { return None; }
+            panel.draw(owner, gpu, renderer, rt, &capture, rect)?;
+            self.scratch.recycle(capture);
+            self.panels.push(panel);
+        }
+        Some(())
+    }
+}
+
+impl Host {
+    pub(in crate::window) fn popup_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(panel) = self.popups.panels.iter().find(|p| p.owns(id)) else { return };
+        if let Some(event) = translate(event, panel.rect)
+            && let Some(owner) = self.popups.owner {
+            self.handle_window_event(event_loop, owner, event);
+        }
+    }
+
+    pub(in crate::window) fn sync_popups(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(win) = self.win.as_ref().filter(|_| self.life.shown() && self.gpu.is_some()) else {
+            self.popups = Popups::default();
+            self.app.rt_mut().set_popup_bounds(None);
+            return;
+        };
+        let owner = win.window.clone();
+        if self.popups.owner != Some(owner.id()) {
+            self.popups = Popups { owner: Some(owner.id()), moved: true, ..Default::default() };
+        }
+        if self.popups.failed {
+            // Keep this interaction stable, then retry on the next popup. A transient
+            // swapchain failure must not disable popups for the lifetime of the window.
+            if !self.popups.dirty { return; }
+            self.popups.dirty = false;
+            let rt = self.app.rt_mut();
+            if rt.help_tooltip().is_some() || rt.has_popup_anchor() { return; }
+            self.popups.failed = false;
+            self.popups.moved = true;
+        }
+        #[cfg(target_os = "linux")]
+        if self.wayland {
+            let mut events = Vec::new();
+            for panel in &mut self.popups.panels {
+                if let Native::Wayland(w) = &mut panel.window {
+                    events.extend(w.poll().into_iter().filter_map(|e| translate(e, panel.rect)));
+                }
+            }
+            for event in events {
+                self.handle_window_event(event_loop, owner.id(), event);
+            }
+        }
+        let Some((gpu, renderer)) = &mut self.gpu else { return };
+        let rt = self.app.rt_mut();
+        if self.popups.moved || (self.popups.panels.is_empty() && !rt.paint.popup_rects.is_empty()) {
+            let bounds = if self.wayland {
+                // Wayland does not disclose the toplevel's global position.
+                let size = owner.inner_size().to_logical::<f32>(owner.scale_factor());
+                owner.current_monitor().or_else(|| owner.available_monitors().next()).map(|screen| {
+                    let area = screen.size().to_logical::<f32>(owner.scale_factor());
+                    [0.0, 0.0, area.width.max(size.width), area.height.max(size.height)]
+                })
+            } else { desktop::bounds(&owner) };
+            if rt.set_popup_bounds(bounds) { owner.request_redraw(); }
+        }
+        if (self.popups.dirty || self.popups.moved)
+            && self.popups.paint(event_loop, &owner, gpu, renderer, rt, self.wayland).is_none() {
+            eprintln!("rune: popup surface unavailable, keeping panels in the window");
+            self.popups.panels.clear();
+            self.popups.failed = true;
+            rt.set_popup_bounds(None);
+            owner.request_redraw();
+        }
+        self.popups.dirty = false;
+        self.popups.moved = false;
+    }
+}

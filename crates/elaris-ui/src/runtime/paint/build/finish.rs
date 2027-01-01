@@ -153,6 +153,7 @@ impl RuntimeCore {
         self.paint.self_origin_delta.clear();
         self.paint.offset_snap_now.clear();
         self.paint.inh_scratch.resize(n_nodes, Inh::default());
+        self.paint.popup_rects.clear();
         self.paint.drawn.clear();
         self.paint.drawn.resize(n_nodes, [0.0; 4]);
         self.paint.drawn_scale.clear();
@@ -410,6 +411,7 @@ impl RuntimeCore {
             });
             let cold_idx = self.paint.store_inh_cold(parent_cold, next_cold);
             self.paint.inh_scratch[i] = Inh {
+                popup: pinh.popup,
                 covers_native: self.instances.len() > paint_start || self.surfaces.len() > surface_start,
                 opacity: effective_opacity,
                 paint_opacity: o,

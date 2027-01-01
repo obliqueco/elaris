@@ -175,6 +175,7 @@ const MARGIN: f32 = 8.0;
 /// (x0, y0, x1, y1), flipped to the opposite side and alignment when it doesn't fit, then kept
 /// 8 points inside `bounds`. Returns `(x, y, resolved_side, resolved_align)`.
 pub(crate) fn anchor_position(a: &Anchor, t: [f32; 4], size: (f32, f32), bounds: [f32; 4]) -> (f32, f32, Side, Align) {
+    let bounds = a.popup_bounds.unwrap_or(bounds);
     debug_assert!(t.iter().all(|v| v.is_finite()), "anchor_position called with non-finite target {t:?}");
     debug_assert!(bounds.iter().all(|v| v.is_finite()), "anchor_position called with non-finite bounds {bounds:?}");
     let (w, h) = size;
@@ -320,6 +321,25 @@ pub(super) fn resolved_placement(
     (side, align)
 }
 
+impl RuntimeCore {
+    pub(crate) fn has_popup_anchor(&self) -> bool {
+        self.tree.nodes.iter().any(|n| n.above.as_ref().is_some_and(|a| a.popup))
+    }
+
+    pub(crate) fn set_popup_bounds(&mut self, bounds: Option<[f32; 4]>) -> bool {
+        if self.host.popup_bounds == bounds { return false; }
+        self.host.popup_bounds = bounds;
+        let active = self.has_popup_anchor();
+        self.commit.relayout |= active;
+        active
+    }
+
+    pub(in crate::runtime) fn popup_bounds(&self) -> Option<[f32; 4]> {
+        let [x, y, w, h] = self.host.popup_bounds?;
+        Some([x, y, x + w, y + h].map(|p| p / self.host.zoom.k))
+    }
+}
+
 impl Measurement<'_> {
     /// Places every node from `taffy`'s layout: ids, local and window rects, insets, and
     /// anchored overlays beside their anchors.
@@ -348,6 +368,10 @@ impl Measurement<'_> {
             let mut x = px + l.x;
             let mut y = py + l.y;
             let mut resolved = true;
+            let eligible = nodes[i].key.is_some() && nodes[i].above_boundary.is_none();
+            if nodes[i].above.is_some() && let Some(a) = nodes[i].cold_mut().above.as_mut() {
+                a.popup_bounds = if a.popup && eligible { self.popup_bounds } else { None };
+            }
             if let Some(a) = &nodes[i].above {
                 if let Some(j) = anchor_index(nodes, i, a) {
                     let b = boundary_index(nodes, i);
@@ -458,7 +482,7 @@ impl Measurement<'_> {
             // It draws `k` times its layout size beside where the anchor draws.
             let k = inherited_zoom(nodes, i, &|m: &Node| m.static_scale).max(MIN_ZOOM);
             let target = if k == 1.0 { target } else { zoomed_rect(nodes, self.scrolls, self.virtuals, j, target, self.viewport) };
-            let bounds = anchor_bounds_zoomed(nodes, self.scrolls, self.virtuals, b, self.viewport);
+            let bounds = a.popup_bounds.unwrap_or_else(|| anchor_bounds_zoomed(nodes, self.scrolls, self.virtuals, b, self.viewport));
             let zoomed;
             let a = if k == 1.0 { a } else { zoomed = zoomed_gap(a, k); &zoomed };
             let vertical = matches!(a.side, Side::Top | Side::Bottom);

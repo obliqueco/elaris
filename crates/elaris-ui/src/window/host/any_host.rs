@@ -19,7 +19,7 @@ use crate::window::{AnyHost, WakeEvent};
 
 impl AnyHost for Host {
     fn owns(&self, id: WindowId) -> bool {
-        self.win.as_ref().is_some_and(|w| w.window.id() == id)
+        self.win.as_ref().is_some_and(|w| w.window.id() == id) || self.popups.owns(id)
     }
     fn has_live_wayland_layer(&self) -> bool {
         #[cfg(all(unix, not(target_os = "macos")))]
@@ -174,6 +174,7 @@ impl AnyHost for Host {
         // protocol order while leaving `self.gpu` and `self.app` untouched for fast exit.
         #[cfg(all(unix, not(target_os = "macos")))]
         if self.wayland {
+            self.popups = Default::default();
             self.idle_inhibit.release();
             self.flush_wayland_external_links(None);
             self.notify_window_released();
@@ -578,6 +579,7 @@ impl Host {
         if self.poll_gpu_loss() { return false; }
         if self.idle_geometry(event_loop) { return false; }
         if self.idle_placement(event_loop) { return false; }
+        self.sync_popups(event_loop);
         #[cfg(target_os = "macos")]
         {
             self.fn_key(Some(event_loop));

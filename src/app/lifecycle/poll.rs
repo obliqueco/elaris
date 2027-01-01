@@ -744,7 +744,7 @@ fn apply_page_updates(state: &mut AppState, polled: &mut Polled, tx: &mut Tx) {
         if !state.omnibox.open && state.receive_page_menu(id, menu, tx) {
             if state.page_menu.has_page_actions() {
                 state.browser.check_reader(id);
-                if crate::ui::components::menu::native_menus()
+                if crate::ui::components::menu::native_menus(state)
                     && state.browser.tab(id).is_some_and(Tab::checking_reader)
                 {
                     let deadline = tx.clock() + 0.100;

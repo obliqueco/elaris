@@ -6,6 +6,7 @@ use super::*;
 /// frame/title/fit/minimize requests, popups, file dialogs, open-URL requests, accessibility and
 /// web page bands.
 pub(crate) struct HostState {
+    pub(in crate::runtime) popup_bounds: Option<[f32; 4]>,
     /// The view's UI zoom and the window it applies to (`Cx::zoom`).
     pub(in crate::runtime) zoom: zoom::Zoom,
     pub(in crate::runtime) titlebar: titlebar::Titlebar,
@@ -239,6 +240,7 @@ impl HostState {
             web_automation: false,
             window_origin: (0.0, 0.0),
             window_pixels: None,
+            popup_bounds: None,
             window_focused: None,
             window_resting: false,
             window_frame: None,

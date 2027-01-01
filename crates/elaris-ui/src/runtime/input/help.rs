@@ -46,6 +46,7 @@ impl TargetRef<'_> {
 #[derive(Default)]
 pub(in crate::runtime) struct HelpState {
     state: Tip,
+    popup: Option<([f32; 4], SubtreeCapture)>,
     /// The tooltip showing this frame: its text and box in points.
     tip: Option<(String, [f32; 4])>,
     /// The open tooltip as it last drew, for its fade out.
@@ -376,8 +377,13 @@ impl RuntimeCore {
         parts
     }
 
+    pub(crate) fn popup_tooltip(&mut self) -> Option<([f32; 4], SubtreeCapture)> {
+        self.pointer.help.popup.take()
+    }
+
     /// After `build`'s hits: track the rest, show or hide the tooltip and draw it.
     pub(in crate::runtime) fn update_help(&mut self) {
+        self.pointer.help.popup = None;
         self.pointer.help.regions.clear();
         if self.pointer.native_help(self.commit.defaults.help.is_some()) {
             // Nothing behind a modal, and only where nothing else is drawn over the element.
@@ -503,8 +509,10 @@ impl RuntimeCore {
         let key = look.key;
         let [pad_x, pad_y] = look.padding;
         let (vw, vh) = self.viewport;
+        let [left_edge, top_edge, right_edge, bottom_edge] = self.popup_bounds().unwrap_or([0., 0., vw, vh]);
+        let first = self.instances.len();
         let margin = look.margin;
-        let room_w = vw - 2.0 * margin - 2.0 * pad_x;
+        let room_w = right_edge - left_edge - 2.0 * margin - 2.0 * pad_x;
         let mut wrap = look.max_w.unwrap_or(room_w).max(1.0);
         let mut options = crate::text::RichLayoutOptions::new();
         let mut band_end = f32::INFINITY;
@@ -541,7 +549,7 @@ impl RuntimeCore {
             let (mut tw, mut th) = if words.is_empty() { (0.0, 0.0) } else { ((layout.full_width() / s).ceil(), (layout.height() / s).ceil()) };
             if d.plain_pointer {
                 tw = tw.min(wrap);
-                let room_h = vh - 2.0 * margin - 2.0 * pad_y;
+                let room_h = bottom_edge - top_edge - 2.0 * margin - 2.0 * pad_y;
                 if th > room_h {
                     let last = layout.lines().take_while(|l| l.metrics().block_max_coord <= room_h * s).last()?;
                     th = last.metrics().block_max_coord / s;
@@ -570,7 +578,7 @@ impl RuntimeCore {
             // other way round (`placement="right"` / `"left"`).
             side @ (crate::Side::Left | crate::Side::Right) => {
                 let (left, right) = (e[0] - over - w, e[2] + over);
-                let (fits_left, fits_right) = (left >= margin, right + w <= vw - margin);
+                let (fits_left, fits_right) = (left >= left_edge + margin, right + w <= right_edge - margin);
                 let on_left = if side == crate::Side::Left { fits_left || !fits_right } else { fits_left && !fits_right };
                 let (x, placed) = if on_left { (left, crate::Side::Left) } else { (right, crate::Side::Right) };
                 (x, (e[1] + e[3] - h) * 0.5, placed)
@@ -580,12 +588,12 @@ impl RuntimeCore {
                 let above_over = e[1] - over - h;
                 let above_below = e[1] - below - h;
                 let (y, placed) = if side == crate::Side::Top {
-                    if above_over >= margin || below_y + h > vh - margin {
+                    if above_over >= top_edge + margin || below_y + h > bottom_edge - margin {
                         (above_over, crate::Side::Top)
                     } else {
                         (below_y, crate::Side::Bottom)
                     }
-                } else if below_y + h > vh - margin && above_below >= margin {
+                } else if below_y + h > bottom_edge - margin && above_below >= top_edge + margin {
                     (above_below, crate::Side::Top)
                 } else {
                     (below_y, crate::Side::Bottom)
@@ -593,8 +601,8 @@ impl RuntimeCore {
                 ((e[0] + e[2] - w) * 0.5, y, placed)
             }
         };
-        let x = x.clamp(margin, (vw - w - margin).max(margin));
-        let y = y.clamp(margin, (vh - h - margin).max(margin));
+        let x = x.clamp(left_edge + margin, (right_edge - w - margin).max(left_edge + margin));
+        let y = y.clamp(top_edge + margin, (bottom_edge - h - margin).max(top_edge + margin));
         let full = [x * s, y * s, w * s, h * s].map(|v| v.round());
         // Scales about the middle of the edge facing the element (Kobalte's transform origin).
         let (k, alpha) = (d.scale, d.alpha);
@@ -724,6 +732,24 @@ impl RuntimeCore {
                 at += (cw + key.gap) * s;
             }
             top += (row.ch + look.row_gap) * s;
+        }
+        if self.popup_bounds().is_some() && (x < 0. || y < 0. || x + w > vw || y + h > vh || !self.paint.popup_rects.is_empty()) {
+            let pad = (look.shadows.iter().flatten().map(|sh| {
+                sh.x.abs().max(sh.y.abs()) + sh.blur * 1.5 + sh.spread
+            }).fold(look.arrow, f32::max) * s).ceil();
+            let rect = [full[0] - pad, full[1] - pad, full[2] + 2.*pad, full[3] + 2.*pad];
+            let mut instances = self.instances.split_off(first);
+            for inst in &mut instances { inst.translate(-rect[0], -rect[1]); }
+            self.pointer.help.popup = Some((rect.map(|v| v / self.window_scale()), SubtreeCapture {
+                instances,
+                size: (rect[2] as u32, rect[3] as u32),
+                #[cfg(any(test, target_os = "macos"))]
+                origin_px: [rect[0], rect[1]],
+                srgb_blend: srgb,
+                fade_stops: self.fade_stops(),
+                font_smoothing: self.text.font_smoothing(),
+                has_surfaces: false,
+            }));
         }
         Some([x, y, w, h])
     }

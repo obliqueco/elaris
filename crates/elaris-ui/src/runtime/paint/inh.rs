@@ -54,6 +54,7 @@ pub(in crate::runtime) struct Inh {
     pub(in crate::runtime) scale_motion: ScaleMotion,
     /// Packed inherited boolean flags.
     pub(in crate::runtime) flags: u8,
+    pub(in crate::runtime) popup: bool,
     pub(in crate::runtime) covers_native: bool,
 }
 
@@ -76,6 +77,7 @@ impl Default for Inh {
             rigid: [0.0; 2],
             scale_motion: ScaleMotion::Still,
             flags: 0,
+            popup: false,
             covers_native: false,
         }
     }

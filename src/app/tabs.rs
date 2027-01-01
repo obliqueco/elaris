@@ -527,6 +527,10 @@ impl super::AppState {
     fn close_page_ui(&mut self) {
         self.cancel_shields_picker();
         self.site_permissions_open = false;
+        self.dismiss_page_menus();
+    }
+
+    pub(super) fn dismiss_page_menus(&mut self) {
         self.dismiss_page_menu();
         self.dismiss_navigation_menu();
         self.reload_menu = None;

@@ -23,6 +23,8 @@ pub struct Anchor {
     pub unscaled: bool,
     /// [`El::anchored_round`]: at whole points.
     pub round: bool,
+    pub(crate) popup: bool,
+    pub(crate) popup_bounds: Option<[f32; 4]>,
 }
 
 impl El {
@@ -44,7 +46,7 @@ impl El {
     pub fn anchored(mut self, key: impl Into<String>, side: Side, align: Align, gap: f32) -> Self {
         self.style.set_position_absolute();
         let cold = self.cold_mut();
-        cold.above = Some(Anchor { key: key.into(), side, align, gap, fit: false, unscaled: false, round: false });
+        cold.above = Some(Anchor { key: key.into(), side, align, gap, fit: false, unscaled: false, round: false, popup: false, popup_bounds: None });
         cold.above_boundary = None;
         self
     }
@@ -62,6 +64,15 @@ impl El {
             a.fit = true;
         }
         e
+    }
+    /// Present this keyed, anchored panel in an owned window. Placement uses the
+    /// display work area. Input, focus and accessibility stay in the owner's tree.
+    /// Without a popup host, or with an explicit boundary, it stays in the view.
+    pub fn popup_window(mut self) -> Self {
+        if let Some(a) = self.cold.get_mut_if_some().and_then(|c| c.above.as_mut()) {
+            a.popup = true;
+        }
+        self
     }
     /// Keep this [`El::anchored`] overlay at window scale instead of its anchor's zoom, for an
     /// overlay that zooms its own content (or must not zoom). Call it after `anchored`.
@@ -126,7 +137,7 @@ pub fn anchor_rect(trigger: [f32; 4], size: (f32, f32), side: Side, align: Align
 /// assert_eq!(r, [120.0, 100.0, 376.0, 180.0]);
 /// ```
 pub fn anchor_rect_in(trigger: [f32; 4], size: (f32, f32), side: Side, align: Align, gap: f32, bounds: [f32; 4]) -> [f32; 4] {
-    let a = Anchor { key: String::new(), side, align, gap, fit: false, unscaled: false, round: false };
+    let a = Anchor { key: String::new(), side, align, gap, fit: false, unscaled: false, round: false, popup: false, popup_bounds: None };
     let (x, y, _, _) = crate::runtime::anchor_position(&a, trigger, size, bounds);
     [x, y, x + size.0, y + size.1]
 }

@@ -243,7 +243,7 @@ Each page has one route and one renderer:
 3. Register it in `page` in `src/ui/internal/mod.rs`. The match is exhaustive, so a route
    without a renderer does not compile. List any `PageAction`s the page offers there too.
 
-Right-clicking an internal page opens a native context menu (`src/ui/internal/menu.rs`): Back and
+Right-clicking an internal page opens the shared context menu (`src/ui/internal/menu.rs`) with Back and
 Forward when available, the page's actions, Copy Page Address, and links to the other internal
 pages. It shares the web page menu's key, hover highlight and dismissal.
 
@@ -427,13 +427,13 @@ Point-anchored context menus choose
 the side that fits, or the side with more room when the menu must scroll. Reduced motion removes
 the movement and stagger.
 
-On macOS the tab, bookmarks bar, web page and internal page context menus are the system's own
-`NSMenu`, through Elaris UI's `Tx::popup_menu`. A menu opts in with `.native()` and keeps one builder: the
-rows become native items, the page header's Back, Forward and Reload become rows, group labels
-become disabled rows, icons with an SF Symbol keep one, and shortcuts become key equivalents.
-Dismissing it runs `on_close`.
-Tests and the `linux-ui` preview keep the in-window panel described here, as do Linux and the
-other menus, popovers and dropdowns.
+The shared panel uses [owned popup surfaces](native-surfaces.md#anchored-panels) for menus,
+submenus, dropdowns and popovers. Keep their controls in the browser tree so a submenu can
+anchor to a row, follow hover and return keyboard focus to its trigger across a window edge.
+With a screen reader active on macOS or Windows, point menus that opt in with `.native()`
+use the system menu through `Tx::popup_menu`. The page header's Back, Forward and Reload
+become rows, group labels become disabled rows and shortcuts become key equivalents.
+Dismissal runs the same `on_close` handler.
 
 Rows take a `.animated(..)` icon that plays its motion while hovered, such as copy, plus,
 history, back and forward from `animated_icon.rs`. An item with an icon reserves the same icon

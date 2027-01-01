@@ -326,6 +326,7 @@ impl RuntimeCore {
             return contains(shown, ux, uy);
         }
         let r = self.drawn_edges(i);
+        if self.tree.nodes[i].above.as_ref().is_some_and(|a| a.popup_bounds.is_some()) { return contains(r, x, y); }
         let c = self.tree.nodes[i].parent.and_then(|p| self.paint.inh_scratch.get(p)).map_or(NO_CLIP, |h| h.clip).map(|v| v / self.env.scale);
         let shown = intersect(r, c);
         contains(shown, x, y)
@@ -634,6 +635,7 @@ impl RuntimeCore {
 
     pub(in crate::runtime) fn in_viewport(&self, x: f32, y: f32) -> bool {
         contains([0.0, 0.0, self.viewport.0, self.viewport.1], x, y)
+            || self.paint.popup_rects.iter().any(|&(_, rect)| contains(rect, x * self.env.scale, y * self.env.scale))
     }
 
     pub(in crate::runtime) fn register_node_hits(

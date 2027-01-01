@@ -869,7 +869,7 @@ fn same_inherited(painted: (&Inh, &InhCold), copied: (&Inh, &InhCold), seen: boo
     let near2 = |a: [f32; 2], b: [f32; 2]| near(a[0], b[0]) && near(a[1], b[1]);
     let near4 = |a: [f32; 4], b: [f32; 4]| (0..4).all(|e| near(a[e], b[e]));
     // Every field by name, so a new one can't be left out.
-    let Inh { opacity, paint_opacity, hit_opacity, scale, dx, dy, clip, paint_clip, group, mark, turn, cold: _, rigid, scale_motion, flags, covers_native } = *painted.0;
+    let Inh { opacity, paint_opacity, hit_opacity, scale, dx, dy, clip, paint_clip, group, mark, turn, cold: _, rigid, scale_motion, flags, popup, covers_native } = *painted.0;
     let b = copied.0;
     let InhCold {
         first_fade, fade, fade_origin, paint_fade, paint_fade_origin, rounded, outer, anchor, anchor_to, blur,
@@ -882,7 +882,7 @@ fn same_inherited(painted: (&Inh, &InhCold), copied: (&Inh, &InhCold), seen: boo
         (a, b) => a.is_none() && b.is_none(),
     };
     (opacity, paint_opacity, hit_opacity, scale, group) == (b.opacity, b.paint_opacity, b.hit_opacity, b.scale, b.group)
-        && (mark, turn, flags, covers_native) == (b.mark, b.turn, b.flags, b.covers_native)
+        && (mark, turn, flags, popup, covers_native) == (b.mark, b.turn, b.flags, b.popup, b.covers_native)
         && scale_motion == b.scale_motion
         && near(dx, b.dx) && near(dy, b.dy) && near2(rigid, b.rigid)
         && near4(clip, b.clip) && near4(paint_clip, b.paint_clip)

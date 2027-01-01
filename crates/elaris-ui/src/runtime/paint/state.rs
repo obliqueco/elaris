@@ -109,6 +109,8 @@ pub(crate) struct PaintState {
     pub(super) order_lifted_pos: Vec<u32>,
     pub(super) order_base_rank: Vec<usize>,
     pub(super) order_above: Vec<usize>,
+    /// External roots in paint order and their capture edges in owner device pixels.
+    pub(crate) popup_rects: Vec<(usize, [f32; 4])>,
     /// Last resolved `(target_rect, zoom)` per anchored overlay node id, so an exiting overlay
     /// holds its position if its anchor unmounts mid-exit instead of snapping to `(0, 0)`.
     pub(in crate::runtime) last_anchor_targets: HashMap<NodeId, ([f32; 4], f32, [f32; 4])>,
@@ -240,6 +242,7 @@ impl PaintState {
             order_lifted_pos: Vec::new(),
             order_base_rank: Vec::new(),
             order_above: Vec::new(),
+            popup_rects: Vec::new(),
             last_anchor_targets: HashMap::default(),
             unresolved_anchor_warnings: HashSet::default(),
             dissolve_scratch: Vec::new(),

@@ -71,6 +71,7 @@ impl RuntimeCore {
         let hold_windows = self.checking_live_only();
         self.tree.nodes_changed();
         let m = Measurement {
+            popup_bounds: self.popup_bounds(),
             app,
             env: self.env,
             viewport: self.viewport,

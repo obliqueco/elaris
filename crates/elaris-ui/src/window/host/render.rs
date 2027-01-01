@@ -837,6 +837,7 @@ pub(super) fn submit_and_present_window(
         if let Some(shadow) = &l.native.shadow { shadow.presented(); }
         renderer.warm_effects(&gpu.device);
         submit_gpu_subtree_captures(host);
+        host.popups.dirty = true;
     } else {
         host.subtree_readbacks.fail_all(host.app.rt_mut(), "GPU device lost");
     }

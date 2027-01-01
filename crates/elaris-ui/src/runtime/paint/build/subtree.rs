@@ -28,7 +28,6 @@ pub(crate) struct CaptureScratch {
     instances: Vec<Instance>,
 }
 
-#[cfg(target_os = "macos")]
 impl CaptureScratch {
     pub(crate) fn recycle(&mut self, mut capture: SubtreeCapture) {
         capture.instances.clear();
@@ -102,13 +101,14 @@ fn collect_subtree_order(
 /// Computes the isolated parent inheritance for `root_idx`: preserves ancestor scale, hover-group
 /// and press state, and layout offsets, while clearing ancestor clips, fades, blur, opacity
 /// isolation, cache flags, and turns so the subtree renders cleanly on its own.
-fn isolated_root_inh(core: &RuntimeCore, root_idx: usize) -> (Inh, InhCold) {
+pub(super) fn isolated_root_inh(core: &RuntimeCore, root_idx: usize) -> (Inh, InhCold) {
     let mut pinh = core.tree.nodes[root_idx]
         .parent
         .and_then(|pr| core.paint.inh_scratch.get(pr).copied())
         .unwrap_or_else(|| core.root_inh());
     let mut pcold = *core.paint.inh_cold_of(&pinh);
     (pinh.opacity, pinh.paint_opacity, pinh.hit_opacity, pinh.clip, pinh.paint_clip, pinh.turn) = (1.0, 1.0, 1.0, NO_CLIP, NO_CLIP, 0);
+    pinh.popup = false;
     pinh.set_in_cache(false); pinh.set_skip_paint(false); pinh.set_anchor_hidden(false);
     (pcold.first_fade, pcold.fade, pcold.fade_origin, pcold.paint_fade, pcold.paint_fade_origin) = (1.0, [0.0; 4], NO_CLIP, [0.0; 4], NO_CLIP);
     (pcold.rounded, pcold.outer, pcold.blur, pcold.snap_parent) = (None, None, 0.0, None);
@@ -226,6 +226,16 @@ impl RuntimeCore {
         }
     }
 
+    /// Mounted popup surfaces in paint order, including shadow padding, in owner points.
+    pub(crate) fn popup_panels(&self) -> Vec<(String, [f32; 4], bool)> {
+        let s = self.window_scale();
+        self.paint.popup_rects.iter().filter_map(|&(i, [x, y, right, bottom])| {
+            let key = self.tree.nodes.get(i)?.key.as_ref()?;
+            if self.subtree_exiting(i) || self.subtree_unmounted(i) { return None; }
+            Some((key.clone(), [x / s, y / s, (right - x) / s, (bottom - y) / s], self.tree.nodes[i].inert))
+        }).collect()
+    }
+
     /// Extracts an isolated, origin-translated `SubtreeCapture` for the live mounted element
     /// matching `key` without disturbing the live frame's instances, hit regions, caches, or
     /// paint-reuse state.
@@ -242,6 +252,12 @@ impl RuntimeCore {
         };
         let CaptureScratch { order, saved, instances } = scratch;
         self.fill_capture_order(root_idx, order);
+        // A nested popup has its own surface, even when capturing its parent.
+        for &(popup, _) in &self.paint.popup_rects {
+            if popup != root_idx && self.tree.is_descendant(popup, root_idx) {
+                order.retain(|&i| !self.tree.is_descendant(i, popup));
+            }
+        }
         if order.is_empty() {
             return Err(format!("no mounted element with key {key:?}"));
         }
@@ -362,6 +378,7 @@ impl RuntimeCore {
         let mut origin_px = [0.0f32; 2];
         let mut target_size = (0u32, 0u32);
         let mut vp = NO_CLIP;
+        let popup = self.paint.popup_rects.iter().find(|(i, _)| *i == root_idx).map(|&(_, rect)| rect);
 
         for (pos, &i) in order.iter().enumerate() {
             let is_root = i == root_idx;
@@ -440,7 +457,7 @@ impl RuntimeCore {
             pinh.dy += self.paint.row_dy.get(i).copied().unwrap_or(0.0);
             pinh.grow_rigid(self.paint.row_dy.get(i).copied().unwrap_or(0.0));
 
-            if !is_root && let Some(a) = self.tree.nodes[i].above.as_ref() {
+            if (!is_root || popup.is_some()) && let Some(a) = self.tree.nodes[i].above.as_ref() {
                 if let Some(j) = anchor_index_live_in(
                     &self.tree.nodes,
                     self.tree.key_index_for(&self.tree.nodes, self.commit.commit_gen()),
@@ -655,10 +672,9 @@ impl RuntimeCore {
                 screen_r = t.bbox(screen_r);
             }
             if is_root {
-                let x0 = screen_r[0].floor();
-                let y0 = screen_r[1].floor();
-                let x1 = screen_r[2].ceil();
-                let y1 = screen_r[3].ceil();
+                let [x0, y0, x1, y1] = popup.unwrap_or_else(|| [
+                    screen_r[0].floor(), screen_r[1].floor(), screen_r[2].ceil(), screen_r[3].ceil(),
+                ]);
                 let w_f = (x1 - x0).max(0.0);
                 let h_f = (y1 - y0).max(0.0);
                 if !w_f.is_finite() || !h_f.is_finite() || w_f < 1.0 || h_f < 1.0 {
@@ -911,6 +927,7 @@ impl RuntimeCore {
             (next_cold.cover, next_cold.pressed, next_cold.press_to, next_cold.snap_parent) = (cover_offset, pressed, press_to, None);
             let cold_idx = self.paint.store_inh_cold(if is_root { 0 } else { parent_cold }, next_cold);
             self.paint.inh_scratch[i] = Inh {
+                popup: false,
                 covers_native: false,
                 opacity: effective_opacity,
                 paint_opacity: o,

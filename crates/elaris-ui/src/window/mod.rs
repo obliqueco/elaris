@@ -56,6 +56,7 @@ mod panic_trap;
 pub(crate) mod placement;
 mod pointer_dispatch;
 mod pointer_lock;
+mod popup;
 mod resize_sync;
 pub(crate) mod retire;
 mod session_lock;

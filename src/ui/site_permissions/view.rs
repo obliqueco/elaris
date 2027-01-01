@@ -59,6 +59,7 @@ pub(crate) fn view(
                 theme::MENU_BACKDROP_BLUR,
                 design::OUTER_RADIUS,
             )
-            .anchored_fit("site-controls", Side::Bottom, Align::Center, 7.0),
+            .anchored_fit("site-controls", Side::Bottom, Align::Center, 7.0)
+            .popup_window(),
     );
 }

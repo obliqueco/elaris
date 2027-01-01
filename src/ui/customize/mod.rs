@@ -181,7 +181,11 @@ pub(crate) fn view(
     )
     .label("Customize this space");
     layer.push(scrim);
-    layer.push(panel.anchored_fit("customize-point", side, align, gap));
+    layer.push(
+        panel
+            .anchored_fit("customize-point", side, align, gap)
+            .popup_window(),
+    );
 }
 
 pub(crate) fn panel<S: 'static>(

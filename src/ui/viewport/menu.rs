@@ -252,8 +252,14 @@ fn item(id: TabId, label: &str, action: impl Fn(&mut AppState, &mut Tx) + 'stati
 
 /// Adds the page's mark, title and host above `menu`'s rows, and Back, Forward and Reload
 /// buttons leading them. A platform menu has no band, so it leads with the three as rows.
-pub(crate) fn with_header(menu: Menu, tab: &Tab, theme: &Theme, back: bool) -> Menu {
-    if native_menus() {
+pub(crate) fn with_header(
+    state: &AppState,
+    menu: Menu,
+    tab: &Tab,
+    theme: &Theme,
+    back: bool,
+) -> Menu {
+    if native_menus(state) {
         let id = tab.id();
         return menu
             .item(item(id, "Back", move |s, _| s.browser.go_back(id)).disabled(!back))
@@ -533,7 +539,7 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
             menu = menu.item(item(id, "Copy Original Link", move |_, tx| tx.copy(&url)));
         }
     } else if page_actions {
-        menu = with_header(menu, tab, theme, state.browser.can_go_back(tab))
+        menu = with_header(state, menu, tab, theme, state.browser.can_go_back(tab))
             .separator()
             .item(item(id, "Reload Without Cache", move |s, _| {
                 s.browser.reload_bypassing_cache(id)
@@ -631,7 +637,7 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
             menu = page_style(menu.separator(), state, id);
         }
     }
-    menu = extensions::add(menu, id, &info.extensions, native_menus());
+    menu = extensions::add(menu, id, &info.extensions, native_menus(state));
     let inspect = info.can_inspect_element && !state.is_mini();
     if page_actions || inspect {
         menu = menu.separator();

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Context menus drawn by the platform. A menu built for a point shows as the system's own
-//! menu where the platform has one (macOS), and as the in-window panel everywhere else.
+//! System context menus for screen readers on platforms with native menu support.
 //!
 //! A view cannot open a menu, so [`Menu::build`](super::Menu::build) queues the request and
 //! [`present`], which runs where a `Tx` is at hand, shows it. Choosing a row, or dismissing the
@@ -15,16 +14,12 @@ use super::item::Select;
 use super::{Close, Current, Entry};
 use crate::app::AppState;
 
-/// Whether context menus are the platform's. The previewed Linux layout keeps the in-window
-/// panel, and so do tests, which can inspect it, except inside [`forced`].
-#[cfg(not(test))]
-pub(crate) fn enabled() -> bool {
-    cfg!(all(target_os = "macos", not(elaris_ui = "linux"))) && elaris_ui::popup_menu_supported()
-}
-
-#[cfg(test)]
-pub(crate) fn enabled() -> bool {
-    FORCED.get()
+pub(crate) fn enabled(state: &AppState) -> bool {
+    #[cfg(test)]
+    if FORCED.get() {
+        return true;
+    }
+    state.native_menus.screen_reader.get() && elaris_ui::popup_menu_supported()
 }
 
 struct Request {
@@ -77,6 +72,7 @@ impl Answer {
 /// hence the cells.
 #[derive(Default)]
 pub(crate) struct NativeMenus {
+    pub(crate) screen_reader: Cell<bool>,
     pending: RefCell<Option<Request>>,
     /// The platform menu tracks the pointer until it closes, and the view draws meanwhile.
     showing: Cell<bool>,
@@ -118,6 +114,11 @@ pub(super) fn request(
 /// waiting, so the poll asks to run again once the view has drawn, rather than on the next input.
 pub(crate) fn present(state: &AppState, tx: &mut Tx, open: bool) {
     let menus = &state.native_menus;
+    if !enabled(state) {
+        menus.pending.take();
+        menus.waits.set(0);
+        return;
+    }
     let queued = menus.pending.take();
     let Some(request) = queued.filter(|request| (request.answer.current)(state)) else {
         if !open {

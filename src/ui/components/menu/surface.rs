@@ -73,6 +73,7 @@ impl Anchored {
         layer.push(
             panel
                 .anchored_fit(anchor_at, self.side, self.align, gap)
+                .popup_window()
                 .focus_return(self.return_to.unwrap_or(anchor_key)),
         );
         anchor

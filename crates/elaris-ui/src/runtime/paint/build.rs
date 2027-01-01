@@ -84,9 +84,17 @@ impl RuntimeCore {
                 self.keep_painted(i, false, None);
                 continue;
             }
-            let mut pcold_buf: Option<InhCold> = None;
+            let popup_root = n.above.as_ref().is_some_and(|a| a.popup_bounds.is_some());
+            let mut pcold_buf = None;
+            if popup_root {
+                // A popup starts a fresh clip stack, even inside a scroller.
+                let (mut h, c) = subtree::isolated_root_inh(self, i);
+                h.popup = true;
+                pinh = h;
+                pcold_buf = Some(c);
+            }
             // A stuck header's title (its first child) fades as the next header comes up.
-            if parent_cold != 0 {
+            if !popup_root && parent_cold != 0 {
                 let first_fade = self.paint.inh_cold_of(&pinh).first_fade;
                 if first_fade < 1.0 {
                     if n.parent.is_some_and(|pr| pr + 1 == i) {
@@ -147,11 +155,11 @@ impl RuntimeCore {
             } else {
                 1.0
             };
-            if let Some(len) = self.keep_or_paint(i, &pinh, pcold_buf.as_ref(), &mut glyph_count) {
+            if !pinh.popup && let Some(len) = self.keep_or_paint(i, &pinh, pcold_buf.as_ref(), &mut glyph_count) {
                 skip_to = paint_index + len;
                 continue;
             }
-            if raised {
+            if raised && !pinh.popup {
                 let mut pc = pcold_buf.unwrap_or_else(|| *self.paint.inh_cold_of(&pinh));
                 self.reopen_raised_layers(node_parent, None, &mut pinh, &mut pc, &mut layers, s);
                 pcold_buf = Some(pc);
@@ -165,6 +173,11 @@ impl RuntimeCore {
             } else {
                 None
             };
+            // Keep the normal pose, animation and hit walk, including raised descendants.
+            let vp = if pinh.popup {
+                pinh.set_skip_paint(true);
+                NO_CLIP
+            } else { vp };
             let mut pcold = pcold_buf.unwrap_or_else(|| *self.paint.inh_cold_of(&pinh));
             let n = &self.tree.nodes[i];
             let mark = if n.vis.mark != 0 { n.vis.mark } else { pinh.mark };
@@ -582,6 +595,13 @@ impl RuntimeCore {
             if let Some(t) = node_turn { screen_r = t.bbox(screen_r); }
             self.paint.drawn[i] = [screen_r[0] / s, screen_r[1] / s, (screen_r[2] - screen_r[0]) / s, (screen_r[3] - screen_r[1]) / s];
             if cover.is_none() { self.paint.drawn_scale[i] = sc; }
+            if popup_root && screen_r[2] > screen_r[0] && screen_r[3] > screen_r[1] {
+                let [x, y, right, bottom] = screen_r;
+                let pad = filter_margin.ceil();
+                self.paint.popup_rects.push((i, [
+                    x.floor() - pad, y.floor() - pad, right.ceil() + pad, bottom.ceil() + pad,
+                ]));
+            }
             let radii = p.radius.0.map(|v| v * sc * s);
 
             if !p.mask.is_none() {

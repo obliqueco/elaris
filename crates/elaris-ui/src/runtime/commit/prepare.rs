@@ -71,6 +71,7 @@ impl RuntimeCore {
         let mut panic = panic_recovery::PanicRecovery::default();
         panic.set_enabled(self.commit.panic.enabled());
         let m = Measurement {
+            popup_bounds: None,
             app,
             env: self.env,
             viewport: size,
