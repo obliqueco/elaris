@@ -135,6 +135,17 @@ pub(in crate::ui) fn area(
     bar: Bar,
     layer: &mut Vec<El>,
 ) -> Option<El> {
+    area_with_glass(state, theme, area, bar, layer, None)
+}
+
+pub(in crate::ui) fn area_with_glass(
+    state: &AppState,
+    theme: &Theme,
+    area: ToolbarArea,
+    bar: Bar,
+    layer: &mut Vec<El>,
+    mut glass_cx: Option<&mut elaris_ui::Cx<AppState>>,
+) -> Option<El> {
     let items = area_items(state, area, bar);
     let reserved = reserved(state, area);
     let Some(customizing) = &state.toolbar_customize else {
@@ -168,7 +179,8 @@ pub(in crate::ui) fn area(
                 if item == ToolbarItem::Spaces && docks {
                     return (
                         item,
-                        spaces::dock(state, theme, dock_width).unwrap_or_else(el),
+                        spaces::dock(state, theme, dock_width, glass_cx.as_deref_mut())
+                            .unwrap_or_else(el),
                     );
                 }
                 let slot = (area, index);

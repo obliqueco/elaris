@@ -44,7 +44,12 @@ fn ink(at: usize, open: usize, count: usize, position: f32) -> f32 {
 }
 
 /// The centered row of space indicators.
-pub(crate) fn dock(state: &AppState, theme: &Theme, room: f32) -> Option<El> {
+pub(crate) fn dock(
+    state: &AppState,
+    theme: &Theme,
+    room: f32,
+    cx: Option<&mut elaris_ui::Cx<AppState>>,
+) -> Option<El> {
     if !state.shows_spaces() {
         return None;
     }
@@ -110,12 +115,34 @@ pub(crate) fn dock(state: &AppState, theme: &Theme, room: f32) -> Option<El> {
                 .child(mark(entry, lit, motion, width, reduced, color)),
         );
     }
+    let content = if cfg!(elaris_ui = "macos") {
+        let height = theme::ICON_BUTTON;
+        let pill_width = (width * spaces.len() as f32 + 16.0).min(room);
+        let pill = el()
+            .key("space-pill")
+            .animate_paint_on(state.browser.active_space().raw())
+            .interactive_glass()
+            .press_scale(if reduced { 1.0 } else { 1.055 })
+            .press_motion(Spring::new(0.2, 0.24), theme::SIDEBAR_SETTLE)
+            .size(pill_width, height)
+            .radius(height / 2.0)
+            .fill(theme.window.alpha(0.8))
+            .center()
+            .child(radios);
+        if let Some(cx) = cx {
+            theme.native_glass_panel(cx, true, "space-pill", height / 2.0, pill)
+        } else {
+            pill
+        }
+    } else {
+        radios
+    };
     Some(
         row()
             .key(DOCK)
             .size(room, theme::ICON_BUTTON)
             .center()
-            .child(radios),
+            .child(content),
     )
 }
 

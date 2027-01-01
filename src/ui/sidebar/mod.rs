@@ -980,12 +980,13 @@ fn body(
         ))
         .children(super::feedback::trigger(state, theme))
         .children(player::view(state, cx, theme));
-    let controls = super::toolbar::area(
+    let controls = super::toolbar::area_with_glass(
         state,
         theme,
         ToolbarArea::End,
         super::toolbar::Bar::Vertical,
         overlays,
+        native_controls_glass.then_some(cx),
     );
     let controls = match controls {
         Some(controls) => super::toolbar::measure(controls, ToolbarArea::End),
