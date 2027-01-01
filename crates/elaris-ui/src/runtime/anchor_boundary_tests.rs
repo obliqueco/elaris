@@ -250,3 +250,24 @@ fn wrap_scroll_area_preserves_anchored_in_boundary() {
     // Card flips Left to x = 320 - 160 - 4 = 156 because wrap_scroll_area carried above_boundary.
     assert_eq!(rt.presented("card-scroll-scroll-area").unwrap().0, [156.0, 60.0, 160.0, 60.0]);
 }
+
+#[test]
+fn picker_uses_measured_rows_and_clamps_to_the_entire_boundary() {
+    fn view(_: &(), _: &mut Cx<()>) -> El {
+        let picker = |key: &str, anchor: &str| col().key(key).w(160.0).padding(4.0)
+            .child(el().h(42.0))
+            .child(el().h(24.0).focus_selected(true))
+            .child(el().h(30.0))
+            .anchored_picker(anchor, Align::Start);
+        col().size(480.0, 240.0)
+            .child(el().key("middle").absolute(50.0, 100.0).size(100.0, 30.0))
+            .child(el().key("corner").absolute(370.0, 202.0).size(100.0, 30.0))
+            .child(picker("aligned", "middle"))
+            .child(picker("clamped", "corner"))
+    }
+
+    let mut rt = Runtime::new((), view, (480.0, 240.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    assert_eq!(rt.presented("aligned").unwrap().0, [50.0, 57.0, 160.0, 104.0]);
+    assert_eq!(rt.presented("clamped").unwrap().0, [312.0, 128.0, 160.0, 104.0]);
+}

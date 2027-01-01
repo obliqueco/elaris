@@ -449,13 +449,13 @@ impl RuntimeCore {
                     |idx| self.subtree_exiting(idx),
                 ) {
                     let mut pc = pcold_buf.unwrap_or_else(|| *self.paint.inh_cold_of(&pinh));
-                    let _ = self.anchored_inh(i, j, a, &p, &mut pinh, &mut pc);
+                    let _ = self.anchored_inh(i, j, a, &mut p, &mut pinh, &mut pc);
                     pcold_buf = Some(pc);
                 } else if self.subtree_exiting(i)
                     && let Some((target, k, bounds)) = self.paint.last_anchor_targets.get(&node_id).copied()
                 {
                     let mut pc = pcold_buf.unwrap_or_else(|| *self.paint.inh_cold_of(&pinh));
-                    self.anchored_inh_at(i, a, target, k, bounds, ScaleMotion::Still, &p, &mut pinh, &mut pc);
+                    self.anchored_inh_at(i, a, target, k, bounds, ScaleMotion::Still, &mut p, &mut pinh, &mut pc);
                     pcold_buf = Some(pc);
                 } else {
                     pinh.set_anchor_hidden(true);

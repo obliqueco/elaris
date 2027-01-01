@@ -72,6 +72,7 @@ pub(crate) struct Menu {
     align: Align,
     min_width: f32,
     fixed_width: bool,
+    picker: bool,
     /// The scrim behind an open menu, and the Escape handler for its panel.
     dismiss: Option<(El, Apply)>,
     close: Option<Close>,
@@ -195,6 +196,7 @@ impl Menu {
             align: Align::Start,
             min_width: theme::MENU_MIN_WIDTH,
             fixed_width: false,
+            picker: false,
             dismiss: None,
             close: None,
             native: None,
@@ -364,6 +366,7 @@ impl Menu {
         let key = self.key.clone();
         let min_width = self.min_width;
         let fixed_width = self.fixed_width;
+        let picker = self.picker;
         let side = self.side;
         let header = self.header.take();
         let search = self.search.take();
@@ -377,6 +380,13 @@ impl Menu {
                 style,
                 (origin, side),
             );
+            let panel = if picker {
+                panel
+                    .clip_rounded(style.radius)
+                    .transition(surface::picker_reveal(state.reduced_motion()))
+            } else {
+                panel
+            };
             highlight::track(if fixed_width {
                 panel.w(min_width)
             } else {
@@ -435,6 +445,7 @@ impl Menu {
 
     fn anchored(&mut self) -> Anchored {
         Anchored {
+            picker: self.picker,
             key: self.key.clone(),
             trigger: self.trigger.take(),
             open: self.open,

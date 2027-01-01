@@ -128,6 +128,7 @@ impl Popover {
         let key = self.key.clone();
         let side = self.side;
         let anchored = Anchored {
+            picker: false,
             key: self.key.clone(),
             trigger: self.trigger.take(),
             open: self.open,
