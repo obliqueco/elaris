@@ -419,7 +419,10 @@ cargo audit -f build/cpp-ladybird/elaris-rust-dependencies/compiled/Cargo.lock
 
 Recheck when updating Ladybird. Revisit the patch and its staging block once upstream includes `url` 2.5.9.
 
-The staged Rust workspace includes the compositor, WebView and Web bindings. The Rust patches carry
+The staged Rust workspace includes the compositor, WebView and Web bindings. It defaults to
+`cargo/elaris` in the CMake build tree so its build scripts can't overwrite files that Ladybird
+tracks in `cargo/build`. CMake watches Rust test and example directories for additions and removals
+without scheduling a reconfigure on every Ninja dry run. The Rust patches carry
 Peek and wheel input, private permission blocks, passkey dismissal and active download paths across
 the corresponding C++ interfaces.
 Ladybird now packs small tiles into shared surfaces and preserves the newest pending frame size during a resize.

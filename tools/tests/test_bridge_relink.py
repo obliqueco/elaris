@@ -18,7 +18,7 @@ class BridgeCacheTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"), "requires CMake and Ninja")
     def test_compositor_globs_do_not_force_a_dry_run_reconfigure(self):
         source = (Path(__file__).resolve().parents[2] / "bridge/CMakeLists.txt").read_text()
-        discovery = source[source.index("set(compositor_root"):source.index("elaris_stage_ladybird(")]
+        discovery = source[source.index("function(elaris_watch_directories)"):source.index("elaris_stage_ladybird(")]
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             roots = ["Services/Compositor/Rust", "Libraries/LibWebView/Rust", "Libraries/LibWeb/Bindings/Rust"]

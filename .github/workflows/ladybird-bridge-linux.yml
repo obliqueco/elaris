@@ -88,6 +88,12 @@ jobs:
       - name: Install clang-tidy from LLVM's apt repository
         timeout-minutes: 5
         run: |
+          # The image already includes CMake. Kitware's signing key can rotate after the image is built.
+          cmake --version
+          kitware_list=/etc/apt/sources.list.d/kitware.list
+          if [ -f "$kitware_list" ]; then
+            mv "$kitware_list" "$kitware_list.disabled"
+          fi
           apt-get update -o APT::Update::Error-Mode=any
           apt-get install -y --no-install-recommends ca-certificates curl gnupg lsb-release
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm-snapshot.gpg
@@ -224,6 +230,11 @@ jobs:
           ccache --zero-stats
           trap 'ccache --show-stats || true' EXIT
           runuser -u elaris-builder -- ./elaris engine build --jobs 4
+          runuser -u elaris-builder -- python3 - <<'PY'
+          from tools.elaris_cli.engine import local_runtime_is_current
+          if not local_runtime_is_current():
+              raise SystemExit("The freshly built Ladybird runtime was rejected by --fast")
+          PY
 
       - name: Run clang-tidy on Elaris C++ sources
         if: steps.runtime.outputs.hit != 'true'

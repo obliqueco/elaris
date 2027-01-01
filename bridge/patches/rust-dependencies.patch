@@ -81,7 +81,25 @@
                  "${RUST_RUSTC}" "${CMAKE_SOURCE_DIR}/rust-toolchain.toml"
                  ${RUST_COMPILER_CACHE_SERVER}
                  "${LADYBIRD_STATIC_FLY_STRINGS}"
-@@ -968,6 +968,14 @@
+@@ -783,13 +783,15 @@
+
+         # The unit tests, the tests of tests/, which cargo finds as these, and the examples, which are only built.
+         set(targets "lib:${crate}")
+-        file(GLOB integration_tests LIST_DIRECTORIES false CONFIGURE_DEPENDS
++        file(GLOB test_entries "${package_dir}/tests/*" "${package_dir}/examples/*")
++        elaris_watch_directories("${package_dir}" "${package_dir}/tests" "${package_dir}/examples" ${test_entries})
++        file(GLOB integration_tests LIST_DIRECTORIES false
+             "${package_dir}/tests/*.rs" "${package_dir}/tests/*/main.rs")
+         foreach(test IN LISTS integration_tests)
+             string(REGEX REPLACE "^.*/tests/([^/]+)(\\.rs|/main\\.rs)$" "\\1" name "${test}")
+             list(APPEND targets "test:${name}")
+         endforeach()
+-        file(GLOB examples LIST_DIRECTORIES false CONFIGURE_DEPENDS
++        file(GLOB examples LIST_DIRECTORIES false
+             "${package_dir}/examples/*.rs" "${package_dir}/examples/*/main.rs")
+         foreach(example IN LISTS examples)
+             string(REGEX REPLACE "^.*/examples/([^/]+)(\\.rs|/main\\.rs)$" "\\1" name "${example}")
+@@ -968,6 +970,14 @@
 
      set(manifest_path "${CMAKE_CURRENT_SOURCE_DIR}/${ARG_MANIFEST_PATH}")
 
@@ -96,7 +114,20 @@
      # Find the workspace Cargo.lock to track as a dependency.
      get_filename_component(workspace_dir "${manifest_path}" DIRECTORY)
      while(NOT EXISTS "${workspace_dir}/Cargo.lock")
-@@ -1005,6 +1013,15 @@
+@@ -994,7 +1004,11 @@
+     elseif (ARG_LIBRARY_TARGET_DIR)
+         set(cargo_target_dir "${ARG_LIBRARY_TARGET_DIR}")
+     else()
+-        set(cargo_target_dir "${CMAKE_BINARY_DIR}/cargo/build")
++        if(workspace_dir STREQUAL "${ELARIS_RUST_DIR}/compiled")
++            set(cargo_target_dir "${CMAKE_BINARY_DIR}/cargo/elaris")
++        else()
++            set(cargo_target_dir "${CMAKE_BINARY_DIR}/cargo/build")
++        endif()
+         set(cargo_job_pool JOB_POOL cargo)
+     endif()
+     set(cargo_output_dir "${cargo_target_dir}/${RUST_TARGET_TRIPLE}/${cargo_profile_dir}")
+@@ -1005,6 +1019,15 @@
          "CXX_${target_underscore}=${CMAKE_CXX_COMPILER}"
          "CARGO_BUILD_RUSTC=${RUST_RUSTC}"
      )
@@ -112,7 +143,7 @@
 
      if (ARG_BINARY)
          set(rustc_target_flags "${RUSTC_BINARY_TARGET_FLAGS}")
-@@ -1074,6 +1091,7 @@
+@@ -1074,6 +1097,7 @@
      endif()
 
      set(cargo_common_flags
