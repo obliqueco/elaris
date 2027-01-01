@@ -12,9 +12,6 @@ use crate::tab::FolderId;
 use crate::ui::theme::{self, Theme};
 
 #[cfg(test)]
-mod tests;
-
-#[cfg(test)]
 thread_local! {
     /// Off, every row is drawn again on every change, for the tests to compare the kept rows with.
     static KEEPS_ROWS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };

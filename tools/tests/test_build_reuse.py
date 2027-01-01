@@ -202,6 +202,11 @@ class NativeBuildTests(unittest.TestCase):
                 engine.write_dependencies_stamp()
                 manifest.write_text('{"dependencies": ["new"]}')
                 self.assertFalse(engine.dependencies_are_current())
+                engine.write_dependencies_stamp()
+                overlay = root / "Meta/CMake/vcpkg/overlay-ports/expat/portfile.cmake"
+                overlay.parent.mkdir(parents=True)
+                overlay.write_text("update the upstream overlay")
+                self.assertFalse(engine.dependencies_are_current())
 
     def test_one_registry_bootstrap_before_building_dependencies(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, VCPKG_ROOT=folder), \

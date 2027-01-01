@@ -48,18 +48,14 @@ pub(super) fn view(id: TabId, t: &State, theme: &Theme) -> El {
         .center_y()
         .padding(space::S1)
         .gap(space::S1)
-        .child(
-            button("Clear", theme, false)
-                .on_press(move |s: &mut AppState| tools(s, id).clear_log()),
-        )
+        .child(button("Clear", theme, false).on_press(update_tools(id, State::clear_log)))
         .child(filter(id, t, theme, "Filter console"))
         .child(
             button(levels[t.level], theme, t.level != 0)
                 .help("Cycle message levels")
-                .on_press(move |s: &mut AppState| {
-                    let t = tools(s, id);
+                .on_press(update_tools(id, move |t| {
                     t.level = (t.level + 1) % levels.len();
-                }),
+                })),
         );
     let query = t.filter.text.to_lowercase();
     let rows = Rows::new(t.log.len(), t.level != 0 || !query.is_empty(), |i| {
@@ -118,16 +114,20 @@ pub(super) fn view(id: TabId, t: &State, theme: &Theme) -> El {
         .help("Use Up and Down to recall earlier expressions")
         .caret(theme.text, theme.selection)
         .color(theme.text)
-        .on_edit(move |s: &mut AppState| &mut tools(s, id).prompt)
+        .try_on_edit(move |s: &mut AppState| Some(&mut s.browser.devtools_mut(id)?.prompt))
         .on_key_preview(move |s: &mut AppState, event, _| {
             use elaris_ui::Key;
             event.mods == Default::default()
                 && matches!(event.key, Key::Up | Key::Down)
-                && tools(s, id).recall(event.key == Key::Up)
+                && s.browser
+                    .devtools_mut(id)
+                    .is_some_and(|t| t.recall(event.key == Key::Up))
         })
         .on_submit(move |s: &mut AppState, tx| {
-            run(s, id, State::evaluate);
-            tx.scroll_to_bottom_instant("devtools-log");
+            run(s, id, |t| {
+                tx.scroll_to_bottom_instant("devtools-log");
+                t.evaluate()
+            });
         });
     col()
         .w_full()

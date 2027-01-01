@@ -16,9 +16,6 @@ use crate::ui::sidebar::drag::{PreviewItem, RowKind};
 use crate::ui::split_tabs::{self, Unit};
 use crate::ui::theme::{self, Theme};
 
-#[cfg(test)]
-mod tests;
-
 const WINDOWED: usize = 96;
 pub(super) const REGULAR: &str = "horizontal-regular";
 

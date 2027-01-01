@@ -3,6 +3,7 @@
 use super::AppState;
 use elaris_core::context::ProfileId;
 use elaris_core::settings::SettingsChange;
+use elaris_session::spaces::Space;
 use elaris_ui::Tx;
 
 #[derive(Default)]
@@ -206,32 +207,54 @@ impl AppState {
             })
     }
 
+    /// Mini windows don't sync Spaces. Check the shared catalog before opening a full window
+    /// for a rule whose destination may have been deleted.
+    #[cfg(target_os = "linux")]
+    pub(super) fn link_space(&self, url: &str) -> Option<Space> {
+        let name = self.link_destination(url)?;
+        let shared = self.session_shared();
+        let sessions = shared.sessions();
+        let spaces = match sessions.catalog.entries() {
+            [] => self.browser.spaces().all(),
+            entries => entries,
+        };
+        spaces.iter().find(|space| space.name == name).cloned()
+    }
+
     /// False lets the caller open a mini window. A failed Space route still consumes the link.
     pub(super) fn route_external(&mut self, url: &str, tx: &mut Tx) -> bool {
+        self.route_link(url, None, tx)
+    }
+
+    pub(super) fn route_link(&mut self, url: &str, resolved: Option<&Space>, tx: &mut Tx) -> bool {
         if !self.has_spaces() {
             return false;
         }
         self.sync_space_catalog();
-        let Some(name) = self.link_destination(url) else {
+        let Some(name) = resolved
+            .map(|space| space.name.as_str())
+            .or_else(|| self.link_destination(url))
+        else {
             return false;
         };
-        let destination = self
-            .browser
-            .spaces()
-            .all()
-            .iter()
-            .find(|space| space.name == name);
-        if let Some(entry) = self
-            .browser
-            .catalog
-            .entries()
-            .iter()
-            .find(|space| space.name == name)
-            && destination.is_none_or(|space| {
+        // Local IDs are window-specific. Only an unpublished Space needs the name fallback.
+        let key = resolved.and_then(|target| target.catalog_id);
+        let matches = |space: &&Space| match key {
+            Some(key) => space.catalog_id == Some(key),
+            None => space.name == name,
+        };
+        let destination = self.browser.spaces().all().iter().find(matches);
+        let entry = self.browser.catalog.entries().iter().find(matches);
+        let unavailable = |entry: &Space| {
+            destination.is_none_or(|space| {
                 space.catalog_id != entry.catalog_id
                     || space.profile != entry.profile
                     || space.default_container != entry.default_container
             })
+        };
+        if (key.is_some() && entry.is_none())
+            || entry.is_some_and(unavailable)
+            || resolved.is_some_and(unavailable)
         {
             self.toasts.show(tx, "This Space is unavailable");
             return true;
@@ -273,6 +296,29 @@ fn valid_domain(domain: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_mini_window_only_requests_a_full_window_for_an_existing_space() {
+        let mut regular = AppState::new(Some("start.example"));
+        let mut mini = regular.empty_related_window().unwrap();
+        mini.make_mini();
+        mini.settings.link_routes = vec![
+            ("route.example".into(), "Space 1".into()),
+            ("work.example".into(), "Work".into()),
+        ];
+        assert!(mini.link_space("https://route.example/").is_some());
+        assert!(mini.link_space("https://work.example/").is_none());
+        assert!(mini.link_space("https://unmatched.example/").is_none());
+        regular
+            .browser
+            .create_space("Work", None, None, ProfileId::DEFAULT)
+            .unwrap();
+        regular.publish_spaces();
+        assert!(mini.link_space("https://work.example/").is_some());
+        crate::app::unregister_window(mini.window_id);
+        crate::app::unregister_window(regular.window_id);
+    }
 
     #[test]
     fn routes_external_web_links_by_order_and_exact_domain_boundaries() {

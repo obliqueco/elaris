@@ -115,7 +115,7 @@ pub(super) fn hidden_tabs(outline: &[Line]) -> HashMap<TabId, FolderId> {
 /// place.
 pub(super) fn strip(state: &AppState, section: TabSection, outline: &[Line]) -> Strip {
     let mut rows = state.tab_drag.preview_rows(section, outline);
-    let outgoing = state.tab_drag.gathered_away(section);
+    let outgoing = state.tab_drag.outgoing_tab(section);
     if outgoing.is_some() {
         rows.retain(|row| !matches!(row.kind, RowKind::Item(PreviewItem::SourceSlot(_))));
     }

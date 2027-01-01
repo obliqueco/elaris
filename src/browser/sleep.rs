@@ -18,6 +18,10 @@ impl Tab {
         !self.engine.download_prompts.is_empty() || self.engine.download_dialog.strong_count() != 0
     }
 
+    pub(crate) fn can_hibernate(&self) -> bool {
+        !self.is_internal() && !self.asleep && !self.choosing_download_path()
+    }
+
     /// What the tab is doing that closing its view would break or lose.
     pub(crate) fn awake_reasons(&self) -> impl Iterator<Item = AwakeReason> {
         use elaris_core::permissions::PermissionKind;
@@ -101,13 +105,10 @@ impl Browser {
         };
         let Some(tab) = self
             .tab_mut(id)
-            .filter(|tab| !tab.is_internal() && !tab.asleep && !tab.engine.sleep_requested)
+            .filter(|tab| tab.can_hibernate() && !tab.engine.sleep_requested)
         else {
             return false;
         };
-        if tab.choosing_download_path() {
-            return false;
-        }
         if !tab.engine.opened {
             // With no view there is nothing to free and nothing to answer the request.
             tab.close_view(false);

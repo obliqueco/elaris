@@ -2,11 +2,12 @@
 
 //! Saves single settings and site permissions without losing comments, then replaces the file atomically.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
+use tempfile::NamedTempFile;
 use toml_edit::{DocumentMut, Item, Table, Value};
 
 use crate::address::{CustomSearchEngine, SearchEngine};
@@ -19,8 +20,6 @@ use crate::settings::{
 use crate::shared_settings::SharedSettings;
 
 use super::{AUTOPLAY_KEY, DEFAULT_CONFIG, SHARING_GROUPS, SHARING_TABLE, editable_document};
-
-pub(super) static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 
 /// Why a change was not saved.
 #[derive(Debug)]
@@ -117,19 +116,15 @@ pub fn write_changes(
     path: &Path,
     changes: &[ConfigChange],
 ) -> Result<Vec<Result<(), WriteError>>, WriteError> {
-    let existing = read_document(path)?;
-    let missing = existing.is_none();
-    let mut document = match existing {
-        Some(document) => document,
-        None => editable_document(DEFAULT_CONFIG)?,
-    };
+    let (source, mut document) = read_document(path)?;
     let before = document.to_string();
     let written: Vec<_> = changes
         .iter()
         .map(|change| change.apply(&mut document))
         .collect();
-    if document.to_string() != before || (missing && written.iter().any(Result::is_ok)) {
-        save(path, &document)?;
+    let after = document.to_string();
+    if after != before || (source.original.is_none() && written.iter().any(Result::is_ok)) {
+        source.save(&after)?;
     }
     Ok(written)
 }
@@ -141,10 +136,7 @@ pub fn replace_custom_filters(
     expected: &str,
     filters: String,
 ) -> Result<(), WriteError> {
-    let mut document = match read_document(path)? {
-        Some(document) => document,
-        None => editable_document(DEFAULT_CONFIG)?,
-    };
+    let (source, mut document) = read_document(path)?;
     let current = document
         .get("content_blocking")
         .and_then(|section| section.get("custom_filters"))
@@ -158,13 +150,13 @@ pub fn replace_custom_filters(
         &mut document,
         &SettingsChange::ContentBlockingCustomFilters(filters),
     )?;
-    save(path, &document)
+    source.save(&document.to_string())
 }
 
 /// Replaces the shared settings file with `shared`, unless it can't be read. It takes the same keys
 /// as `config.toml`.
 pub fn save_shared(path: &Path, shared: &SharedSettings) -> Result<(), WriteError> {
-    read_document(path)?;
+    let (source, _) = read_document(path)?;
     let mut document = editable_document("# Settings shared by all Spaces\n")?;
     let groups: toml_edit::Array = shared.groups().iter().map(|group| group.key()).collect();
     let mut sharing = Table::new();
@@ -173,7 +165,7 @@ pub fn save_shared(path: &Path, shared: &SharedSettings) -> Result<(), WriteErro
     for change in shared.changes() {
         set_setting(&mut document, &change)?;
     }
-    save(path, &document)
+    source.save(&document.to_string())
 }
 
 /// Applies `changes` to a document that is only read. A table one belongs in replaces whatever else
@@ -205,7 +197,8 @@ pub enum ResetScope {
 /// providers and custom content filters, which are data rather than preferences.
 pub fn reset_settings(path: &Path, scope: ResetScope) -> Result<(), WriteError> {
     let mut document = editable_document(DEFAULT_CONFIG)?;
-    if let Some(previous) = read_document(path)? {
+    let (source, previous) = read_document(path)?;
+    if source.original.is_some() {
         if matches!(scope, ResetScope::KeepGlobalPrivacyControl)
             && let Some(privacy) = previous.get("privacy")
         {
@@ -247,18 +240,38 @@ pub fn reset_settings(path: &Path, scope: ResetScope) -> Result<(), WriteError> 
             }
         }
     }
-    save(path, &document)
+    source.save(&document.to_string())
 }
 
-fn read_document(path: &Path) -> Result<Option<DocumentMut>, WriteError> {
-    match fs::read_to_string(path) {
-        Ok(contents) => editable_document(&contents)
-            .map(Some)
-            .map_err(WriteError::File),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(WriteError::File(format!(
-            "cannot read configuration: {error}"
-        ))),
+struct Source<'a> {
+    path: &'a Path,
+    // Parsing can migrate the document or normalize line endings.
+    original: Option<String>,
+}
+
+fn read_document(path: &Path) -> Result<(Source<'_>, DocumentMut), WriteError> {
+    let original = match fs::read_to_string(path) {
+        Ok(contents) => Some(contents),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(WriteError::File(format!(
+                "cannot read configuration: {error}"
+            )));
+        }
+    };
+    let document = editable_document(original.as_deref().unwrap_or(DEFAULT_CONFIG))
+        .map_err(WriteError::File)?;
+    Ok((Source { path, original }, document))
+}
+
+impl Source<'_> {
+    fn save(self, contents: &str) -> Result<(), WriteError> {
+        write_atomic(self.path, self.original.as_deref(), contents).map_err(|error| {
+            WriteError::File(format!(
+                "cannot save configuration {}: {error}",
+                crate::paths::display_path(self.path)
+            ))
+        })
     }
 }
 
@@ -828,15 +841,6 @@ fn emptied_table<'a>(
     Ok(table)
 }
 
-fn save(path: &Path, document: &DocumentMut) -> Result<(), WriteError> {
-    write_atomic(path, document.to_string().as_bytes()).map_err(|error| {
-        WriteError::File(format!(
-            "cannot save configuration {}: {error}",
-            crate::paths::display_path(path)
-        ))
-    })
-}
-
 /// Sets one value, keeping the comments and spacing around the one it replaces.
 fn set_value(table: &mut Table, key: &str, mut new_value: Value) {
     if let Some(item) = table.get_mut(key) {
@@ -849,42 +853,31 @@ fn set_value(table: &mut Table, key: &str, mut new_value: Value) {
     }
 }
 
-pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let id = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temp = path.with_file_name(format!(
-        ".config-{}-{timestamp}-{id}.tmp",
-        std::process::id()
-    ));
-    let result = (|| {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+pub(super) fn write_atomic(path: &Path, original: Option<&str>, contents: &str) -> io::Result<()> {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(parent)?;
+    let mut file = NamedTempFile::new_in(parent)?;
+    file.write_all(contents.as_bytes())?;
+    file.as_file().sync_all()?;
+    #[cfg(test)]
+    super::tests::before_commit(path);
+    if let Some(original) = original {
+        // Two Elaris writers must not both verify the old contents before either renames.
+        static REPLACE: Mutex<()> = Mutex::new(());
+        let _guard = REPLACE.lock().unwrap_or_else(PoisonError::into_inner);
+        if fs::read_to_string(path)? != original {
+            return Err(io::Error::other(
+                "configuration changed on disk. Reload and try again.",
+            ));
         }
-        let mut file = options.open(&temp)?;
-        file.write_all(contents)?;
-        file.sync_all()?;
-        fs::rename(&temp, path)?;
-        if let Some(parent) = path.parent()
-            && let Ok(directory) = File::open(parent)
-        {
-            let _ = directory.sync_all();
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
+        file.persist(path)?;
+    } else {
+        file.persist_noclobber(path)?;
     }
-    result
+    if let Ok(directory) = File::open(parent) {
+        let _ = directory.sync_all();
+    }
+    Ok(())
 }
 
 /// Sets `key` in `section`, keeping the old value's comments and spacing.

@@ -127,6 +127,7 @@ unsafe extern "C" {
     pub(super) fn elaris_ladybird_set_browser_shortcuts(shortcuts: *const c_char);
     pub(super) fn elaris_ladybird_watch_extension_bindings(bridge: *mut RawBridge);
     pub(super) fn elaris_ladybird_watch_extension_windows(bridge: *mut RawBridge);
+    pub(super) fn elaris_ladybird_extension_windows_ready(bridge: *mut RawBridge);
     pub(super) fn elaris_ladybird_report_window(
         bridge: *mut RawBridge,
         session: u64,

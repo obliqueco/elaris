@@ -17,6 +17,9 @@ extern "C" int32_t elaris_ladybird_test_clear_session(ElarisLadybird*, uint64_t 
 extern "C" int32_t elaris_ladybird_test_view_content_blocking(ElarisLadybirdView*, int32_t* enabled, uint64_t* sites);
 extern "C" int32_t elaris_ladybird_test_session_data_root(ElarisLadybird*, uint64_t id, char* out, size_t capacity);
 extern "C" int32_t elaris_ladybird_test_crash_in_session_write(ElarisLadybird*, uint64_t id, int exit_code);
+extern "C" int32_t elaris_ladybird_test_block_download_writes(ElarisLadybird*, uint64_t id, bool block,
+                                                              uint64_t only = UINT64_MAX);
+extern "C" bool elaris_ladybird_test_only_saved_download(char const* database, uint64_t id);
 extern "C" int32_t elaris_ladybird_test_session_database_intact(ElarisLadybird*, uint64_t id);
 extern "C" int32_t elaris_ladybird_test_view_permission(ElarisLadybirdView*, char const* site, char const* key,
                                                         int32_t* blocked, int32_t* decision);

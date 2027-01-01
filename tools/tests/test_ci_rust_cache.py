@@ -88,6 +88,20 @@ class RustPathCacheTests(unittest.TestCase):
                 self.assertRaises(ValueError, cache.restore, "key", self.files)
                 self.assertEqual(self.source.stat().st_mtime_ns, original)
 
+    def test_restore_without_symlink_support_rechecks_the_paths(self):
+        timestamp = self.source.stat().st_mtime_ns
+        cache.STAMP.write_text(json.dumps(["key", [timestamp]]))
+        later = timestamp + 1_000_000_000
+        os.utime(self.source, ns=(later, later))
+        with patch.object(os, "supports_follow_symlinks", set()), patch.object(os, "utime", wraps=os.utime) as utime:
+            cache.restore("key", self.files)
+            self.assertTrue(utime.call_args.kwargs.get("follow_symlinks", True))
+        self.assertEqual(self.source.stat().st_mtime_ns, timestamp)
+        self.source.unlink()
+        self.source.symlink_to(cache.STAMP)
+        with patch.object(os, "supports_follow_symlinks", set()), self.assertRaises(ValueError):
+            cache.restore("key", self.files)
+
     def test_only_ci_can_restore_and_dirty_worktrees_opt_out(self):
         with patch.object(sys, "argv", ["cache", "restore"]), patch.object(cache, "restore") as restore, \
              patch.dict(os.environ, {}, clear=True):
@@ -131,3 +145,8 @@ class RustPathCacheTests(unittest.TestCase):
             overlay = steps.index("uses: ./.github/actions/rust-path-cache")
             self.assertLess(steps.index("uses: Swatinem/rust-cache@"), overlay)
             self.assertLess(overlay, steps.index(command))
+        windows = (github / "workflows/ladybird-bridge-windows.yml").read_text()
+        overlay = windows.index("uses: ./.github/actions/rust-path-cache")
+        self.assertLess(windows.index("uses: Swatinem/rust-cache@"), overlay)
+        self.assertLess(windows.index("sync_workspace_lockfile()"), overlay)
+        self.assertLess(overlay, windows.index("cargo clippy"))

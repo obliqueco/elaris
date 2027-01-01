@@ -8,7 +8,7 @@
  #include <LibWeb/WebExtensions/ContentScripts.h>
  #include <LibWeb/WebExtensions/ExtensionAPI.h>
  #include <LibWebCommon/HTML/SelectedFile.h>
-@@ -1799,6 +1800,25 @@
+@@ -1815,6 +1816,25 @@
      if (!page.has_value())
          return;
 

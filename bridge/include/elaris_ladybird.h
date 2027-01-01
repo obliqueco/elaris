@@ -469,6 +469,8 @@ void elaris_ladybird_set_dev_options(uint32_t options);
 void elaris_ladybird_set_browser_shortcuts(const char* shortcuts);
 void elaris_ladybird_watch_extension_bindings(ElarisLadybird* bridge);
 void elaris_ladybird_watch_extension_windows(ElarisLadybird*);
+/* Release queued extension queries after all startup windows have reported or closed. */
+void elaris_ladybird_extension_windows_ready(ElarisLadybird*);
 /* What the extensions of a session see of a window. `session` is 0 for the default and the private session. Tabs of any
  * other session are reported as 0 or left out. */
 int32_t elaris_ladybird_report_window(ElarisLadybird*, uint64_t session, uint64_t key, uint64_t const* tabs,
@@ -531,8 +533,9 @@ int32_t elaris_ladybird_open_session_with_cookies(ElarisLadybird*, char const* d
                                                   int32_t restore_session_cookies, uint64_t* id);
 /* Creates a view in a native session, with the host's view_id on every event it raises. */
 int32_t elaris_ladybird_session_view(ElarisLadybird*, uint64_t id, uint64_t view_id, ElarisLadybirdView** out_view);
-/* Closes a session once no view or transfer uses it. Returns 1 while its helpers are still stopping; call again after
- * pumping. */
+/* Closes a session once no view or running transfer uses it. A paused transfer must be saved
+ * in the session store. A failed save returns an error and leaves the session open for another close attempt.
+ * Returns 1 while helpers are stopping. Pump and call again. */
 int32_t elaris_ladybird_close_session(ElarisLadybird*, uint64_t id);
 /* What a session does with prompts, by JSON: the permissions it blocks, a site's decision, force dark, autoplay and
  * content blocking. A session blocks every prompt until its profile's policy arrives. The permissions of session 0 are

@@ -4,8 +4,6 @@ use super::*;
 use crate::ui::theme;
 use elaris_ui::{Env, Runtime};
 
-mod bookmarks;
-mod pickers;
 mod prompts;
 
 fn press(ui: &mut Runtime<AppState>, key: Key) {
@@ -46,6 +44,30 @@ fn inside(inner: [f32; 4], outer: [f32; 4]) {
             && y + h <= top + height + 0.5,
         "{inner:?} must fit in {outer:?}"
     );
+}
+
+#[test]
+fn mini_find_ignores_an_unrendered_extension_sidebar() {
+    use crate::engine::{Engine, Update};
+
+    let mut state = AppState::new(Some("https://example.org"));
+    state.mini = true;
+    state.sidebar.collapsed = true;
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let id = state.browser.active_tab().unwrap().id();
+    fake.updates
+        .send(Update::ExtensionSidebarOpen(id, 1, "Notes".into()))
+        .unwrap();
+    state.browser.poll();
+    assert!(state.browser.shown_sidebar().is_some());
+    state.open_find(&mut Tx::default());
+    let ui = scene(state, (480.0, 360.0));
+    assert!(ui.presented("extension-sidebar").is_none());
+    let [x, _, w, _] = ui.presented("find-bar").unwrap().0;
+    let [left, _, width, _] = ui.presented("page-layout").unwrap().0;
+    assert_eq!(w, theme::FIND_WIDTH);
+    assert!((left + width - (x + w) - theme::FIND_INSET).abs() <= 1.0);
 }
 
 #[test]
@@ -162,6 +184,22 @@ fn split_settings_keep_search_and_general_controls_in_reach() {
             "settings-startup-field",
         ] {
             inside(ui.presented(key).unwrap().0, pane);
+        }
+        assert!(
+            !ui.elements()
+                .iter()
+                .any(|e| e.label.as_deref() == Some("Restore Default"))
+        );
+        let folder = tempfile::tempdir().unwrap();
+        ui.update(|state, _| {
+            state.settings.download_directory =
+                elaris_core::settings::DownloadDirectory::Custom(folder.path().to_owned())
+        });
+        ui.frame(1.0);
+        for key in ["settings-startup-field", "settings-start-in-field"] {
+            let field = ui.presented(key).unwrap().0;
+            let edge = pane[0] + pane[2] - theme::PAGE_GROUP_PADDING;
+            assert!(field[0] + field[2] <= edge, "{key}: {field:?}");
         }
         for target in ["Restore Default", "New Space"] {
             let area = button(&ui, target);

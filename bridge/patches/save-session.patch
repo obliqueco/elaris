@@ -1,6 +1,6 @@
 --- a/Libraries/LibWebView/ViewImplementation.cpp
 +++ b/Libraries/LibWebView/ViewImplementation.cpp
-@@ -6894,7 +6894,7 @@
+@@ -6896,7 +6896,7 @@
      return {};
  }
 
@@ -9,7 +9,7 @@
  {
      if (!bitmap)
          return Core::Promise<LexicalPath>::rejected(Error::from_string_literal("Failed to take a screenshot"));
-@@ -6904,12 +6904,15 @@
+@@ -6906,12 +6906,15 @@
      if (encoded.is_error())
          return Core::Promise<LexicalPath>::rejected(encoded.release_error());
 
@@ -27,7 +27,7 @@
      }();
 
      auto promise = Core::Promise<LexicalPath>::construct();
-@@ -6952,10 +6955,11 @@
+@@ -6954,10 +6957,11 @@
      switch (type) {
      case ScreenshotType::Visible: {
          RefPtr<Gfx::Bitmap> visible_bitmap;
@@ -42,7 +42,7 @@
 
          // GPU-shared backing stores have no CPU-visible pixels, so ask WebContent to paint a screenshot for us.
          break;
-@@ -6982,7 +6986,7 @@
+@@ -6984,7 +6988,7 @@
  // A screenshot the UI took itself, such as of the part of the page the user selected.
  void ViewImplementation::save_screenshot(Gfx::Bitmap const& bitmap)
  {
@@ -51,7 +51,7 @@
  }
 
  NonnullRefPtr<Core::Promise<LexicalPath>> ViewImplementation::take_dom_node_screenshot(Web::UniqueNodeID node_id)
-@@ -7024,7 +7028,7 @@
+@@ -7026,7 +7030,7 @@
      if (!m_pending_screenshot)
          return;
 
@@ -60,7 +60,7 @@
          ->when_resolved([pending_screenshot = m_pending_screenshot](auto const& path) {
              pending_screenshot->resolve(path);
          })
-@@ -7537,7 +7541,7 @@
+@@ -7539,7 +7543,7 @@
          choose_download_destination(session(), suggested_filename, move(fetch_and_save));
      } else if (names_file_after_response) {
          fetch_and_save({});

@@ -233,7 +233,8 @@ choice. The signal is independent of Elaris Shields and does not itself block tr
 
 ## Clear browsing data on quit
 
-Under **Settings → Privacy & security → Clear data on quit**, choose **Show Options**.
+Under **Settings → Privacy & security → Clear data on quit**, select the kinds of data to delete.
+Select a highlighted choice again to keep that data.
 Nothing is selected by default. Spaces that share history use the same selection.
 Elaris clears the selected data for each group you used during the session, even
 if you closed all its windows before quitting. Closing a window alone skips cleanup.
@@ -254,7 +255,7 @@ The available categories are `history`, `site_data`, `cache` and `download_histo
 
 The **Send feedback** button appears in the sidebar on every launch. Closing it hides it until
 you relaunch Elaris. To keep it hidden, turn off **Show the feedback button in the sidebar**
-in **Settings → General → Help & feedback**. You can still send feedback from **Settings → About**.
+in **Settings → About → Help & feedback**. **Send Feedback…** remains available there.
 
 ```toml
 [appearance]
@@ -478,7 +479,8 @@ the page's address and reload.
 
 ## Custom search engines
 
-Settings → Search adds and removes search engines. Each one is saved as a table under
+Use **Add engine…** in **Settings → Search** to add a search engine. Remove a custom engine
+from its row. Each one is saved as a table under
 `[search.engines]`, which you can also write by hand. Select an engine in Settings, the omnibox's
 search engine menu, or `[search].engine`:
 
@@ -514,7 +516,8 @@ up to a space doesn't. Escape, Tab, or Backspace at the start of the query turns
 ordinary text.
 
 The built-in engines start with `@g` (Google), `@b` (Bing), `@ddg` (DuckDuckGo) and `@br` (Brave).
-Settings → Search changes any engine's keyword. Custom engines save theirs in their own table, and
+In **Settings → Search**, select an engine’s keyword or **Add keyword** to edit it.
+Custom engines save theirs in their own table, and
 built-in ones in `[search.keywords]`, where an empty string turns a keyword off:
 
 ```toml
@@ -549,9 +552,10 @@ help with Wayland layer presentation issues; it does not disable GPU sharing.
 
 ## Keyboard shortcuts
 
-Type `>` first in the address bar to list every action below, searchable by name, with its current
-key beside it. Up and Down move, Enter runs, and
-Escape, Tab, or Backspace on an empty search leave it.
+Type `>` first in the address bar to search commands by name and see their current shortcuts.
+The command palette excludes menu-only actions such as `hibernate_tab_menu`. Use Up and Down
+to select a command and Enter to run it. Press Escape or Tab to leave the palette, or Backspace
+when the search is empty.
 
 Settings → Keyboard shortcuts lists every action with its keys. Click the keys, then press the new
 chord: Backspace removes the action's keys, Escape or a click elsewhere cancels, and the reset button
@@ -600,6 +604,15 @@ next tab in the current space. Control+Tab and Control+Shift+Tab preview recentl
 tabs until you release Control. Rebind each direction separately in **Settings → Keyboard shortcuts**.
 With a `mod` binding, release Command on macOS or Control on Linux to select the tab.
 Function keys and Linux `alt` chords without a primary modifier switch immediately.
+
+To hibernate tabs, select them with Ctrl-click (Command-click on macOS) or Shift-click for a range,
+then press `mod+alt+s`. With no selection, this hibernates the active tab. You can also right-click
+a tab and press `Z`. This affects the selection only if you right-click one of its tabs. If a page
+asks to stay open, choosing Stay cancels the whole batch.
+
+In **Settings → Keyboard shortcuts**, change **Hibernate tab or selection** and **Hibernate from
+tab menu** independently. The menu accepts one letter, written as `menu+z` in the configuration
+file. It only works while the tab menu is open.
 
 Escape remains contextual. Use `mod+k` to search commands by name, including
 ones without a default shortcut. Numbered shortcuts follow the current order of tabs and spaces.
@@ -659,6 +672,7 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `open_file` | `mod+o` |
 | `close_tab` | `mod+w` |
 | `hibernate_tab` | `mod+alt+s` |
+| `hibernate_tab_menu` | `menu+z` |
 | `back_to_pinned_page` | `mod+shift+h` |
 | `close_pinned_tab` | `mod+shift+w` |
 | `toggle_pin` | `mod+shift+p` |
@@ -728,6 +742,10 @@ there doesn't make the bar visible. Elaris doesn't run `javascript:` bookmarklet
 In either layout, press `mod+alt+b` to manage bookmarks. Right-click a link or
 folder and choose **Move to Bookmarks Bar** or **Move to Other Bookmarks**.
 Use **Edit…** to choose a different folder.
+
+Viewing the manager, bar or menu doesn’t load bookmarked pages. When you visit
+a saved address in a regular tab in the same profile, Elaris can fill in a missing
+title or icon. It keeps existing names and icons. Private tabs don’t update them.
 
 Open the Bookmarks page and right-click a blank area for **Edit bookmarks.toml** and
 **Reload bookmarks.toml**. Save in your editor, then reload to apply the changes in every

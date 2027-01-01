@@ -44,7 +44,7 @@
      });
 --- a/Libraries/LibWebView/WebContentPage.cpp
 +++ b/Libraries/LibWebView/WebContentPage.cpp
-@@ -5147,7 +5147,7 @@
+@@ -5153,7 +5153,7 @@
  void WebContentPage::did_post_broadcast_channel_message(Web::HTML::PostedBroadcastChannelMessage message)
  {
      if (auto settings = hosted_environment(message.environment_id); settings.has_value())
@@ -55,7 +55,7 @@
  void WebContentPage::did_schedule_service_worker_job(Web::ServiceWorker::ServiceWorkerJobRequest request, IPC::Reply<Web::ServiceWorker::ServiceWorkerJobResult> reply)
 --- a/Libraries/LibWebView/WebWorkerClient.cpp
 +++ b/Libraries/LibWebView/WebWorkerClient.cpp
-@@ -379,8 +379,11 @@
+@@ -387,8 +387,11 @@
 
  void WebWorkerClient::did_post_broadcast_channel_message(Web::HTML::PostedBroadcastChannelMessage message)
  {

@@ -336,7 +336,7 @@ fn poll_services(state: &mut AppState, clock: f64, tx: &mut Tx, polled: &mut Pol
     state.poll_memory_saver(tx);
     changed |= state.poll_bookmarks();
     changed |= state.poll_bookmark_edit(tx);
-    changed |= state.poll_bookmark_details(polled, tx);
+    changed |= state.poll_bookmark_details(polled.changed);
     changed |= state.poll_passport(clock, tx);
     changed |= state.poll_installed_fonts();
     changed

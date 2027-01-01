@@ -5,6 +5,31 @@ use crate::engine::{TabUpdate, Update};
 use elaris_core::context::ProfileId;
 
 #[test]
+fn web_addresses_require_http_or_https_without_credentials() {
+    use crate::browser::web_address;
+
+    for url in [
+        "file:///example.txt",
+        "about:blank",
+        "data:text/plain,example",
+        "javascript:void(0)",
+        "elaris://settings",
+        "example.com",
+        "https://",
+        "https://user@example.com/",
+        "https://:pass@example.com/",
+        "https://example.com/\0",
+    ] {
+        assert!(web_address(url).is_none(), "{url:?}");
+    }
+    assert_eq!(
+        web_address("HTTP://EXAMPLE.COM:80").unwrap().as_str(),
+        "http://example.com/"
+    );
+    assert!(web_address("https://example.com/").is_some());
+}
+
+#[test]
 fn split_settings_reuses_the_existing_pane_without_replacing_its_neighbour() {
     let mut browser = Browser::default();
     let settings = browser.open_tab("elaris://settings").unwrap();

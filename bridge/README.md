@@ -17,7 +17,7 @@ tabs faster** in the default profile, or in any profile while profiles share Per
 private window. `ELARIS_PREWARM_WEB_CONTENT=1` forces it on in development. Whoever turns it on, only
 ordinary tabs in the default profile's own session use the spare process.
 
-## Ladybird 2026.53.0
+## Ladybird 2026.53.1
 
 The default profile owns Ladybird's installed extensions. Ordinary Default tabs share the
 engine's default session and registry, regardless of their Space. Only the default profile's
@@ -33,6 +33,9 @@ An extension sidebar has its own view alongside the active page. It stays open a
 switches and can be resized without adding a tab to the user's session.
 
 `elaris_ladybird_watch_extension_windows` opts the browser into Ladybird's window model.
+The host calls `elaris_ladybird_extension_windows_ready` after the initial window and each
+restored window have reported all their containers or closed. Background queries wait for
+that signal, with a ten-second limit in case a window never connects.
 Elaris reports tab-strip order, selection, pinning, focus, bounds and privacy, including a
 final report before closing the views. The bridge translates between Elaris tab IDs and
 Ladybird view IDs. Window requests are delivered as application events and answered on
@@ -404,7 +407,7 @@ depend on context that an earlier patch in the sequence changed.
 
 The weekly `Ladybird patches` workflow runs the `--upstream` check so drift shows up before a bump.
 
-The [Rust dependencies patch](patches/rust-dependencies.patch) updates the `2026.53.0` engine's
+The [Rust dependencies patch](patches/rust-dependencies.patch) updates the `2026.53.1` engine's
 Rust dependencies without writing to the Ladybird checkout. CMake stages `Cargo.lock` and the
 build and license modules together. The pinned Cargo uses `CARGO_RESOLVER_LOCKFILE_PATH` for
 the engine workspace, including the content blocker. Builds use `--locked`.
@@ -422,8 +425,8 @@ the corresponding C++ interfaces.
 Ladybird now packs small tiles into shared surfaces and preserves the newest pending frame size during a resize.
 
 `./elaris engine build` applies the [native dependencies patch](patches/native-dependencies.patch)
-to temporary copies of Ladybird's build scripts, manifests and ports. It updates FreeType,
-HarfBuzz, libdwarf, libvpx, D-Bus on Linux and Sparkle on macOS. Running `Meta/ladybird.py deps`
+to temporary copies of Ladybird's build scripts, manifests and ports. It updates dav1d,
+FreeType, HarfBuzz, libdwarf, libvpx, D-Bus on Linux and Sparkle on macOS. Running `Meta/ladybird.py deps`
 directly would install the upstream versions instead. Elaris's own macOS updater uses the
 separately pinned [Sparkle SDK](../packaging/macos/sparkle.py).
 
@@ -466,13 +469,15 @@ The [session-download-path patch](patches/session-download-path.patch) gives `Br
 
 For page downloads, `elaris_ladybird_set_download_prompt` enables `prompt_download_path` on the view's session. The [download-session patch](patches/download-session.patch) retains the original request and client, immutable bytes or service worker body while the host handles `ELARIS_LADYBIRD_DOWNLOAD_PROMPT`. Answer with `elaris_ladybird_reply_to_download` on the originating view and request ID. A null path or destroying that view cancels the pending save. Before closing a view for sleep, the engine checks `elaris_ladybird_has_download_prompt` on the callback thread so even a request still in transit keeps the view alive. Screenshots and direct starts with a destination skip the prompt. These patches change LibWebView headers; rebuild dependants and drop the hooks when Ladybird supports asynchronous per-session path selection.
 
-The picker returns a path without a file identity. Page saves and direct transfers use Ladybird's exclusive rename and number collisions at completion. The [session-downloader patch](patches/session-downloader.patch) reserves active and paused transfers' final and temporary paths across sessions and drops stale replacement permissions on restore.
+The picker returns a path without a file identity. Page saves and direct transfers use Ladybird's exclusive rename and number collisions at completion. The [session-downloader patch](patches/session-downloader.patch) reserves active and paused transfers' final and temporary paths across sessions. Explicit close requires a committed download and request context for each paused transfer. The [save command](patches/session-download-save-rust.patch) retries failed writes from Ladybird's current transfer state. A failed retry keeps the session open. At shutdown, each secondary session retries the save once for every unsaved paused transfer that can resume after restart. A failure logs a warning and the session still retires. The whole-session clear used in tests refuses paused transfers. Production clears data in place and removes only inactive downloads when clearing download history.
+
+The [Rust downloader patch](patches/session-downloads-rust.patch) keeps private partials in the locked session directory while validating extension subfolders against the original download root. Across filesystems it records the root for [crash recovery](src/private_downloads.h), copies to a hidden file there and publishes the completed file. If deleting a failed copy also fails, reset clears local partials and leaves the journal for the next startup. Unix recovery looks for the exact randomized staging name recorded before copying. If the directory’s device or inode changes, a missing copy leaves the record pending. For older records without a staging name, a changed device requires both the original inode and a staged file carrying the generation’s random token. Windows checks the drive’s volume serial number. Both readers accept older path-only records and keep unresolved records for the next startup. Sessions can share a Downloads folder, so restore discards stale replacement permissions and cleanup only removes a failed record's own partial. Drop this patch and the extra FFI field together when Ladybird supports separate private staging and session-aware cleanup.
 
 The [private-session-blocks patch](patches/private-session-blocks.patch) gives a private session's `PermissionManager` a list of blocked sites to honor in place of the ordinary session's. Ladybird's private session inherits the blocks of `Application::default_session`, which is the default profile's, so another profile's private windows would follow the wrong profile. The bridge sets the list for those windows only, from their own profile's blocks and never its grants. The patch stands alone and changes `PermissionManager.h`, so applying it rebuilds everything that includes that header. Drop it when Ladybird lets a private session name the session it inherits from.
 
 The [wheel-scroll-result patch](patches/wheel-scroll-result.patch) lets the host tell a wheel event that scrolled something sideways from one that did not. `LocalNavigable` counts the compositor's scroll offsets it adopts that moved a box along the x axis, and `EventLoop` finishes a wheel event the compositor scrolled with the new `EventResult::HandledScrolledHorizontally` when that count rose since the last wheel event. The bridge reports it as `WHEEL_RESULT` value 2 and Elaris keeps that gesture a scroll. The new value stays last in the enum: LibWeb's Rust code has its own `EventResult` and the two convert by value, so a value added earlier makes a key press the page cancelled read as dropped. Elastic overscroll moves no box, so it still allows a history swipe. Scrolling that another wheel event or a rendering update adopts in between can be counted for the neighbouring event.
 
-The [application-restart patch](patches/application-restart.patch) drops macOS helper-process messages that a destroyed `Application` left queued. The bridge keeps one event loop for the thread's lifetime, so such a message would otherwise run against freed memory once the host starts Ladybird again.
+The [application-restart patch](patches/application-restart.patch) drops macOS helper-process messages that a destroyed `Application` left queued. The bridge keeps one event loop for the thread's lifetime, so such a message would otherwise run against freed memory once the host starts Ladybird again. The [decoder restart patch](patches/decoder-restart.patch) uses a weak reference to the original default session to discard late video decoder replies before they can target a new process manager or call back into the old application. Remove it when Ladybird cancels these requests on shutdown.
 
 The [passkey-ceremony-succeeded patch](patches/passkey-ceremony-succeeded.patch) tells the host that a WebAuthn ceremony it showed gave the site its credential. Ladybird's `on_dismiss_passkey_prompt` says nothing about how a ceremony ended, so the prompt could not tell success from a timeout or a page that took its request back. `WebContentPage`'s two completion callbacks now call the new `ViewImplementation::on_passkey_ceremony_succeeded` before they dismiss the prompt, only for a result that is not an `AuthenticatorError` and only while the ceremony still asks the view's user. It changes the same files as the Peek patch, so `elaris_patch_ladybird(peek ... THEN passkey-ceremony-succeeded)` applies it to Peek's staged copies. An authenticator that answers dismisses its prompt a moment before this, on the same turn of the event loop, so `PasskeyPrompter` holds an engine dismissal until the next turn and ends the step as `succeeded` when the success comes first. `./elaris patches check` dry-runs each patch on its own against the checkout, so it does not check this one on top of Peek's; the build applies them in order and stops if that fails.
 

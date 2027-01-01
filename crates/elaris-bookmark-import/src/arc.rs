@@ -30,14 +30,25 @@ pub fn recover_arc_tabs(path: &std::path::Path) -> Result<Import, Error> {
     read_sidebar(&crate::source::read_limited(path)?, "unpinned")
 }
 
-fn read_sidebar(bytes: &[u8], section: &str) -> Result<Import, Error> {
-    let document: Value = serde_json::from_slice(bytes).map_err(Error::invalid)?;
+fn containers(document: &Value) -> Result<impl Iterator<Item = (usize, &Value)>, Error> {
     let containers = document
         .pointer("/sidebar/containers")
         .and_then(Value::as_array)
         .ok_or_else(|| Error::invalid("it isn't an Arc sidebar file"))?;
+    // Arc puts the marker immediately before its container. Older files can omit markers.
+    Ok(containers
+        .iter()
+        .enumerate()
+        .filter(move |&(index, container)| {
+            container["items"].is_array()
+                && (index == 0 || containers[index - 1].get("incognito").is_none())
+        }))
+}
+
+fn read_sidebar(bytes: &[u8], section: &str) -> Result<Import, Error> {
+    let document: Value = serde_json::from_slice(bytes).map_err(Error::invalid)?;
     let mut import = Import::default();
-    for container in containers.iter().filter(|c| c["items"].is_array()) {
+    for (_, container) in containers(&document)? {
         import.other.extend(read_container(container, section));
     }
     if import.link_count() == 0 {
@@ -77,12 +88,8 @@ pub(crate) fn tabs(bytes: &[u8]) -> Result<Vec<OpenTab>, Error> {
         }
     }
     let document: Value = serde_json::from_slice(bytes).map_err(Error::invalid)?;
-    let containers = document
-        .pointer("/sidebar/containers")
-        .and_then(Value::as_array)
-        .ok_or_else(|| Error::invalid("it isn't an Arc sidebar file"))?;
     let mut tabs = Vec::new();
-    for container in containers.iter().filter(|c| c["items"].is_array()) {
+    for (_, container) in containers(&document)? {
         let tree = Tree::new(container);
         collect(
             tree.favourites(container),
@@ -252,19 +259,8 @@ fn collect(nodes: &[Node], kind: TabKind, path: &mut Vec<TabFolder>, tabs: &mut 
 
 pub(crate) fn migrate(bytes: &[u8], options: Categories) -> Result<BrowserData, Error> {
     let document: Value = serde_json::from_slice(bytes).map_err(Error::invalid)?;
-    let containers = document
-        .pointer("/sidebar/containers")
-        .and_then(Value::as_array)
-        .ok_or_else(|| Error::invalid("it isn't an Arc sidebar file"))?;
     let mut data = BrowserData::default();
-    for (index, container) in containers
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| c["items"].is_array())
-    {
-        if index > 0 && containers[index - 1].get("incognito").is_some() {
-            continue;
-        }
+    for (index, container) in containers(&document)? {
         let tree = Tree::new(container);
         let mut favourites = Vec::new();
         let mut owner = "Default";

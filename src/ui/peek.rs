@@ -6,8 +6,6 @@ mod animation;
 mod extension;
 mod input;
 pub(super) use input::page_input;
-#[cfg(test)]
-mod tests;
 
 use elaris_ui::tok::type_;
 use elaris_ui::{Anim, El, Spring, SpringPair, Transition, col, el, text};

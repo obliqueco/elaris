@@ -33,8 +33,11 @@ use crate::ui::theme::{self, Theme};
 use ring::Ring;
 use sheet::Sheet;
 
-/// The PIN field's key, so a PIN step can take the keyboard as it comes up.
-const PIN_FIELD: &str = "passkey-pin";
+// Clipboard replies target the focused field's path, even across a rebuild.
+fn pin_key(tab: TabId, request_id: u64, again: bool) -> String {
+    let suffix = if again { "-again" } else { "" };
+    format!("passkey-pin{suffix}-{}-{request_id}", tab.raw())
+}
 
 /// What the sheet shows for a step, as far as its motion goes: a change of stage animates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,7 +160,7 @@ pub(super) fn view(
                 return false;
             }
             // A sheet that only shows a success has nothing to answer: Escape just takes it away.
-            if passkey_mut(state, tab).is_some_and(|passkey| passkey.succeeded()) {
+            if passkey_mut(state, tab, request_id).is_some_and(|passkey| passkey.succeeded()) {
                 if let Some(page) = state.browser.page_mut(tab) {
                     page.passkey = None;
                 }
@@ -173,11 +176,8 @@ pub(super) fn view(
 
 /// Gives the keyboard to the PIN field when a step that has one comes up.
 pub(super) fn take_keyboard(tab: &Tab, tx: &mut Tx) {
-    if matches!(
-        tab.passkey.as_ref().map(|passkey| &passkey.prompt.step),
-        Some(PasskeyStep::Pin { .. })
-    ) {
-        tx.focus(PIN_FIELD, true);
+    if let Some((tab, request_id, Stage::Pin)) = stage(tab) {
+        tx.focus(pin_key(tab, request_id, false), true);
     }
 }
 
@@ -334,41 +334,42 @@ impl<'a> Step<'a> {
     fn pin(&self, site: &'a str, reason: PinReason, shortest: usize) -> Sheet<'a> {
         let copy = copy::pin(reason, site, shortest);
         let theme = self.theme;
-        let id = self.tab;
-        let field =
-            |edit: &elaris_ui::TextEdit, key: &'static str, label: &'static str, again: bool| {
-                let input = TextInput::new(edit)
-                    .secure()
-                    .placeholder(label)
-                    .label(label)
-                    .width(None)
-                    .invalid(copy.retry.is_some() && !again)
-                    // Typing is not a click a page could time under the pointer, so the field
-                    // takes the keyboard as soon as the step shows.
-                    .disabled(self.passkey.answered)
-                    .on_edit(move |state: &mut AppState| {
-                        let passkey =
-                            passkey_mut(state, id).expect("a shown PIN field belongs to its step");
-                        if again {
-                            &mut passkey.pin_again
-                        } else {
-                            &mut passkey.pin
-                        }
+        let (tab, request_id) = (self.tab, self.prompt.request_id);
+        let submit =
+            move |state: &mut AppState, tx: &mut Tx| submit_pin(state, tx, tab, request_id);
+        let field = |edit: &elaris_ui::TextEdit, label: &'static str, again: bool| {
+            let input = TextInput::new(edit)
+                .secure()
+                .placeholder(label)
+                .label(label)
+                .width(None)
+                .invalid(copy.retry.is_some() && !again)
+                // Typing is not a click a page could time under the pointer, so the field
+                // takes the keyboard as soon as the step shows.
+                .disabled(self.passkey.answered)
+                .try_on_edit(move |state: &mut AppState| {
+                    let passkey = passkey_mut(state, tab, request_id)?;
+                    let PasskeyStep::Pin { reason, .. } = passkey.prompt.step else {
+                        return None;
+                    };
+                    if passkey.answered || (again && !reason.is_new()) {
+                        return None;
+                    }
+                    Some(if again {
+                        &mut passkey.pin_again
+                    } else {
+                        &mut passkey.pin
                     })
-                    .on_submit(move |state: &mut AppState, tx: &mut Tx| submit_pin(state, tx, id))
-                    .build(self.kit);
-                input.key(key).w_full()
-            };
+                })
+                .on_submit(submit)
+                .build(self.kit);
+            input.key(pin_key(tab, request_id, again)).w_full()
+        };
         let mut sheet = Sheet::new(theme, site, copy.title)
             .detail(copy.detail)
-            .child(field(&self.passkey.pin, PIN_FIELD, copy.field, false));
+            .child(field(&self.passkey.pin, copy.field, false));
         if reason.is_new() {
-            sheet = sheet.child(field(
-                &self.passkey.pin_again,
-                "passkey-pin-again",
-                copy.field_again,
-                true,
-            ));
+            sheet = sheet.child(field(&self.passkey.pin_again, copy.field_again, true));
         }
         if let Some(retry) = copy.retry {
             sheet = sheet.child(
@@ -379,14 +380,14 @@ impl<'a> Step<'a> {
                     .w_full(),
             );
         }
-        let submit = Button::new(copy::CONTINUE)
+        let button = Button::new(copy::CONTINUE)
             .variant(ButtonVariant::Submit)
             .disabled(!self.interactive || !self.passkey.can_submit_pin())
-            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| submit_pin(state, tx, id))
+            .on_press_tx(submit)
             .build(self.kit);
         sheet.child(self.actions([
             self.button(copy::CANCEL, ButtonVariant::Neutral, PasskeyAnswer::Cancel),
-            submit,
+            button,
         ]))
     }
 
@@ -429,15 +430,17 @@ impl<'a> Step<'a> {
     }
 }
 
-fn passkey_mut(state: &mut AppState, tab: TabId) -> Option<&mut PasskeyState> {
-    state.browser.page_mut(tab)?.passkey.as_deref_mut()
+fn passkey_mut(state: &mut AppState, tab: TabId, request_id: u64) -> Option<&mut PasskeyState> {
+    let passkey = state.browser.page_mut(tab)?.passkey.as_deref_mut()?;
+    (passkey.prompt.request_id == request_id).then_some(passkey)
 }
 
-fn submit_pin(state: &mut AppState, tx: &mut Tx, tab: TabId) {
-    let Some(passkey) = passkey_mut(state, tab).filter(|passkey| passkey.can_submit_pin()) else {
+fn submit_pin(state: &mut AppState, tx: &mut Tx, tab: TabId, request_id: u64) {
+    let Some(passkey) =
+        passkey_mut(state, tab, request_id).filter(|passkey| passkey.can_submit_pin())
+    else {
         return;
     };
-    let request_id = passkey.prompt.request_id;
     let pin = passkey.take_pin();
     answer(state, tx, tab, request_id, PasskeyAnswer::Pin(pin));
 }
@@ -445,9 +448,7 @@ fn submit_pin(state: &mut AppState, tx: &mut Tx, tab: TabId) {
 /// Sends the user's answer to the step it was for. The step rests until the ceremony goes on, and
 /// a step the user leaves hands the keyboard back to the page.
 fn answer(state: &mut AppState, tx: &mut Tx, tab: TabId, request_id: u64, answer: PasskeyAnswer) {
-    let Some(passkey) =
-        passkey_mut(state, tab).filter(|passkey| passkey.prompt.request_id == request_id)
-    else {
+    let Some(passkey) = passkey_mut(state, tab, request_id) else {
         return;
     };
     passkey.answered = true;

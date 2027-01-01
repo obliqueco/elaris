@@ -98,21 +98,20 @@ fn build(state: &AppState, tab: &Tab, theme: &Theme, scope: Option<&str>, layer:
         .gap(space::S2)
         .child(message);
     if prompt {
-        let response = widgets::editor(
+        let response = widgets::try_editor(
             theme,
             &dialog.response,
             "page-dialog-response",
             "Response",
             "",
             move |state| {
-                &mut state
+                state
                     .browser
-                    .page_mut(id)
-                    .expect("displayed dialog tab must exist")
+                    .page_mut(id)?
                     .page_dialog
                     .as_mut()
-                    .expect("dialog input belongs to the displayed request")
-                    .response
+                    .filter(|d| d.request_id == request_id)
+                    .map(|d| &mut d.response)
             },
         )
         .autofocus()

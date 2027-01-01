@@ -120,7 +120,7 @@ impl AppState {
             Some(owner) => Some(owner.storage().clone()),
             None => self.storage.clone(),
         };
-        self.edit_list(list, storage, |bookmarks, _| {
+        self.edit_list(list, storage, |bookmarks| {
             Ok(bookmarks.restore(&undo.removed, reloaded))
         })
     }

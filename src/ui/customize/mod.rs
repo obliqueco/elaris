@@ -3,8 +3,6 @@
 //! The active space's theme mixer. Both the native popover and the in-window version draw [`panel`].
 
 mod controls;
-#[cfg(test)]
-mod interactions;
 mod mixer;
 
 pub(crate) use controls::swatch;

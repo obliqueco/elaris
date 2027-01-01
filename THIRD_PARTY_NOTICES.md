@@ -708,7 +708,7 @@ Platforms covered: arm64-osx-dynamic, x64-linux-dynamic.
 | bzip2 1.0.8 | vcpkg `bzip2` |
 | cpptrace 1.0.4 | vcpkg `cpptrace` |
 | curl 8.24.0 | vcpkg `curl` |
-| dav1d 1.5.4 | vcpkg `dav1d` |
+| dav1d 1.5.5 | vcpkg `dav1d` |
 | dbus 1.16.6 | vcpkg `dbus` |
 | expat 2.11.0 | vcpkg `expat` |
 | ffmpeg 9.1 | vcpkg `ffmpeg` |

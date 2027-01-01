@@ -69,12 +69,14 @@ pub struct PopupItem {
     pub(crate) enabled: bool,
     pub(crate) checked: bool,
     pub(crate) key_equivalent: Option<Shortcut>,
+    hidden_key: Option<(char, crate::Mods)>,
     pub(crate) symbol: Option<String>,
 }
 
 impl PopupItem {
     pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
-        Self { id: id.into(), title: title.into(), accessibility_label: None, enabled: true, checked: false, key_equivalent: None, symbol: None }
+        Self { id: id.into(), title: title.into(), accessibility_label: None, enabled: true, checked: false, key_equivalent: None,
+            hidden_key: None, symbol: None }
     }
     /// A spoken name for a macOS menu item whose title alone is ambiguous.
     pub fn accessibility_label(mut self, label: impl Into<String>) -> Self { self.accessibility_label = Some(label.into()); self }
@@ -83,6 +85,13 @@ impl PopupItem {
     pub fn checked(mut self, checked: bool) -> Self { self.checked = checked; self }
     /// The shortcut shown beside the title. It is a hint: the menu doesn't register it.
     pub fn key_equivalent(mut self, shortcut: Shortcut) -> Self { self.key_equivalent = Some(shortcut); self }
+    /// AppKit tracks this character without drawing a row. The character can be outside
+    /// the US physical keys accepted by [`Shortcut`].
+    pub fn hidden_key_equivalent(mut self, key: char, mods: crate::Mods) -> Self {
+        self.hidden_key = Some((key, mods));
+        self
+    }
+    pub fn hidden_key(&self) -> Option<(char, crate::Mods)> { self.hidden_key }
     /// An SF Symbol shown before the title on macOS 11 and later, e.g. `"moon"`. Windows shows
     /// no symbol.
     pub fn symbol(mut self, name: impl Into<String>) -> Self { self.symbol = Some(name.into()); self }

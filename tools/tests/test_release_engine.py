@@ -1,5 +1,7 @@
 import argparse
 import contextlib
+import hashlib
+import io
 import os
 import plistlib
 import shutil
@@ -7,10 +9,12 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.elaris_cli import project, release_app, release_engine as native
+from tools.elaris_cli import project, release_app
+from tools.elaris_cli import release_engine as native
 
 KEY = "release-engine-v1-" + "b" * 64
 PRODUCER = "c" * 40
@@ -41,11 +45,32 @@ class MacBundleIcons(unittest.TestCase):
 
 
 class LadybirdPin(unittest.TestCase):
+    def _pin(self) -> str:
+        return native._output("git", "rev-parse", "HEAD:vendor/ladybird", cwd=native.ROOT)
+
     def test_pinned_engine_has_been_audited(self):
-        pin = subprocess.check_output(
-            ["git", "rev-parse", "HEAD:vendor/ladybird"], cwd=native.ROOT, text=True,
-        ).strip()
-        self.assertEqual(pin, native.AUDITED_PIN, "Audit mutable Ladybird inputs as described in docs/release.md")
+        self.assertEqual(self._pin(), native.AUDITED_PIN, "Audit mutable Ladybird inputs as described in docs/release.md")
+
+    def test_pinned_engine_has_verified_pgo_profiles(self):
+        pin = self._pin()
+        archives = ("linux-aarch64.zip", "linux-x86_64.zip", "macos-arm64.zip")
+        tracked = native._output("git", "ls-files", "--", "tools/pgo", cwd=native.ROOT)
+        self.assertCountEqual(
+            tracked.splitlines(),
+            [f"tools/pgo/{pin}/{name}" for name in (*archives, "SHA256SUMS")],
+            "Update tools/pgo/<pin>/ to match vendor/ladybird as described in docs/release.md",
+        )
+
+        pin_dir = native.ROOT / "tools" / "pgo" / pin
+        self.assertCountEqual(
+            (pin_dir / "SHA256SUMS").read_text(encoding="utf-8").splitlines(),
+            [f"{native._hash(pin_dir / name)}  {name}" for name in archives],
+        )
+        for name in archives:
+            with self.subTest(archive=name), zipfile.ZipFile(pin_dir / name) as bundle:
+                self.assertEqual(bundle.namelist().count("ladybird.profdata"), 1)
+                self.assertGreater(bundle.getinfo("ladybird.profdata").file_size, 0)
+                self.assertIsNone(bundle.testzip())
 
 
 class ExactReleaseEngine(unittest.TestCase):
@@ -239,7 +264,7 @@ class ExactReleaseEngine(unittest.TestCase):
              patch.object(native, "_output", return_value="d" * 40), \
              patch.object(native.sys, "platform", "linux"):
             with self.assertRaisesRegex(ValueError, "not been audited"):
-                native.prepare_key()
+                native.key()
             cold = native.run_key()
             self.populate_native_outputs()
             native.export(cold)
@@ -331,7 +356,8 @@ class ExactReleaseEngine(unittest.TestCase):
         env = dict(os.environ, RUNNER_TEMP=str(runner), GITHUB_OUTPUT=str(output))
 
         def run(script, **variables):
-            return subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=self.root, env={**env, **variables})
+            return subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=self.root, env={**env, **variables},
+                                  check=False)
 
         with patch.object(native.sys, "platform", "linux"):
             self.populate_native_outputs()
@@ -483,6 +509,9 @@ class ExactReleaseEngine(unittest.TestCase):
         bridge_test = native.ROOT / "bridge/tests/smoke.cpp"
         bridge_test.parent.mkdir()
         bridge_test.write_text("bridge test")
+        profile = native.ROOT / "tools/pgo/pin/linux-x86_64.zip"
+        profile.parent.mkdir(parents=True)
+        profile.write_bytes(b"profile")
         signer = native.ROOT / "macos_sign.py"
         signer.write_text("Local signing")
 
@@ -500,7 +529,8 @@ class ExactReleaseEngine(unittest.TestCase):
                 self.assertNotIn("tools/elaris_cli", paths)
                 self.assertNotIn("tools/elaris_cli/macos_sign.py", paths)
                 self.assertIn("tools/elaris_cli/project.py", paths)
-                return "bridge.cpp\0bridge/README.md\0bridge/tests/smoke.cpp\0"
+                self.assertIn("tools/pgo", paths)
+                return "bridge.cpp\0bridge/README.md\0bridge/tests/smoke.cpp\0tools/pgo/pin/linux-x86_64.zip\0"
             return "toolchain identity"
 
         with patch.object(native.sys, "platform", "linux"), \
@@ -521,8 +551,12 @@ class ExactReleaseEngine(unittest.TestCase):
             readme.write_text("Updated bridge documentation")
             signer.write_text("Updated signing command")
             self.assertEqual(native.key(), original)
-            # Only the bridge workflows run the current tests on a hit. A release engine must be rebuilt and retested.
             reusable = native.key(bridge_tests=True)
+            profile.write_bytes(b"new profile")
+            self.assertEqual(native.key(bridge_tests=True), reusable)
+            self.assertNotEqual(native.key(artifact=True), original)
+            original = native.key()
+            # Only the bridge workflows run the current tests on a hit. A release engine must be rebuilt and retested.
             bridge_test.write_text("updated bridge test")
             self.assertEqual(native.key(bridge_tests=True), reusable)
             self.assertNotEqual(native.key(artifact=True), original)
@@ -575,20 +609,51 @@ class ExactReleaseEngine(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 native.key(artifact=True)
 
-    def test_live_preload_bytes_are_staged_before_the_key_and_replace_previous_data(self):
-        data = b'// input\n{"entries": [{"name": "example.com"}]}'
+    def test_verified_preload_is_staged_before_optional_cache_probes(self) -> None:
+        data = b'// input\n{"entries": [{"name": "example.test"}]}'
+        digest = hashlib.sha256(data).hexdigest()
 
-        def curl(command, **_kwargs):
+        def curl(command: list[str], **_kwargs: object) -> None:
+            self.assertRegex(command[-1], r"/chromium/chromium/[0-9a-f]{40}/net/http/transport_security_state_static\.json$")
             Path(command[command.index("--output") + 1]).write_bytes(data)
 
-        with patch.object(native, "_output", return_value=native.AUDITED_PIN), \
+        with patch.object(native, "HSTS_SHA256", digest), \
              patch.object(native.subprocess, "run", side_effect=curl), \
-             patch.object(native, "key", side_effect=lambda **_: native._hash(native.HSTS_FILE)):
-            first = native.prepare_key()
+             patch.object(native, "key", side_effect=lambda **_: native._hash(native.HSTS_FILE)) as key:
+            self.assertEqual(native.prepare_key(), digest)
+            key.assert_called_once_with(record_host=True, bridge_tests=False)
+            native.HSTS_FILE.unlink()
+            key.side_effect = RuntimeError("probe unavailable")
+            with contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(native.prepare_key(bridge_tests=True), "")
+            self.assertIn("probe unavailable", errors.getvalue())
+            key.assert_called_with(record_host=True, bridge_tests=True)
             self.assertEqual(native.HSTS_FILE.read_bytes(), data)
-            data = b'{"entries": []}'
-            self.assertNotEqual(native.prepare_key(), first)
-            self.assertEqual(native.HSTS_FILE.read_bytes(), data)
+
+    def test_preload_failure_stops_release_and_bridge_preparation(self) -> None:
+        def changed_list(command: list[str], **_kwargs: object) -> None:
+            Path(command[command.index("--output") + 1]).write_bytes(b'{"entries": [{"name": "changed.test"}]}')
+
+        previous = native.HSTS_FILE.read_bytes()
+        for bridge in (False, True):
+            for result, message in ((changed_list, "SHA-256"), (subprocess.CalledProcessError(22, "curl"), "curl")):
+                with self.subTest(bridge=bridge, error=message), \
+                     patch.object(native.subprocess, "run", side_effect=result), patch.object(native, "key") as key:
+                    with self.assertRaisesRegex(SystemExit, message):
+                        native.prepare_key(bridge_tests=bridge)
+                    key.assert_not_called()
+                    self.assertEqual(native.HSTS_FILE.read_bytes(), previous)
+                    self.assertEqual(list(native.HSTS_FILE.parent.iterdir()), [native.HSTS_FILE])
+
+    @unittest.skipUnless(shutil.which("bash"), "requires bash")
+    def test_bridge_uses_verified_preload_without_a_cache_key(self) -> None:
+        action = (Path(__file__).resolve().parents[2] / ".github/actions/bridge-runtime/action.yml").read_text()
+        script = textwrap.dedent(action.split("run: |", 1)[1].split("\n    - ", 1)[0])
+        environment = self.root / "env"
+        env = dict(os.environ, GITHUB_WORKSPACE=str(self.root), GITHUB_ENV=str(environment))
+        # Simulate prepare succeeding with an empty key after an unavailable toolchain probe.
+        subprocess.run(["bash", "-ec", "python3() { :; }\n" + script], cwd=self.root, env=env, check=True)
+        self.assertEqual(environment.read_text().strip(), f"ELARIS_RELEASE_HSTS_DIR={self.root}/build/release-engine-inputs")
 
 
 if __name__ == "__main__":

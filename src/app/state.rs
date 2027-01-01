@@ -259,9 +259,6 @@ pub(crate) struct AppState {
     pub(crate) site_controls_anchor: Option<[f32; 4]>,
     /// The Customize popover, while open.
     pub(crate) customize: Option<crate::ui::customize::Customize>,
-    /// The strength each space's own grain had when Settings last turned it off, to turn it back on at.
-    /// A space theme saves only the strength, so this lasts as long as the window.
-    pub(super) space_grain: HashMap<elaris_session::spaces::SpaceId, u8>,
     /// Customize Toolbar, while the page area shows its workbench.
     pub(crate) toolbar_customize: Option<crate::ui::toolbar::Customizing>,
     /// The page currently shown inside the site controls popover.
@@ -308,6 +305,7 @@ pub(crate) struct AppState {
     /// The tab whose split pane menu is open.
     pub(crate) pane_menu: Option<TabId>,
     pub(crate) switch_drag: crate::ui::components::liquid_switch::SwitchDrag,
+    pub(super) material_drag: Option<super::settings_actions::MaterialDrag>,
     pub(crate) pane_drag: Option<crate::ui::viewport::PaneDrag>,
     /// The split as a divider press found it. A cancelled drag puts the stored split back to it
     /// while only that divider has changed.
@@ -323,7 +321,6 @@ pub(crate) struct AppState {
     pub(crate) settings_search: TextEdit,
     pub(crate) layout_preview: crate::ui::internal::LayoutPreview,
     pub(crate) expanded_search_groups: Vec<&'static str>,
-    pub(crate) clear_on_quit_expanded: bool,
     pub(crate) route_editor: super::link_routes::RouteEditor,
     pub(super) launch_link: Option<String>,
     /// The host filter above Settings' list of saved site settings.

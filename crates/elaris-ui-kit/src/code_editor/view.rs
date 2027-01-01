@@ -153,15 +153,15 @@ impl CodeEditor {
                     }
                     let Some(lens) = &lens_for_key else { return false };
                     let (before_len, before_text_hash, before_sel) = {
-                        let e = lens(s);
+                        let Some(e) = lens(s) else { return false };
                         (e.text.len(), hash_of(&e.text), (e.anchor, e.focus))
                     };
-                    let handled = handle_code_key(lens(s), ev, edit_opts);
+                    let handled = lens(s).is_some_and(|e| handle_code_key(e, ev, edit_opts));
                     if !handled {
                         return false;
                     }
                     let (text_changed, sel_changed) = {
-                        let e = lens(s);
+                        let Some(e) = lens(s) else { return true };
                         let tc = e.text.len() != before_len || hash_of(&e.text) != before_text_hash;
                         let sc = (e.anchor, e.focus) != before_sel;
                         (tc, sc)

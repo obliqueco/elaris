@@ -11,7 +11,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use elaris_ui::{TextEdit, Tx};
 
 use super::AppState;
-use crate::browser::Polled;
 use crate::tab::{Tab, TabId, TabSection};
 use elaris_core::bookmarks::{Bookmark, BookmarkId, Bookmarks, Error, Favicon};
 use elaris_core::context::ProfileId;
@@ -38,9 +37,6 @@ pub(crate) struct BookmarkList {
     revision: AtomicU64,
     reload_revision: AtomicU64,
     ready: std::sync::atomic::AtomicBool,
-    /// Pages fetched this run for their title and icon, by the window that fetched each. Each is
-    /// fetched once, until a bookmark is moved to it.
-    fetched: Mutex<HashMap<String, u64>>,
 }
 
 impl Default for BookmarkList {
@@ -53,18 +49,11 @@ impl Default for BookmarkList {
             revision: AtomicU64::default(),
             reload_revision: AtomicU64::default(),
             ready: std::sync::atomic::AtomicBool::new(true),
-            fetched: Mutex::default(),
         }
     }
 }
 
 impl BookmarkList {
-    fn fetched_pages(&self) -> MutexGuard<'_, HashMap<String, u64>> {
-        self.fetched
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     fn current(&self) -> MutexGuard<'_, Arc<Bookmarks>> {
         self.bookmarks
             .lock()
@@ -106,17 +95,6 @@ impl BookmarkList {
                 elaris_core::log::error!("storage", "cannot save bookmark details: {error}");
             }
         }
-        drop(bookmarks);
-        if leaving {
-            let mut fetched = self.fetched_pages();
-            for (url, details) in found {
-                if let Some(owner) = details.release_claim
-                    && fetched.get(url) == Some(&owner)
-                {
-                    fetched.remove(url);
-                }
-            }
-        }
         Some(changed)
     }
 
@@ -128,37 +106,26 @@ impl BookmarkList {
 
     /// Pair the handoff with the commit's last empty check and writer release.
     /// Neither side holds the handoff lock across a tree traversal or storage wait.
-    /// Returns whether it woke the windows; the commit wakes them after a handoff.
-    fn leave(
-        &self,
-        pending: HashMap<String, Details>,
-        storage: Option<&crate::storage::Storage>,
-    ) -> bool {
+    fn leave(&self, pending: HashMap<String, Details>, storage: Option<&crate::storage::Storage>) {
         let mut departing = self.departing();
         let Ok(writer) = self.try_writer() else {
             if departing.is_empty() {
                 *departing = pending;
-                return false;
+                return;
             }
             for (url, details) in pending {
                 let entry = departing.entry(url).or_default();
                 entry.title = entry.title.take().or(details.title);
                 entry.favicon = entry.favicon.take().or(details.favicon);
-                entry.release_claim = details.release_claim.or(entry.release_claim);
             }
-            return false;
+            return;
         };
         drop(departing);
-        let releasing = pending
-            .values()
-            .any(|details| details.release_claim.is_some());
         let changed = self.fill_details(&pending, storage, true) == Some(true);
         drop(writer);
-        if changed || releasing {
-            // Another window can now fetch what these details still lack.
+        if changed {
             crate::engine::wake_all_windows();
         }
-        changed || releasing
     }
 }
 
@@ -187,13 +154,22 @@ const PROFILE_UNAVAILABLE: &str = "These bookmarks are unavailable.";
 struct Details {
     title: Option<String>,
     favicon: Option<Favicon>,
-    release_claim: Option<u64>,
 }
 
 #[derive(Default)]
 struct MissingDetails {
     title: bool,
     favicon: bool,
+}
+
+fn can_supply_details(tab: &Tab, profile: ProfileId) -> bool {
+    tab.profile() == profile
+        && !tab.is_internal()
+        && !tab.loading
+        && !tab.load_failed
+        && tab.error.is_none()
+        && tab.crash.is_none()
+        && tab.url == tab.document_url
 }
 
 #[derive(Default)]
@@ -207,8 +183,6 @@ pub(crate) struct BookmarksState {
     input_revision: u64,
     pending_details: HashMap<String, Details>,
     missing: Option<HashMap<String, MissingDetails>>,
-    /// The list revision and half-open range of links in this window's bar viewport.
-    pub(crate) visible_bar: std::rc::Rc<std::cell::Cell<(u64, usize, usize)>>,
     /// The last change this window drew.
     seen: u64,
     seen_reload: u64,
@@ -251,7 +225,6 @@ pub(crate) struct Page {
     pub(crate) folder: BookmarkId,
     pub(crate) search: TextEdit,
     pub(crate) editing_multiple: bool,
-    pub(crate) visible: std::ops::Range<usize>,
     pub(crate) drop_mark: Option<(BookmarkId, bool, DropPosition)>,
     list: std::cell::RefCell<RowList>,
 }
@@ -272,7 +245,6 @@ impl Default for Page {
             folder: BookmarkId::BAR,
             search: TextEdit::default(),
             editing_multiple: false,
-            visible: 0..0,
             drop_mark: None,
             list: Default::default(),
         }
@@ -290,7 +262,7 @@ pub(crate) fn new_list(has_storage: bool) -> SharedBookmarks {
 impl BookmarkList {
     /// Fills the list with what storage read at launch.
     pub(crate) fn apply_startup(&self, bookmarks: Bookmarks) {
-        self.publish(bookmarks, None);
+        self.publish(bookmarks);
         self.ready.store(true, Ordering::Release);
         crate::engine::wake_all_windows();
     }
@@ -374,7 +346,6 @@ impl AppState {
     /// Whether another window changed the bookmarks since this one last drew them.
     pub(super) fn poll_bookmarks(&mut self) -> bool {
         if !self.bookmarks_bar_visible() {
-            self.bookmarks.visible_bar.set((0, 0, 0));
             self.bookmarks.close_bar_menus();
         }
         let reload = self.bookmarks.list.reload_revision.load(Ordering::Relaxed);
@@ -464,7 +435,7 @@ impl AppState {
             storage
                 .reload_bookmarks((*current).clone())
                 .map(|replacement| {
-                    self.bookmarks.list.publish(replacement, None);
+                    self.bookmarks.list.publish(replacement);
                 })
         };
         match result {
@@ -527,7 +498,7 @@ impl AppState {
                 return Err("This page is already bookmarked.".to_owned());
             }
             return self
-                .edit_list(list, Some(owner.storage().clone()), |tree, _| add(tree))
+                .edit_list(list, Some(owner.storage().clone()), add)
                 .map(Some);
         }
         let existing = self.bookmarks().find_url(&url).map(|bookmark| bookmark.id);
@@ -631,14 +602,10 @@ impl AppState {
             }
             Ok(Some(owner)) => {
                 let list = owner.shared().bookmarks(true);
-                self.edit_list(
-                    list.clone(),
-                    Some(owner.storage().clone()),
-                    |bookmarks, _| {
-                        let id = bookmarks.find_url(url).ok_or(Error::NotFound)?.id;
-                        bookmarks.remove_many(&[id].into())
-                    },
-                )
+                self.edit_list(list.clone(), Some(owner.storage().clone()), |bookmarks| {
+                    let id = bookmarks.find_url(url).ok_or(Error::NotFound)?.id;
+                    bookmarks.remove_many(&[id].into())
+                })
                 .map(|removed| (removed, list))
             }
         };
@@ -648,10 +615,8 @@ impl AppState {
         }
     }
 
-    /// Fills in bookmarks' missing titles and icons: from what fetched pages found, from open tabs
-    /// of the bookmarks' profile showing bookmarked pages, and by fetching the pages of bookmarks on show that still lack
-    /// them. Reports whether any changed.
-    pub(super) fn poll_bookmark_details(&mut self, polled: &Polled, tx: &mut Tx) -> bool {
+    /// Only a document visited in this profile can supply missing bookmark details.
+    pub(super) fn poll_bookmark_details(&mut self, tabs_changed: bool) -> bool {
         if self.browser.private
             || self.window_profile() != self.browser.active_profile()
             || !self.bookmarks_ready()
@@ -659,32 +624,7 @@ impl AppState {
             return false;
         }
         let mut found = std::mem::take(&mut self.bookmarks.pending_details);
-        let mut collect = |url: &str, title: Option<&str>, favicon: Option<Favicon>| {
-            let title = title
-                .map(str::trim)
-                .filter(|title| !title.is_empty() && *title != url.trim());
-            if title.is_none() && favicon.is_none() {
-                return;
-            }
-            let details = found.entry(url.to_owned()).or_default();
-            if details.title.is_none() {
-                details.title = title.map(str::to_owned);
-            }
-            if details.favicon.is_none() {
-                details.favicon = favicon;
-            }
-        };
-        for fetched in &polled.fetched {
-            if fetched.profile == self.window_profile() {
-                collect(
-                    &fetched.url,
-                    fetched.title.as_deref(),
-                    fetched.favicon.clone(),
-                );
-            }
-        }
-        // Tabs only gain titles and icons in polls that changed something.
-        if polled.changed {
+        if tabs_changed || self.bookmarks.missing.is_none() {
             let profile = self.window_profile();
             let needed = self.bookmarks.missing.get_or_insert_with(|| {
                 let mut missing = HashMap::<String, MissingDetails>::new();
@@ -702,16 +642,28 @@ impl AppState {
                 missing
             });
             for tab in self.browser.tabs() {
-                if tab.loading || tab.is_internal() || tab.profile() != profile {
+                if !can_supply_details(tab, profile) {
                     continue;
                 }
-                if let Some(fields) = needed.get(&tab.url) {
-                    let favicon = tab
-                        .favicon_data
-                        .as_ref()
-                        .filter(|_| fields.favicon)
-                        .and_then(|icon| Favicon::new(icon.width, icon.height, icon.rgba()));
-                    collect(&tab.url, fields.title.then_some(&tab.title), favicon);
+                let Some(fields) = needed.get(&tab.url) else {
+                    continue;
+                };
+                let title = tab.title.trim();
+                let title =
+                    (fields.title && !title.is_empty() && title != tab.url.trim()).then_some(title);
+                let favicon = tab
+                    .favicon_data
+                    .as_ref()
+                    .filter(|_| fields.favicon)
+                    .and_then(|icon| Favicon::new(icon.width, icon.height, icon.rgba()));
+                if title.is_some() || favicon.is_some() {
+                    let details = found.entry(tab.url.clone()).or_default();
+                    if details.title.is_none() {
+                        details.title = title.map(str::to_owned);
+                    }
+                    if details.favicon.is_none() {
+                        details.favicon = favicon;
+                    }
                 }
             }
         }
@@ -731,107 +683,15 @@ impl AppState {
         if changed {
             self.bookmarks_changed();
         }
-        if self.browser.can_fetch_page() {
-            self.start_bookmark_fetches();
-        }
-        if self.browser.fetching() {
-            tx.wake_after(std::time::Duration::from_millis(500));
-        }
         changed
     }
 
-    fn start_bookmark_fetches(&mut self) {
-        // Check the tree and its claims together: a commit can finish a handoff
-        // and release its claims while this window is deciding what to fetch.
-        let mut fetched = self.bookmarks.list.fetched_pages();
-        for url in self.bookmarks_on_show() {
-            if !fetched.contains_key(&url) && self.browser.fetch_page(&url) {
-                fetched.insert(url, self.window_id);
-                if !self.browser.can_fetch_page() {
-                    break;
-                }
-            }
-        }
-    }
-
     /// Finish this window's pending details against its original list and storage.
-    pub(super) fn release_bookmark_fetches(&mut self) {
-        let mut pending = std::mem::take(&mut self.bookmarks.pending_details);
-        let mut fetched = self.bookmarks.list.fetched_pages();
-        let mut released = false;
-        for url in self.browser.fetch_urls() {
-            if fetched.get(url) != Some(&self.window_id) {
-                continue;
-            }
-            if let Some(details) = pending.get_mut(url) {
-                // A tab supplied details while this hidden fetch was still active.
-                details.release_claim = Some(self.window_id);
-            } else {
-                fetched.remove(url);
-                released = true;
-            }
+    pub(super) fn flush_bookmark_details(&mut self) {
+        let pending = std::mem::take(&mut self.bookmarks.pending_details);
+        if !pending.is_empty() {
+            self.bookmarks.list.leave(pending, self.storage.as_deref());
         }
-        drop(fetched);
-        let woken =
-            !pending.is_empty() && self.bookmarks.list.leave(pending, self.storage.as_deref());
-        if released && !woken {
-            crate::engine::wake_all_windows();
-        }
-    }
-
-    /// Links in the visible part of the bar or page, or the current menu level,
-    /// that still lack a title or icon.
-    fn bookmarks_on_show(&self) -> Vec<String> {
-        let bar_visible = self.bookmarks_bar_visible();
-        let menu_open = self.bookmarks.sidebar_menu || !self.bookmarks.open_folders.is_empty();
-        let on_page = self.browser.active_tab().is_some_and(|tab| {
-            tab.internal
-                == Some(elaris_session::internal::InternalRoute::Page(
-                    InternalPage::Bookmarks,
-                ))
-        });
-        if !menu_open && !on_page && !bar_visible {
-            return Vec::new();
-        }
-        let bookmarks = self.bookmarks();
-        let mut shown: Vec<&Bookmark> = Vec::new();
-        let (revision, start, end) = self.bookmarks.visible_bar.get();
-        if bar_visible
-            && revision == self.bookmarks_revision()
-            && let Some(visible) = bookmarks.bar().get(start..end)
-        {
-            shown.extend(visible);
-        }
-        if let Some(id) = self.bookmarks.open_folders.last() {
-            if *id == BookmarkId::OTHER && !self.bookmarks.sidebar_menu {
-                shown.extend(bookmarks.bar());
-            }
-            if let Some(folder) = bookmarks.get(*id) {
-                shown.extend(folder.children());
-            }
-        } else if self.bookmarks.sidebar_menu {
-            shown.extend(bookmarks.bar());
-        }
-        let page = &self.bookmarks.page;
-        if on_page && let Some(rows) = page.cached_rows(self.bookmarks_revision()) {
-            shown.extend(
-                page.visible
-                    .clone()
-                    .filter_map(|index| rows.item(&bookmarks, index).map(|(item, _)| item)),
-            );
-        }
-        shown
-            .into_iter()
-            .filter_map(|bookmark| {
-                let url = bookmark.url()?;
-                let pending = self.bookmarks.pending_details.get(url);
-                let needs_title =
-                    !bookmark.has_title() && pending.is_none_or(|d| d.title.is_none());
-                let needs_icon =
-                    bookmark.favicon.is_none() && pending.is_none_or(|d| d.favicon.is_none());
-                (needs_title || needs_icon).then(|| url.to_owned())
-            })
-            .collect()
     }
 
     /// A bookmark's icon as the interface draws it, made once per icon.
@@ -854,16 +714,18 @@ impl AppState {
         Some(pixels)
     }
 
-    /// The icon of an open tab at a bookmark's address, for one with no icon saved. Only tabs of
-    /// the profile whose list [`Self::bookmarks`] is count.
+    /// Show the tab's icon while its bookmark details are waiting to be saved.
     pub(crate) fn bookmark_tab_icon(&self, bookmark: &Bookmark) -> Option<&elaris_ui::Pixels> {
-        let owner = self.bookmark_owner();
+        if self.browser.private {
+            return None;
+        }
+        let url = bookmark.url()?;
+        let owner = self.window_profile();
         self.browser
             .tabs()
             .iter()
-            .filter(|tab| self.browser.private || tab.profile() == owner)
-            .find(|tab| Some(tab.url.as_str()) == bookmark.url())
-            .and_then(|tab| tab.favicon.as_ref())
+            .filter(|tab| tab.url == url && can_supply_details(tab, owner))
+            .find_map(|tab| tab.favicon.as_ref())
     }
 
     /// The star and Cmd+D: bookmarks the active page, or edits its bookmark.
@@ -977,26 +839,13 @@ impl AppState {
         let revision = self.bookmarks.editor_revision;
         let (id, title, folder) = (editor.id, editor.title.text.clone(), editor.folder);
         let url = editor.url.text.trim().to_owned();
-        let saved = self.edit_list(
-            self.bookmarks.shared_list(),
-            self.storage.clone(),
-            |bookmarks, readdressed| {
-                let old_url = bookmarks
-                    .get(id)
-                    .ok_or(Error::NotFound)?
-                    .url()
-                    .map(str::to_owned);
-                let new_url = (old_url.is_some() && !url.is_empty()).then_some(url.as_str());
-                bookmarks.edit(id, &title, new_url)?;
-                if bookmarks.parent(id).map(|(folder, _)| folder) != Some(folder) {
-                    bookmarks.move_to(id, folder, usize::MAX)?;
-                }
-                if new_url.is_some_and(|new_url| old_url.as_deref() != Some(new_url)) {
-                    *readdressed = Some(url.clone());
-                }
-                Ok(())
-            },
-        );
+        let saved = self.change_bookmarks(|bookmarks| {
+            bookmarks.edit(id, &title, (!url.is_empty()).then_some(url.as_str()))?;
+            if bookmarks.parent(id).map(|(folder, _)| folder) != Some(folder) {
+                bookmarks.move_to(id, folder, usize::MAX)?;
+            }
+            Ok(())
+        });
         if saved.is_ok() {
             self.after_save(tx, move |state, tx| {
                 state.close_editor_after_input(tx, move |state, _| {

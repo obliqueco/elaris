@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{
-    layout::{LINK_ROUTES, WEBSITE_RULES, control_width},
+    layout::{LINK_ROUTES, WEBSITE_RULES},
     row::setting,
+    shell::control_width,
 };
 use crate::app::AppState;
 use crate::ui::components::menu::Dropdown;

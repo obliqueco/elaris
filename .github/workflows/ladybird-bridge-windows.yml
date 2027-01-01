@@ -6,9 +6,13 @@ on:
       native:
         type: boolean
         required: true
+      reuse-link:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   windows:
@@ -19,6 +23,8 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       PYTHONUTF8: "1"
+      LLVM_VERSION: "22.1.8"
+      VCPKG_ARCHIVES: .git/modules/Build/caches/vcpkg-binary-cache
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,12 +33,21 @@ jobs:
         with:
           toolchain: 1.98.0
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: rust-cache
         with:
           key: windows-x64
-          save-if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Refresh workspace lockfile version
         run: python -c "from tools.elaris_cli.version import sync_workspace_lockfile; sync_workspace_lockfile()"
+      - uses: ./.github/actions/rust-path-cache
+      - name: Look up a verified Windows import library
+        id: link
+        if: inputs.native && github.run_attempt == '1' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALLOW_REUSE: ${{ inputs.reuse-link && github.event_name == 'pull_request' }}
+        run: python -m tools.ci_windows_link
       - name: Check shared and Windows Rust code
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build and smoke-test the Windows UI package
@@ -45,32 +60,111 @@ jobs:
         env:
           RUNE_PAINT_KEEP_STRICT: "1"
         run: cargo test --locked --bin elaris -- --test-threads=2
+      # The pinned action checks this flag in post-if. An earlier failure must leave the immutable Rust key free.
+      - name: Preserve Rust dependencies if native validation fails
+        if: inputs.native && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: Fetch pinned Ladybird
         if: inputs.native
         shell: bash
         run: bash .github/fetch-engine.sh ladybird
-      - name: Cache vcpkg packages
+      - name: Install LLVM and identify the Windows toolchain
+        id: toolchain
         if: inputs.native
-        uses: actions/cache@v4
+        run: |
+          # The VS 18 STL requires Clang 22 or newer.
+          choco upgrade llvm -y --no-progress --allow-downgrade --version=$env:LLVM_VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json
+          if (-not $vs.installationPath) { throw "Visual Studio C++ tools not found" }
+          "vs=$($vs.installationPath)" >> $env:GITHUB_OUTPUT
+          "prefix=windows-vcpkg-x64-windows-llvm$env:LLVM_VERSION-vs$($vs.installationVersion)-" >> $env:GITHUB_OUTPUT
+          $inputs = python -c "from tools.elaris_cli.engine import dependencies_fingerprint; print(dependencies_fingerprint())"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "inputs=$inputs" >> $env:GITHUB_OUTPUT
+      - name: Restore vcpkg packages
+        id: vcpkg
+        if: inputs.native
+        uses: actions/cache/restore@v4
         with:
-          path: .git/modules/Build/caches/vcpkg-binary-cache
-          key: windows-vcpkg-${{ hashFiles('vendor/ladybird/vcpkg*.json', 'bridge/vcpkg/**', 'bridge/patches/native-dependencies.patch') }}
-          restore-keys: windows-vcpkg-
+          path: ${{ env.VCPKG_ARCHIVES }}
+          key: ${{ steps.toolchain.outputs.prefix }}${{ steps.toolchain.outputs.inputs }}
+          restore-keys: ${{ steps.toolchain.outputs.prefix }}
       - name: Build the native engine and test session storage
+        id: build
         if: inputs.native
         env:
+          VS_PATH: ${{ steps.toolchain.outputs.vs }}
           VCPKG_MAX_CONCURRENCY: "4"
+          REUSE_LINK: ${{ steps.link.outputs.hit }}
           CARGO_BUILD_JOBS: "3"
         run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
-          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-          $env:Path += ";$env:ProgramFiles\Git\usr\bin"
+          $restored = @(Get-ChildItem -LiteralPath $env:VCPKG_ARCHIVES -Recurse -File -Filter *.zip -ErrorAction SilentlyContinue)
+          "restored=$($restored.Count)" >> $env:GITHUB_OUTPUT
+          Import-Module "$env:VS_PATH\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $env:VS_PATH -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $env:Path = "$env:ProgramFiles\LLVM\bin;$env:Path;$env:ProgramFiles\Git\usr\bin"
+          if ($env:REUSE_LINK -eq 'true') {
+            # These are the two sources of elaris_windows_sessions_test. Neither links to Ladybird.
+            clang-cl /nologo /std:c++20 /EHsc /MD /DNOMINMAX /Isrc/platform/windows `
+              bridge/tests/windows_sessions.cpp src/platform/windows/ladybird_sessions.cpp `
+              /Feelaris_windows_sessions_test.exe kernel32.lib
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            .\elaris_windows_sessions_test.exe
+            exit $LASTEXITCODE
+          }
+          clang-cl --version | Tee-Object -Variable compiler
+          if ($LASTEXITCODE -or -not ($compiler -like "clang version $env:LLVM_VERSION*")) {
+            throw "Expected clang-cl $env:LLVM_VERSION after entering the Visual Studio developer shell"
+          }
+          # The CLI times vcpkg, CMake configuration and compilation separately.
           python tools/cli.py build --ladybird --jobs 4
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $timer = [Diagnostics.Stopwatch]::StartNew()
           cmake --build build/cpp-ladybird --target elaris_windows_sessions_test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ctest --test-dir build/cpp-ladybird -R elaris_windows_sessions_test --no-tests=error --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "Session test build and run took $($timer.Elapsed)." >> $env:GITHUB_STEP_SUMMARY
+      - name: Report Windows caches
+        id: caches
+        if: ${{ !cancelled() && steps.rust-cache.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          RUST_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
+          VCPKG_KEY: ${{ steps.vcpkg.outputs.cache-primary-key }}
+          VCPKG_MATCH: ${{ steps.vcpkg.outputs.cache-hit == 'true' && 'exact' || steps.vcpkg.outputs.cache-matched-key && 'fallback' || 'miss' }}
+          BUILD: ${{ steps.build.outcome }}
+          RESTORED: ${{ steps.build.outputs.restored }}
+        run: |
+          echo "- Rust dependency cache exact hit: $RUST_HIT" >> "$GITHUB_STEP_SUMMARY"
+          [[ -n "$VCPKG_KEY" ]] || exit 0
+          packages=0
+          if [[ -d "$VCPKG_ARCHIVES" ]]; then
+            packages=$(find "$VCPKG_ARCHIVES" -type f -name '*.zip' | wc -l)
+          fi
+          echo "- vcpkg restore: $VCPKG_MATCH. Packages on disk: $packages." >> "$GITHUB_STEP_SUMMARY"
+          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]] || exit 0
+          [[ "$VCPKG_MATCH" != exact && "$packages" -gt 0 ]] || exit 0
+          case "$BUILD" in
+            success) echo "save-key=$VCPKG_KEY" >> "$GITHUB_OUTPUT" ;;
+            failure)
+              # Cache entries are immutable. Avoid uploading another copy if the retry made no progress.
+              [[ "$RESTORED" =~ ^[0-9]+$ && "$packages" -gt "$RESTORED" ]] || exit 0
+              echo "save-key=$VCPKG_KEY-partial-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+      - name: Save vcpkg packages
+        if: >-
+          !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.caches.outputs.save-key != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_ARCHIVES }}
+          key: ${{ steps.caches.outputs.save-key }}
       - name: Link Elaris with Ladybird and verify the release icon
         if: inputs.native
         env:
@@ -80,3 +174,12 @@ jobs:
           cargo build --locked --bin elaris --features ladybird-bridge
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/check_windows_executable.py target/debug/elaris.exe packaging/windows/eclipse.ico
+      - name: Share the tested Windows import library
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.link.outputs.name
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.link.outputs.name }}
+          path: build/cpp-ladybird/lib/elaris_ladybird.lib
+          retention-days: 14
+          if-no-files-found: error

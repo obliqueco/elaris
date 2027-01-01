@@ -389,6 +389,7 @@ pub(crate) fn run(windows: Vec<AnyWindowSpec>, mut selected: Option<usize>, args
         events: script.iter().map(Ev::public).collect(),
         scale,
         fps: timeline.fps,
+        realtime: args.realtime,
         size,
         start: timeline.start_frame as f64 * timeline.dt,
         frames: timeline.frames,

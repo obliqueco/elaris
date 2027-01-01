@@ -12,6 +12,7 @@ use elaris_core::settings::SettingsChange;
 /// What is being typed into the Add search engine form, and why the last attempt failed.
 #[derive(Default)]
 pub(crate) struct SearchEngineForm {
+    pub(crate) open: bool,
     pub(crate) name: TextEdit,
     pub(crate) url: TextEdit,
     pub(crate) keyword: TextEdit,
@@ -28,14 +29,10 @@ pub(crate) struct KeywordForm {
 }
 
 impl AppState {
-    /// Adds the engine the form describes, or says what is wrong with it.
-    pub(crate) fn add_search_engine(&mut self) {
-        self.add_search_engine_change();
-    }
-
     pub(crate) fn add_search_engine_with_toast(&mut self, tx: &mut Tx) {
         if self.add_search_engine_change() {
             self.toasts.show(tx, "Search engine added");
+            tx.focus("search-engine-toggle", tx.by_keys());
         }
     }
 

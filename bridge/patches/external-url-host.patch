@@ -10,7 +10,7 @@
      if (!headless_mode && action == ExternalURLAction::Prompt && !on_request_external_url_confirmation)
          return;
 
-@@ -7108,6 +7109,18 @@
+@@ -7110,6 +7111,18 @@
          m_image_context_menu_page->async_copy_context_menu_image();
  }
 

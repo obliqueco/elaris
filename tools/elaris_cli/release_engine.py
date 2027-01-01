@@ -25,11 +25,13 @@ CACHE = ROOT / "build" / "release-engine-cache"
 BUILD_INFO = ROOT / "build" / "release-engine-info.txt"
 MANIFEST = "manifest.json"
 SCHEMA = 1
-# The pinned native build compiles a live Chromium preload list. Re-audit this
-# input map before enabling output caching for a newer upstream revision.
-AUDITED_PIN = "8c03b3a8aaf0f50875439bf60deeab391c02b66d"
-HSTS_URL = "https://raw.githubusercontent.com/chromium/chromium/main/net/http/transport_security_state_static.json"
+# Re-audit native build inputs before enabling output caching for a newer Ladybird revision.
+AUDITED_PIN = "bfaa25584bf46c235452176ab9225e4927d68e03"
+HSTS_REVISION = "1fad90b6937e4cdab096e8bb9fc93f425771a590"
+HSTS_SHA256 = "c4253b92e85ef5779d08a1cc76f265efeb66060e1fe1cced690de13a139a12db"
+HSTS_SIZE_LIMIT = 16 * 1024 * 1024
 HSTS_FILE = ROOT / "build" / "release-engine-inputs" / "transport_security_state_static.json"
+HSTS_URL = f"https://raw.githubusercontent.com/chromium/chromium/{HSTS_REVISION}/net/http/{HSTS_FILE.name}"
 KEY_PATTERN = re.compile(r"release-engine-v1-[0-9a-f]{64}")
 ENV_INPUTS = (
     "ELARIS_BASELINE_CPU",
@@ -113,28 +115,39 @@ def _bridge_key(inputs: dict) -> str:
     return f"bridge-v1-{prefix}-{hashlib.sha256(_json(implementation)).hexdigest()}"
 
 
-def prepare_key(*, bridge_tests: bool = False) -> str:
-    """Refresh mutable native build inputs once, then key the exact files CMake will read."""
-    BUILD_INFO.parent.mkdir(parents=True, exist_ok=True)
-    if _output("git", "rev-parse", "HEAD:vendor/ladybird") != AUDITED_PIN:
-        raise ValueError("Ladybird pin has not been audited for mutable native build inputs")
+def _prepare_preload() -> None:
     HSTS_FILE.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=HSTS_FILE.parent, delete=False) as stream:
         download = Path(stream.name)
     try:
         subprocess.run(
             ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "2", "--max-time", "30",
-             "--output", str(download), HSTS_URL],
+             "--max-filesize", str(HSTS_SIZE_LIMIT - 1), "--output", str(download), HSTS_URL],
             check=True, cwd=ROOT,
         )
-        if not 0 < download.stat().st_size < 16 * 1024 * 1024 or not re.search(
-            rb'"entries"\s*:\s*\[', download.read_bytes(),
-        ):
-            raise ValueError("Chromium HSTS preload download has an unexpected format")
+        if not 0 < download.stat().st_size < HSTS_SIZE_LIMIT:
+            raise ValueError("unexpected file size")
+        data = download.read_bytes()
+        if hashlib.sha256(data).hexdigest() != HSTS_SHA256:
+            raise ValueError(f"SHA-256 mismatch for Chromium revision {HSTS_REVISION}")
+        if not re.search(rb'"entries"\s*:\s*\[', data):
+            raise ValueError("unexpected file format")
         download.replace(HSTS_FILE)
     finally:
         download.unlink(missing_ok=True)
-    return key(record_host=True, bridge_tests=bridge_tests)
+
+
+def prepare_key(*, bridge_tests: bool = False) -> str:
+    """Even a cold build needs the verified file or Ladybird downloads Chromium main."""
+    try:
+        _prepare_preload()
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        raise SystemExit(f"Cannot prepare Chromium HSTS preload: {error}") from error
+    try:
+        return key(record_host=True, bridge_tests=bridge_tests)
+    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError, StopIteration) as error:
+        print(f"Exact Ladybird cache disabled; using the normal native build: {error}", file=sys.stderr)
+        return ""
 
 
 # Hosted runners of one image version boot different cloud kernels. Nothing in the build links against these;
@@ -189,8 +202,7 @@ def _build_host(versions: dict, *, artifact: bool, record: bool) -> str:
 def key(*, artifact: bool = False, record_host: bool = False, bridge_tests: bool = False) -> str:
     """Hash native build inputs only, so ordinary browser Rust edits can reuse the engine.
 
-    `bridge_tests` leaves out `TEST_ONLY`, for a caller that builds and runs the current tests on every hit. A macOS
-    release runs them only when it compiles the engine, so a release key must cover them.
+    Bridge jobs rebuild TEST_ONLY on every hit and never enable release PGO. Release keys cover both inputs.
     """
     pin = _output("git", "rev-parse", "HEAD:vendor/ladybird")
     if pin != AUDITED_PIN:
@@ -255,7 +267,8 @@ def key(*, artifact: bool = False, record_host: bool = False, bridge_tests: bool
     ).split("\0")
     sources = {
         name: [stat.S_IMODE((ROOT / name).stat().st_mode), _hash(ROOT / name)]
-        for name in native_files if name and not name.endswith(".md") and not (bridge_tests and name in TEST_ONLY)
+        for name in native_files if name and not name.endswith(".md")
+        and not (bridge_tests and (name in TEST_ONLY or name.startswith("tools/pgo/")))
     }
     # The helper is itself an input, including before it has been staged.
     inputs_file = Path(__file__)
@@ -491,9 +504,4 @@ if __name__ == "__main__":
     if sys.argv[1:] not in (["prepare"], ["prepare", "--bridge-tests"]):
         raise SystemExit("usage: python3 -m tools.elaris_cli.release_engine "
                          "prepare [--bridge-tests] | run-key | validate KEY | export KEY")
-    try:
-        print(prepare_key(bridge_tests=len(sys.argv) == 3))
-    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError, StopIteration) as error:
-        # A network or toolchain probe failure must not disable an otherwise valid cold release.
-        print(f"Exact Ladybird cache disabled; using the normal native build: {error}", file=sys.stderr)
-        print("")
+    print(prepare_key(bridge_tests=len(sys.argv) == 3))

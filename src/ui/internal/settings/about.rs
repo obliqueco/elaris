@@ -38,32 +38,51 @@ const FEEDBACK: Entry = Entry::new(
 )
 .keywords(&["send feedback", "suggestion", "report a problem"])
 .when(crate::app::feedback::available);
+const FEEDBACK_BAR: Entry = Entry::new(
+    "feedback-button",
+    "Show the feedback button in the sidebar",
+    "Closing “Send feedback” hides it until you restart Elaris. Turn this off to keep it hidden.",
+)
+.keywords(&["hide", "dismiss"]);
 const PASSPORT: Entry = Entry::new(
     "passport",
     "Your Passport",
     "View your Elaris Passport and stamps.",
 );
-pub(super) const ENTRIES: &[&Entry] = &[&VERSION, &UPDATES, &FEEDBACK, &PASSPORT];
+pub(super) const ENTRIES: &[&Entry] = &[&VERSION, &UPDATES, &FEEDBACK, &FEEDBACK_BAR, &PASSPORT];
 
 pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     let updates = crate::ui::updates::section(cx);
     let mut sections = vec![
         marked(cx, VERSION.key(), identity(cx.theme)),
-        marked(cx, UPDATES.key(), updates),
+        marked(
+            cx,
+            UPDATES.key(),
+            super::section(UPDATES.title, cx.theme, updates),
+        ),
     ];
+    let mut rows = Vec::new();
     if (FEEDBACK.visible)(cx.state) {
         let button = elaris_ui_kit::Button::new("Send Feedback…")
             .on_press(crate::app::feedback::open)
             .build(&cx.kit)
             .key("about-feedback");
         let feedback = widgets::setting(cx, FEEDBACK.title, FEEDBACK.description, button);
-        sections.push(super::settings_rows(
-            cx.theme,
-            [marked(cx, FEEDBACK.key(), feedback)],
-        ));
+        rows.push(marked(cx, FEEDBACK.key(), feedback));
     }
+    rows.push(super::row::preference(
+        cx,
+        &FEEDBACK_BAR,
+        |s| s.settings.show_feedback_bar,
+        AppState::set_show_feedback_bar,
+    ));
+    sections.push(super::section("Help & feedback", cx.theme, rows));
     let passport = crate::ui::passport::section(cx);
-    sections.push(marked(cx, PASSPORT.key(), passport));
+    sections.push(marked(
+        cx,
+        PASSPORT.key(),
+        super::section_content(PASSPORT.title, cx.theme, None, passport),
+    ));
     sections.push(acknowledgements(cx.theme));
     sections
 }

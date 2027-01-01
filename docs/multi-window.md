@@ -39,7 +39,7 @@ can supply that page later. Installing an extension leaves existing tabs alone.
 
 Spaces that share history show the same favourites by default. If no Space can
 show a favourite, it stays saved but hidden until a suitable Space exists again.
-Elaris refuses to delete the last Space that can show a favourite.
+Deleting the last Space that can show a favourite asks whether to move or remove it.
 
 With **Separate favourites by space** on, each favourite appears only in its own
 Space. If that Space disappears or switches to separate data, Elaris chooses
@@ -84,8 +84,8 @@ marks the collection for normal startup restoration. Private and mini windows ne
 "several": closing the last normal window takes the final-window path even while a private window
 stays open (see [Private browsing](private-browsing.md)).
 
-Favourites and pinned tabs come back with either **On startup** option. With **Open a
-blank window**, the first saved window opens with only those tabs, and each other window that has
+Favourites and pinned tabs come back with either **On startup** option. With **Blank window**,
+the first saved window opens with only those tabs, and each other window that has
 any does the same. **Reopen the pinned page at startup** decides whether they open on their pinned page
 or on the page they were last on.
 
@@ -98,9 +98,14 @@ window count, and closes with its last page, though not while that page is still
 window.
 
 - **Links from other apps.** Every window installs Elaris UI's `on_open_url` hook. A plain `http` or
-  `https` link opens a mini window; anything else is dropped. Elaris UI delivers the link on macOS
-  (the get-URL Apple event). On Linux a link launches a new process, which opens its
-  page in a full window as before.
+  `https` link routes to a matching Space rule when configured, or otherwise opens a mini window.
+  The hook ignores other inputs. Elaris UI delivers the link on macOS (the get-URL Apple event) and on
+  Linux through `single_instance`, scoped to the data and profile directories so a second launch
+  forwards its links to the running process instead of starting another browser window. On Linux,
+  a domain, search, absolute path or `file://` address passed on the command line opens in a tab
+  using the same address-bar rules as a fresh launch. If only mini or private windows remain,
+  Elaris opens a regular window for command-line tabs and links routed to a Space. Unmatched
+  web links still open in a mini window.
 - **Links from a page.** Cmd+Option-click on macOS, Ctrl+Alt-click on Linux, or **Open Link in Mini
   Window** opens a link in a mini window with the page's container and privacy mode. It loads the
   navigation the page prepared, so the referrer and origin are kept. Headless tooling and windows
@@ -124,13 +129,12 @@ window.
   window stays on its own page.
 - Open the site controls popover and native File menu in each window; close one window and repeat
   in the remaining window.
-- For the relaunch checks below, set Settings → General → **On startup** to **Restore
-  previous session** (the default).
+- For the relaunch checks below, set Settings → General → **On startup** to **Last session** (the default).
 - Close the final window while it still has tabs, then quit and launch again: that window's tabs
   should restore. On macOS also activate Elaris from the Dock, open a new window with a page, then
   quit with Cmd+Q: only the new window should restore.
 - Close a final window that has no tabs, or only the automatic blank tab, then quit and launch
   again: it restores nothing new and keeps any earlier last-closed window.
 - Quit with multiple windows open and launch again to verify each window and its active tab restore.
-- Pin a tab in each of two windows, choose **Open a blank window**, then quit and launch again: both
+- Pin a tab in each of two windows, choose **Blank window**, then quit and launch again: both
   windows should open with only their pinned tabs.

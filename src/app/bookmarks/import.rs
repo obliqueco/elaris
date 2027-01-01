@@ -41,7 +41,7 @@ impl BookmarkList {
                 _ => Ok(()),
             };
             if saved.is_ok() {
-                self.publish(updated, None);
+                self.publish(updated);
             }
             self.finish_commit(writer, storage);
             return saved.map(|()| summary);
@@ -53,22 +53,10 @@ impl BookmarkList {
 mod tests {
     use super::*;
     use crate::app::AppState;
-    use crate::browser::{Fetched, Polled};
+    use crate::app::tests::bookmarks::visit;
     use elaris_core::bookmarks::BookmarkId;
     use elaris_ui::Tx;
     use std::time::Duration;
-
-    fn fetched_title(state: &AppState, url: &str) -> Polled {
-        Polled {
-            fetched: vec![Fetched {
-                profile: state.window_profile(),
-                url: url.into(),
-                title: Some("Fetched".into()),
-                favicon: None,
-            }],
-            ..Default::default()
-        }
-    }
 
     #[test]
     fn details_arriving_during_import_preparation_do_not_restart_the_merge() {
@@ -79,17 +67,17 @@ mod tests {
             .add_link(BookmarkId::BAR, "", url, 1)
             .unwrap();
         let list = state.bookmarks.shared_list();
-        let details = fetched_title(&state, url);
+        visit(&mut state, url, "From tab");
         let window = std::cell::RefCell::new(&mut state);
         list.import(None, |tree| {
             let mut state = window.borrow_mut();
-            assert!(!state.poll_bookmark_details(&details, &mut Tx::default()));
+            assert!(!state.poll_bookmark_details(true));
             assert!(state.bookmarks.pending_details.contains_key(url));
             tree.add_link(BookmarkId::OTHER, "Imported", "https://imported.test/", 2)
         })
         .unwrap();
-        assert!(state.poll_bookmark_details(&Polled::default(), &mut Tx::default()));
-        assert_eq!(state.bookmarks().get(id).unwrap().title, "Fetched");
+        assert!(state.poll_bookmark_details(false));
+        assert_eq!(state.bookmarks().get(id).unwrap().title, "From tab");
         assert_eq!(state.bookmarks().links().count(), 2);
     }
 
@@ -120,15 +108,16 @@ mod tests {
         }));
         let encoded = state.bookmarks().encode_toml();
         storage.save_bookmarks(encoded).unwrap();
-        let mut tx = Tx::default();
-        assert!(state.poll_bookmark_details(&fetched_title(&state, first), &mut tx));
-        assert!(!state.poll_bookmark_details(&fetched_title(&state, second), &mut tx));
+        visit(&mut state, first, "From tab");
+        assert!(state.poll_bookmark_details(true));
+        visit(&mut state, second, "From tab");
+        assert!(!state.poll_bookmark_details(true));
         assert!(state.bookmarks.pending_details.contains_key(second));
         assert_eq!(storage.queue_metrics().queued, 1);
         let timeout = Duration::from_secs(5);
         events.recv_timeout(timeout).unwrap();
         assert_eq!(events.recv_timeout(timeout).unwrap(), 1);
-        assert!(state.poll_bookmark_details(&Polled::default(), &mut tx));
+        assert!(state.poll_bookmark_details(false));
         assert_eq!(events.recv_timeout(timeout).unwrap(), 1);
         storage.flush_on_close().unwrap();
         let saved = std::fs::read_to_string(paths.bookmarks_file).unwrap();
@@ -137,12 +126,12 @@ mod tests {
             state
                 .bookmarks()
                 .links()
-                .all(|link| link.title == "Fetched")
+                .all(|link| link.title == "From tab")
         );
     }
 
     #[test]
-    fn readers_and_fetched_details_do_not_wait_for_an_import_save() {
+    fn readers_and_tab_details_do_not_wait_for_an_import_save() {
         let mut state = AppState::new(None);
         let url = "https://example.org/";
         let id = state
@@ -151,32 +140,25 @@ mod tests {
             .unwrap();
         let list = state.bookmarks.shared_list();
         let writer = list.writer();
-        let mut result = Polled {
-            fetched: vec![Fetched {
-                profile: state.window_profile(),
-                url: url.into(),
-                title: Some(format!(" {url} ")),
-                favicon: elaris_core::bookmarks::Favicon::new(1, 1, &[7; 4]),
-            }],
-            ..Default::default()
-        };
-        let mut tx = Tx::default();
-        result.changed = true;
-        assert!(!state.poll_bookmark_details(&result, &mut tx));
-        let first_icon = result.fetched[0].favicon.take();
-        result.fetched[0].title = Some("Fetched".into());
-        assert!(!state.poll_bookmark_details(&result, &mut tx));
-        result.fetched[0].title = Some("Later".into());
-        result.fetched[0].favicon = elaris_core::bookmarks::Favicon::new(1, 1, &[8; 4]);
+        let tab = visit(&mut state, url, &format!(" {url} "));
+        state.browser.restore_favicon(tab, 1, 1, vec![7; 4]);
+        assert!(!state.poll_bookmark_details(true));
+        state.browser.tab_mut(tab).unwrap().title = "From tab".into();
+        assert!(!state.poll_bookmark_details(true));
+        state.browser.tab_mut(tab).unwrap().title = "Later".into();
+        state.browser.restore_favicon(tab, 1, 1, vec![8; 4]);
         for _ in 0..10 {
-            assert!(!state.poll_bookmark_details(&result, &mut tx));
+            assert!(!state.poll_bookmark_details(true));
         }
         assert_eq!(state.bookmarks.pending_details.len(), 1);
         assert!(state.bookmarks().get(id).unwrap().title.is_empty());
         drop(writer);
-        assert!(state.poll_bookmark_details(&Polled::default(), &mut tx));
-        assert_eq!(state.bookmarks().get(id).unwrap().title, "Fetched");
-        assert_eq!(state.bookmarks().get(id).unwrap().favicon, first_icon);
+        assert!(state.poll_bookmark_details(false));
+        assert_eq!(state.bookmarks().get(id).unwrap().title, "From tab");
+        assert_eq!(
+            state.bookmarks().get(id).unwrap().favicon,
+            elaris_core::bookmarks::Favicon::new(1, 1, &[7; 4])
+        );
     }
 
     #[test]
@@ -209,11 +191,6 @@ mod tests {
                 .unwrap();
             let url = "https://original.test/";
             list.lock().add_link(BookmarkId::BAR, "", url, 1).unwrap();
-            list.fetched_pages().insert(url.into(), state.window_id);
-            let mut other = AppState::new_in(home.shared(), None);
-            let (engine, _fake) = crate::engine::Engine::fake();
-            other.browser.connect(engine);
-            other.bookmarks.sidebar_menu = true;
             storage.flush_on_close().unwrap();
 
             // Pause the storage worker after the first save has been acknowledged.
@@ -241,26 +218,22 @@ mod tests {
                     assert!(Instant::now() < deadline);
                     std::thread::yield_now();
                 }
-                let mut completed = fetched_title(&state, url);
-                completed.fetched[0].favicon = elaris_core::bookmarks::Favicon::new(1, 1, &[7; 4]);
-                assert!(!state.poll_bookmark_details(&completed, &mut Tx::default()));
+                let tab = visit(&mut state, url, "From tab");
+                state.browser.restore_favicon(tab, 1, 1, vec![7; 4]);
+                assert!(!state.poll_bookmark_details(true));
                 state.browser.focus_space(space);
                 state.follow_space_profile();
                 assert_eq!(state.window_profile(), work.id());
                 assert!(list.departing().contains_key(url));
                 assert!(state.bookmarks.pending_details.is_empty());
-                other.poll_bookmark_details(&Polled::default(), &mut Tx::default());
-                assert!(!other.browser.fetching());
                 release.send(()).unwrap();
                 assert_eq!(job.join().unwrap().is_err(), conflict);
                 storage.flush_on_close().unwrap();
             });
             assert!(list.departing().is_empty());
-            assert_eq!(list.fetched_pages().get(url), Some(&state.window_id));
-            other.poll_bookmark_details(&Polled::default(), &mut Tx::default());
-            assert!(!other.browser.fetching());
             assert_eq!(state.bookmarks().links().count(), 0);
-            assert_eq!(list.lock().bar()[0].title, "Fetched");
+            assert_eq!(list.lock().bar()[0].title, "From tab");
+            assert!(list.lock().bar()[0].favicon.is_some());
             let saved = std::fs::read_to_string(storage.bookmarks_path()).unwrap();
             if conflict {
                 assert_eq!(saved, edited);
@@ -273,186 +246,26 @@ mod tests {
     }
 
     #[test]
-    fn visible_bookmarks_fetch_only_fields_still_missing_after_pending_details() {
-        let mut state = AppState::new(None);
-        let (engine, _fake) = crate::engine::Engine::fake();
-        state.browser.connect(engine);
-        state.bookmarks.sidebar_menu = true;
-        let list = state.bookmarks.shared_list();
-        let writer = list.writer();
-        let icon = elaris_core::bookmarks::Favicon::new(1, 1, &[7; 4]);
-        let mut batch = Polled::default();
-        for (url, title, has_icon, pending_icon) in [
-            ("https://title.test/", "", true, false),
-            ("https://icon.test/", "Mine", false, true),
-            ("https://both.test/", "", false, true),
-            ("https://missing.test/", "", false, false),
-        ] {
-            let mut tree = list.lock();
-            tree.add_link(BookmarkId::BAR, title, url, 1).unwrap();
-            if has_icon {
-                tree.fill_details(url, None, icon.as_ref());
-            }
-            batch.fetched.push(Fetched {
-                profile: state.window_profile(),
-                url: url.into(),
-                title: title.is_empty().then(|| "Fetched".into()),
-                favicon: if pending_icon { icon.clone() } else { None },
-            });
-        }
-        assert!(!state.poll_bookmark_details(&batch, &mut Tx::default()));
-        assert_eq!(
-            state.browser.fetch_urls().collect::<Vec<_>>(),
-            ["https://missing.test/"]
-        );
-        drop(writer);
-    }
-
-    #[test]
-    fn a_tab_can_complete_an_active_fetch_while_the_window_is_leaving() {
+    fn departing_windows_combine_pending_titles_and_icons_during_a_commit() {
         let url = "https://tab.test/";
-        let mut state = AppState::new(Some(url));
-        let list = state.bookmarks.shared_list();
+        let profile = crate::profiles::ProfileShared::detached();
+        let mut first = AppState::new_in(&profile, None);
+        let mut second = AppState::new_in(&profile, None);
+        let list = first.bookmarks.shared_list();
         list.lock().add_link(BookmarkId::BAR, "", url, 1).unwrap();
-        let mut other = AppState::new(None);
-        other.bookmarks = crate::app::bookmarks::BookmarksState::with_list(list.clone());
-        for window in [&mut state, &mut other] {
-            let (engine, _fake) = crate::engine::Engine::fake();
-            window.browser.connect(engine);
-            window.bookmarks.sidebar_menu = true;
-        }
-        let mut tx = Tx::default();
-        state.poll_bookmark_details(&Polled::default(), &mut tx);
-        assert_eq!(state.browser.fetch_urls().next(), Some(url));
         let writer = list.writer();
-        let tab = state.browser.active_tab().unwrap().id();
-        let page = state.browser.tab_mut(tab).unwrap();
-        page.loading = false;
-        page.title = "From tab".into();
-        state.browser.restore_favicon(tab, 1, 1, vec![9; 4]);
-        state.poll_bookmark_details(
-            &Polled {
-                changed: true,
-                ..Default::default()
-            },
-            &mut tx,
-        );
-        assert!(state.bookmarks.pending_details.contains_key(url));
-        state.release_bookmark_fetches();
-        state.browser.cancel_fetches();
-        other.poll_bookmark_details(&Polled::default(), &mut tx);
-        assert!(!other.browser.fetching());
-        list.finish_commit(writer, None);
-        assert!(!list.fetched_pages().contains_key(url));
-        assert!(!list.lock().bar()[0].missing_details());
-        other.poll_bookmark_details(&Polled::default(), &mut tx);
-        assert!(!other.browser.fetching());
-    }
-
-    #[test]
-    fn a_window_leaving_with_partial_details_wakes_another_to_fetch_the_rest() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        let url = "https://tab.test/";
-        for (saved_title, fills_title) in [("Known", false), ("", true)] {
-            let profile = crate::profiles::ProfileShared::detached();
-            let mut state = AppState::new_in(&profile, Some(url));
-            let mut other = AppState::new_in(&profile, None);
-            let list = state.bookmarks.shared_list();
-            list.lock()
-                .add_link(BookmarkId::BAR, saved_title, url, 1)
-                .unwrap();
-            for window in [&mut state, &mut other] {
-                let (engine, _fake) = crate::engine::Engine::fake();
-                window.browser.connect(engine);
-                window.bookmarks.sidebar_menu = true;
-            }
-            let mut tx = Tx::default();
-            state.poll_bookmark_details(&Polled::default(), &mut tx);
-            assert_eq!(state.browser.fetch_urls().next(), Some(url));
-
-            // The tab's title arrives during a commit, before the fetch finds an icon.
-            let writer = list.writer();
-            let tab = state.browser.active_tab().unwrap().id();
-            let page = state.browser.tab_mut(tab).unwrap();
-            page.loading = false;
-            page.title = "Known".into();
-            state.poll_bookmark_details(
-                &Polled {
-                    changed: true,
-                    ..Default::default()
-                },
-                &mut tx,
-            );
-            assert_eq!(
-                state.bookmarks.pending_details.contains_key(url),
-                fills_title
-            );
-            drop(writer);
-            other.poll_bookmark_details(&Polled::default(), &mut tx);
-            assert!(!other.browser.fetching());
-
-            // Wakers are process-wide, so count only wakes sent from this test's thread.
-            let wakes = Arc::new(AtomicUsize::new(0));
-            let (count, thread) = (Arc::clone(&wakes), std::thread::current().id());
-            crate::engine::register_window_waker(
-                other.window_id,
-                Arc::new(move || {
-                    if std::thread::current().id() == thread {
-                        count.fetch_add(1, Ordering::SeqCst);
-                    }
-                }),
-            );
-            let revision = list.revision();
-            state.release_bookmark_fetches();
-            state.browser.cancel_fetches();
-            crate::engine::unregister_window_waker(other.window_id);
-
-            assert_eq!(wakes.load(Ordering::SeqCst), 1, "saved as {saved_title:?}");
-            assert_eq!(list.revision() != revision, fills_title);
-            assert_eq!(list.lock().bar()[0].title, "Known");
-            other.poll_bookmark_details(&Polled::default(), &mut tx);
-            assert_eq!(other.browser.fetch_urls().next(), Some(url));
+        visit(&mut first, url, "From tab");
+        let tab = visit(&mut second, url, "");
+        second.browser.restore_favicon(tab, 1, 1, vec![9; 4]);
+        for state in [&mut first, &mut second] {
+            assert!(!state.poll_bookmark_details(true));
+            state.flush_bookmark_details();
+            assert!(state.bookmarks.pending_details.is_empty());
         }
-    }
-
-    #[test]
-    fn a_pending_tab_title_does_not_release_a_completed_fetch_on_close() {
-        let url = "https://example.org/";
-        let mut state = AppState::new(Some(url));
-        let list = state.bookmarks.shared_list();
-        let id = list.lock().add_link(BookmarkId::BAR, "", url, 1).unwrap();
-        let mut tx = Tx::default();
-        list.fetched_pages().insert(url.into(), state.window_id);
-        assert!(state.poll_bookmark_details(&fetched_title(&state, url), &mut tx));
-        // A duplicate still needs the title, but the hidden fetch already completed.
-        list.lock().add_link(BookmarkId::OTHER, "", url, 2).unwrap();
-        let writer = list.writer();
-        let tab = state.browser.active_tab().unwrap().id();
-        let page = state.browser.tab_mut(tab).unwrap();
-        page.loading = false;
-        page.title = "Fetched".into();
-        assert!(!state.poll_bookmark_details(
-            &Polled {
-                changed: true,
-                ..Default::default()
-            },
-            &mut tx
-        ));
-        assert!(state.bookmarks.pending_details.contains_key(url));
-        assert!(state.browser.fetch_urls().next().is_none());
-        state.release_bookmark_fetches();
-        list.finish_commit(writer, None);
-        assert_eq!(list.fetched_pages().get(url), Some(&state.window_id));
-        assert!(list.lock().get(id).unwrap().favicon.is_none());
-
-        let mut other = AppState::new(None);
-        other.bookmarks = crate::app::bookmarks::BookmarksState::with_list(list);
-        let (engine, _fake) = crate::engine::Engine::fake();
-        other.browser.connect(engine);
-        other.bookmarks.sidebar_menu = true;
-        other.poll_bookmark_details(&Polled::default(), &mut tx);
-        assert!(!other.browser.fetching());
+        let snapshot = list.finish_commit(writer, None).unwrap();
+        assert_eq!(snapshot.bar()[0].title, "From tab");
+        assert!(snapshot.bar()[0].favicon.is_some());
+        assert!(list.departing().is_empty());
     }
 
     #[test]
@@ -463,7 +276,7 @@ mod tests {
         let storage = Arc::new(Storage::open(paths.clone()).unwrap());
         let first = "https://first.test/";
         let second = "https://second.test/";
-        let mut state = AppState::new(Some(second));
+        let mut state = AppState::new(None);
         let list = state.bookmarks.shared_list();
         list.apply_startup(storage.take_bookmarks().unwrap());
         state.storage = Some(storage);
@@ -473,27 +286,20 @@ mod tests {
                 .add_link(BookmarkId::BAR, "", url, 1)
                 .unwrap();
         }
-        let mut tx = Tx::default();
-        assert!(state.poll_bookmark_details(&fetched_title(&state, first), &mut tx));
+        visit(&mut state, first, "First page");
+        assert!(state.poll_bookmark_details(true));
         // Keep the first snapshot shared even if the storage worker finishes early.
         let snapshot = Arc::clone(&list.current());
-        let tab = state.browser.active_tab().unwrap().id();
-        state.browser.tab_mut(tab).unwrap().title = "From tab".into();
+        let tab = visit(&mut state, second, "From tab");
         state.browser.restore_favicon(tab, 1, 1, vec![9; 4]);
-        assert!(!state.poll_bookmark_details(
-            &Polled {
-                changed: true,
-                ..Default::default()
-            },
-            &mut tx
-        ));
+        assert!(!state.poll_bookmark_details(true));
         assert!(state.bookmarks.pending_details.contains_key(second));
-        crate::app::shut_down(&mut state, &mut tx);
+        crate::app::shut_down(&mut state, &mut Tx::default());
 
         assert!(snapshot.bar()[1].title.is_empty());
         let saved = std::fs::read_to_string(paths.bookmarks_file).unwrap();
         let tree = Bookmarks::decode_toml(&saved, None).unwrap();
-        assert_eq!(tree.bar()[0].title, "Fetched");
+        assert_eq!(tree.bar()[0].title, "First page");
         assert_eq!(tree.bar()[1].title, "From tab");
         assert!(tree.bar()[1].favicon.is_some());
     }
@@ -579,7 +385,7 @@ mod tests {
         let added = list
             .import(Some(&storage), |bookmarks| {
                 if bookmarks.bar().is_empty() {
-                    list.change(Some(&storage), |current, _| {
+                    list.change(Some(&storage), |current| {
                         current.add_link(BookmarkId::BAR, "Manual", "https://manual.test/", 1)
                     })
                     .unwrap();

@@ -7,12 +7,10 @@ use elaris_ui::{El, Live, text};
 use elaris_ui_kit::{Button, ButtonVariant, Progress};
 use elaris_updater::{Failure, State};
 
-use crate::ui::components::widgets;
-use crate::ui::icons;
 use crate::ui::internal::PageContext;
 use crate::ui::theme::{self, Theme};
 
-pub(crate) fn section(cx: &mut PageContext) -> El {
+pub(crate) fn section(cx: &mut PageContext) -> Vec<El> {
     let state = state();
     let title = status(&state);
     let mut rows = vec![text(title).font(type_::BODY).color(cx.theme.text).wrap()];
@@ -121,15 +119,12 @@ pub(crate) fn section(cx: &mut PageContext) -> El {
     if state != State::Unsupported {
         rows.extend(preferences(cx));
     }
-    widgets::section_frame(cx.theme)
-        .key("about-updates")
-        .child(widgets::section_heading(
-            &icons::RELOAD,
-            "Software updates",
-            &format!("Channel: {}", channel()),
-            cx.theme,
-        ))
-        .child(widgets::rows(cx.theme, rows))
+    rows.push(
+        text(format!("Channel: {}", channel()))
+            .font(type_::LABEL)
+            .color(cx.theme.text_muted),
+    );
+    rows
 }
 
 pub(crate) fn indicator(theme: &Theme, reduced: bool, trim: &Live<[f32; 2]>) -> Option<El> {
@@ -424,7 +419,7 @@ fn preferences(cx: &mut PageContext) -> Vec<El> {
                 let _ = (state, next);
             },
         );
-        widgets::switch_setting(cx, label, "", switch)
+        crate::ui::components::widgets::switch_setting(cx, label, "", switch)
     })
     .collect()
 }

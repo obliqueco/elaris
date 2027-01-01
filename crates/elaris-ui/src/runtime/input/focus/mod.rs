@@ -107,7 +107,11 @@ fn sync_input_focus(input: &mut crate::el::InputSpec, states: crate::states::Sta
         input.model_flags.focused = focused;
         return false;
     };
-    let edit = access(states);
+    let Some(edit) = access(states) else {
+        input.edit.focused = focused;
+        input.model_flags.focused = focused;
+        return false;
+    };
     let mut changed = false;
     if input.edit.is_secure() && !edit.is_secure() {
         edit.set_secure(true);

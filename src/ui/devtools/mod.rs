@@ -17,8 +17,9 @@ pub(in crate::ui) use picker::{highlight, picker};
 
 use crate::app::AppState;
 use crate::browser::devtools::{Panel, State};
-use crate::tab::TabId;
+use crate::tab::{Tab, TabId};
 use crate::ui::components::controls::keyboard_reachable;
+use crate::ui::components::menu::Menu;
 use crate::ui::components::rule::hairline;
 use crate::ui::theme::Theme;
 use crate::ui::{icons, viewport};
@@ -51,8 +52,12 @@ impl Rows {
     }
 }
 
-fn tools(state: &mut AppState, id: TabId) -> &mut State {
-    state.browser.devtools_mut(id).expect("mounted inspector")
+fn update_tools(id: TabId, action: impl Fn(&mut State) + 'static) -> impl Fn(&mut AppState) {
+    move |s| {
+        if let Some(t) = s.browser.devtools_mut(id) {
+            action(t);
+        }
+    }
 }
 
 fn inspector(state: &AppState, id: TabId) -> &State {
@@ -98,6 +103,34 @@ fn button(label: &str, theme: &Theme, active: bool) -> El {
         }))
 }
 
+pub(crate) fn toggle(state: &mut AppState, id: TabId) {
+    if state
+        .browser
+        .active_tab()
+        .is_some_and(|tab| tab.id() == id && tab.devtools.is_some())
+    {
+        state
+            .open_dropdown
+            .take_if(|key| matches!(*key, toolbar::MENU | responsive::DEVICES | responsive::ZOOM));
+    }
+    state.browser.toggle_devtools(id, false);
+}
+
+fn dropdown(id: TabId, key: &'static str, trigger: El, state: &AppState) -> Menu {
+    Menu::new(key)
+        .trigger(trigger.on_press(move |s: &mut AppState| {
+            if s.browser.devtools_mut(id).is_some() {
+                s.open_keyed_dropdown(key);
+            }
+        }))
+        .open(state.open_dropdown == Some(key))
+        .on_close(move |s| {
+            if s.browser.devtools_mut(id).is_some() {
+                s.open_dropdown = None;
+            }
+        })
+}
+
 fn filter(id: TabId, state: &State, theme: &Theme, label: &'static str) -> El {
     TextInput::new(&state.filter)
         .width(None)
@@ -105,7 +138,7 @@ fn filter(id: TabId, state: &State, theme: &Theme, label: &'static str) -> El {
         .leading_icon(&icons::SEARCH)
         .label(label)
         .placeholder(label)
-        .on_edit(move |s: &mut AppState| &mut tools(s, id).filter)
+        .try_on_edit(move |s: &mut AppState| Some(&mut s.browser.devtools_mut(id)?.filter))
         .build(&theme.kit(theme.overlay_panel))
         .key("devtools-filter")
         .min_w(0.0)
@@ -139,6 +172,47 @@ fn switch(state: &mut AppState, id: TabId, index: usize) {
     }
 }
 
+pub(super) const MIN_WIDTH: f32 = 304.0;
+
+/// The width beside the tab strip and the part the docks can share. Reserve space
+/// even with Find closed so opening it never resizes the page.
+pub(super) fn panel_space(state: &AppState) -> (f32, f32) {
+    let sidebar = if state.horizontal_tabs() || state.sidebar.collapsed {
+        0.0
+    } else {
+        state.sidebar.width
+    };
+    let available = super::window::size(state)[0] - sidebar;
+    let insets = if sidebar == 0.0 { 2.0 } else { 1.0 } * state.page_inset();
+    let page = if state.browser.displayed_split().is_some() {
+        2.0 * super::find::MIN_WIDTH + crate::browser::split::DIVIDER
+    } else {
+        super::find::MIN_WIDTH
+    };
+    (available, (available - insets - page).max(0.0))
+}
+
+fn width(state: &AppState, tab: &Tab) -> (f32, f32) {
+    let Some(tools) = tab.devtools.as_deref() else {
+        return (0.0, MIN_WIDTH);
+    };
+    let (available, budget) = panel_space(state);
+    let extension = super::extension_sidebar::panel_width(state);
+    let mut limit = available * 0.72;
+    if tab.responsive().is_some() {
+        limit = limit.min(available - 320.0 - 2.0 * state.page_inset());
+    }
+    let limit = limit.max(MIN_WIDTH).min((budget - extension).max(0.0));
+    (tools.width.max(MIN_WIDTH).min(limit), limit)
+}
+
+pub(in crate::ui) fn panel_width(state: &AppState) -> f32 {
+    state
+        .browser
+        .active_tab()
+        .map_or(0.0, |tab| width(state, tab).0)
+}
+
 pub(super) fn view(
     state: &AppState,
     cx: &mut Cx<AppState>,
@@ -148,18 +222,7 @@ pub(super) fn view(
     let tab = state.browser.active_tab()?;
     let t = tab.devtools.as_deref()?;
     let id = tab.id();
-    let sidebar = if state.horizontal_tabs() || state.sidebar.collapsed {
-        0.0
-    } else {
-        state.sidebar.width
-    };
-    let available = super::window::size(state)[0] - sidebar;
-    let mut limit = available * 0.72;
-    if tab.responsive().is_some() {
-        limit = limit.min(available - 320.0 - 2.0 * state.page_inset());
-    }
-    let limit = limit.max(304.0);
-    let width = t.width.clamp(304.0, limit);
+    let (width, limit) = width(state, tab);
     let handle = el()
         .key("devtools-resize")
         .absolute(-5.0, 0.0)
@@ -168,6 +231,9 @@ pub(super) fn view(
         .cursor(Cursor::ResizeColumn)
         .label("Resize developer tools")
         .on_drag(move |s: &mut AppState, drag, tx| {
+            let Some(t) = s.browser.devtools_mut(id) else {
+                return;
+            };
             tx.instant();
             match drag.phase {
                 Phase::Down => drag.data = width,
@@ -177,7 +243,9 @@ pub(super) fn view(
                     } else {
                         drag.data - drag.dx
                     };
-                    tools(s, id).width = target.clamp(304.0, limit);
+                    if limit > MIN_WIDTH {
+                        t.width = target.clamp(MIN_WIDTH, limit);
+                    }
                 }
             }
         });

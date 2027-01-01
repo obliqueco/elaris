@@ -33,6 +33,13 @@ pub(crate) enum EffectOwner {
     Profile(ProfileId),
 }
 
+/// A profile can remember a strength even while its slider reads Off.
+pub(super) enum MaterialDrag {
+    ProfileGrain(ProfileId, bool, u8),
+    SpaceGrain(SpaceId, u8),
+    Transparency(EffectOwner, u8),
+}
+
 impl EffectOwner {
     /// Tells controls of different owners apart. A held drag follows a rebuilt control with the
     /// same key, and a new owner ends it.
@@ -65,14 +72,30 @@ impl EffectOwner {
         state.browser.set_space_theme(id, Some(mix));
     }
 
-    pub(crate) fn grain(self, state: &super::AppState) -> (bool, u8) {
-        match self {
-            Self::Space(_) => self
-                .theme(state)
-                .map_or((false, 0), |mix| (mix.noise > 0, mix.noise)),
+    pub(crate) fn begin_grain_drag(self, state: &mut super::AppState) {
+        state.material_drag = Some(match self {
+            Self::Space(id) => MaterialDrag::SpaceGrain(id, self.grain(state)),
             Self::Profile(id) => {
                 let settings = state.settings_of(id);
-                (settings.grain_enabled, settings.grain)
+                MaterialDrag::ProfileGrain(id, settings.grain_enabled, settings.grain)
+            }
+        });
+    }
+
+    pub(crate) fn begin_transparency_drag(self, state: &mut super::AppState) {
+        state.material_drag = Some(MaterialDrag::Transparency(self, self.transparency(state)));
+    }
+
+    pub(crate) fn grain(self, state: &super::AppState) -> u8 {
+        match self {
+            Self::Space(_) => self.theme(state).map_or(0, |mix| mix.noise),
+            Self::Profile(id) => {
+                let settings = state.settings_of(id);
+                if settings.grain_enabled {
+                    settings.grain
+                } else {
+                    0
+                }
             }
         }
     }
@@ -80,7 +103,12 @@ impl EffectOwner {
     pub(crate) fn set_grain(self, state: &mut super::AppState, grain: u8) {
         match self {
             Self::Profile(id) => {
-                let _ = state.as_profile(id, |state| state.set_grain(grain));
+                let _ = state.as_profile(id, |state| {
+                    state.set_grain_enabled(grain > 0);
+                    if grain > 0 {
+                        state.set_grain(grain);
+                    }
+                });
             }
             Self::Space(_) => self.edit_theme(state, |mix| mix.noise = grain.min(100)),
         }
@@ -793,6 +821,22 @@ impl super::AppState {
         self.space_theme().filter(|_| !self.settings.webpage_themes)
     }
 
+    pub(crate) fn finish_material_drag(&mut self, cancelled: bool) {
+        let Some(start) = self.material_drag.take().filter(|_| cancelled) else {
+            return;
+        };
+        match start {
+            MaterialDrag::ProfileGrain(id, enabled, grain) => {
+                let _ = self.as_profile(id, |state| {
+                    state.set_grain_enabled(enabled);
+                    state.set_grain(grain);
+                });
+            }
+            MaterialDrag::SpaceGrain(id, grain) => EffectOwner::Space(id).set_grain(self, grain),
+            MaterialDrag::Transparency(owner, value) => owner.set_transparency(self, value),
+        }
+    }
+
     pub(crate) fn grain_owner(&self) -> EffectOwner {
         self.effect_owner(self.own_space_theme().is_some())
     }
@@ -808,34 +852,6 @@ impl super::AppState {
         } else {
             EffectOwner::Profile(self.window_profile())
         }
-    }
-
-    /// Whether grain is on, and its strength, for the active space: its own, else the profile's.
-    pub(crate) fn space_grain(&self) -> (bool, u8) {
-        self.grain_owner().grain(self)
-    }
-
-    /// Turns grain on or off where [`Self::space_grain`] reads it.
-    pub(crate) fn set_space_grain_enabled(&mut self, enabled: bool) {
-        let Some(mix) = self.own_space_theme() else {
-            self.set_grain_enabled(enabled);
-            return;
-        };
-        if enabled == (mix.noise > 0) {
-            return;
-        }
-        let space = self.browser.active_space();
-        let grain = if enabled {
-            self.space_grain
-                .get(&space)
-                .copied()
-                .or(Some(self.settings.grain).filter(|grain| *grain > 0))
-                .unwrap_or(SpaceTheme::default().noise)
-        } else {
-            self.space_grain.insert(space, mix.noise);
-            0
-        };
-        EffectOwner::Space(space).set_grain(self, grain);
     }
 
     /// The accent the user gave the space on screen, if it is one Elaris knows.

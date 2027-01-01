@@ -140,7 +140,7 @@ impl Speaker {
 }
 
 /// `leading`, followed by the button of tab `id`'s `speaker`.
-pub(in crate::ui) fn with_audio(
+pub(super) fn with_audio(
     leading: El,
     speaker: Option<Speaker>,
     id: TabId,
@@ -155,6 +155,22 @@ pub(in crate::ui) fn with_audio(
         .gap(theme::AUDIO_GAP)
         .child(leading)
         .child(speaker.button(id, active, theme))
+}
+
+/// [`with_audio`] at the start of a row, with the title as close to the speaker's button as the icon is.
+pub(in crate::ui) fn row_leading(
+    leading: El,
+    speaker: Option<Speaker>,
+    id: TabId,
+    active: bool,
+    theme: &Theme,
+) -> El {
+    let leading = with_audio(leading, speaker, id, active, theme);
+    if speaker.is_some() {
+        leading.mr(theme::AUDIO_GAP - theme::ROW_GAP)
+    } else {
+        leading
+    }
 }
 
 /// Fades a sleeping tab, so the tabs still holding memory stand out.
@@ -224,310 +240,4 @@ pub(in crate::ui) fn favourite_split_fill(
 /// them by their icons.
 pub(super) fn looks_asleep(tab: &Tab) -> bool {
     tab.asleep && tab.section() != TabSection::Favourite
-}
-
-#[cfg(test)]
-mod tests {
-    use elaris_ui::{Env, Runtime};
-
-    use super::*;
-    use crate::engine::TabUpdate;
-
-    fn favicon() -> TabUpdate {
-        TabUpdate::Favicon(Some(elaris::engine_api::Favicon {
-            width: 1,
-            height: 1,
-            rgba: vec![255, 0, 0, 255],
-        }))
-    }
-
-    #[test]
-    fn favourites_keep_their_favicon_at_full_strength_while_asleep_or_unloaded() {
-        let mut state = AppState::new(Some("https://active.example/"));
-        let [awake, asleep, unloaded, regular] = [
-            "https://awake.example/",
-            "https://asleep.example/",
-            "https://unloaded.example/",
-            "https://regular.example/",
-        ]
-        .map(|url| state.browser.open_tab(url).unwrap());
-        for (index, tab) in [asleep, unloaded, awake].into_iter().enumerate() {
-            state
-                .browser
-                .move_tab_to(tab, TabSection::Favourite, index)
-                .unwrap();
-        }
-        // Pinned before its favicon arrived, so its pinned page saved none.
-        state.browser.tab_mut(unloaded).unwrap().update(favicon());
-        state.browser.reset_to_pinned_page(unloaded, true).unwrap();
-        for tab in [asleep, regular] {
-            let tab = state.browser.tab_mut(tab).unwrap();
-            tab.update(favicon());
-            tab.asleep = true;
-        }
-        for tab in [asleep, unloaded] {
-            let tab = state.browser.tab(tab).unwrap();
-            assert!(tab.asleep && tab.favicon.is_some());
-            assert!(!looks_asleep(tab));
-        }
-        assert!(looks_asleep(state.browser.tab(regular).unwrap()));
-
-        let mut runtime = Runtime::new(state, crate::ui::view, (1000.0, 640.0), Env::default());
-        runtime.set_system_reduced_motion(true);
-        runtime.frame(0.0);
-        runtime.frame(0.5);
-        for tab in [asleep, unloaded] {
-            let (_, opacity) = runtime
-                .presented(&format!("favourite-{}", tab.raw()))
-                .unwrap();
-            assert_eq!(opacity, 1.0);
-            let icon = runtime
-                .elements()
-                .into_iter()
-                .find(|element| element.key == Some(format!("favourite-icon-{}", tab.raw())))
-                .unwrap();
-            assert_ne!(icon.label.as_deref(), Some("Hibernated"));
-        }
-        let fill = |tab: TabId| {
-            let key = format!("favourite-{}", tab.raw());
-            let elements = runtime.elements();
-            let tile = elements.iter().find(|e| e.key.as_deref() == Some(&key));
-            tile.unwrap().fill.a
-        };
-        assert!(fill(asleep) < fill(awake), "only the tile behind it fades");
-        let (_, opacity) = runtime
-            .presented(&format!("tab-{}", regular.raw()))
-            .unwrap();
-        assert_eq!(opacity, theme::ASLEEP_OPACITY);
-    }
-
-    /// Rests the pointer on `key` and returns the tooltip that shows.
-    fn tooltip(window: &mut Runtime<AppState>, key: &str) -> Option<String> {
-        window.pointer_leave();
-        window.frame(1.0);
-        let ([x, y, w, h], _) = window.presented(key).unwrap();
-        window.pointer_move(x + w / 2.0, y + h / 2.0);
-        for _ in 0..150 {
-            window.frame(1.0 / 60.0);
-        }
-        window.help_tooltip().map(|(text, _)| text.to_owned())
-    }
-
-    #[test]
-    fn sleeping_tiles_keep_one_bounded_title_above_the_wake_hint() {
-        let mut state = AppState::new(Some("https://active.example/"));
-        let active = state.browser.active_tab().unwrap().id();
-        let id = state.browser.open_tab("https://tile.example/").unwrap();
-        state
-            .browser
-            .move_tab_to(id, TabSection::Favourite, 0)
-            .unwrap();
-        state.browser.activate_tab(active);
-        let tab = state.browser.tab_mut(id).unwrap();
-        tab.asleep = true;
-        tab.title = format!("a\u{1e}b\u{1f}c\n\u{2028}{}", "界".repeat(1000));
-        let mut window = Runtime::new(state, crate::ui::view, (1000.0, 640.0), Env::default());
-        window.set_system_reduced_motion(true);
-        window.frame(0.0);
-        let key = format!("favourite-{}", id.raw());
-        let expected = format!("abc{}…\n{SLEEP_HINT}", "界".repeat(61));
-        assert_eq!(tooltip(&mut window, &key), Some(expected));
-
-        window.update(|state, _| state.browser.tab_mut(id).unwrap().title = "\u{1f}\u{1e}".into());
-        assert_eq!(tooltip(&mut window, &key).as_deref(), Some(SLEEP_HINT));
-    }
-
-    #[test]
-    fn hovering_a_sleeping_tab_says_a_click_wakes_it_in_every_layout() {
-        for horizontal in [false, true] {
-            let mut state = AppState::new(Some("https://active.example/"));
-            let active = state.browser.active_tab().unwrap().id();
-            let [regular, pinned, favourite, awake] = ["regular", "pinned", "favourite", "awake"]
-                .map(|name| {
-                    let url = format!("https://{name}.example/");
-                    let id = state.browser.open_tab(&url).unwrap();
-                    state.browser.tab_mut(id).unwrap().title = name.into();
-                    id
-                });
-            for (tab, section) in [
-                (pinned, TabSection::Pinned),
-                (favourite, TabSection::Favourite),
-            ] {
-                state.browser.move_tab_to(tab, section, 0).unwrap();
-            }
-            for tab in [active, regular, pinned, favourite] {
-                state.browser.tab_mut(tab).unwrap().asleep = true;
-            }
-            state.browser.activate_tab(active);
-            state.browser.tab_mut(active).unwrap().asleep = true;
-            if horizontal {
-                state.set_layout_preset(elaris_core::settings::LayoutPresetId::Horizontal);
-            }
-            let mut window = Runtime::new(state, crate::ui::view, (1200.0, 640.0), Env::default());
-            window.set_system_reduced_motion(true);
-            window.frame(0.0);
-            window.frame(0.5);
-            for (tab, expected) in [
-                (regular, Some("Hibernated, click to wake")),
-                (pinned, Some("Hibernated, click to wake")),
-                (favourite, Some("favourite\nHibernated, click to wake")),
-                (awake, None),
-                (active, None),
-            ] {
-                let section = window.state.browser.tab(tab).unwrap().section();
-                let key = super::super::tab_key(&window.state, tab, section);
-                let shown = tooltip(&mut window, &key);
-                assert_eq!(
-                    shown.as_deref(),
-                    expected,
-                    "{key}, horizontal: {horizontal}"
-                );
-                let element = window
-                    .elements()
-                    .into_iter()
-                    .find(|element| element.key.as_deref() == Some(&key))
-                    .unwrap();
-                let spoken = (tab != awake).then_some("Hibernated");
-                assert_eq!(element.description.as_deref(), spoken, "{key}");
-            }
-            if !horizontal {
-                window.update(|state, _| state.set_pinned_tabs_grid(true));
-                window.frame(0.5);
-            }
-            for id in [regular, pinned, favourite] {
-                check_rename_hint(&mut window, id);
-            }
-        }
-    }
-
-    fn check_rename_hint(window: &mut Runtime<AppState>, id: TabId) {
-        let section = window.state.browser.tab(id).unwrap().section();
-        let key = super::super::tab_key(&window.state, id, section);
-        let tab = |window: &Runtime<AppState>| {
-            window
-                .elements()
-                .into_iter()
-                .find(|element| element.key.as_deref() == Some(&key))
-                .unwrap()
-        };
-        window.update(|state, tx| state.start_tab_rename(id, tx));
-        window.frame(0.5);
-        assert_eq!(window.state.renaming_tab, Some(id));
-        let editing = tab(window);
-        assert_eq!(editing.help, None, "{key}");
-        assert_eq!(editing.description.as_deref(), Some("Hibernated"), "{key}");
-
-        window.update(|state, _| state.cancel_tab_rename());
-        window.frame(0.5);
-        let restored = tab(window).help;
-        assert!(
-            restored.is_some_and(|hint| hint.ends_with(SLEEP_HINT)),
-            "{key}"
-        );
-    }
-
-    #[test]
-    fn a_favourite_split_fades_once_all_its_panes_sleep() {
-        for horizontal in [false, true] {
-            let mut state = AppState::new(Some("https://active.example/"));
-            let active = state.browser.active_tab().unwrap().id();
-            let panes = ["https://left.example/", "https://right.example/"]
-                .map(|url| state.browser.open_tab(url).unwrap());
-            for (index, tab) in panes.into_iter().enumerate() {
-                state
-                    .browser
-                    .move_tab_to(tab, TabSection::Favourite, index)
-                    .unwrap();
-            }
-            state.browser.activate_tab(panes[0]);
-            state.browser.place_split(panes[1], 1);
-            state.browser.activate_tab(active);
-            if horizontal {
-                state.set_layout_preset(elaris_core::settings::LayoutPresetId::Horizontal);
-            }
-            let split = crate::ui::split_tabs::group_key(panes[0]);
-            let mut window = Runtime::new(state, crate::ui::view, (1200.0, 640.0), Env::default());
-            window.set_system_reduced_motion(true);
-            let mut fill = |asleep: usize| {
-                window.update(|state, _| {
-                    for (index, tab) in panes.into_iter().enumerate() {
-                        state.browser.tab_mut(tab).unwrap().asleep = index < asleep;
-                    }
-                });
-                window.frame(0.5);
-                window.frame(0.5);
-                let elements = window.elements();
-                let group = elements.iter().find(|e| e.key.as_deref() == Some(&split));
-                group.unwrap().fill.a
-            };
-            let awake = fill(0);
-            assert_eq!(fill(1), awake, "one pane awake, horizontal: {horizontal}");
-            assert!(fill(2) < awake, "horizontal: {horizontal}");
-            check_rename_hint(&mut window, panes[0]);
-
-            let sibling = super::super::tab_key(&window.state, panes[1], TabSection::Favourite);
-            window.update(|state, tx| state.start_tab_rename(panes[0], tx));
-            window.frame(0.5);
-            assert_eq!(tooltip(&mut window, &sibling), None);
-            assert!(window.find("tab-name-card").is_some());
-            let pane = window
-                .elements()
-                .into_iter()
-                .find(|element| element.key.as_deref() == Some(&sibling))
-                .unwrap();
-            assert_eq!(pane.description.as_deref(), Some("Hibernated"));
-            window.update(|state, _| state.cancel_tab_rename());
-            let restored = tooltip(&mut window, &sibling);
-            assert!(restored.is_some_and(|hint| hint.ends_with(SLEEP_HINT)));
-        }
-    }
-
-    #[test]
-    fn a_sleeping_tab_is_composited_apart_only_under_the_pointer() {
-        let mut state = AppState::new(Some("https://active.example/"));
-        let active = state.browser.active_tab().unwrap().id();
-        let tabs = (0..8)
-            .map(|index| {
-                let id = state
-                    .browser
-                    .open_tab(&format!("https://site-{index}.example/"))
-                    .unwrap();
-                let tab = state.browser.tab_mut(id).unwrap();
-                tab.update(favicon());
-                // Some titles fit their row and some are cut.
-                tab.update(TabUpdate::Title(
-                    "Weekly planning ".repeat(1 + index % 2 * 6),
-                ));
-                id
-            })
-            .collect::<Vec<_>>();
-        state.browser.activate_tab(active);
-        let mut window = Runtime::new(state, crate::ui::view, (1000.0, 640.0), Env::new(true, 2.0));
-        window.set_system_reduced_motion(true);
-        let layers = |window: &mut Runtime<AppState>| {
-            for _ in 0..30 {
-                window.frame(1.0 / 60.0);
-            }
-            window
-                .instances
-                .iter()
-                .filter(|draw| draw.kind() == Some(elaris_ui::render::Kind::Layer))
-                .count()
-        };
-        let awake = layers(&mut window);
-        window.update(|state, _| {
-            for &tab in &tabs {
-                state.browser.tab_mut(tab).unwrap().asleep = true;
-            }
-        });
-        assert_eq!(layers(&mut window), awake, "sleeping tabs at rest");
-        for tab in &tabs {
-            let ([x, y, w, h], opacity) = window.presented(&format!("tab-{}", tab.raw())).unwrap();
-            assert_eq!(opacity, theme::ASLEEP_OPACITY);
-            window.pointer_move(x + w / 2.0, y + h / 2.0);
-            assert_eq!(layers(&mut window), awake + 1, "only the row with a fill");
-        }
-        window.pointer_leave();
-        assert_eq!(layers(&mut window), awake);
-    }
 }

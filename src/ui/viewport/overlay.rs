@@ -89,21 +89,33 @@ pub(crate) fn page_origin(state: &AppState) -> [f32; 2] {
     }
 }
 
-/// Distance from the window's right edge to the focused pane, including any docked sidebar.
+/// The compact header spans the page and any docked panels, ending at the sidebar or inset.
+pub(in crate::ui) fn header_right_gap(state: &AppState) -> f32 {
+    if state.sidebar_on_right() && !state.sidebar.collapsed {
+        state.sidebar.width
+    } else {
+        state.page_inset()
+    }
+}
+
+/// Distance from the window's right edge to the focused pane, including any docked sidebar or
+/// right-hand side panels.
 pub(crate) fn pane_right_gap(state: &AppState) -> f32 {
     if state.browser.fullscreen_tab().is_some() {
         return 0.0;
     }
-    let margin = if state.sidebar_on_right() && !state.sidebar.collapsed {
-        state.sidebar.width
-    } else {
-        state.page_inset()
-    };
-    margin
+    if state.is_mini() {
+        return state.page_inset();
+    }
+    let panels =
+        crate::ui::devtools::panel_width(state) + crate::ui::extension_sidebar::panel_width(state);
+    header_right_gap(state)
+        + panels
         + state.browser.displayed_split().map_or(0.0, |split| {
             let [width, height] = [state.split_rect[2], state.split_rect[3]];
             let [x, _, pane, _] =
                 split.pane_rect([0.0, 0.0, width, height], state.browser.focused_side());
-            width - x - pane
+            // In a dense grid the dividers alone can exceed the page width.
+            (width - x - pane).max(0.0)
         })
 }

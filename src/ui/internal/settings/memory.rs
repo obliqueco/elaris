@@ -3,8 +3,8 @@
 //! Performance: Memory Saver, its mode and the sites it always keeps awake.
 
 use elaris_ui::tok::{space, type_};
-use elaris_ui::{El, Key, col, icon, row, text, text_input};
-use elaris_ui_kit::Button;
+use elaris_ui::{El, Key, icon, row, text, text_input};
+use elaris_ui_kit::{Button, SegmentedControl};
 
 use crate::app::AppState;
 use crate::ui::components::controls;
@@ -56,7 +56,7 @@ const SPARE_RENDERER: Entry = Entry::new(
 .keywords(&["prewarm", "web content", "performance", "spare renderer"])
 .when(AppState::can_set_spare_renderer);
 
-/// With Memory Saver off no tab sleeps, so there is nothing to keep awake.
+/// With Memory Saver off no tab hibernates, so there is nothing to keep awake.
 fn saver_on(state: &AppState) -> bool {
     state.settings.memory_saver != MemorySaver::Off
 }
@@ -74,12 +74,7 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
         for site in &cx.state.settings.keep_awake_sites {
             rows.push(kept_site(site, cx));
         }
-        sections.push(section(
-            "Exceptions",
-            "Sites that stay awake",
-            cx.theme,
-            rows,
-        ));
+        sections.push(section("Exceptions", cx.theme, rows));
     }
     if cx.state.can_set_spare_renderer() {
         let switch = cx.switch(
@@ -90,7 +85,6 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
         );
         sections.push(section(
             "New tabs",
-            "",
             cx.theme,
             [marked(
                 cx,
@@ -107,88 +101,45 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     sections
 }
 
-/// The mode list under a heading, with what Memory Saver does and has freed as its caption.
 fn mode_section(mode: MemorySaver, cx: &PageContext) -> El {
-    let theme = cx.theme;
-    super::section_content(
-        MEMORY_SAVER.title,
-        "",
-        theme,
-        None,
-        col()
-            .w_full()
-            .gap(theme::PAGE_SECTION_TITLE_GAP)
-            .child(marked(cx, MEMORY_SAVER.key(), caption(cx)).px(theme::PAGE_GROUP_PADDING))
-            .child(super::settings_rows(theme, modes(mode, cx))),
+    let control = SegmentedControl::new(
+        &MemorySaver::ALL.map(MemorySaver::label),
+        MemorySaver::ALL.iter().position(|&choice| choice == mode),
     )
-}
-
-/// What Memory Saver does, and what sleeping tabs have freed once any have slept.
-fn caption(cx: &PageContext) -> El {
-    let theme = cx.theme;
-    let mut caption = col().w_full().gap(theme::PAGE_ROW_COPY_GAP).child(
-        text(MEMORY_SAVER.description)
-            .font(type_::BODY)
-            .color(theme.text_muted)
-            .wrap(),
-    );
-    if let Some(freed) = freed() {
-        caption = caption.child(
-            row()
+    .label(MEMORY_SAVER.title)
+    .description(0, MemorySaver::Off.description())
+    .description(1, MemorySaver::Balanced.description())
+    .description(2, MemorySaver::Maximum.description())
+    .min_width(super::shell::control_width(cx))
+    .on_pick(|state: &mut AppState, index, _| state.set_memory_saver(MemorySaver::ALL[index]))
+    .build(&cx.kit);
+    let explanation = match mode {
+        MemorySaver::Off => "Background tabs stay active.",
+        MemorySaver::Balanced => {
+            "Tabs hibernate after 30 minutes or sooner under memory pressure. Favourites stay awake unless memory is critically low."
+        }
+        MemorySaver::Maximum => {
+            "Even Favourites hibernate after 10 minutes or sooner under memory pressure."
+        }
+    };
+    let mut rows = vec![super::row::described(
+        cx,
+        &MEMORY_SAVER,
+        explanation,
+        control,
+    )];
+    if let Some(summary) = freed() {
+        rows.push(
+            text(summary)
                 .key("memory-freed")
-                .w_full()
-                .gap(space::S1)
-                .center_y()
-                .child(
-                    icon(&icons::BED, theme::ICON)
-                        .color(theme.icon)
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(freed)
-                        .font(type_::BODY)
-                        .color(theme.text)
-                        .wrap()
-                        .shrink()
-                        .min_w(0.0),
-                ),
+                .font(type_::BODY)
+                .color(cx.theme.text_muted)
+                .wrap(),
         );
     }
-    caption
+    section("Background tabs", cx.theme, rows)
 }
 
-/// The modes as a list of radio rows, each saying when tabs sleep. The chosen one carries a tick.
-fn modes(mode: MemorySaver, cx: &PageContext) -> Vec<El> {
-    let theme = cx.theme;
-    let count = MemorySaver::ALL.len();
-    MemorySaver::ALL
-        .into_iter()
-        .enumerate()
-        .map(|(index, choice)| {
-            let selected = choice == mode;
-            let tick = elaris_ui::canvas(
-                elaris_ui::Shape::new()
-                    .stroke(icons::TICK.to_vec(), theme::TICK_STROKE, theme.accent)
-                    .view_box(theme::ICON, theme::ICON),
-            )
-            .size(theme::ICON, theme::ICON)
-            .opacity(if selected { 1.0 } else { 0.0 })
-            .a11y_hidden();
-            inline_preference(cx, choice.label(), choice.description(), tick)
-                .key(format!("memory-saver-{}", choice.label().to_lowercase()))
-                .role("radio")
-                .label(choice.label())
-                .description(choice.description())
-                .checked(selected)
-                .position_in_set(index + 1, count)
-                .focusable(true)
-                .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
-                .on_press(move |state: &mut AppState| state.set_memory_saver(choice))
-        })
-        .collect()
-}
-
-/// What sleeping tabs have freed since Elaris started, once any have slept.
 fn freed() -> Option<String> {
     match crate::app::memory_saver_freed() {
         (_, 0) => None,

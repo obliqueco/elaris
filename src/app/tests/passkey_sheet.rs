@@ -62,6 +62,57 @@ fn the_page_has_the_keyboard_again_when_the_engine_ends_the_step() {
     });
 }
 
+#[test]
+fn a_replacement_pin_prompt_ignores_a_queued_paste_before_and_after_rebuild() {
+    use elaris_ui::Key;
+
+    let prompt = |id| {
+        step(
+            id,
+            r#""step":"pin","reason":"new_browser_pin","shortest":4"#,
+        )
+    };
+    for rebuild in [false, true] {
+        let (mut runtime, tab) = runtime(false);
+        let clipboard = elaris_ui::clipboard::memory();
+        runtime.use_clipboard(&clipboard);
+        deliver(&mut runtime, tab, 0.0, Some(Some(prompt(1))));
+        settle(&mut runtime);
+        assert!(runtime.has_secure_focus());
+
+        // Capture the old field's path without requesting a rebuild.
+        clipboard.set_text("old");
+        runtime.update_if(|_, tx| {
+            tx.request_paste();
+            false
+        });
+        let page = runtime.state.browser.page_mut(tab).unwrap();
+        page.update(crate::engine::TabUpdate::Passkey(Some(prompt(2))));
+        if !rebuild {
+            // Route through the old field while the tab already holds the replacement.
+            runtime.frame(0.0);
+        }
+        // Otherwise the runtime rebuilds for the new focus before routing the reply.
+        deliver(&mut runtime, tab, 1.0, None);
+        settle(&mut runtime);
+        let page = runtime.state.browser.page(tab).unwrap();
+        let passkey = page.passkey.as_ref().unwrap();
+        assert!(passkey.pin.text.is_empty(), "rebuild = {rebuild}");
+        assert!(passkey.pin_again.text.is_empty());
+
+        runtime.key(Key::Text("new".into()).into());
+        runtime.key(Key::Tab.into());
+        runtime.frame(0.0);
+        clipboard.set_text("fresh");
+        runtime.update(|_, tx| tx.request_paste());
+        runtime.frame(0.0);
+        let page = runtime.state.browser.page(tab).unwrap();
+        let passkey = page.passkey.as_ref().unwrap();
+        assert_eq!(passkey.pin.text, "new");
+        assert_eq!(passkey.pin_again.text, "fresh");
+    }
+}
+
 fn escape(runtime: &mut elaris_ui::Runtime<super::AppState>) {
     runtime.key(elaris_ui::KeyEvent {
         key: elaris_ui::Key::Escape,

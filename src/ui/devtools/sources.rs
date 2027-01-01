@@ -71,13 +71,9 @@ pub(super) fn view(id: TabId, t: &State, theme: &Theme, width: f32) -> El {
         .center_y()
         .fill(theme.overlay_header)
         .padding(space::S1)
+        .child(button("Page", theme, !t.scratch).on_press(update_tools(id, |t| t.scratch = false)))
         .child(
-            button("Page", theme, !t.scratch)
-                .on_press(move |s: &mut AppState| tools(s, id).scratch = false),
-        )
-        .child(
-            button("Snippet", theme, t.scratch)
-                .on_press(move |s: &mut AppState| tools(s, id).scratch = true),
+            button("Snippet", theme, t.scratch).on_press(update_tools(id, |t| t.scratch = true)),
         );
     if t.scratch {
         bar = bar.child(el().grow(1.0)).child(
@@ -85,7 +81,10 @@ pub(super) fn view(id: TabId, t: &State, theme: &Theme, width: f32) -> El {
                 .key("devtools-run")
                 .help("Run this snippet in the inspected page")
                 .on_press(move |s: &mut AppState| {
-                    let text = tools(s, id).snippet.text.clone();
+                    let Some(t) = s.browser.devtools_mut(id) else {
+                        return;
+                    };
+                    let text = t.snippet.text.clone();
                     if !text.trim().is_empty() {
                         switch(s, id, 1);
                         s.browser.inspect(id, Command::Evaluate { text });
@@ -118,7 +117,7 @@ pub(super) fn view(id: TabId, t: &State, theme: &Theme, width: f32) -> El {
             .wrap(true)
             .line_numbers(true)
             .scroll_bar(true)
-            .on_edit(move |s: &mut AppState| &mut tools(s, id).snippet)
+            .try_on_edit(move |s: &mut AppState| Some(&mut s.browser.devtools_mut(id)?.snippet))
             .build(&theme.kit(theme.overlay_panel))
             .key("devtools-snippet");
         body = body.child(

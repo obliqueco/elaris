@@ -7,6 +7,10 @@ use elaris_ui::{Env, Runtime};
 
 mod responsive;
 
+fn tools(state: &mut AppState, id: TabId) -> &mut State {
+    state.browser.devtools_mut(id).expect("mounted inspector")
+}
+
 #[test]
 fn background_traffic_is_recorded_without_invalidating_the_window() {
     use elaris::engine_api::devtools::Message;
@@ -193,6 +197,35 @@ fn overflow_opens_network_and_keeps_the_selection_when_resized() {
 }
 
 #[test]
+fn both_docks_can_close_beside_a_split_at_minimum_window_width() {
+    use crate::ui::theme::{SIDEBAR_MAX_WIDTH, WINDOW_MIN_SIZE};
+
+    for key in ["devtools-close", "extension-sidebar-close"] {
+        let mut state = AppState::new(Some("example.com"));
+        state.sidebar.width = SIDEBAR_MAX_WIDTH;
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        let id = state.browser.open_tab("example.org").unwrap();
+        state.place_split_tab(id, 1);
+        state.browser.toggle_devtools(id, false);
+        fake.updates
+            .send(Update::ExtensionSidebarOpen(id, 1, "Notes".into()))
+            .unwrap();
+        state.browser.poll();
+        let mut ui = Runtime::new(state, crate::ui::view, WINDOW_MIN_SIZE, Env::default());
+        ui.set_system_reduced_motion(true);
+        ui.frame(0.0);
+        assert_eq!(ui.presented("devtools").unwrap().0[2], 122.0);
+        assert!(ui.presented("devtools-more").is_some());
+        click(&mut ui, key);
+        let browser = &mut ui.state.browser;
+        let closed_tools = key == "devtools-close";
+        assert_eq!(browser.devtools_mut(id).is_none(), closed_tools);
+        assert_eq!(browser.shown_sidebar().is_some(), closed_tools);
+    }
+}
+
+#[test]
 fn only_elements_subscribes_to_dom_changes() {
     let mut state = AppState::new(Some("example.com"));
     let (engine, fake) = Engine::fake();
@@ -218,6 +251,47 @@ fn only_elements_subscribes_to_dom_changes() {
         })
         .collect();
     assert_eq!(subscriptions, [false, true]);
+}
+
+#[test]
+fn network_keeps_request_names_visible_when_the_dock_narrows() {
+    let mut state = AppState::new(Some("example.com"));
+    let id = state.browser.active_tab().unwrap().id();
+    state.browser.toggle_devtools(id, false);
+    let t = tools(&mut state, id);
+    t.receive(1, Event::Reset);
+    let request = r#"{"kind":"network","phase":"start","id":1,"url":"/main.js","method":"GET","initiator":"fetch","headers":[]}"#;
+    t.receive(1, serde_json::from_str(request).unwrap());
+    let view = |s: &AppState, cx: &mut Cx<AppState>| {
+        let id = s.browser.active_tab().unwrap().id();
+        let theme = crate::ui::theme::for_window(s, false);
+        col().w_full().h_full().child(network::view(
+            id,
+            inspector(s, id),
+            &theme,
+            cx.window_size().0,
+        ))
+    };
+    let mut ui = Runtime::new(state, view, (298.0, 400.0), Env::default());
+    ui.set_system_reduced_motion(true);
+    for width in [298.0, 116.0, 298.0] {
+        ui.set_viewport((width, 400.0), 1.0);
+        for _ in 0..5 {
+            ui.frame(0.016);
+        }
+        let elements = ui.elements();
+        let cell = |value: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.text.as_deref() == Some(value))
+        };
+        for value in ["Name", "main.js"] {
+            assert!(cell(value).unwrap().rect[2] >= 90.0, "{value} at {width}");
+        }
+        for value in ["Method", "GET", "Status", "Pending", "Time", "—"] {
+            assert_eq!(cell(value).is_some(), width == 298.0, "{value} at {width}");
+        }
+    }
 }
 
 #[test]
@@ -343,11 +417,16 @@ fn console_recalls_inputs_not_page_logs_and_restores_the_draft() {
     assert!(!t.recall(true));
 }
 
-fn click(ui: &mut Runtime<AppState>, key: &str) {
+fn press(ui: &mut Runtime<AppState>, key: &str) -> (f32, f32) {
     let ([x, y, w, h], _) = ui.presented(key).unwrap_or_else(|| panic!("missing {key}"));
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     ui.pointer_move(x, y);
     ui.pointer_down(x, y);
+    (x, y)
+}
+
+fn click(ui: &mut Runtime<AppState>, key: &str) {
+    let (x, y) = press(ui, key);
     ui.pointer_up(x, y);
     ui.frame(0.016);
 }
@@ -505,6 +584,48 @@ fn tabs_stay_centered_when_the_refresh_action_hides() {
         };
         let middle = (center("devtools-pick") + center("devtools-close")) / 2.0;
         assert!((center("devtools-tabs") - middle).abs() < 1.0);
+    }
+}
+
+#[test]
+fn devtools_ignores_button_releases_after_the_shortcut_closes_it() {
+    for key in [
+        "devtools-pick",
+        "devtools-responsive",
+        "devtools-refresh",
+        "devtools-close",
+        "network-clear",
+        "network-reload",
+    ] {
+        let mut state = AppState::new(Some("example.com"));
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        let id = state.browser.active_tab().unwrap().id();
+        state.browser.toggle_devtools(id, false);
+        if key.starts_with("network-") {
+            switch(&mut state, id, 3);
+        }
+        let mut ui = Runtime::new(state, crate::ui::view, (1200.0, 800.0), Env::new(true, 1.0));
+        ui.set_system_reduced_motion(true);
+        for _ in 0..5 {
+            ui.frame(0.016);
+        }
+        let (x, y) = press(&mut ui, key);
+        ui.update(|s, tx| {
+            crate::shortcuts::dispatch(s, elaris_commands::Shortcut::ToggleDevTools, tx)
+        });
+        assert!(ui.state.browser.devtools_mut(id).is_none());
+        fake.commands.try_iter().for_each(drop);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        assert!(ui.state.browser.devtools_mut(id).is_none(), "{key}");
+        assert!(
+            !fake.commands.try_iter().any(|request| matches!(
+                request,
+                Request::View(_, ViewCommand::DevTools(..) | ViewCommand::Reload)
+            )),
+            "{key}"
+        );
     }
 }
 

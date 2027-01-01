@@ -10,7 +10,8 @@ use crate::browser::Browser;
 use crate::tab::{Tab, TabId, TabSection};
 use crate::ui;
 pub(crate) use elaris_commands::{
-    Conflict, Shortcut, chord_keycaps, chord_label, conflicts, reserved_by, settings_list, title,
+    Conflict, Shortcut, chord_keycaps, chord_label, command_list, conflicts, reserved_by,
+    settings_list, title,
 };
 
 pub(crate) fn chord_of(event: &KeyEvent, base: Option<char>) -> Option<Chord> {
@@ -50,6 +51,18 @@ pub(crate) fn chord_of(event: &KeyEvent, base: Option<char>) -> Option<Chord> {
     let mut chord = elaris_commands::typed_chord(key, mods.shift, mods.alt);
     chord.control = cfg!(target_os = "macos") && mods.ctrl;
     Some(chord)
+}
+
+pub(crate) fn menu_letter(event: &KeyEvent) -> Option<Chord> {
+    if event.mods == Default::default()
+        && let Key::Text(text) = &event.key
+        && let [letter] = text.as_bytes()
+        && letter.is_ascii_alphabetic()
+    {
+        Some(Chord::menu_letter(char::from(*letter)))
+    } else {
+        None
+    }
 }
 
 pub(crate) fn shortcut(event: &KeyEvent, tx: &Tx) -> Option<Shortcut> {
@@ -197,6 +210,46 @@ pub(crate) fn follow_keybindings(window: u64, focused: bool, overrides: &KeyBind
     crate::platform::macos::menu::apply_key_equivalents();
 }
 
+fn accepts_menu_letter(state: &AppState, tx: &Tx) -> bool {
+    state.shortcut_recorder.recording.is_none()
+        && matches!(state.context_menu(), Some((Some(_), _)))
+        && state.open_menu_submenu.is_none()
+        && !tx.text_focused()
+        && ui::viewport::ime_target(state, tx).is_none()
+}
+
+/// AppKit tracks the menu itself, so window key capture won't see these bindings.
+pub(crate) fn native_menu_bindings(state: &AppState, tx: &Tx) -> Vec<(Shortcut, Chord)> {
+    let Some((Some(tab), _)) = state.context_menu() else {
+        return Vec::new();
+    };
+    if state.browser.private || state.is_mini() || state.shortcut_recorder.recording.is_some() {
+        return Vec::new();
+    }
+    let actions = [
+        (!state.hibernate_targets(None).is_empty()).then_some(Shortcut::SleepTab),
+        (accepts_menu_letter(state, tx) && !state.hibernate_targets(Some(tab)).is_empty())
+            .then_some(Shortcut::SleepTabMenu),
+    ];
+    let mut bindings = Vec::new();
+    for action in actions.into_iter().flatten() {
+        let configured = action
+            .name()
+            .and_then(|name| state.settings.keybindings.get(name));
+        for chord in configured
+            .into_iter()
+            .flatten()
+            .copied()
+            .chain(action.default_chords())
+        {
+            if owner(chord) == Some(action) {
+                bindings.push((action, chord));
+            }
+        }
+    }
+    bindings
+}
+
 pub(crate) fn capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     state.cancel_pending_bookmark_focus();
     if state.shortcut_recorder.recording.is_none()
@@ -207,6 +260,17 @@ pub(crate) fn capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bo
             state.quit_shortcut(tx);
         }
         return true;
+    }
+    // A pointer menu can leave focus on the page. Give it the letter before the
+    // page, while keeping typing in focused editors.
+    if let Some(letter) = menu_letter(event)
+        && accepts_menu_letter(state, tx)
+    {
+        state.claim_keybindings();
+        if owner(letter) == Some(Shortcut::SleepTabMenu) {
+            dispatch(state, Shortcut::SleepTabMenu, tx);
+            return true;
+        }
     }
     ui::focus_regions::capture(state, event, tx)
 }
@@ -500,12 +564,15 @@ pub(crate) fn dispatch_with_repeat(
                 tx.close_window();
             }
         }
-        Shortcut::SleepTab => {
-            if let Some(tab) = state.browser.active_tab().map(Tab::id) {
-                state.sleep_now(tab);
-                if state.browser.active_tab().map(Tab::id) != Some(tab) {
-                    tx.focus(ui::viewport::focus_key(&state.browser), false);
-                }
+        Shortcut::SleepTab | Shortcut::SleepTabMenu => {
+            let target = match (shortcut, state.context_menu()) {
+                (Shortcut::SleepTab, _) => None,
+                (_, Some((Some(tab), _))) => Some(tab),
+                _ => return,
+            };
+            state.hibernate(target);
+            if state.browser.active_tab().map(Tab::id) != active {
+                tx.focus(ui::viewport::focus_key(&state.browser), false);
             }
         }
         Shortcut::BackToPinnedPage => {
@@ -586,7 +653,9 @@ pub(crate) fn dispatch_with_repeat(
             if !state.is_mini() && state.browser.engine_ready() {
                 tx.instant();
                 state.cancel_shields_picker();
-                state.with_active_tab(|browser, id| browser.toggle_devtools(id, false));
+                if let Some(id) = active {
+                    ui::devtools::toggle(state, id);
+                }
                 tx.focus(ui::viewport::page_focus_key(&state.browser), false);
             }
         }

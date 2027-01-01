@@ -35,10 +35,10 @@ pub(in crate::ui) use context_menu::open_tab_menu;
 pub(in crate::ui) use drag_handler::{folder_drag_handler, tab_drag_handler};
 pub(in crate::ui) use folder::{folder_glyph, folder_key, name_field};
 pub(in crate::ui) use icon::{
-    Speaker, dim_if_asleep, favourite_split_fill, hint_if_asleep, tab_icon, tile_fill, with_audio,
+    Speaker, dim_if_asleep, favourite_split_fill, hint_if_asleep, row_leading, tab_icon, tile_fill,
 };
 pub(in crate::ui) use overlay::drag_overlay;
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) use overlay::floating_drag_preview;
 pub(in crate::ui) use placeholder::{
     clear_at_once, drop_boxes, measure_slot, outgoing_slot, slot_shows_box,
@@ -121,24 +121,6 @@ pub(in crate::ui) fn covering_folder(state: &AppState, tab: &Tab) -> Option<crat
         target = LineKind::Header(line.parent?);
     }
     None
-}
-
-#[cfg(test)]
-pub(crate) fn folder_icon_open(
-    runtime: &elaris_ui::Runtime<AppState>,
-    folder: crate::tab::FolderId,
-) -> bool {
-    let key = format!("{}-icon", folder_key(folder));
-    let elements = runtime.elements();
-    let mut icons = elements.iter().filter(|el| el.key.as_ref() == Some(&key));
-    let icon = icons.next().expect("folder icon");
-    assert!(icons.next().is_none());
-    assert_eq!(icon.opacity, 1.0);
-    match icon.test_id.as_deref() {
-        Some("open") => true,
-        Some("shut") => false,
-        other => panic!("unknown folder icon state {other:?}"),
-    }
 }
 
 fn content_width(state: &AppState) -> f32 {

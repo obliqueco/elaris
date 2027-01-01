@@ -166,10 +166,19 @@ fn content(
         .child(scroll.w_full().grow(1.0).min_h(0.0))
 }
 
+/// A control's width on a page that scrolls sideways once it is narrower than its minimum.
 pub(super) fn control_width(cx: &PageContext) -> f32 {
-    cx.theme
-        .widen(theme::PAGE_CONTROL_WIDTH)
-        .min(cx.width - 2.0 * (inset(cx) + theme::PAGE_GROUP_PADDING + space::S1))
+    control_width_in(cx, cx.width.max(theme::PAGE_MIN_WIDTH))
+}
+
+/// A control's width on General, which shrinks with its pane instead of scrolling sideways.
+pub(super) fn shrinking_control_width(cx: &PageContext) -> f32 {
+    control_width_in(cx, cx.width)
+}
+
+fn control_width_in(cx: &PageContext, page: f32) -> f32 {
+    let padding = inset(cx) + theme::PAGE_GROUP_PADDING + space::S1;
+    cx.theme.widen(272.0).min(page - 2.0 * padding)
 }
 
 pub(super) fn heading(cx: &PageContext, title: &str) -> El {

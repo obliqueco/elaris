@@ -24,7 +24,7 @@
  void Application::launch_spare_web_content_process()
 --- a/Libraries/LibWebView/RequestServerManager.cpp
 +++ b/Libraries/LibWebView/RequestServerManager.cpp
-@@ -287,7 +287,7 @@
+@@ -347,7 +347,7 @@
 
  void RequestServerManager::did_lose_process(RequestServerInstance& instance)
  {
@@ -33,7 +33,7 @@
          return;
 
      // Keep the session alive across callbacks while replacing the process.
-@@ -349,6 +349,7 @@
+@@ -413,6 +413,7 @@
 
  void RequestServerManager::retire_session(BrowsingSession& session)
  {

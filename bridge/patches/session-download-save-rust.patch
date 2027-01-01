@@ -1,0 +1,16 @@
+--- a/Libraries/LibWebView/Rust/src/downloads/ffi.rs
++++ b/Libraries/LibWebView/Rust/src/downloads/ffi.rs
+@@ -489,6 +489,7 @@
+     Resume,
+     Cancel,
+     RemoveInactive,
++    SaveRecord,
+ }
+
+ /// Does nothing if the state of the download does not allow it.
+@@ -503,4 +504,5 @@
+         DownloadCommand::Cancel => downloads.cancel(id),
+         DownloadCommand::RemoveInactive => downloads.remove_inactive(id),
++        DownloadCommand::SaveRecord => downloads.save(id, super::SaveUrgency::Immediate),
+     });
+ }

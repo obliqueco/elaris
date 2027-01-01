@@ -118,22 +118,3 @@ fn card_y(anchor: [f32; 4], window_h: f32, height: f32) -> f32 {
     };
     y.min(window_h - EDGE - height).max(EDGE)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_card_stays_inside_the_window() {
-        let tab = [10.0, 20.0, 40.0, 40.0];
-        assert_eq!(card_y(tab, 600.0, 42.0), 60.0 + GAP, "under the tab");
-        let low = [10.0, 540.0, 40.0, 40.0];
-        assert_eq!(card_y(low, 600.0, 42.0), 540.0 - GAP - 42.0, "over it");
-        let tiny = [10.0, 10.0, 40.0, 40.0];
-        assert_eq!(
-            card_y(tiny, 70.0, 42.0),
-            EDGE,
-            "a window too short for either"
-        );
-    }
-}

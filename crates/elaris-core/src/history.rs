@@ -100,6 +100,7 @@ impl History {
     /// Opens or creates a history database at `path`.
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let mut connection = Connection::open(path)?;
+        connection.pragma_update(None, "secure_delete", true)?;
         let ignores_ascii_case: bool =
             connection.query_row("SELECT 'A' LIKE 'a'", [], |row| row.get(0))?;
         connection.create_scalar_function(
@@ -350,12 +351,18 @@ impl History {
         Ok(removed > 0)
     }
 
-    /// Removes every saved history entry.
+    /// Removes all visits and archived tabs, then tries to reclaim unused pages.
     pub fn clear(&self) -> rusqlite::Result<()> {
         let transaction = self.connection.unchecked_transaction()?;
         transaction.execute("DELETE FROM history", [])?;
         transaction.execute("DELETE FROM tab_archive", [])?;
-        transaction.commit()
+        transaction.commit()?;
+
+        // VACUUM must follow COMMIT. Returning an error now would leave the worker's cache stale.
+        if let Err(error) = self.connection.execute_batch("VACUUM") {
+            crate::log::warn!("storage", "could not compact cleared history: {error}");
+        }
+        Ok(())
     }
 
     /// Removes entries last visited at or after `since` microseconds since the Unix epoch.
@@ -528,15 +535,73 @@ mod tests {
     }
 
     #[test]
-    fn clearing_since_a_time_keeps_older_visits() {
+    fn history_enables_secure_delete_on_every_open() {
+        let temp = TempDir::new();
+        for _ in 0..2 {
+            let history = History::open(&temp.file()).unwrap();
+            let secure_delete: i64 = history
+                .connection
+                .pragma_query_value(None, "secure_delete", |row| row.get(0))
+                .unwrap();
+            assert_eq!(secure_delete, 1);
+        }
+    }
+
+    #[test]
+    fn full_clear_reclaims_pages_freed_by_earlier_deletions() {
+        let temp = TempDir::new();
+        let history = History::open(&temp.file()).unwrap();
+        history
+            .connection
+            .execute_batch("PRAGMA auto_vacuum = NONE; VACUUM;")
+            .unwrap();
+        let url = "https://large.example/";
+        history.record_visit(url, &"x".repeat(128 * 1024)).unwrap();
+        history.remove_all(&[url.into()]).unwrap();
+        drop(history);
+
+        let history = History::open(&temp.file()).unwrap();
+        let free_pages = || {
+            history
+                .connection
+                .pragma_query_value(None, "freelist_count", |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        assert!(free_pages() > 0);
+        history.clear().unwrap();
+        assert_eq!(free_pages(), 0);
+    }
+
+    #[test]
+    fn a_compaction_failure_still_reports_the_committed_clear() {
+        let temp = TempDir::new();
+        let history = History::open(&temp.file()).unwrap();
+        history
+            .record_visit("https://example.com/", "Example")
+            .unwrap();
+
+        // A statement in progress blocks VACUUM but allows the deletes to commit.
+        let mut statement = history.connection.prepare("SELECT 1").unwrap();
+        let mut rows = statement.query([]).unwrap();
+        assert!(rows.next().unwrap().is_some());
+        history.clear().unwrap();
+        assert!(history.recent(1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn clearing_since_a_time_keeps_older_visits_and_archived_tabs() {
         let temp = TempDir::new();
         let history = History::open(&temp.file()).expect("open history");
         history
             .record_visit_at("https://older.example/", "Older", 10)
             .unwrap();
-        history
-            .record_visit_at("https://newer.example/", "Newer", 20)
-            .unwrap();
+        let tab = ArchivedTab {
+            url: "https://newer.example/".into(),
+            title: "Earlier tab".into(),
+            space: "Work".into(),
+        };
+        history.record_visit_at(&tab.url, "Newer", 20).unwrap();
+        history.archive(&[tab], 10).unwrap();
         history.clear_since(20).unwrap();
         let urls: Vec<_> = history
             .recent(10)
@@ -545,6 +610,8 @@ mod tests {
             .map(|entry| entry.url)
             .collect();
         assert_eq!(urls, ["https://older.example/"]);
+        let archive = history.list_page("", None, true).unwrap();
+        assert_eq!(archive.entries[0].entry.title, "Earlier tab");
     }
 
     #[test]

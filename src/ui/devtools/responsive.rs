@@ -3,11 +3,11 @@
 use super::*;
 use crate::browser::devtools::responsive::{DEFAULT_SIZE, MAX, MIN, Responsive};
 use crate::ui::components::controls::icon_button_style;
-use crate::ui::components::menu::{Menu, MenuItem};
+use crate::ui::components::menu::MenuItem;
 use elaris_ui::{InputMode, Key, icon, memo};
 
-const DEVICES: &str = "responsive-devices";
-const ZOOM: &str = "responsive-zoom";
+pub(super) const DEVICES: &str = "responsive-devices";
+pub(super) const ZOOM: &str = "responsive-zoom";
 const STAGE: &str = "responsive-stage";
 const FRAME: &str = "responsive-frame";
 const GUTTER: f32 = 20.0;
@@ -45,7 +45,14 @@ pub(in crate::ui) fn page_point(state: &AppState, [x, y]: [i32; 2]) -> Option<[f
     Some([left + x as f32 * scale, top + y as f32 * scale])
 }
 
-fn menu(key: &'static str, label: &str, title: &str, state: &AppState, theme: &Theme) -> Menu {
+fn menu(
+    id: TabId,
+    key: &'static str,
+    label: &str,
+    title: &str,
+    state: &AppState,
+    theme: &Theme,
+) -> Menu {
     let content = if label.is_empty() {
         icon(&icons::PHONE, 16.0).color(theme.icon)
     } else {
@@ -66,14 +73,8 @@ fn menu(key: &'static str, label: &str, title: &str, state: &AppState, theme: &T
         .hover(theme.hover)
         .press(theme.press)
         .child(content)
-        .child(icon(&icons::CHEVRON_DOWN, 10.0).color(theme.text_muted))
-        .on_press(move |s: &mut AppState| {
-            s.open_keyed_dropdown(key);
-        });
-    Menu::new(key)
-        .trigger(trigger)
-        .open(state.open_dropdown == Some(key))
-        .on_close(|s| s.open_dropdown = None)
+        .child(icon(&icons::CHEVRON_DOWN, 10.0).color(theme.text_muted));
+    dropdown(id, key, trigger, state)
 }
 
 fn devices(state: &AppState, id: TabId, theme: &Theme, width: f32) -> Menu {
@@ -84,7 +85,7 @@ fn devices(state: &AppState, id: TabId, theme: &Theme, width: f32) -> Menu {
     let name = PRESETS[selected.unwrap_or(0)].0;
     let label = if width < 376.0 { "" } else { name };
     let title = format!("Viewport presets: {name}");
-    let mut list = menu(DEVICES, label, &title, state, theme).min_width(226.0);
+    let mut list = menu(id, DEVICES, label, &title, state, theme).min_width(226.0);
     if state.open_dropdown != Some(DEVICES) {
         return list;
     }
@@ -94,8 +95,11 @@ fn devices(state: &AppState, id: TabId, theme: &Theme, width: f32) -> Menu {
                 .checked(Some(i) == selected)
                 .hint(format!("{width} × {height}"))
                 .on_select_tx(move |s, tx| {
+                    let Some(t) = s.browser.devtools_mut(id) else {
+                        return;
+                    };
                     s.open_dropdown = None;
-                    let r = &mut tools(s, id).responsive;
+                    let r = &mut t.responsive;
                     r.set_size([width, height]);
                     r.zoom = None;
                     tx.scroll_to_instant(STAGE, 0.0, 0.0);
@@ -112,8 +116,10 @@ fn devices(state: &AppState, id: TabId, theme: &Theme, width: f32) -> Menu {
             MenuItem::new(title)
                 .icon(&icons::CAMERA)
                 .on_select(move |s| {
-                    s.open_dropdown = None;
-                    s.browser.take_screenshot(id, full);
+                    if s.browser.devtools_mut(id).is_some() {
+                        s.open_dropdown = None;
+                        s.browser.take_screenshot(id, full);
+                    }
                 }),
         );
     }
@@ -127,7 +133,7 @@ fn zoom_menu(state: &AppState, id: TabId, theme: &Theme, fit: f32, zoom: f32) ->
         "Preview zoom: {label}, pixel ratio: {}×",
         r.ratio(state.browser.display_scale())
     );
-    let mut list = menu(ZOOM, &label, &title, state, theme);
+    let mut list = menu(id, ZOOM, &label, &title, state, theme);
     if state.open_dropdown != Some(ZOOM) {
         return list;
     }
@@ -143,8 +149,11 @@ fn zoom_menu(state: &AppState, id: TabId, theme: &Theme, fit: f32, zoom: f32) ->
         let title = value.map_or_else(|| format!("Fit ({:.0}%)", fit * 100.0), |v| format!("{v}%"));
         list = list.item(MenuItem::new(title).checked(r.zoom == value).on_select_tx(
             move |s, tx| {
+                let Some(t) = s.browser.devtools_mut(id) else {
+                    return;
+                };
                 s.open_dropdown = None;
-                tools(s, id).responsive.zoom = value;
+                t.responsive.zoom = value;
                 tx.scroll_to_instant(STAGE, 0.0, 0.0);
                 tx.instant();
             },
@@ -156,8 +165,11 @@ fn zoom_menu(state: &AppState, id: TabId, theme: &Theme, fit: f32, zoom: f32) ->
             MenuItem::new(name)
                 .checked(r.density == density)
                 .on_select_tx(move |s, tx| {
+                    let Some(t) = s.browser.devtools_mut(id) else {
+                        return;
+                    };
                     s.open_dropdown = None;
-                    tools(s, id).responsive.density = density;
+                    t.responsive.density = density;
                     resize(tx);
                 }),
         );
@@ -176,9 +188,14 @@ fn field(id: TabId, r: &Responsive, axis: usize, theme: &Theme) -> El {
         .text_style(type_::MONO_CAPTION.mono())
         .input_mode(InputMode::Numeric)
         .label(label)
-        .on_edit(move |s: &mut AppState| &mut tools(s, id).responsive.fields[axis])
+        .try_on_edit(move |s: &mut AppState| {
+            Some(&mut s.browser.devtools_mut(id)?.responsive.fields[axis])
+        })
         .on_submit(move |s: &mut AppState, tx| {
-            let r = &mut tools(s, id).responsive;
+            let Some(t) = s.browser.devtools_mut(id) else {
+                return;
+            };
+            let r = &mut t.responsive;
             r.commit(axis, 0);
             let field = &mut r.fields[axis];
             field.set_selection(0, field.text.len());
@@ -199,14 +216,20 @@ fn field(id: TabId, r: &Responsive, axis: usize, theme: &Theme) -> El {
                 Key::Up => amount,
                 Key::Down => -amount,
                 Key::Escape => {
-                    let r = &mut tools(s, id).responsive;
+                    let Some(t) = s.browser.devtools_mut(id) else {
+                        return false;
+                    };
+                    let r = &mut t.responsive;
                     r.set_size(r.size);
                     tx.focus(viewport::page_focus_key(&s.browser), false);
                     return true;
                 }
                 _ => return false,
             };
-            let r = &mut tools(s, id).responsive;
+            let Some(t) = s.browser.devtools_mut(id) else {
+                return false;
+            };
+            let r = &mut t.responsive;
             r.commit(axis, step);
             let field = &mut r.fields[axis];
             field.set_selection(0, field.text.len());
@@ -244,7 +267,10 @@ fn toolbar(
         theme,
     )
     .on_press_tx(move |s: &mut AppState, tx| {
-        tools(s, id).responsive.rotate();
+        let Some(t) = s.browser.devtools_mut(id) else {
+            return;
+        };
+        t.responsive.rotate();
         tx.scroll_to_instant(STAGE, 0.0, 0.0);
         resize(tx);
     });
@@ -255,7 +281,11 @@ fn toolbar(
         26.0,
         theme,
     )
-    .on_press(move |s: &mut AppState| s.browser.take_screenshot(id, false));
+    .on_press(move |s: &mut AppState| {
+        if s.browser.devtools_mut(id).is_some() {
+            s.browser.take_screenshot(id, false);
+        }
+    });
     let line = || row().center().gap(space::S1).h(32.0);
     let content = if width < 310.0 {
         col()

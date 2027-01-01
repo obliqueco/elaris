@@ -17,6 +17,8 @@ on:
         type: boolean
         default: false
     outputs:
+      checksums:
+        value: ${{ jobs.linux.outputs.checksums }}
       artifact-ids:
         value: ${{ jobs.linux.outputs.artifact-ids }}
       installer-id:
@@ -37,6 +39,7 @@ jobs:
     runs-on: ${{ inputs.arch == 'x86_64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 300
     outputs:
+      checksums: ${{ steps.checksums.outputs.checksums }}
       installer-id: ${{ steps.installers.outputs.artifact-id }}
       artifact-ids: >-
         ${{ steps.linux-appimage.outputs.artifact-id }},
@@ -255,6 +258,24 @@ jobs:
           sudo apt-get install -y dpkg-dev libpulse0 x11-utils
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           packaging/linux/build-installers.sh "$ELARIS_VERSION" "$ELARIS_LINUX_ARCH"
+
+      - name: Record Linux package checksums and build info before upload
+        id: checksums
+        if: github.event_name != 'pull_request'
+        working-directory: dist
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          stem="Elaris-${ELARIS_VERSION}-linux-${ELARIS_LINUX_ARCH}"
+          {
+            echo 'checksums<<EOF'
+            sha256sum "$stem".{AppImage.sha256,tar.gz.sha256,BUILD-INFO.txt}
+            if [[ "$CHANNEL" != canary ]]; then
+              (cd installers && sha256sum "$stem".{deb,rpm}.sha256)
+            fi
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload Linux installers and checksums
         id: installers

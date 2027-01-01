@@ -3,47 +3,16 @@
 //! Rows built from an [`Entry`]: its title and description, a trailing control, and the brief
 //! highlight a search result leaves.
 
-use elaris_ui::tok::{space, type_};
-use elaris_ui::{El, Key, TextEdit, Transition, Tx, col, el, icon, row, text};
+use elaris_ui::tok::type_;
+use elaris_ui::{El, Key, TextEdit, Transition, Tx, col, el, text};
 use elaris_ui_kit::{Button, ButtonVariant};
 
 use crate::app::AppState;
 use crate::ui::components::widgets;
-use crate::ui::icons;
 use crate::ui::internal::PageContext;
 use crate::ui::theme;
 
 use super::entry::Entry;
-
-pub(super) fn page_link(cx: &PageContext, key: &str, title: &str) -> El {
-    let page = super::CATEGORIES
-        .iter()
-        .find(|cat| cat.nav.key == key)
-        .expect("registered settings page");
-    let key = page.nav.key;
-    let theme = cx.theme;
-    let chevron = icon(&icons::CHEVRON_RIGHT, theme::ICON).color(theme.icon);
-    row()
-        .key(format!("related-{key}"))
-        .w_full()
-        .center_y()
-        .gap(space::S3)
-        .role("button")
-        .label(title)
-        .description(page.summary)
-        .focusable(true)
-        .radius(theme::FIELD_RADIUS)
-        .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
-        .hover(theme.hover)
-        .press(theme.press)
-        .on_press_tx(move |state: &mut AppState, tx| super::nav::open_category(state, key, tx))
-        .child(
-            widgets::inline_preference(cx, title, page.summary, chevron)
-                .w(0.0)
-                .grow(1.0)
-                .a11y_hidden(),
-        )
-}
 
 /// `entry`'s row with `control` trailing.
 pub(super) fn setting(cx: &PageContext, entry: &Entry, control: El) -> El {
@@ -89,6 +58,24 @@ pub(super) fn with_detail(cx: &PageContext, entry: &Entry, detail: El, control: 
         entry.key(),
         widgets::setting_with(cx, entry.row_title, detail, control),
     )
+}
+
+/// A compact search target inside a heading or a group of controls.
+pub(super) fn target(cx: &PageContext, entry: &Entry, control: El) -> El {
+    let key = entry.key();
+    let glow = highlight(cx, &key, [0.0; 2]).map(|el| el.radius(theme::FIELD_RADIUS));
+    col().key(key).children(glow).child(control)
+}
+
+pub(super) fn chip(title: &str, selected: bool) -> Button {
+    Button::new(title)
+        .control_size(elaris_ui_kit::ControlSize::Small)
+        .variant(if selected {
+            ButtonVariant::Submit
+        } else {
+            ButtonVariant::Neutral
+        })
+        .pressed(selected)
 }
 
 /// Gives `row` the key search scrolls to, and the highlight while a search result has it open.

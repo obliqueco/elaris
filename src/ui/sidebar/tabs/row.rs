@@ -11,8 +11,8 @@ use super::context_menu::open_tab_menu;
 use super::drag_handler::tab_drag_handler;
 use super::favicon_border;
 use super::icon::{
-    Mark, Speaker, dim_if_asleep, favourite_split_fill, hint_if_asleep, looks_asleep, tile_fill,
-    with_audio,
+    Mark, Speaker, dim_if_asleep, favourite_split_fill, hint_if_asleep, looks_asleep, row_leading,
+    tile_fill, with_audio,
 };
 use super::split;
 use crate::app::{AppState, Container};
@@ -542,7 +542,7 @@ impl<'a> TabLook<'a> {
 
     pub(super) fn leading(&self, theme: &Theme) -> El {
         let mark = self.mark.show(self.active, theme::ICON, theme);
-        with_audio(mark, self.speaker, self.id, self.active, theme)
+        row_leading(mark, self.speaker, self.id, self.active, theme)
     }
 
     pub(super) fn name(&self, theme: &Theme, filled: bool) -> El {

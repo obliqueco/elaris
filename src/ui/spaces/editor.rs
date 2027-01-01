@@ -4,7 +4,8 @@ use elaris_ui::tok::{space, type_};
 use elaris_ui::{Align, El, ScrollSpec, TextStyle, col, el, row, text};
 use elaris_ui_kit::{Button, ButtonVariant};
 
-use super::{fields, icon_picker};
+use super::{fields, icon_picker, stranded};
+use crate::app::space_delete::FavouriteFate;
 use crate::app::{AppState, space_actions::SpaceConfirm};
 use crate::ui::components::widgets;
 use crate::ui::theme::{self, Theme};
@@ -34,6 +35,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     let creating = state.making_space();
     let mut menus = Vec::new();
     let title = match &editor.confirm {
+        Some(SpaceConfirm::Favourites { .. }) => "Keep your favourites?",
         Some(SpaceConfirm::Delete(_)) => "Delete Space?",
         Some(SpaceConfirm::Reload) => "Reload open tabs?",
         None if creating => "New Space",
@@ -73,6 +75,9 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
         .pt(if compact { 0.0 } else { space::S3 + space::S2 });
     if let Some(confirm) = &editor.confirm {
         let (key, message) = match confirm {
+            SpaceConfirm::Favourites { delete, .. } => {
+                ("space-favourites-message", stranded::message(delete))
+            }
             SpaceConfirm::Delete(delete) => ("space-delete-message", delete.message()),
             SpaceConfirm::Reload => ("space-reload-question", "Reload the tabs in this Space to use the new logins, or leave them signed in as they are.".into()),
         };
@@ -94,6 +99,9 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
                     .w_full()
                     .px(14.0),
             );
+        if let SpaceConfirm::Favourites { delete, expanded } = confirm {
+            body = body.child(stranded::list(state, delete.favourites(), *expanded, theme));
+        }
     } else {
         body = body
             .child(icon_picker::header(state, editor, theme, compact))
@@ -122,6 +130,15 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
             .radius(action_height / 2.0)
     };
     let (cancel, submit, key) = match &editor.confirm {
+        Some(SpaceConfirm::Favourites { delete, .. }) => (
+            Button::new("Cancel").on_press(AppState::cancel_delete_space),
+            Button::new(stranded::action("Move", delete))
+                .variant(ButtonVariant::Submit)
+                .on_press_tx(|state: &mut AppState, tx| {
+                    state.choose_favourite_fate(FavouriteFate::Move, tx)
+                }),
+            "space-favourites-move",
+        ),
         Some(SpaceConfirm::Delete(delete)) => (
             Button::new("Keep").on_press(AppState::cancel_delete_space),
             Button::new(delete.button())
@@ -155,12 +172,23 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     } else {
         (cancel, "space-cancel")
     };
-    let actions = row()
+    let actions = if let Some(SpaceConfirm::Favourites { delete, .. }) = &editor.confirm {
+        let remove = Button::new(stranded::action("Remove", delete)).on_press_tx(
+            |state: &mut AppState, tx| state.choose_favourite_fate(FavouriteFate::Remove, tx),
+        );
+        col()
+            .child(action(submit, key).w_full())
+            .child(action(remove, "space-favourites-remove").w_full())
+            .child(action(cancel, cancel_key).w_full())
+    } else {
+        row()
+            .child(action(cancel, cancel_key).w(0.0).grow(1.0))
+            .child(action(submit, key).w(0.0).grow(1.0))
+    };
+    let actions = actions
         .w_full()
         .padding(theme::DIALOG_ACTION_INSET)
-        .gap(space::S2)
-        .child(action(cancel, cancel_key).w(0.0).grow(1.0))
-        .child(action(submit, key).w(0.0).grow(1.0));
+        .gap(space::S2);
     let fixed = editor.confirm.is_none() && editor.closed_height.is_none() && !compact;
     if fixed {
         body = body.grow(1.0);

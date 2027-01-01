@@ -584,7 +584,7 @@ impl RuntimeCore {
         };
         let s = self.env.scale;
         let changed = {
-            let e = access(app.states());
+            let Some(e) = access(app.states()) else { return false };
             e.set_single_line(single);
             if e.preedit().is_some() {
                 return false;

@@ -25,6 +25,9 @@ pub fn chord_label(chord: Chord) -> String {
 /// A chord as one label per key, modifiers first, for drawing each as a keycap. The platform
 /// picks the names: glyphs on macOS, words elsewhere.
 pub fn chord_keycaps(chord: Chord) -> Vec<String> {
+    if chord.menu {
+        return vec![chord.key.to_ascii_uppercase().to_string()];
+    }
     if let Some(n) = chord.function_number() {
         let mut caps = Vec::new();
         if chord.shift {

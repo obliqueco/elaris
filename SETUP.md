@@ -82,6 +82,21 @@ are never overwritten by an artifact download. Bare `setup`, `setup --build`, `b
 `run --release` and `bundle` retain their source workflows. `--ui` never downloads an engine
 or prompts for a native build.
 
+### Using T3 Code
+
+The repository's `t3.json` sets up new [T3 Code](https://t3.codes) worktrees for interface work, without checking out Ladybird. Once per computer:
+
+1. Run `./elaris setup --ui` in your clone. The T3 Code setup action does not install system packages.
+2. In T3 Code, open **Settings → Projects → Elaris → Actions** and select **UI setup** from **Import scripts**. Until you do, new worktrees are not set up automatically.
+3. Open **Import scripts** again and select **Check**.
+
+This adds two actions:
+
+- **UI setup** runs when T3 Code creates a worktree, and the agent waits for it to finish. T3 Code skips it when an agent without Full access creates the worktree, so run it yourself in that case.
+- **Check** runs `./elaris check` when you choose it.
+
+For engine work, run `./elaris setup` in that worktree.
+
 ### If setup stops
 
 - Run `./elaris doctor --ui` for the interface or `./elaris doctor` for the full browser. Fix **FAIL** items first. Warnings such as missing hot reload tools do not block a normal build.
@@ -105,7 +120,7 @@ The `--ladybird` build uses the pinned sources with the bridge patches. The laun
 
 ### Updating an existing checkout
 
-In a Git clone, `./elaris setup` sets `submodule.recurse=true` locally unless you already configured it. This keeps initialized submodules such as Ladybird at the pinned revision on pulls and branch switches. UI-only setup leaves Ladybird uninitialized. To opt out, run `git config --local submodule.recurse false`.
+In a Git clone, `./elaris setup` uses worktree-scoped Git config (`extensions.worktreeConfig`) when needed so submodule recursion is configured per worktree rather than across all linked worktrees (leaving bare-repository and `core.worktree` checkouts untouched). Full-engine setup sets `submodule.recurse=true` for that worktree unless you already configured it, keeping initialized submodules such as Ladybird at the pinned revision on pulls and branch switches. When Ladybird is uninitialized (such as `--ui` or prebuilt-engine setups) and `submodule.recurse=true` is inherited, setup sets `submodule.recurse=false` for that worktree so branch switches or pulls across Ladybird pin updates do not fail or populate `vendor/ladybird`; a later full setup turns automatic updates back on unless you explicitly opted out. To opt out per worktree (on non-bare, non-`core.worktree` clones), run `git config extensions.worktreeConfig true` followed by `git config --worktree submodule.recurse false`; if you are opting out after a UI setup before running a full setup, also run `git config --worktree --unset elaris.submoduleRecurseManaged` (or set `submodule.recurse false` after the full setup). Setting `submodule.recurse true` only sticks once Ladybird is initialized.
 
 If you set up before this change or disabled automatic updates, sync Ladybird explicitly after pulling. A stale checkout can cause bridge compilation errors.
 

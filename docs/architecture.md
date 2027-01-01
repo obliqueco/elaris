@@ -75,7 +75,7 @@ stay outside the command crate.
 `Browser::poll_noticed` consumes typed engine updates. A committed navigation updates the tab before
 the app records a visit, so rejected internal routes and stale identities never become history.
 `ViewSetup` applies the window's privacy, display, zoom, accessibility and mute policy when
-opening or restoring tab views. Peek and hidden fetches keep their specialised setup. The
+opening or restoring tab views. Peek keeps its specialised setup. The
 surface, preview revision, native layer attachment and frame transport stay in the engine and
 presentation code.
 

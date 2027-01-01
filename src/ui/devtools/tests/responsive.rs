@@ -58,6 +58,40 @@ fn resizes(fake: &FakeEngine, id: TabId) -> Vec<(i32, i32, f64)> {
 }
 
 #[test]
+fn closing_devtools_dismisses_its_menu_before_a_late_release() {
+    for (trigger, item) in [
+        ("devtools-more", "devtools-panels-item3"),
+        ("responsive-devices-trigger", "responsive-devices-item3"),
+        ("responsive-zoom-trigger", "responsive-zoom-item2"),
+    ] {
+        let (mut ui, _fake, id) = window(1.0);
+        ui.update(|s, _| tools(s, id).width = 304.0);
+        settle(&mut ui);
+        click(&mut ui, trigger);
+        settle(&mut ui);
+        let (x, y) = press(&mut ui, item);
+        assert!(ui.state.open_dropdown.is_some(), "{trigger}");
+        ui.update(|s, tx| {
+            crate::shortcuts::dispatch(s, elaris_commands::Shortcut::ToggleDevTools, tx)
+        });
+        assert!(ui.state.browser.devtools_mut(id).is_none());
+        assert_eq!(ui.state.open_dropdown, None, "{trigger}");
+        ui.state.open_keyed_dropdown("toolbar-menu");
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        assert_eq!(ui.state.open_dropdown, Some("toolbar-menu"), "{trigger}");
+    }
+}
+
+#[test]
+fn closing_devtools_leaves_an_unrelated_menu_open() {
+    let (mut ui, _fake, id) = window(1.0);
+    ui.state.open_keyed_dropdown("toolbar-menu");
+    toggle(&mut ui.state, id);
+    assert_eq!(ui.state.open_dropdown, Some("toolbar-menu"));
+}
+
+#[test]
 fn responsive_sizes_ladybird_not_the_window_and_restores_the_page_on_close() {
     let (mut ui, fake, id) = window(2.0);
     assert_eq!(resizes(&fake, id), [(800, 1600, 2.0)]);

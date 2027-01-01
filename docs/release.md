@@ -135,7 +135,7 @@ with training. Ordinary local builds retain `RelWithDebInfo`.
 
 When updating Ladybird, download the three `pgo-profile-*` ZIP artifacts from
 the matching upstream release run before they expire (currently
-[2026.52.1](https://github.com/LadybirdBrowser/ladybird/actions/runs/52178388909)).
+[2026.53.1](https://github.com/LadybirdBrowser/ladybird/actions/runs/52941790738)).
 Check the run's head SHA against the submodule pin. Save the original archives
 under `tools/pgo/<full-pin>/` as `macos-arm64.zip`, `linux-x86_64.zip` and
 `linux-aarch64.zip` (upstream Linux arm64). Verify `shasum -a 256 *.zip` against
@@ -189,9 +189,18 @@ rerun **all jobs**. A retry validates and reuses the same exact cache as the fir
 Release always assembles a fresh bundle, smoke-tests it and applies the usual signing, notarization and
 publication gates.
 
-After a Ladybird pin change, audit upstream mutable inputs and update `AUDITED_PIN` in
-`tools/elaris_cli/release_engine.py`. An unaudited pin or failed input probe forces a cold, run-only handoff:
-neither exact cache is used. `BUILD-INFO.txt` records the producer commit and run for each native runtime.
+Release and bridge builds verify the Chromium HSTS preload before looking up the engine cache. A failed download
+or checksum mismatch stops the build. To refresh the list, review a Chromium change to
+`net/http/transport_security_state_static.json` and set `HSTS_REVISION` in
+[`release_engine.py`](../tools/elaris_cli/release_engine.py) to its full commit ID. Download the raw file from
+`HSTS_URL` and compare it byte for byte with the decoded Gitiles response at
+`https://chromium.googlesource.com/chromium/src/+/<commit>/net/http/transport_security_state_static.json?format=TEXT`
+(base64). Run `shasum -a 256 transport_security_state_static.json` on the raw file and commit the resulting
+`HSTS_SHA256` with the revision.
+
+After a Ladybird pin change, audit upstream mutable inputs and update `AUDITED_PIN` in the same file. An unaudited
+Ladybird pin or failed toolchain probe forces a cold, run-only handoff using the verified preload. Neither exact
+cache is used. `BUILD-INFO.txt` records the producer commit and run for each native runtime.
 
 ### Replacing a bad engine
 

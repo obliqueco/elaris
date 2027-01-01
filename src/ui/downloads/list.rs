@@ -161,7 +161,7 @@ fn heading(
     surface: Surface,
 ) -> El {
     if let Surface::Page { .. } = surface {
-        return widgets::section_heading(glyph, title, "", theme).fill(elaris_ui_kit::over(
+        return widgets::section_heading(glyph, title, theme).fill(elaris_ui_kit::over(
             widgets::section_tint(theme),
             theme.internal_page.alpha(1.0),
         ));

@@ -185,6 +185,8 @@ jobs:
     needs: verify
     runs-on: macos-26
     timeout-minutes: 360
+    outputs:
+      signing-input-sha256: ${{ steps.archive.outputs.sha256 }}
     env:
       ELARIS_VERSION: ${{ needs.verify.outputs.version }}
       ELARIS_BASELINE_CPU: "1"
@@ -402,8 +404,14 @@ jobs:
           retention-days: 3
 
       - name: Archive the app and its release entitlements for the signing job
+        id: archive
         if: contains(fromJSON('["canary", "tag", "signed-test"]'), needs.verify.outputs.release_route)
-        run: tar -cf "$RUNNER_TEMP/elaris-macos-signing-input.tar" -C build Elaris.app signing-entitlements BUILD-INFO.txt
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/elaris-macos-signing-input.tar"
+          tar -cf "$archive" -C build Elaris.app signing-entitlements BUILD-INFO.txt
+          digest=$(shasum -a 256 "$archive" | cut -d ' ' -f 1)
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Upload the short-lived signing input
         if: contains(fromJSON('["canary", "tag", "signed-test"]'), needs.verify.outputs.release_route)
@@ -423,6 +431,7 @@ jobs:
     timeout-minutes: 90
     environment: apple-signing
     outputs:
+      checksums: ${{ steps.checksums.outputs.checksums }}
       artifact-ids: >-
         ${{ steps.signed-mac-dmg.outputs.artifact-id }},
         ${{ steps.signed-mac-checksum.outputs.artifact-id }},
@@ -441,9 +450,15 @@ jobs:
           path: ${{ runner.temp }}/signing-input
 
       - name: Restore the assembled app and release entitlements
+        env:
+          DIGEST: ${{ needs.macos.outputs.signing-input-sha256 }}
+        shell: bash
         run: |
+          archive="$RUNNER_TEMP/signing-input/elaris-macos-signing-input.tar"
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$DIGEST" "$archive" | shasum -a 256 -c -
           mkdir -p build
-          tar -xf "$RUNNER_TEMP/signing-input/elaris-macos-signing-input.tar" -C build
+          tar -xf "$archive" -C build
 
       - name: Prepare release metadata
         run: mkdir -p dist && cp build/BUILD-INFO.txt dist/BUILD-INFO.txt
@@ -467,6 +482,17 @@ jobs:
 
       - name: Verify release files before upload
         run: python3 packaging/macos/verify_release_artifacts.py --directory dist
+
+      - name: Record macOS package checksum and metadata before upload
+        id: checksums
+        working-directory: dist
+        shell: bash
+        run: |
+          {
+            echo 'checksums<<EOF'
+            shasum -a 256 "Elaris-${ELARIS_VERSION}-macos-arm64".{dmg.sha256,BUILD-INFO.txt} SIGNING-INFO.txt
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload signed macOS DMG
         id: signed-mac-dmg
@@ -563,6 +589,21 @@ jobs:
           path: dist/linux
           merge-multiple: true
 
+      - &verify-packages
+        name: Verify package checksums and metadata against the producing jobs
+        working-directory: dist
+        env:
+          MACOS_CHECKSUMS: ${{ needs.macos-sign.outputs.checksums }}
+          LINUX_CHECKSUMS: ${{ needs.linux.outputs.checksums }}
+          ARM64_CHECKSUMS: ${{ needs.linux-arm64.outputs.checksums }}
+        shell: bash
+        run: |
+          # The package verifiers check the large files against these checksum files.
+          (cd macos && sha256sum --check --strict <<< "$MACOS_CHECKSUMS")
+          cd linux
+          sha256sum --check --strict <<< "$LINUX_CHECKSUMS"
+          sha256sum --check --strict <<< "$ARM64_CHECKSUMS"
+
       - name: Require a notarized macOS release package
         run: python3 packaging/macos/verify_release_artifacts.py --directory dist/macos
 
@@ -638,6 +679,8 @@ jobs:
           path: dist/linux
           merge-multiple: true
           skip-decompress: true
+
+      - *verify-packages
 
       - name: Require a notarized macOS canary package
         run: python3 packaging/macos/verify_release_artifacts.py --directory dist/macos

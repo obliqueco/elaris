@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::ui::components::controls::icon_button_style;
-use crate::ui::components::menu::{Menu, MenuItem};
+use crate::ui::components::menu::MenuItem;
 use elaris_ui_kit::SegmentedControl;
 
 const PANELS: [&str; 4] = ["Elements", "Console", "Sources", "Network"];
-const MENU: &str = "devtools-panels";
+pub(super) const MENU: &str = "devtools-panels";
 const SEGMENT: f32 = 76.0;
 const OVERFLOW: f32 = 30.0;
 const ACTIONS: f32 = 140.0;
@@ -40,34 +40,7 @@ fn tabs(
         .build(&kit);
     let mut fallback = row().w(width).center().child(segments);
     if count < PANELS.len() {
-        let trigger = icon_button_style(
-            "devtools-more",
-            "All panels",
-            &icons::CHEVRON_DOWN,
-            OVERFLOW,
-            theme,
-        )
-        .on_press(|s: &mut AppState| {
-            s.open_keyed_dropdown(MENU);
-        });
-        let mut menu = Menu::new(MENU)
-            .trigger(trigger)
-            .open(app.open_dropdown == Some(MENU))
-            .on_close(|s| s.open_dropdown = None);
-        for (i, label) in PANELS.into_iter().enumerate() {
-            menu = menu.item(
-                MenuItem::new(label)
-                    .checked(active == i)
-                    .on_select(move |s| {
-                        s.open_dropdown = None;
-                        switch(s, id, i);
-                    }),
-            );
-        }
-        fallback = fallback.child(
-            menu.build(app, theme, overlays)
-                .transition(Transition::none()),
-        );
+        fallback = fallback.child(panel_menu(id, app, theme, OVERFLOW, overlays));
     }
     #[cfg(all(target_os = "macos", elaris_ui = "macos"))]
     {
@@ -89,6 +62,32 @@ fn tabs(
     }
 }
 
+fn panel_menu(id: TabId, app: &AppState, theme: &Theme, size: f32, overlays: &mut Vec<El>) -> El {
+    let active = inspector(app, id).panel as usize;
+    let trigger = icon_button_style(
+        "devtools-more",
+        "All panels",
+        &icons::CHEVRON_DOWN,
+        size,
+        theme,
+    );
+    let mut menu = dropdown(id, MENU, trigger, app);
+    for (i, label) in PANELS.into_iter().enumerate() {
+        menu = menu.item(
+            MenuItem::new(label)
+                .checked(active == i)
+                .on_select(move |s| {
+                    if s.browser.devtools_mut(id).is_some() {
+                        s.open_dropdown = None;
+                        switch(s, id, i);
+                    }
+                }),
+        );
+    }
+    menu.build(app, theme, overlays)
+        .transition(Transition::none())
+}
+
 fn tab_width(count: usize) -> f32 {
     count as f32 * SEGMENT + if count < PANELS.len() { OVERFLOW } else { 0.0 }
 }
@@ -103,9 +102,13 @@ pub(super) fn header(
 ) -> El {
     let state = inspector(app, id);
     let roomy = width >= tab_width(2) + ACTIONS;
-    let gap = if roomy { space::S1 } else { 2.0 };
+    let (size, gap, padding) = if roomy {
+        (26.0, space::S1, space::S2)
+    } else {
+        (24.0, 2.0, 6.0)
+    };
     let action = |key, label, icon| {
-        icon_button_style(key, label, icon, if roomy { 26.0 } else { 24.0 }, theme)
+        icon_button_style(key, label, icon, size, theme)
             .press_scale(1.0)
             .press_motion(Anim::INSTANT, Anim::INSTANT)
     };
@@ -121,7 +124,9 @@ pub(super) fn header(
     })
     .on_press_tx(move |s: &mut AppState, tx| {
         switch(s, id, 0);
-        let t = tools(s, id);
+        let Some(t) = s.browser.devtools_mut(id) else {
+            return;
+        };
         t.picking = !t.picking;
         t.hover = 0;
         s.browser.inspect(id, Command::Clear);
@@ -136,7 +141,9 @@ pub(super) fn header(
             theme.overlay_panel
         })
         .on_press_tx(move |s: &mut AppState, tx| {
-            let t = tools(s, id);
+            let Some(t) = s.browser.devtools_mut(id) else {
+                return;
+            };
             t.responsive.enabled = !t.responsive.enabled;
             t.hover = 0;
             s.browser.inspect(id, Command::Clear);
@@ -146,32 +153,44 @@ pub(super) fn header(
         });
     let refresh = action("devtools-refresh", "Refresh inspector", &icons::RELOAD).on_press(
         move |s: &mut AppState| {
-            let t = tools(s, id);
-            t.error = None;
-            let command = match (t.document, t.panel) {
-                (0, _) => Command::Open { context: false },
-                (_, Panel::Sources) => Command::Sources,
-                _ => Command::Refresh,
-            };
-            s.browser.inspect(id, command);
+            run(s, id, |t| {
+                t.error = None;
+                Some(match (t.document, t.panel) {
+                    (0, _) => Command::Open { context: false },
+                    (_, Panel::Sources) => Command::Sources,
+                    _ => Command::Refresh,
+                })
+            });
         },
     );
     let close = action("devtools-close", "Close developer tools", &icons::CLOSE).on_press_tx(
         move |s: &mut AppState, tx| {
+            if s.browser.devtools_mut(id).is_none() {
+                return;
+            }
             tx.instant();
-            s.browser.toggle_devtools(id, false);
+            super::toggle(s, id);
             tx.focus(viewport::page_focus_key(&s.browser), false);
         },
     );
+    let header = row().w_full().h(40.0).center_y().px(padding).gap(gap);
+    // Each side of the centred strip must fit both leading buttons and their gaps.
+    if width < tab_width(2) + 2.0 * (padding + 2.0 * (size + gap)) {
+        return header
+            .justify_between()
+            .child(toggle)
+            .child(responsive)
+            .child(panel_menu(id, app, theme, size, overlays))
+            .child(close);
+    }
     let actions = || row().w(0.0).grow(1.0).center_y().gap(gap);
-    row()
-        .w_full()
-        .h(40.0)
-        .center_y()
-        .px(if roomy { space::S2 } else { space::S1 })
-        .gap(gap)
+    header
         .child(actions().child(toggle).child(responsive))
-        .child(tabs(cx, id, app, theme, width, overlays).animated_changes())
+        .child(
+            tabs(cx, id, app, theme, width, overlays)
+                .animated_changes()
+                .transition(Transition::none()),
+        )
         .child(
             actions()
                 .justify_end()

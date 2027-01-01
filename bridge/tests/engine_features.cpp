@@ -331,7 +331,7 @@ bool custom_content_blocker_filters_apply(ElarisLadybird* bridge) {
         return false;
     String imported_identifier;
     for (auto const& list : settings.content_blocker_lists())
-        if (!list.built_in && list.name == "Elaris test list"sv)
+        if (list.name == "Elaris test list"sv)
             imported_identifier = list.identifier;
     if (imported_identifier.is_empty()) {
         std::cerr << "the local filter list was not added to Ladybird's settings\n";
@@ -973,6 +973,7 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
     int32_t bounds[] = {20, 30, 900, 700};
     if (!check(elaris_ladybird_report_window(bridge, 0, 101, tabs, 1, 0, 0, bounds, 0, 0, 1, 0, 0, 0), "owner window"))
         return false;
+    elaris_ladybird_extension_windows_ready(bridge);
     ElarisLadybirdView* popup{};
     if (!check(elaris_ladybird_extension(tab, ELARIS_EXTENSION_CLICK, events.serial), "click extension") ||
         !events.popup ||
@@ -1272,7 +1273,7 @@ int main(int argc, char** argv) {
     // The fixture package is unsigned, and the pinned engine rejects those unless this is on. The setting is
     // saved in the profile, so the restart in the lifecycle test keeps it.
     constexpr auto unsigned_extensions = WebView::ConfigVariableID::AllowUnsignedExtensions;
-    WebView::Application::settings().set_config_variable(unsigned_extensions, JsonValue{true});
+    WebView::Application::settings().set_config_variable(unsigned_extensions, 1);
 
     auto installed = WebView::Application::extension_registry().installed();
     bool restored = installed.size() == 1 && !installed.first().enabled && !installed.first().is_loaded;

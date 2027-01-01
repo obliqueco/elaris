@@ -159,7 +159,13 @@ fn build(mtm: MainThreadMarker, menu: &PopupMenu, target: &Target, tag: &mut isi
                         let _: () = msg_send![&*ns_item, setAccessibilityLabel: &*NSString::from_str(label)];
                     }
                     ns_item.setState(if item.checked { 1 } else { 0 });
-                    crate::native_menu::set_key_equivalent(&ns_item, item.key_equivalent.as_ref());
+                    if let Some((key, mods)) = item.hidden_key() {
+                        crate::native_menu::set_character_equivalent(&ns_item, key, mods);
+                        ns_item.setHidden(true);
+                        ns_item.setAllowsKeyEquivalentWhenHidden(true);
+                    } else {
+                        crate::native_menu::set_key_equivalent(&ns_item, item.key_equivalent.as_ref());
+                    }
                     if let Some(symbol) = &item.symbol { set_symbol(&ns_item, symbol); }
                     if positioned == Some(item.id.as_str()) { *found = Some(ns_item.clone()); }
                     ns_menu.addItem(&ns_item);

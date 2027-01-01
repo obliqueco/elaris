@@ -7,11 +7,29 @@ use elaris_ui_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 use super::{ActivePicker, AppState, Theme};
 use crate::ui::{icons, theme};
 
+fn is_leap_year(year: u32) -> bool {
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+}
+
+fn jan1_weekday(year: u32) -> u32 {
+    // Gregorian weekday of January 1, with Monday = 0 and Sunday = 6.
+    let prior_year = u64::from(year - 1);
+    ((365 * prior_year + prior_year / 4 - prior_year / 100 + prior_year / 400) % 7) as u32
+}
+
+fn weeks_in_year(year: u32) -> u32 {
+    // ISO-8601 years have 53 weeks if Jan 1 is Thursday, or Wednesday in a leap year.
+    let jan1 = jan1_weekday(year);
+    if jan1 == 3 || (jan1 == 2 && is_leap_year(year)) {
+        53
+    } else {
+        52
+    }
+}
+
 fn days_in_month(year: u32, month: u32) -> u32 {
     match month {
-        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
-            29
-        }
+        2 if is_leap_year(year) => 29,
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
@@ -86,13 +104,10 @@ pub(super) fn calendar(
         )
         .child(navigate("Next month", true));
     // Gregorian weekday of the first day, with Monday in the first column.
-    let prior_year = u64::from(year - 1);
     let prior_months: u64 = (1..month)
         .map(|month| u64::from(days_in_month(year, month)))
         .sum();
-    let first =
-        ((365 * prior_year + prior_year / 4 - prior_year / 100 + prior_year / 400 + prior_months)
-            % 7) as u32;
+    let first = ((u64::from(jan1_weekday(year)) + prior_months) % 7) as u32;
     let gap = if compact { space::S1 / 2.0 } else { space::S1 };
     let day_height = if compact {
         space::S6
@@ -150,23 +165,104 @@ pub(super) fn calendar(
     grid
 }
 
-pub(super) fn within_bounds(kind: &str, value: &str, minimum: &str, maximum: &str) -> bool {
-    fn key<'a>(kind: &str, value: &'a str) -> (u32, &'a str) {
-        if kind == "time" {
-            return (0, value);
-        }
-        value
-            .split_once('-')
-            .map_or((0, value), |(year, remainder)| {
-                (year.parse().unwrap_or_default(), remainder)
-            })
+fn parse_number(value: &str, digits: usize, min: u32, max: u32) -> Option<u32> {
+    if value.len() != digits || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
     }
-    let value = key(kind, value);
-    let has_minimum = valid_value(kind, minimum);
-    let has_maximum = valid_value(kind, maximum);
-    let above_minimum = !has_minimum || value >= key(kind, minimum);
-    let below_maximum = !has_maximum || value <= key(kind, maximum);
-    if kind == "time" && has_minimum && has_maximum && minimum > maximum {
+    value
+        .parse()
+        .ok()
+        .filter(|parsed| (min..=max).contains(parsed))
+}
+
+fn parse_date(value: &str, require_day: bool) -> Option<(u32, u32, u32)> {
+    let mut parts = value.split('-');
+    let year = parts
+        .next()
+        .and_then(|part| parse_number(part, part.len().max(4), 1, u32::MAX))?;
+    let month = parts.next().and_then(|part| parse_number(part, 2, 1, 12))?;
+    let day = if require_day {
+        parts
+            .next()
+            .and_then(|part| parse_number(part, 2, 1, days_in_month(year, month)))?
+    } else {
+        0
+    };
+    parts.next().is_none().then_some((year, month, day))
+}
+
+fn parse_time_ms(value: &str) -> Option<u32> {
+    let mut parts = value.split(':');
+    let hour = parts.next().and_then(|part| parse_number(part, 2, 0, 23))?;
+    let minute = parts.next().and_then(|part| parse_number(part, 2, 0, 59))?;
+    let (second, millis) = if let Some(seconds) = parts.next() {
+        let (whole, fraction) = seconds
+            .split_once('.')
+            .map_or((seconds, None), |(whole, fraction)| (whole, Some(fraction)));
+        let second = parse_number(whole, 2, 0, 59)?;
+        let millis = match fraction {
+            None => 0,
+            Some(fraction)
+                if (1..=3).contains(&fraction.len())
+                    && fraction.bytes().all(|byte| byte.is_ascii_digit()) =>
+            {
+                let mut value = fraction.parse::<u32>().ok()?;
+                for _ in fraction.len()..3 {
+                    value *= 10;
+                }
+                value
+            }
+            Some(_) => return None,
+        };
+        (second, millis)
+    } else {
+        (0, 0)
+    };
+    parts
+        .next()
+        .is_none()
+        .then_some(((hour * 60 + minute) * 60 + second) * 1000 + millis)
+}
+
+fn parse_key(kind: &str, value: &str) -> Option<(u32, u32, u32, u32)> {
+    match kind {
+        "date" => {
+            let (year, month, day) = parse_date(value, true)?;
+            Some((year, month, day, 0))
+        }
+        "month" => {
+            let (year, month, _) = parse_date(value, false)?;
+            Some((year, month, 0, 0))
+        }
+        "time" => Some((0, 0, 0, parse_time_ms(value)?)),
+        "week" => {
+            let (year, week) = value.split_once("-W")?;
+            let year = parse_number(year, year.len().max(4), 1, u32::MAX)?;
+            let week = parse_number(week, 2, 1, weeks_in_year(year))?;
+            Some((year, week, 0, 0))
+        }
+        "datetime-local" => {
+            let (day, clock) = value.split_once('T')?;
+            let (year, month, day) = parse_date(day, true)?;
+            let ms = parse_time_ms(clock)?;
+            Some((year, month, day, ms))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn within_bounds(kind: &str, value: &str, minimum: &str, maximum: &str) -> bool {
+    let Some(value) = parse_key(kind, value) else {
+        return false;
+    };
+    let min_key = parse_key(kind, minimum);
+    let max_key = parse_key(kind, maximum);
+    let above_minimum = min_key.is_none_or(|min| value >= min);
+    let below_maximum = max_key.is_none_or(|max| value <= max);
+    if kind == "time"
+        && let (Some(min), Some(max)) = (min_key, max_key)
+        && min > max
+    {
         above_minimum || below_maximum
     } else {
         above_minimum && below_maximum
@@ -174,73 +270,44 @@ pub(super) fn within_bounds(kind: &str, value: &str, minimum: &str, maximum: &st
 }
 
 pub(super) fn valid_value(kind: &str, value: &str) -> bool {
-    fn number(value: &str, digits: usize, min: u32, max: u32) -> Option<u32> {
-        if value.len() != digits || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        value
-            .parse()
-            .ok()
-            .filter(|parsed| (min..=max).contains(parsed))
+    parse_key(kind, value).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numeric_time_and_datetime_bounds_compare_instants() {
+        assert!(within_bounds("time", "09:30:00", "", "09:30"));
+        assert!(within_bounds("time", "09:30", "09:30:00", ""));
+        assert!(within_bounds("time", "09:30:00.5", "", "09:30:00.500"));
+        assert!(within_bounds("time", "09:30:00.05", "", "09:30:00.5"));
+        assert!(!within_bounds("time", "09:30:00.5", "", "09:30:00.05"));
+        assert!(within_bounds("time", "23:00", "22:00", "02:00"));
+        assert!(within_bounds("time", "01:00", "22:00", "02:00"));
+        assert!(!within_bounds("time", "12:00", "22:00", "02:00"));
+        assert!(within_bounds("time", "09:30", "09:30:00", "09:30"));
+        assert!(!within_bounds("time", "12:00", "09:30:00", "09:30"));
+        assert!(within_bounds(
+            "datetime-local",
+            "2026-06-01T09:30:00",
+            "",
+            "2026-06-01T09:30"
+        ));
+        assert!(within_bounds(
+            "datetime-local",
+            "2026-06-01T09:30:00.5",
+            "2026-06-01T09:30:00.500",
+            ""
+        ));
     }
-    fn date(value: &str, require_day: bool) -> bool {
-        let mut parts = value.split('-');
-        let Some(year) = parts
-            .next()
-            .and_then(|part| number(part, part.len().max(4), 1, u32::MAX))
-        else {
-            return false;
-        };
-        let Some(month) = parts.next().and_then(|part| number(part, 2, 1, 12)) else {
-            return false;
-        };
-        let days = days_in_month(year, month);
-        (!require_day
-            || parts
-                .next()
-                .and_then(|part| number(part, 2, 1, days))
-                .is_some())
-            && parts.next().is_none()
-    }
-    fn time(value: &str) -> bool {
-        let mut parts = value.split(':');
-        if parts
-            .next()
-            .and_then(|part| number(part, 2, 0, 23))
-            .is_none()
-            || parts
-                .next()
-                .and_then(|part| number(part, 2, 0, 59))
-                .is_none()
-        {
-            return false;
-        }
-        if let Some(seconds) = parts.next() {
-            let (whole, fraction) = seconds
-                .split_once('.')
-                .map_or((seconds, None), |(whole, fraction)| (whole, Some(fraction)));
-            if number(whole, 2, 0, 59).is_none()
-                || fraction.is_some_and(|fraction| {
-                    !(1..=3).contains(&fraction.len())
-                        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
-                })
-            {
-                return false;
-            }
-        }
-        parts.next().is_none()
-    }
-    match kind {
-        "date" => date(value, true),
-        "month" => date(value, false),
-        "time" => time(value),
-        "week" => value.split_once("-W").is_some_and(|(year, week)| {
-            number(year, year.len().max(4), 1, u32::MAX).is_some()
-                && number(week, 2, 1, 53).is_some()
-        }),
-        "datetime-local" => value
-            .split_once('T')
-            .is_some_and(|(day, clock)| date(day, true) && time(clock)),
-        _ => false,
+
+    #[test]
+    fn week_validation_respects_iso_52_and_53_week_years() {
+        assert!(!valid_value("week", "2025-W53"));
+        assert!(valid_value("week", "2026-W53"));
+        assert!(valid_value("week", "2020-W53"));
+        assert!(valid_value("week", "2025-W52"));
     }
 }

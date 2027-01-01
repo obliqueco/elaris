@@ -777,6 +777,8 @@ extern "C" void elaris_ladybird_destroy(ElarisLadybird* bridge) {
         auto& downloader = item.second->file_downloader();
         downloader.cancel_unresumable_downloads();
         downloader.pause_active_downloads();
+        if (!downloader.save_paused_downloads())
+            warnln("Could not save all paused downloads before shutting down session {}", item.first);
         WebView::Application::request_server_manager().retire_session(*item.second);
         item.second->cookie_jar = WebView::CookieJar::create();
     }

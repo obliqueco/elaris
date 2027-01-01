@@ -25,6 +25,12 @@ const CANNOT_OPEN: &str = "This profile is unavailable. Choose another Space.";
 pub(crate) enum SpaceConfirm {
     /// Whether the open tabs take the new containers too.
     Reload,
+    /// What happens to the favourites that only the Space being deleted shows.
+    Favourites {
+        delete: Box<super::space_delete::DeleteSpace>,
+        /// Whether the list shows every favourite rather than the first few.
+        expanded: bool,
+    },
     Delete(Box<super::space_delete::DeleteSpace>),
 }
 
@@ -199,6 +205,7 @@ impl AppState {
             return;
         }
         if left != id {
+            self.dismiss_context_menu();
             self.close_customize();
         }
         self.refresh_active_page();

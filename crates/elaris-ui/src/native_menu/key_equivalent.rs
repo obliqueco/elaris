@@ -37,7 +37,10 @@ impl KeyEquivalent {
         // A letter, digit or symbol: its menu keycap ("B", "="), lowercased.
         let key = char::from_u32(scalar).filter(|_| scalar != 0).map_or_else(
             || shortcut.menu_keycaps().pop().unwrap_or_default().to_lowercase(), String::from);
-        let mods = shortcut.modifiers();
+        Self::with_modifiers(key, shortcut.modifiers())
+    }
+
+    pub(crate) fn with_modifiers(key: String, mods: crate::Mods) -> Self {
         let mask = [(mods.ctrl, CONTROL), (mods.alt, OPTION), (mods.shift, SHIFT), (mods.logo, COMMAND)]
             .into_iter().filter(|(on, _)| *on).fold(0, |mask, (_, bit)| mask | bit);
         Self { key, mask }
@@ -47,7 +50,17 @@ impl KeyEquivalent {
 /// Shows `shortcut` beside the item, or nothing.
 #[cfg(target_os = "macos")]
 pub(crate) fn set_key_equivalent(item: &objc2_app_kit::NSMenuItem, shortcut: Option<&Shortcut>) {
-    let (key, mask) = shortcut.map(KeyEquivalent::new).map_or((String::new(), 0), |e| (e.key, e.mask));
+    apply(item, shortcut.map(KeyEquivalent::new));
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn set_character_equivalent(item: &objc2_app_kit::NSMenuItem, key: char, mods: crate::Mods) {
+    apply(item, Some(KeyEquivalent::with_modifiers(key.to_string(), mods)));
+}
+
+#[cfg(target_os = "macos")]
+fn apply(item: &objc2_app_kit::NSMenuItem, equivalent: Option<KeyEquivalent>) {
+    let (key, mask) = equivalent.map_or((String::new(), 0), |e| (e.key, e.mask));
     item.setKeyEquivalent(&objc2_foundation::NSString::from_str(&key));
     item.setKeyEquivalentModifierMask(objc2_app_kit::NSEventModifierFlags(mask));
 }

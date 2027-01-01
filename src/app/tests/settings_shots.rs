@@ -25,6 +25,8 @@ const SIZES: [(&str, (f32, f32)); 3] = [
     ),
 ];
 
+const WIDE_FONT: &[u8] = include_bytes!("../../../crates/elaris-ui/assets/IBMPlexMono-Regular.ttf");
+
 /// Fractional values such as 1.25 or 1.5 exercise text measurement and pixel snapping.
 fn capture_scale() -> f32 {
     std::env::var("ELARIS_SETTINGS_SCALE")
@@ -197,7 +199,7 @@ fn settings_screenshots() {
     if let Some(family) = font.as_deref() {
         // Resolve the requested slot before apply_interface_font appends the default.
         let default = elaris_core::settings::DEFAULT_FONT;
-        elaris_ui::text::add_font(wide_font::BYTES);
+        elaris_ui::text::add_font(WIDE_FONT);
         let _scope = elaris_ui::text::with_fonts(&[], (family, default));
         let fonts = elaris_ui::text::TextSystem::new(&[], (family, default));
         if fonts.resolved_family(elaris_ui::Family::Sans).is_none() {
@@ -208,7 +210,7 @@ fn settings_screenshots() {
     }
     let gpu = Gpu::headless();
     for dark in [false, true] {
-        for (key, size_name, size) in cases(0, 1) {
+        for (key, size_name, size) in cases() {
             let Some((mut runtime, size)) =
                 stage(key, size_name, size, dark, scale, font.as_deref())
             else {
@@ -251,11 +253,7 @@ fn settings_screenshots() {
     assert!(changes.is_empty(), "changed screenshots: {changes:?}");
 }
 
-/// Each shard covers the same surfaces at every size.
-pub(super) fn cases(
-    shard: usize,
-    shards: usize,
-) -> impl Iterator<Item = (&'static str, &'static str, (f32, f32))> {
+fn cases() -> impl Iterator<Item = (&'static str, &'static str, (f32, f32))> {
     let only = std::env::var("ELARIS_SETTINGS_ONLY").ok();
     let cases = SIZES.into_iter().flat_map(move |(size_name, size)| {
         crate::ui::internal::settings_categories()
@@ -441,12 +439,13 @@ pub(super) fn cases(
                 "spaces-delete-original",
                 "spaces-delete-named",
                 "spaces-delete-used",
+                "spaces-delete-favourites",
+                "spaces-delete-favourites-few",
+                "spaces-delete-favourites-all",
                 "spaces-swipe",
                 "spaces-pull",
                 "spaces-pull-part",
             ])
-            .skip(shard)
-            .step_by(shards)
             .map(move |key| (key, size_name, size))
     });
     cases.filter(move |(key, ..)| only.as_deref().is_none_or(|only| key.contains(only)))
@@ -454,7 +453,7 @@ pub(super) fn cases(
 
 /// Shows `key` at `size`, settled and in the state its name describes, in the interface font
 /// `font` names. `None` where the surface has no such size.
-pub(super) fn stage(
+fn stage(
     key: &'static str,
     size_name: &str,
     size: (f32, f32),
@@ -523,7 +522,7 @@ pub(super) fn stage(
         elaris_ui::Env::new(dark, scale),
     );
     if let Some(font) = font {
-        runtime.add_font(wide_font::BYTES);
+        runtime.add_font(WIDE_FONT);
         runtime.update(|state, tx| {
             state.settings.font = font.into();
             state.sync_font(tx);
@@ -1201,6 +1200,9 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         | "spaces-edit"
         | "spaces-delete"
         | "spaces-delete-shared"
+        | "spaces-delete-favourites"
+        | "spaces-delete-favourites-few"
+        | "spaces-delete-favourites-all"
         | "spaces-swipe"
         | "spaces-pull"
         | "spaces-pull-part" => "elaris://newtab",
@@ -1853,6 +1855,9 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         | "spaces-edit"
         | "spaces-delete"
         | "spaces-delete-shared"
+        | "spaces-delete-favourites"
+        | "spaces-delete-favourites-few"
+        | "spaces-delete-favourites-all"
         | "spaces-swipe"
         | "spaces-pull"
         | "spaces-pull-part" => {
@@ -1902,6 +1907,40 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     state.browser.focus_space(target);
                     state.open_space_editor(Some(target), tx);
                     state.ask_delete_space(tx);
+                }
+                "spaces-delete-favourites"
+                | "spaces-delete-favourites-few"
+                | "spaces-delete-favourites-all" => {
+                    state.browser.rename_space(home, "Personal");
+                    let sites = [
+                        ("https://mail.example/", "Inbox"),
+                        ("https://calendar.example/", "Calendar"),
+                        ("https://code.example/reviews", "Reviews"),
+                        ("https://code.example/issues", "Issues"),
+                        ("https://chat.example/", "Chat"),
+                        ("https://docs.example/", "Documents"),
+                        ("https://music.example/", "Music"),
+                        ("https://news.example/", "News"),
+                    ];
+                    let count = if key.ends_with("few") { 2 } else { sites.len() };
+                    for (url, title) in &sites[..count] {
+                        state
+                            .browser
+                            .restore_tab_into(
+                                url,
+                                title,
+                                true,
+                                crate::tab::TabSection::Favourite,
+                                work,
+                                owner,
+                            )
+                            .unwrap();
+                    }
+                    state.open_space_editor(Some(work), tx);
+                    state.ask_delete_space(tx);
+                    if key.ends_with("all") {
+                        state.show_all_stranded_favourites(tx);
+                    }
                 }
                 "spaces-swipe" => state.spaces_ui.set_position_for_capture(0.45),
                 "spaces-pull" | "spaces-pull-part" => {

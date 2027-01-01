@@ -114,14 +114,7 @@ pub(in crate::ui) fn editor(state: &AppState, theme: &Theme, overlays: &mut Vec<
                 &editor.title,
                 EDITOR_TITLE,
                 "Name",
-                |state: &mut AppState| {
-                    &mut state
-                        .bookmarks
-                        .editor
-                        .as_mut()
-                        .expect("an open editor")
-                        .title
-                },
+                |state: &mut AppState| state.bookmarks.editor.as_mut().map(|e| &mut e.title),
                 theme,
             ),
             theme,
@@ -133,9 +126,7 @@ pub(in crate::ui) fn editor(state: &AppState, theme: &Theme, overlays: &mut Vec<
                 &editor.url,
                 "bookmark-editor-url",
                 "Address",
-                |state: &mut AppState| {
-                    &mut state.bookmarks.editor.as_mut().expect("an open editor").url
-                },
+                |state: &mut AppState| state.bookmarks.editor.as_mut().map(|e| &mut e.url),
                 theme,
             ),
             theme,
@@ -207,7 +198,7 @@ fn field(
     input: &elaris_ui::TextEdit,
     key: &'static str,
     label: &'static str,
-    edit: fn(&mut AppState) -> &mut elaris_ui::TextEdit,
+    edit: fn(&mut AppState) -> Option<&mut elaris_ui::TextEdit>,
     theme: &Theme,
 ) -> El {
     row()
@@ -229,7 +220,7 @@ fn field(
                 .caret(theme.text, theme.selection)
                 .no_focus_ring()
                 .label(label)
-                .on_edit(edit)
+                .try_on_edit(edit)
                 .on_input_key(|state: &mut AppState, event, tx| {
                     if event.key == elaris_ui::Key::Enter {
                         state.save_bookmark_editor_with_toast(tx);

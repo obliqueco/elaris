@@ -186,7 +186,7 @@
      });
 
      m_default_session->blob_url_store = make<BlobURLStore>();
-@@ -5200,7 +5275,7 @@
+@@ -5218,7 +5293,7 @@
      if (!url.has_value() || !url->host().has_value())
          return {};
      if (auto extension = m_extension_registry->find_by_uuid(url->serialized_host()))
@@ -221,7 +221,7 @@
 
 --- a/Libraries/LibWebView/RequestServerManager.cpp
 +++ b/Libraries/LibWebView/RequestServerManager.cpp
-@@ -198,6 +198,12 @@
+@@ -241,6 +241,12 @@
      for (auto const& exception : instance.session()->trusted_certificates)
          (void)send_sync_to_helper<Messages::RequestServerControl::TrustCertificate>(*control_client, exception.host, exception.port, exception.fingerprint, exception.errors, exception.error_details);
 
@@ -232,9 +232,9 @@
 +    }
 +
      instance.m_control_client = move(control_client);
-     // NB: The client that is replaced may not have heard yet that its process went away. Its host lookups end with it.
-     instance.m_ui_client = nullptr;
-@@ -439,7 +445,7 @@
+     // NB: Until they arrive, the RequestServer connects to nothing.
+     read_system_certificates_for(instance);
+@@ -521,7 +527,7 @@
  void RequestServerManager::web_request_interception_changed()
  {
      for (auto& instance : m_instances) {

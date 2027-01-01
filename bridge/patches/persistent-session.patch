@@ -190,7 +190,7 @@
  NonnullRefPtr<BrowsingSession> BrowsingSession::create(IsPrivate is_private)
 --- a/Libraries/LibWebView/RequestServerManager.h
 +++ b/Libraries/LibWebView/RequestServerManager.h
-@@ -155,7 +155,9 @@
+@@ -165,7 +165,9 @@
      void web_request_interception_changed();
 
      NonnullRefPtr<Core::Promise<Requests::CacheSizes>> estimate_cache_size_accessed_since(UnixDateTime since);
@@ -203,7 +203,7 @@
 
 --- a/Libraries/LibWebView/RequestServerManager.cpp
 +++ b/Libraries/LibWebView/RequestServerManager.cpp
-@@ -153,6 +153,15 @@
+@@ -166,6 +166,15 @@
  ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::launch(NonnullRefPtr<BrowsingSession> session, Optional<Utf16String> site)
  {
      auto cache_path = site.has_value() ? cache_path_for_site(*site) : Application::request_server_options().cache_path;
@@ -219,7 +219,7 @@
      auto instance = adopt_ref(*new RequestServerInstance(session, move(site), move(cache_path)));
      TRY(launch_process(*instance));
      m_instances.append(instance);
-@@ -220,6 +229,8 @@
+@@ -269,6 +278,8 @@
 
  ErrorOr<RequestServerClientConnection> RequestServerManager::connect_new_client(RequestServerInstance& instance, BrowsingSession& session, RequestServer::SiteBinding site_binding, Optional<Utf16String> const& top_level_site, Vector<RequestServer::SiteGrant> const& sites)
  {
@@ -228,7 +228,7 @@
      auto is_private = session.is_private() == IsPrivate::Yes ? RequestServer::IsPrivate::Yes : RequestServer::IsPrivate::No;
 
      auto channel = TRY((IPC::create_channel<RequestServerEndpoint, RequestClientEndpoint>()));
-@@ -340,7 +351,7 @@
+@@ -404,7 +415,7 @@
      instance.revoke_weak_ptrs();
      m_instances.remove_first_matching([&](auto const& candidate) { return candidate.ptr() == &instance; });
 
@@ -237,7 +237,7 @@
          m_dormant_site_caches->set(instance.cache_path(), { .last_use = UnixDateTime::now(), .size = instance.m_disk_cache_size });
 
      // Reject outstanding control requests even if a navigation still holds the retired instance.
-@@ -563,7 +574,14 @@
+@@ -645,7 +656,14 @@
  {
      UnixDateTime last_use;
      for_each_file_under(path, [&](struct stat const& stat) {
@@ -253,7 +253,7 @@
      });
      return last_use;
  }
-@@ -614,31 +632,62 @@
+@@ -696,31 +714,62 @@
      return estimation->promise;
  }
 
@@ -413,7 +413,7 @@
      // NB: A browser that is already running on the profile has its store, as a headless run finds, for one.
      if (file_system_store.is_error() && m_browser_options.disable_sql_database == DisableSQLDatabase::No)
          file_system_store = FileSystemStore::create_temporary();
-@@ -4498,20 +4507,30 @@
+@@ -4516,20 +4525,30 @@
  {
      RefPtr<Core::Promise<Empty>> promise;
      bool did_change_history = false;
@@ -447,7 +447,7 @@
          if (auto result = CrashReportStore::the().remove_websites_saved_since(options.since); result.is_error())
              dbgln("Unable to remove the websites of crash reports: {}", result.error());
          CrashReportOutbox::the().reports_changed();
-@@ -4519,29 +4538,10 @@
+@@ -4537,29 +4556,10 @@
      }
 
      if (options.delete_download_history == ClearBrowsingDataOptions::Delete::Yes)

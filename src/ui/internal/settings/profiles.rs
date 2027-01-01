@@ -17,7 +17,6 @@ use crate::ui::components::{
 use crate::ui::internal::PageContext;
 use crate::ui::{icons, profiles, spaces, theme};
 
-use super::captioned_section;
 use super::entry::Entry;
 
 pub(super) static SPACES: Entry = Entry::new(
@@ -126,7 +125,7 @@ pub(super) fn section(cx: &mut PageContext) -> El {
                 .map(|space| (Some(space.id), space.name.clone())),
         );
         let select = Dropdown::setting("settings-start-in", START_IN.title)
-            .width(super::shell::control_width(cx))
+            .width(super::shell::shrinking_control_width(cx))
             .current(cx.state.start_space())
             .options(choices)
             .on_choose(AppState::set_start_space)
@@ -159,7 +158,12 @@ pub(super) fn section(cx: &mut PageContext) -> El {
                 .map(|container| container_row(cx, container)),
         );
     }
-    captioned_section(cx, SPACES.title, &SPACES, None, Some(create), rows)
+    super::section_content(
+        SPACES.title,
+        cx.theme,
+        Some(super::row::target(cx, &SPACES, create)),
+        super::settings_rows(cx.theme, rows),
+    )
 }
 
 fn alert(cx: &PageContext, error: String) -> El {

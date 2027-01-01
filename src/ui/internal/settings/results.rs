@@ -69,7 +69,6 @@ fn group(cx: &PageContext, hits: Vec<Hit>) -> El {
     let limit = if collapsed { PREVIEW_COUNT } else { hits.len() };
     section(
         title,
-        "",
         cx.theme,
         hits.into_iter()
             .take(limit)

@@ -82,7 +82,7 @@ fn dom_row(id: TabId, t: &State, index: usize, theme: &Theme) -> El {
                 "Expand node"
             })
             .child(icon(glyph, 11.0).color(theme.text_muted))
-            .on_press(move |s: &mut AppState| tools(s, id).tree.toggle(key));
+            .on_press(update_tools(id, move |t| t.tree.toggle(key)));
     }
     let badge = if node.scrollable {
         "scroll"
@@ -204,8 +204,10 @@ pub(super) fn breadcrumbs(id: TabId, t: &State, theme: &Theme) -> El {
                     .shrink(),
             )
             .on_press_tx(move |s: &mut AppState, tx| {
-                run(s, id, |t| t.select(key));
-                tx.scroll_center_in_instant(DOM, format!("dom-{key}"));
+                run(s, id, |t| {
+                    tx.scroll_center_in_instant(DOM, format!("dom-{key}"));
+                    t.select(key)
+                });
             });
         crumbs = crumbs.child(crumb);
     }

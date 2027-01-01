@@ -8,6 +8,7 @@ use crate::ui::viewport::focus_key;
 impl super::AppState {
     /// Opens Find in Page for the active tab and selects its retained query.
     pub(crate) fn open_find(&mut self, tx: &mut Tx) {
+        self.dismiss_context_menu();
         let Some(tab) = self.browser.active_tab() else {
             return;
         };

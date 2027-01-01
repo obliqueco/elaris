@@ -11,7 +11,12 @@
  def main():
 --- a/vcpkg.json
 +++ b/vcpkg.json
-@@ -320,7 +320,7 @@
+@@ -316,11 +316,11 @@
+     },
+     {
+       "name": "dav1d",
+-      "version": "1.5.4#0"
++      "version": "1.5.5#0"
      },
      {
        "name": "dbus",

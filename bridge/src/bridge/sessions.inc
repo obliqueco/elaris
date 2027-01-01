@@ -305,7 +305,7 @@ extern "C" int32_t elaris_ladybird_close_session(ElarisLadybird* bridge, uint64_
             return fail("session still has views");
     }
     auto& session = *bridge->sessions.at(id);
-    if (session.file_downloader().has_active_downloads())
+    if (session.file_downloader().blocks_session_operation(WebView::FileDownloader::SessionOperation::Close))
         return fail("session still owns downloads");
     if (!session.retired()) {
         s_application->unload_extension_copies_of(session);

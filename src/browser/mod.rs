@@ -25,7 +25,6 @@ mod downloads;
 mod engine_sync;
 mod error;
 mod extension_sidebar;
-mod fetch;
 mod find;
 pub(crate) mod folders;
 mod input_routing;
@@ -45,9 +44,9 @@ pub(crate) mod tab;
 mod tabs;
 
 pub(crate) use error::Error;
-pub(crate) use fetch::{Fetched, web_address};
 #[cfg(any(test, feature = "ladybird-bridge"))]
 pub(crate) use lifecycle::restores_web_page;
+pub(crate) use navigation::web_address;
 pub(crate) use spaces::{SpaceTarget, opens_in_containers};
 pub(crate) use state::{Browser, Polled};
 

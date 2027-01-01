@@ -154,17 +154,6 @@ impl Default for LinuxTitlebar {
 
 #[cfg(elaris_ui = "linux")]
 impl LinuxTitlebar {
-    #[cfg(test)]
-    pub(crate) fn hover_for_tests() -> Self {
-        Self {
-            mode: LinuxTitlebarMode::Hover,
-            top_hovered: false,
-            toolbar_hovered: false,
-            #[cfg(target_os = "windows")]
-            caption_active: Default::default(),
-        }
-    }
-
     /// Whether the toolbar should be drawn now.
     pub(crate) fn is_visible(&self) -> bool {
         #[cfg(target_os = "windows")]

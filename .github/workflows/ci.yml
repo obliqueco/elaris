@@ -25,9 +25,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
+      main-caches: ${{ steps.caches.outputs.ids }}
       skip-macos: ${{ steps.changes.outputs.skip-macos }}
       skip-windows: ${{ steps.changes.outputs.skip-windows }}
       skip-windows-native: ${{ steps.changes.outputs.skip-windows-native }}
+      windows-link-only: ${{ steps.changes.outputs.windows-link-only }}
       skip-native: ${{ steps.changes.outputs.skip-native }}
       skip-codeql: ${{ steps.changes.outputs.skip-codeql }}
       skip-browser: ${{ steps.changes.outputs.skip-browser }}
@@ -47,6 +49,20 @@ jobs:
           sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
             --jq '.workflow_runs[0].head_sha') || exit 0
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Record main cache IDs before builds
+        id: caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if ! pages=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100") || [[ -z "$pages" ]]; then
+            echo "Cache inventory unavailable before builds." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          jq -sr '"ids=\([.[].actions_caches[].id])"' <<< "$pages" >> "$GITHUB_OUTPUT"
       - id: changes
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         env:
@@ -80,18 +96,24 @@ jobs:
           fi
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != refs/heads/main ]]; then exit 0; fi
           shared_native=(bridge vendor/ladybird .gitmodules .clang-tidy .cargo Cargo.toml Cargo.lock rust-toolchain.toml \
-            build.rs elaris tools/cli.py tools/elaris_cli tools/pgo src/ladybird src/engine examples 'tests/ladybird_*' \
+            build.rs elaris tools/cli.py tools/elaris_cli src/ladybird src/engine \
             .github/fetch-engine.sh ':(exclude,glob)bridge/**/*.md')
-          native=("${shared_native[@]}" .github/actions/bridge-runtime .github/actions/release-engine \
+          # Release builds alone consume tools/pgo. Windows links the browser and runs the C++ session test.
+          bridge_tests=(examples 'tests/ladybird_*')
+          native=("${shared_native[@]}" "${bridge_tests[@]}" .github/actions/bridge-runtime .github/actions/release-engine \
             .github/actions/release-setup-macos .github/workflows/ladybird-bridge-macos.yml .github/workflows/release-engine.yml)
-          windows_native=("${shared_native[@]}" src/platform/windows .github/workflows/ladybird-bridge-windows.yml)
+          windows_native=("${shared_native[@]}" src/platform/windows .github/workflows/ladybird-bridge-windows.yml tools/ci_windows_link.py)
           unchanged skip-windows-native "${windows_native[@]}"
-          unchanged skip-windows "${windows_native[@]}" src crates vendor packaging/windows packaging/linux/icons \
+          unchanged skip-windows "${windows_native[@]}" "${bridge_tests[@]}" src crates vendor packaging/windows packaging/linux/icons \
             packaging/linux/icons-dev 'assets/brand-kit/apple/Icon Exports/Graphite.png' .clippy.toml clippy.toml \
             .github/workflows/ci.yml .github/actions/ui-package tools/check_windows_executable.py \
+            .github/actions/rust-path-cache tools/ci_rust_cache.py \
             ':(exclude)src/platform/macos' ':(exclude)src/platform/linux' \
             ':(exclude,glob)crates/**/platform/macos/**' ':(exclude,glob)crates/**/platform/linux/**' \
             ':(exclude,glob)crates/**/platform/wayland/**' ':(exclude,glob)crates/**/platform/x11/**'
+          # Rust and UI framework maintenance can relink. Mixed native changes still build from source.
+          unchanged windows-link-only "${windows_native[@]}" ':(exclude)Cargo.lock' ':(exclude)Cargo.toml' \
+            ':(exclude)build.rs' ':(exclude,glob)src/**/*.rs' ':(exclude)tools/elaris_cli/adopt_rune.py'
           unchanged skip-native "${native[@]}"
           # Shared Rust can break the Mac build without changing a platform guard.
           unchanged skip-macos "${native[@]}" src crates vendor packaging/macos \
@@ -147,9 +169,13 @@ jobs:
   windows:
     needs: changes
     if: needs.changes.outputs.skip-windows != 'true'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ladybird-bridge-windows.yml
     with:
       native: ${{ needs.changes.outputs.skip-windows-native != 'true' }}
+      reuse-link: ${{ needs.changes.outputs.windows-link-only == 'true' }}
 
   check:
     name: Check (${{ matrix.os }})
@@ -298,6 +324,8 @@ jobs:
   gate:
     name: PR gate
     if: always()
+    permissions:
+      actions: read
     needs: [changes, ui-source, macos, windows, check, browser-tests, linux-updater]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -326,3 +354,21 @@ jobs:
           require_check "$PLATFORMS" "$SKIP_BROWSER"
           require_check "$TESTS" "$SKIP_BROWSER"
           require_check "$UPDATER" "$SKIP_UPDATER"
+      - name: Report cache usage after builds
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.main-caches }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ needs.changes.outputs.main-caches }}
+        shell: bash
+        run: |
+          if ! pages=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100") || [[ -z "$pages" ]]; then
+            echo "Cache inventory unavailable after builds." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          jq -sr --argjson before "$BEFORE" '
+            [.[].actions_caches[]] as $all |
+            ($before - [$all[].id]) as $removed |
+            "Repository cache usage: \(($all | map(.size_in_bytes) | add // 0) / 1048576 | round) MiB. Main entries removed during CI: \($removed | length) of \($before | length)."
+          ' <<< "$pages" >> "$GITHUB_STEP_SUMMARY"

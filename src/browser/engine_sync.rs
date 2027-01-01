@@ -90,11 +90,6 @@ impl Browser {
             if tab_index.is_some_and(|index| self.tabs[index].pending_view_reset.is_some()) {
                 continue;
             }
-            if let Update::Tab(id, tab_update) = &update
-                && self.fetch_update(*id, tab_update)
-            {
-                continue;
-            }
             match update {
                 // A tab closed since the engine reported this has nothing to show it.
                 Update::Tab(
@@ -560,8 +555,6 @@ impl Browser {
             self.fail(error);
             polled.changed = true;
         }
-        polled.fetched = self.finish_fetches();
-        polled.changed |= !polled.fetched.is_empty();
         let split = self.displayed_split();
         let single = [self.selection.active()];
         let panes = split.as_ref().map_or(single.as_slice(), |s| s.panes());
@@ -608,9 +601,7 @@ impl Browser {
     }
 
     fn owns_view(&self, id: TabId) -> bool {
-        self.page(id).is_some()
-            || self.hidden_sidebars.iter().any(|p| p.page.id() == id)
-            || self.fetch_ids().any(|fetch| fetch == id)
+        self.page(id).is_some() || self.hidden_sidebars.iter().any(|p| p.page.id() == id)
     }
 
     pub(crate) fn set_hosted_pages_allowed(&mut self, allowed: bool) {

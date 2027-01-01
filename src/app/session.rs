@@ -9,6 +9,10 @@ use elaris_ui::Tx;
 
 use std::sync::Arc;
 
+fn cleared_since_navigation(tab: &Tab, cutoff: Option<&std::time::Instant>) -> bool {
+    cutoff.is_some_and(|time| tab.navigated_at <= *time)
+}
+
 /// The page an outside launch opened a window with. A later launch of the same link replaces
 /// the window while it still shows only that page.
 pub(super) struct Launch {
@@ -22,6 +26,19 @@ pub(super) struct Launch {
 }
 
 impl super::AppState {
+    /// Clearing history resets saved pins even when the live tab stays on its current page.
+    pub(super) fn restores_pinned_page(&self, tab: &Tab) -> bool {
+        if self.profile_settings(tab.profile()).pinned_restore_home {
+            return true;
+        }
+        let shared = self.session_shared();
+        let cleared = shared
+            .history_cleared
+            .read()
+            .expect("history cutoff lock poisoned");
+        cleared_since_navigation(tab, cleared.get(&tab.profile().raw()))
+    }
+
     pub(super) fn restore_session(&mut self, session: &Session) {
         crate::startup_perf::measure_once("session_restoration", || {
             self.restore_session_inner(session);
@@ -478,9 +495,7 @@ impl super::AppState {
             .expect("history cutoff lock poisoned");
         if !cleared.is_empty() {
             session.clear_history(|index, owner| {
-                cleared
-                    .get(&owner)
-                    .is_some_and(|time| tabs[index].navigated_at <= *time)
+                cleared_since_navigation(&tabs[index], cleared.get(&owner))
             });
         }
         // The launch page may load, redirect and retitle itself. Anything else, a load the user

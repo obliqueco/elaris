@@ -25,7 +25,7 @@ impl RuntimeCore {
         if matches!(ev.key, crate::Key::Enter | crate::Key::Escape) && composing { return Handled; }
         // The window's keymap, before anything that has focus (`App::on_key_capture`).
         if app.has_on_key_capture() && !composing && !app.playground_typing() {
-            one.text_focused = self.focused_input().is_some() && !self.focused_input_read_only() && !self.focused_input_disabled();
+            one.text_focused = self.editable_input_focused();
             one.window_modal = self.has_window_modal();
             let took = Tx::took(app.on_key_capture(ev, one), one);
             one.text_focused = false;
@@ -189,7 +189,7 @@ impl RuntimeCore {
         });
         self.with_focused_state(app, |mut state, access, tx| {
             let (secure, has_selection) = {
-                let edit = access(state.reborrow());
+                let Some(edit) = access(state.reborrow()) else { return EditOutcome::default() };
                 edit.sync_invariants();
                 (focused_secure || edit.is_secure(), edit.has_any_selection())
             };
@@ -202,7 +202,7 @@ impl RuntimeCore {
             if let Some(content) = custom {
                 tx.copy_rich(content);
             } else {
-                let edit = access(state.reborrow());
+                let Some(edit) = access(state.reborrow()) else { return EditOutcome::default() };
                 edit.sync_invariants();
                 if focused_secure || edit.is_secure() {
                     return EditOutcome::default();
@@ -226,38 +226,46 @@ impl RuntimeCore {
                     }
                 }
             }
-            if cut {
-                let edit = access(state);
-                if !focused_secure && !edit.is_secure() {
-                    edit.insert("");
-                }
+            if cut
+                && let Some(edit) = access(state)
+                && !focused_secure
+                && !edit.is_secure()
+            {
+                edit.insert("");
             }
             EditOutcome::default()
         }, one)
     }
 
-    /// Offer `ev` to the focused text field's `El::on_input_key` handler. If it consumes the key
-    /// and changes the field's text or caret, keep the caret in view after the commit, as an
-    /// editor-handled edit does.
+    pub(in crate::runtime) fn editable_input_focused(&self) -> bool {
+        self.focused_input().is_some() && !self.focused_input_read_only() && !self.focused_input_disabled()
+    }
+
     /// Whether the currently focused element (if mounted) is marked disabled (`El::disabled`
     /// or `El::aria_disabled`) on itself or any ancestor.
     pub(in crate::runtime) fn focused_input_disabled(&self) -> bool {
         self.focused_index().is_some_and(|i| self.node_disabled(i))
     }
 
+    /// Offer `ev` to the focused text field's `El::on_input_key` handler. If it consumes the key
+    /// and changes the field's text or caret, keep the caret in view after the commit, as an
+    /// editor-handled edit does.
     pub(in crate::runtime) fn run_input_key(&mut self, app: &mut dyn AppDriver, ev: &KeyEvent, one: &mut Tx) -> bool {
         if self.focused_input_disabled() { return false; }
-        let Some((f, access)) = self.focused_input().and_then(|input| Some((input.key.clone()?, input.access.clone()))) else {
-            return false;
+        let Some(input) = self.focused_input() else { return false };
+        let mut state = app.states();
+        let edit: &crate::TextEdit = if let Some(access) = &input.access {
+            // A queued key still belongs to the removed field, even without a key handler.
+            let Some(edit) = access(state.reborrow()) else { return true };
+            edit
+        } else {
+            &input.edit
         };
-        let before = (!self.edit.caret_follow && self.edit.caret_follow_check.is_none()).then(|| {
-            let path = self.kbd.focus.owned()?;
-            Some(match access {
-                Some(access) => selection::caret::CaretFollowCheck::new(path, access(app.states())),
-                None => selection::caret::CaretFollowCheck::new(path, &self.focused_input()?.edit),
-            })
-        }).flatten();
-        if !Tx::took(f(app.states(), ev, one), one) {
+        let Some(f) = &input.key else { return false };
+        let before = if !self.edit.caret_follow && self.edit.caret_follow_check.is_none() {
+            self.kbd.focus.owned().map(|path| selection::caret::CaretFollowCheck::new(path, edit))
+        } else { None };
+        if !Tx::took(f(state, ev, one), one) {
             return false;
         }
         if !one.live_only && let Some(check) = before {
@@ -449,7 +457,10 @@ impl RuntimeCore {
     #[inline]
     pub(crate) fn with_focused(&mut self, app: &mut dyn AppDriver, f: impl FnOnce(&mut crate::edit::TextEdit) -> EditOutcome, tx: &mut Tx) -> bool {
         let mut f = Some(f);
-        self.with_focused_state_dyn(app, &mut |state, access, _| f.take().expect("focused edit runs once")(access(state)), tx)
+        self.with_focused_state_dyn(app, &mut |state, access, _| {
+            let Some(edit) = access(state) else { return EditOutcome::default() };
+            f.take().expect("focused edit runs once")(edit)
+        }, tx)
     }
 
     /// [`Self::with_focused`] for an edit that needs the app state (an app's paste hook).
@@ -489,7 +500,7 @@ impl RuntimeCore {
         let Some(access) = access else { return false };
         self.edit.input_click.clear_last();
         let (saved_concealed, saved_replacements, saved_byte_order) = {
-            let edit = access(app.states());
+            let Some(edit) = access(app.states()) else { return false };
             edit.set_single_line(single_line);
             edit.set_max_len(max_len);
             if secure && !edit.is_secure() { edit.set_secure(true); }
@@ -512,23 +523,33 @@ impl RuntimeCore {
             });
             (sc, sr, sb)
         };
-        let before = change.as_ref().map(|_| zeroize::Zeroizing::new(access(app.states()).text.clone()));
+        let before = if change.is_some() {
+            access(app.states()).map(|e| zeroize::Zeroizing::new(e.text.clone()))
+        } else {
+            None
+        };
         let before_sel = {
-            let e = access(app.states());
+            let Some(e) = access(app.states()) else { return false };
             e.carets()
         };
         let prev_commit = tx.commit;
         self.edit.field_edit_revision = self.edit.field_edit_revision.wrapping_add(1);
         tx.field_edit_revision = self.edit.field_edit_revision;
         let mut out = f(app.states(), &access, tx);
-        if let Some(prev) = saved_concealed {
-            access(app.states()).set_concealed(prev);
+        if let Some(prev) = saved_concealed
+            && let Some(edit) = access(app.states())
+        {
+            edit.set_concealed(prev);
         }
-        if let Some(prev) = saved_replacements {
-            access(app.states()).set_replacements(prev);
+        if let Some(prev) = saved_replacements
+            && let Some(edit) = access(app.states())
+        {
+            edit.set_replacements(prev);
         }
-        if let Some(prev) = saved_byte_order {
-            access(app.states()).set_byte_order(prev);
+        if let Some(prev) = saved_byte_order
+            && let Some(edit) = access(app.states())
+        {
+            edit.set_byte_order(prev);
         }
         // Submit and Escape's blur act once per press; held keys still type, move and delete.
         if tx.key_repeat { out.submit = false; out.blur = false; }
@@ -537,16 +558,17 @@ impl RuntimeCore {
         self.edit.caret_follow = true;
         self.edit.caret_blink.activity();
         if let Some(change) = change
-            && before.as_ref().map(|s| s.as_str()) != Some(access(app.states()).text.as_str())
+            && let Some(before) = before
+            && access(app.states()).is_some_and(|e| e.text.as_str() != before.as_str())
         {
             change(app.states(), tx);
-            access(app.states()).mark_edited();
+            if let Some(edit) = access(app.states()) {
+                edit.mark_edited();
+            }
         }
-        let (after_sel, _has_sel) = {
-            let e = access(app.states());
-            (e.carets(), e.has_any_selection())
-        };
-        if before_sel != after_sel {
+        if let Some((after_sel, _has_sel)) = access(app.states()).map(|e| (e.carets(), e.has_any_selection()))
+            && before_sel != after_sel
+        {
             if let Some(selection_change) = selection_change {
                 selection_change(app.states(), tx);
             }
@@ -582,7 +604,7 @@ impl RuntimeCore {
     pub(in crate::runtime) fn composing(&mut self, app: &mut dyn AppDriver) -> bool {
         let Some(access) = self.focused_input().map(|i| i.access.clone()) else { return self.app_ime_composing(app) };
         match access {
-            Some(access) => access(app.states()).preedit().is_some(),
+            Some(access) => access(app.states()).is_some_and(|e| e.preedit().is_some()),
             None => self.focused_input().is_some_and(|i| i.edit.preedit().is_some()),
         }
     }

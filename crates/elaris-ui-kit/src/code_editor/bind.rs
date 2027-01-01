@@ -9,7 +9,7 @@ use elaris_ui::{ClipboardContent, El, FieldMenuContext, KeyEvent, PointerPress, 
 
 pub(super) type Erased = dyn Any;
 
-pub(super) type LensFn = Rc<dyn for<'a> Fn(&'a mut Erased) -> &'a mut TextEdit>;
+pub(super) type LensFn = Rc<dyn for<'a> Fn(&'a mut Erased) -> Option<&'a mut TextEdit>>;
 pub(super) type TxFn = Rc<dyn Fn(&mut Erased, &mut Tx)>;
 pub(super) type FocusFn = Rc<dyn Fn(&mut Erased, bool, &mut Tx)>;
 pub(super) type KeyFn = Rc<dyn Fn(&mut Erased, &KeyEvent, &mut Tx) -> bool>;
@@ -26,11 +26,11 @@ pub(super) fn state<S: 'static>(s: &mut Erased) -> &mut S {
     s.downcast_mut::<S>().expect(MIXED)
 }
 
-fn lens_fn<F: for<'a> Fn(&'a mut Erased) -> &'a mut TextEdit + 'static>(f: F) -> F {
+fn lens_fn<F: for<'a> Fn(&'a mut Erased) -> Option<&'a mut TextEdit> + 'static>(f: F) -> F {
     f
 }
 
-pub(super) fn erase_lens<S: 'static>(f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static) -> LensFn {
+pub(super) fn erase_lens<S: 'static>(f: impl for<'a> Fn(&'a mut S) -> Option<&'a mut TextEdit> + 'static) -> LensFn {
     Rc::new(lens_fn(move |s| f(state::<S>(s))))
 }
 
@@ -56,7 +56,7 @@ pub(super) fn typed<S: 'static>() -> Rc<dyn Bind> {
 
 impl<S: 'static> Bind for Typed<S> {
     fn edit(&self, e: El, lens: LensFn) -> El {
-        e.on_edit(move |s: &mut S| lens(s))
+        e.try_on_edit(move |s: &mut S| lens(s))
     }
     fn submit(&self, e: El, f: TxFn) -> El {
         e.on_submit(move |s: &mut S, tx: &mut Tx| f(s, tx))

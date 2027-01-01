@@ -11,17 +11,36 @@ use crate::ui::{icons, peek, viewport};
 
 pub(super) const PAGE: &str = "extension-sidebar-page";
 
+const MIN_WIDTH: f32 = 180.0;
+
+fn width(state: &AppState, preferred: f32) -> (f32, f32) {
+    let (available, budget) = super::devtools::panel_space(state);
+    let mut limit = (available * 0.6).max(MIN_WIDTH);
+    if state
+        .browser
+        .active_tab()
+        .is_some_and(|tab| tab.devtools.is_some())
+    {
+        // When both minima won't fit, keep the sidebar's close button reachable.
+        let header =
+            theme::PAGE_GROUP_PADDING + 2.0 * space::S2 + theme::ICON_BUTTON + state.page_inset();
+        let remaining = (budget - super::devtools::MIN_WIDTH).max(header);
+        limit = limit.min(remaining).min(budget);
+    }
+    (preferred.max(MIN_WIDTH).min(limit), limit)
+}
+
+pub(in crate::ui) fn panel_width(state: &AppState) -> f32 {
+    state
+        .browser
+        .shown_sidebar()
+        .map_or(0.0, |panel| width(state, panel.width).0)
+}
+
 pub(super) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     let panel = state.browser.shown_sidebar()?;
     let id = panel.page.id();
-    let available = super::window::size(state)[0]
-        - if state.horizontal_tabs() || state.sidebar.collapsed {
-            0.0
-        } else {
-            state.sidebar.width
-        };
-    let limit = (available * 0.6).max(180.0);
-    let width = panel.width.clamp(180.0, limit);
+    let (width, limit) = width(state, panel.width);
     let content = peek::page_input(id, PAGE)
         .label(panel.name.clone())
         .on_screen_layout_tx(move |state: &mut AppState, rect, tx| {
@@ -90,9 +109,11 @@ pub(super) fn view(state: &AppState, theme: &Theme) -> Option<El> {
                     } else {
                         drag.data - drag.dx
                     };
-                    state
-                        .browser
-                        .resize_extension_sidebar(target.clamp(180.0, limit));
+                    if limit > MIN_WIDTH {
+                        state
+                            .browser
+                            .resize_extension_sidebar(target.clamp(MIN_WIDTH, limit));
+                    }
                 }
             }
         });

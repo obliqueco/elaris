@@ -6,7 +6,7 @@ runs:
     - id: inputs
       if: github.event_name != 'workflow_dispatch' && github.run_attempt == '1'
       shell: bash
-      run: python3 tools/ci_rust_cache.py prepare >> "$GITHUB_OUTPUT"
+      run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/ci_rust_cache.py prepare >> "$GITHUB_OUTPUT"
     - id: main
       if: steps.inputs.outputs.key && github.event_name == 'push' && github.ref == 'refs/heads/main'
       uses: actions/cache@v4
@@ -21,4 +21,4 @@ runs:
         path: ${{ steps.inputs.outputs.paths }}
     - if: steps.main.outputs.cache-hit == 'true' || steps.pr.outputs.cache-hit == 'true'
       shell: bash
-      run: python3 tools/ci_rust_cache.py restore
+      run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/ci_rust_cache.py restore

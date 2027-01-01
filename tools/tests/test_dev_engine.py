@@ -58,7 +58,9 @@ class DevEngine(unittest.TestCase):
             (self.root / "src/ui.rs").write_text("fn repaint() {}")
             commit()
             self.assertEqual(dev.source_key(), key)
-            for path in (bridge, ffi, bridge.parent / "new.patch"):
+            profile = self.root / "tools/pgo/pin/linux-x86_64.zip"
+            profile.parent.mkdir(parents=True)
+            for path in (bridge, ffi, bridge.parent / "new.patch", profile):
                 path.write_text("change")
                 with self.assertRaises(ValueError):
                     dev.source_key()
@@ -361,7 +363,7 @@ class DevEngine(unittest.TestCase):
                         project._development_engine(args)
 
     def test_setup_decline_does_not_install_prerequisites(self):
-        with patch.object(dev, "resolve", return_value=None), \
+        with patch.object(project, "ROOT", self.root), patch.object(dev, "resolve", return_value=None), \
              patch.object(project.engine, "local_runtime_is_current", return_value=False), \
              patch.object(project.sys.stdin, "isatty", return_value=False), \
              patch.object(project, "dependencies") as deps, patch.object(project, "build") as build:

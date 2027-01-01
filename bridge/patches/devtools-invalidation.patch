@@ -10,7 +10,7 @@
      save_session_history_entry_states(Web::PageId page_id) => async ()
 --- a/Services/WebContent/ConnectionFromClient.h
 +++ b/Services/WebContent/ConnectionFromClient.h
-@@ -254,6 +254,7 @@
+@@ -255,6 +255,7 @@
      virtual void resolve_dom_node_url(Web::PageId page_id, Optional<Web::UniqueNodeID> node_id, String url, IPC::Reply<String> reply) override;
      virtual void complete_js_console_input(Web::PageId page_id, String input, IPC::Reply<Optional<Vector<String>>, String> reply) override;
 
@@ -20,7 +20,7 @@
      virtual void save_session_history_entry_states(Web::PageId page_id, IPC::Reply<> reply) override;
 --- a/Services/WebContent/ConnectionFromClient.cpp
 +++ b/Services/WebContent/ConnectionFromClient.cpp
-@@ -2669,12 +2669,19 @@
+@@ -2685,12 +2685,19 @@
      reply(move(resolved_url));
  }
 

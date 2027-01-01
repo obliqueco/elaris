@@ -19,6 +19,17 @@ use elaris_session::internal::InternalRoute;
 const CRASH_RELOAD_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
 static NEXT_VIEW_RESET: AtomicU64 = AtomicU64::new(1);
 
+/// `url` as an HTTP(S) address that carries no sign-in details, or None when it is anything else.
+pub(crate) fn web_address(url: &str) -> Option<reqwest::Url> {
+    let address = reqwest::Url::parse(url).ok()?;
+    let safe = matches!(address.scheme(), "http" | "https")
+        && address.has_host()
+        && address.username().is_empty()
+        && address.password().is_none()
+        && !url.chars().any(char::is_control);
+    safe.then_some(address)
+}
+
 impl Browser {
     /// Loads `address` in the tab.
     pub(crate) fn navigate(&mut self, id: TabId, address: &str) -> Result<(), Error> {

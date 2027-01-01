@@ -1274,7 +1274,7 @@ pub(crate) fn greyscale_icon(width: u32, height: u32, mut rgba: Vec<u8>) -> Pixe
     Pixels::from_rgba(width, height, rgba)
 }
 
-fn favicon_pixels(favicon: &elaris_session::SessionFavicon) -> Pixels {
+pub(crate) fn favicon_pixels(favicon: &elaris_session::SessionFavicon) -> Pixels {
     Pixels::from_shared(favicon.width, favicon.height, favicon.shared_rgba())
 }
 

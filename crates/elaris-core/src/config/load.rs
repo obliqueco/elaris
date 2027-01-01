@@ -56,22 +56,29 @@ pub fn load_with(path: &Path, changes: &[ConfigChange]) -> Result<ConfigLoad, St
 
 fn read_or_create(path: &Path) -> Result<String, String> {
     match fs::read_to_string(path) {
-        Ok(contents) => Ok(contents),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let contents = editable_document(DEFAULT_CONFIG)?.to_string();
-            write_atomic(path, contents.as_bytes()).map_err(|error| {
-                format!(
-                    "cannot create configuration {}: {error}",
-                    crate::paths::display_path(path)
-                )
-            })?;
-            Ok(contents)
+            match write_atomic(path, None, &contents) {
+                Ok(()) => Ok(contents),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    fs::read_to_string(path)
+                }
+                Err(error) => {
+                    return Err(format!(
+                        "cannot create configuration {}: {error}",
+                        crate::paths::display_path(path)
+                    ));
+                }
+            }
         }
-        Err(error) => Err(format!(
+        result => result,
+    }
+    .map_err(|error| {
+        format!(
             "cannot read configuration {}: {error}",
             crate::paths::display_path(path)
-        )),
-    }
+        )
+    })
 }
 
 /// Loads the settings every profile shares, with what is wrong with them. A missing file shares

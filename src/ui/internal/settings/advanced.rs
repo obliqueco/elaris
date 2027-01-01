@@ -79,7 +79,6 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
 fn dock_icon(cx: &mut PageContext) -> El {
     section(
         "Dock",
-        "Test builds",
         cx.theme,
         [preference(
             cx,
@@ -96,6 +95,7 @@ fn window_frame(cx: &mut PageContext) -> El {
     use elaris_core::settings::WindowDecorations;
 
     let select = Dropdown::setting("settings-window-frame", WINDOW_FRAME.title)
+        .width(super::shell::control_width(cx))
         .options(WindowDecorations::ALL.map(|mode| (mode, mode.label())))
         .current(cx.state.settings.window_decorations)
         .on_choose(AppState::set_window_decorations)
@@ -119,7 +119,6 @@ fn window_frame(cx: &mut PageContext) -> El {
     }
     section(
         "Window",
-        "Title bar and borders",
         cx.theme,
         [described(cx, &WINDOW_FRAME, &description, select)],
     )
@@ -162,10 +161,9 @@ fn configuration(cx: &mut PageContext) -> El {
         .variant(ButtonVariant::Neutral)
         .on_press(|state: &mut AppState| state.open_config_folder())
         .build(&cx.kit);
-    let mut rows = vec![
-        setting(cx, &CONFIG_FILE, actions([open, reload])),
-        setting(cx, &CONFIG_FOLDER, reveal),
-    ];
+    let buttons =
+        actions([open, super::row::target(cx, &CONFIG_FOLDER, reveal), reload]).flex_wrap();
+    let mut rows = vec![setting(cx, &CONFIG_FILE, buttons)];
     let issues = [
         cx.state.configuration_issue.as_deref(),
         cx.state.configuration_save_issue.as_deref(),
@@ -186,7 +184,7 @@ fn configuration(cx: &mut PageContext) -> El {
                 ),
         );
     }
-    section("Configuration", "Manual edits", cx.theme, rows)
+    section("Configuration", cx.theme, rows)
 }
 
 /// Putting every setting back is destructive, so it asks first.
@@ -198,12 +196,7 @@ fn reset(cx: &mut PageContext) -> El {
         .variant(ButtonVariant::Danger)
         .on_press(|state: &mut AppState| state.settings_reset_confirm = true)
         .build(&cx.kit);
-    section(
-        "Reset",
-        "Default settings",
-        cx.theme,
-        [setting(cx, &RESET, control)],
-    )
+    section("Reset", cx.theme, [setting(cx, &RESET, control)])
 }
 
 fn reset_dialog(cx: &mut PageContext) {

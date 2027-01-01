@@ -72,17 +72,13 @@ impl BookmarkList {
         }
     }
 
-    /// Visible positions belong to one revision. Readers must never see a
-    /// replacement tree with the previous revision, even before the wake.
-    pub(super) fn publish(&self, tree: Bookmarks, readdressed: Option<String>) {
+    /// Publish the new revision before readers can see the replacement tree.
+    pub(super) fn publish(&self, tree: Bookmarks) {
         let mut current = self.current();
         let previous = std::mem::replace(&mut *current, Arc::new(tree));
         self.revision.fetch_add(1, Ordering::Relaxed);
         drop(current);
         drop(previous);
-        if let Some(url) = readdressed {
-            self.fetched_pages().remove(&url);
-        }
     }
 
     /// Validate against a copy. Readers keep seeing the last accepted version until
@@ -90,7 +86,7 @@ impl BookmarkList {
     pub(super) fn change<T>(
         self: &Arc<Self>,
         storage: Option<&Storage>,
-        change: impl FnOnce(&mut Bookmarks, &mut Option<String>) -> Result<T, Error>,
+        change: impl FnOnce(&mut Bookmarks) -> Result<T, Error>,
     ) -> Result<(T, Option<ResultReceiver>), String> {
         if storage.is_some() && !self.ready.load(Ordering::Acquire) {
             return Err(BOOKMARKS_LOADING.to_owned());
@@ -98,10 +94,9 @@ impl BookmarkList {
         let mut writer = self.try_writer()?;
         let current = Arc::clone(&self.current());
         let mut updated = (*current).clone();
-        let mut readdressed = None;
-        let value = change(&mut updated, &mut readdressed).map_err(|error| error.to_string())?;
+        let value = change(&mut updated).map_err(|error| error.to_string())?;
         let Some(storage) = storage else {
-            self.publish(updated, readdressed);
+            self.publish(updated);
             drop(writer);
             crate::engine::wake_all_windows();
             return Ok((value, None));
@@ -114,7 +109,7 @@ impl BookmarkList {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             *writer = false;
-            let saved = saved.map(|tree| list.publish(tree, readdressed));
+            let saved = saved.map(|tree| list.publish(tree));
             let _ = finished.send(saved);
             let details = list.finish_commit(writer, None);
             list.saved.notify_all();
@@ -154,18 +149,14 @@ impl AppState {
         &mut self,
         change: impl FnOnce(&mut Bookmarks) -> Result<T, Error>,
     ) -> Result<T, String> {
-        self.edit_list(
-            self.bookmarks.shared_list(),
-            self.storage.clone(),
-            |tree, _| change(tree),
-        )
+        self.edit_list(self.bookmarks.shared_list(), self.storage.clone(), change)
     }
 
     pub(super) fn edit_list<T>(
         &mut self,
         list: SharedBookmarks,
         storage: Option<Arc<Storage>>,
-        change: impl FnOnce(&mut Bookmarks, &mut Option<String>) -> Result<T, Error>,
+        change: impl FnOnce(&mut Bookmarks) -> Result<T, Error>,
     ) -> Result<T, String> {
         let local = Arc::ptr_eq(&list, &self.bookmarks.list);
         let result = list.change(storage.as_deref(), change);
@@ -272,33 +263,8 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::app::BookmarkEditorOrigin;
-    use crate::browser::{Fetched, Polled};
     use crate::storage::Paths;
     use elaris_core::bookmarks::BookmarkId;
-
-    #[test]
-    fn delayed_bookmark_publication_invalidates_the_visible_bar_before_the_wake() {
-        use elaris_core::settings::{BookmarksBar, TabLayout};
-
-        let mut state = AppState::new(Some("https://page.test/"));
-        state.set_tab_layout(TabLayout::Horizontal);
-        state.set_bookmarks_bar(BookmarksBar::Always);
-        let list = state.bookmarks.shared_list();
-        let first = list
-            .lock()
-            .add_link(BookmarkId::BAR, "First", "https://first.test/", 1)
-            .unwrap();
-        list.lock()
-            .add_link(BookmarkId::BAR, "Hidden", "https://hidden.test/", 2)
-            .unwrap();
-        state.bookmarks.visible_bar.set((list.revision(), 0, 1));
-        assert_eq!(state.bookmarks_on_show(), ["https://first.test/"]);
-
-        let mut replacement = list.lock().clone();
-        replacement.remove(first).unwrap();
-        list.publish(replacement, None);
-        assert!(state.bookmarks_on_show().is_empty());
-    }
 
     #[test]
     fn a_stalled_edit_keeps_readers_on_the_last_save_and_a_conflict_keeps_the_draft() {
@@ -328,7 +294,7 @@ mod tests {
         assert!(state.toasts.shown.is_empty());
         assert_eq!(list.lock().get(id).unwrap().title, "Old");
         assert_eq!(
-            list.change(Some(&storage), |tree, _| tree.remove(id))
+            list.change(Some(&storage), |tree| tree.remove(id))
                 .unwrap_err(),
             BOOKMARKS_BUSY
         );
@@ -369,27 +335,16 @@ mod tests {
         let resume = storage.stall();
         let mut tx = Tx::default();
         state.add_bookmark_folder(BookmarkId::BAR, &mut tx);
-        let fetched = Fetched {
-            profile: state.window_profile(),
-            url: url.into(),
-            title: Some("Fetched".into()),
-            favicon: None,
-        };
-        state.poll_bookmark_details(
-            &Polled {
-                fetched: vec![fetched],
-                ..Default::default()
-            },
-            &mut tx,
-        );
-        state.release_bookmark_fetches();
+        crate::app::tests::bookmarks::visit(&mut state, url, "From tab");
+        assert!(!state.poll_bookmark_details(true));
+        state.flush_bookmark_details();
         assert!(list.departing().contains_key(url));
         drop(state);
         drop(resume);
         storage.flush_on_close().unwrap();
         assert!(list.departing().is_empty());
         let tree = list.lock();
-        assert_eq!(tree.bar()[0].title, "Fetched");
+        assert_eq!(tree.bar()[0].title, "From tab");
         assert!(tree.bar()[1].is_folder());
         assert_eq!(
             std::fs::read_to_string(storage.bookmarks_path()).unwrap(),

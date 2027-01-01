@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::address::{CustomSearchEngine, SearchEngine};
 use crate::appearance::GlassStyle;
@@ -18,8 +18,9 @@ use crate::settings::{
 
 use crate::shared_settings::{SettingsGroup, SharedSettings};
 
-use super::write::NEXT_TEMP_FILE;
 use super::*;
+
+static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 
 fn write_one(path: &Path, change: ConfigChange) -> Result<(), WriteError> {
     write_changes(path, &[change])?.into_iter().collect()
@@ -1506,9 +1507,11 @@ fn only_a_change_it_takes_creates_a_missing_file() {
     assert!(!path.exists());
 
     let default = Settings::default().address_bar;
+    EDIT.set(Some(|path| assert!(!path.try_exists().unwrap())));
     write_change(&path, &SettingsChange::AddressBar(default)).unwrap();
     let created = parse(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(created.settings, Settings::default());
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
 }
 
 #[test]
@@ -1875,6 +1878,103 @@ fn atomic_config_replacement_leaves_no_temporary_files() {
         1
     );
     fs::remove_dir_all(directory).expect("remove temporary config directory");
+}
+
+thread_local! {
+    static EDIT: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn before_commit(path: &Path) {
+    if let Some(edit) = EDIT.take() {
+        edit(path);
+    }
+}
+
+#[test]
+fn config_conflict_preserves_edits_during_every_save() {
+    const EDITED: &str = "# editor\r\n[appearance]\r\ntint_opacity = 37\r\n";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    type Save = fn(&Path) -> Result<(), WriteError>;
+    let saves: [Save; 4] = [
+        |path| write_change(path, &SettingsChange::ConfirmQuit(false)),
+        |path| replace_custom_filters(path, "", "||example.org^".into()),
+        |path| save_shared(path, &SharedSettings::default()),
+        |path| reset_settings(path, ResetScope::All),
+    ];
+    for save in saves {
+        for existed in [true, false] {
+            if existed {
+                fs::write(&path, "# before\r\n[appearance]\r\ntint_opacity = 20\r\n").unwrap();
+            }
+            EDIT.set(Some(|path| fs::write(path, EDITED).unwrap()));
+            let result = save(&path);
+            assert_eq!(fs::read_to_string(&path).unwrap(), EDITED);
+            assert!(matches!(result, Err(WriteError::File(_))));
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+            fs::remove_file(&path).unwrap();
+        }
+    }
+}
+
+#[test]
+fn config_conflict_does_not_undo_a_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "").unwrap();
+    EDIT.set(Some(|path| fs::remove_file(path).unwrap()));
+    let result = write_change(&path, &SettingsChange::ConfirmQuit(false));
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert!(matches!(result, Err(WriteError::File(_))));
+}
+
+#[test]
+fn config_conflict_loads_the_file_created_before_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    const EDITED: &str = "[general]\nconfirm_quit = false\n";
+    EDIT.set(Some(|path| fs::write(path, EDITED).unwrap()));
+    let load = load_or_create(&path).unwrap();
+    assert!(!load.settings.confirm_quit);
+    assert_eq!(fs::read_to_string(&path).unwrap(), EDITED);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn config_conflict_keeps_unreadable_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "").unwrap();
+    EDIT.set(Some(|path| fs::write(path, b"\xff").unwrap()));
+    let result = write_change(&path, &SettingsChange::ConfirmQuit(false));
+    assert_eq!(fs::read(&path).unwrap(), b"\xff");
+    assert!(matches!(result, Err(WriteError::File(_))));
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn config_conflict_check_accepts_unmodified_legacy_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let original = "[general]\r\nconfirm_quit = true # keep\r\n[extra]\r\ncustom = 'mine'\r\n";
+    fs::write(&path, original).unwrap();
+    write_change(&path, &SettingsChange::ConfirmQuit(true)).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    write_change(&path, &SettingsChange::ConfirmQuit(false)).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("confirm_quit = false # keep"));
+    assert!(saved.contains("custom = 'mine'"));
+    assert!(saved.contains("config_version = 1"));
+}
+
+#[test]
+fn config_conflict_validates_a_file_created_before_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    EDIT.set(Some(|path| fs::write(path, "[broken").unwrap()));
+    assert!(load_or_create(&path).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "[broken");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
 #[test]

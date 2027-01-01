@@ -132,6 +132,7 @@ fn start_engine(state: &mut AppState) {
         Ok(engine) if state._profile.is_some() => {
             // Initialize Ladybird alongside the profile workers. No views can open until
             // poll_shields has the first policy for every profile represented here.
+            engine.register_extension_window(state.window_id);
             state.shields.starting = Some(engine);
             crate::engine::wake_all_windows();
         }
@@ -484,7 +485,7 @@ pub(crate) fn shut_down(state: &mut AppState, _: &mut Tx) {
     }
     #[cfg(target_os = "macos")]
     crate::platform::macos::menu::unregister_window(state.window_id);
-    state.release_bookmark_fetches();
+    state.flush_bookmark_details();
     state.finish_bookmark_saves();
     state.persist_session();
     for storage in closing_stores(state) {
@@ -572,7 +573,7 @@ pub(crate) fn window_closed(state: &mut AppState, _: &mut Tx) {
     crate::platform::macos::menu::unregister_window(state.window_id);
     state.keep_import_tabs_on_close();
     state.persist_session();
-    state.release_bookmark_fetches();
+    state.flush_bookmark_details();
     state.browser.close_window_views();
     if last_private {
         // The engine keeps the last policy it was sent, private filters and pauses included.

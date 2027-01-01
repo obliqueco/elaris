@@ -18,7 +18,7 @@ use crate::ui::sidebar::hover;
 use crate::ui::sidebar::tabs::{
     Speaker, activate_pressed, clear_at_once, close_pressed, dim_if_asleep, drop_boxes, end_button,
     favourite_split_fill, hint_if_asleep, line_key, measure_slot, open_tab_menu, outgoing_slot,
-    slot_shows_box, spoken_label, tab_drag_handler, tab_icon, tile_fill, with_audio,
+    row_leading, slot_shows_box, spoken_label, tab_drag_handler, tab_icon, tile_fill,
 };
 use crate::ui::split_tabs::{self, SplitItem, Unit, units};
 use crate::ui::tab_name;
@@ -136,7 +136,7 @@ pub(super) fn section_view(
         .children(
             state
                 .tab_drag
-                .gathered_away(section)
+                .outgoing_tab(section)
                 .map(|tab| outgoing_slot(state, tab, section)),
         );
     for (index, unit) in units.iter().enumerate() {
@@ -394,7 +394,7 @@ fn split_view(
                 if state.tab_drag.is_hidden(id) {
                     icon.inert()
                 } else {
-                    with_audio(icon, Speaker::of(tab), id, active, theme)
+                    row_leading(icon, Speaker::of(tab), id, active, theme)
                 },
                 tab.label(),
                 title,
@@ -530,7 +530,7 @@ fn tab_view(state: &AppState, tab: &Tab, width: f32, theme: &Theme) -> El {
             if state.tab_drag.is_hidden(id) {
                 icon.inert()
             } else {
-                with_audio(icon, Speaker::of(tab), id, active, theme)
+                row_leading(icon, Speaker::of(tab), id, active, theme)
             },
             label,
             title,

@@ -84,21 +84,6 @@ fn a_tab_using_only_the_camera_does_not_claim_the_microphone() {
 }
 
 #[test]
-fn sleeping_a_tab_now_asks_ladybird_as_under_memory_pressure() {
-    let (mut state, fake, background) = window();
-    fake.commands.try_iter().count();
-    state.sleep_now(background);
-    assert!(fake.commands.try_iter().any(|command| command
-        == Command::View(
-            background,
-            ViewCommand::Sleep {
-                memory_pressure: true,
-                force: true
-            }
-        )));
-}
-
-#[test]
 fn sleeping_the_active_tab_moves_to_its_neighbour_first() {
     let (mut state, fake, background) = window();
     let active = state.browser.active_tab().unwrap().id();

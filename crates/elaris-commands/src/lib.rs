@@ -46,6 +46,22 @@ fn resolve(overrides: &KeyBindings) -> (Vec<Binding>, Vec<Conflict>) {
             });
             continue;
         };
+        if chords
+            .iter()
+            .any(|chord| chord.menu != shortcut.menu_only())
+            || (shortcut.menu_only() && chords.len() > 1)
+        {
+            let expected = if shortcut.menu_only() {
+                "one menu key such as menu+z"
+            } else {
+                "a browser shortcut"
+            };
+            issues.push(Conflict {
+                shortcut: Some(shortcut),
+                message: format!("[keybindings].{name} needs {expected}"),
+            });
+            continue;
+        }
         let supported = |chord: &Chord| !cfg!(target_os = "macos") || !chord.alt_only;
         if chords.is_empty() || chords.iter().any(supported) {
             overridden.push(shortcut);
@@ -102,6 +118,19 @@ impl Shortcut {
     }
 }
 
+/// Commands that can run directly from the palette or shortcuts panel.
+pub fn command_list() -> &'static [(&'static str, Shortcut, String)] {
+    static LIST: std::sync::LazyLock<Vec<(&str, Shortcut, String)>> =
+        std::sync::LazyLock::new(|| {
+            settings_list()
+                .iter()
+                .filter(|(_, action, _)| !action.menu_only())
+                .cloned()
+                .collect()
+        });
+    &LIST
+}
+
 /// The overrides in `[keybindings]` the keymap could not use.
 pub fn conflicts(overrides: &KeyBindings) -> Vec<Conflict> {
     resolve(overrides).1
@@ -120,6 +149,7 @@ pub fn browser_chords() -> Vec<Chord> {
         keymap
             .iter()
             .map(|binding| binding.chord)
+            .filter(|chord| !chord.menu)
             .chain(RESERVED.iter().map(|(chord, _)| *chord))
             .collect()
     })
@@ -155,6 +185,7 @@ mod tests {
     #[test]
     fn keycaps_list_modifiers_first_then_the_key() {
         let chord = Chord {
+            menu: false,
             alt_only: false,
             control: false,
             key: 't',
@@ -168,6 +199,7 @@ mod tests {
         };
         assert_eq!(chord_keycaps(chord), expected);
         let plain = Chord {
+            menu: false,
             alt_only: false,
             control: false,
             key: 'w',
@@ -274,10 +306,15 @@ mod tests {
                 "{name}"
             );
             assert_eq!(Chord::parse(&binding.chord.to_string()), Ok(binding.chord));
-            let (changed, errors) = resolve(&overrides(&[(name, &["mod+shift+alt+j"])]));
+            let replacement = if action.menu_only() {
+                "menu+j"
+            } else {
+                "mod+shift+alt+j"
+            };
+            let (changed, errors) = resolve(&overrides(&[(name, &[replacement])]));
             assert!(errors.is_empty(), "{name}: {errors:?}");
             assert_eq!(
-                shortcut_in(&changed, Chord::new('j', true, true)),
+                shortcut_in(&changed, Chord::parse(replacement).unwrap()),
                 Some(action)
             );
             assert_eq!(shortcut_in(&changed, binding.chord), None, "{name}");
@@ -287,6 +324,29 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn menu_letters_are_scoped_to_menu_actions() {
+        let (keymap, issues) = resolve(&overrides(&[
+            ("new_tab", &["menu+x"]),
+            ("hibernate_tab_menu", &["mod+j"]),
+        ]));
+        assert_eq!(issues.len(), 2);
+        assert_eq!(
+            shortcut_in(&keymap, Chord::menu_letter('z')),
+            Some(Shortcut::SleepTabMenu)
+        );
+        assert_eq!(
+            shortcut_in(&keymap, Chord::new('t', false, false)),
+            Some(Shortcut::NewTab)
+        );
+        assert!(!browser_chords().iter().any(|chord| chord.menu));
+        assert!(
+            !command_list()
+                .iter()
+                .any(|(_, action, _)| action.menu_only())
+        );
     }
 
     #[test]
@@ -430,7 +490,7 @@ mod tests {
 
     #[test]
     fn palette_actions_can_be_assigned_and_number_keys_can_be_cleared() {
-        for &(_, action, _) in settings_list() {
+        for &(_, action, _) in command_list() {
             let name = action.name().unwrap();
             let (map, issues) = resolve(&overrides(&[(name, &["mod+1"])]));
             assert!(issues.is_empty());

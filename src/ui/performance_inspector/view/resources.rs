@@ -5,12 +5,22 @@
 use super::{metric_row, note};
 use crate::ui::performance_inspector::{self as inspector, State};
 use crate::ui::theme::Theme;
-use elaris_ui::performance::GpuResourceCounts;
+use elaris_ui::performance::{GpuResourceCounts, LayerTargetStatistics};
 use elaris_ui::tok::space;
 use elaris_ui::{El, col};
 use elaris_ui_kit::{Button, ButtonVariant, Kit};
 
 pub(super) fn view(state: &State, theme: &Theme, kit: &Kit) -> El {
+    let latest_layer = state.frames().last().and_then(|frame| frame.layer_targets);
+    view_with_layer(state, latest_layer, theme, kit)
+}
+
+fn view_with_layer(
+    state: &State,
+    latest_layer: Option<LayerTargetStatistics>,
+    theme: &Theme,
+    kit: &Kit,
+) -> El {
     let browser = state.selected_browser();
     let retained =
         browser.map(|browser| format_bytes(browser.snapshot.retained_frame_bytes as u64));
@@ -39,7 +49,6 @@ pub(super) fn view(state: &State, theme: &Theme, kit: &Kit) -> El {
     };
     let current = gpu.and_then(|stats| stats.current);
     let peak = gpu.and_then(|stats| stats.peak);
-    let latest_layer = state.frames().last().and_then(|frame| frame.layer_targets);
 
     let resource_value = |get: fn(GpuResourceCounts) -> u64| {
         unavailable
@@ -115,6 +124,7 @@ pub(super) fn view(state: &State, theme: &Theme, kit: &Kit) -> El {
         metric_row(
             "Layer allocations / releases / reuses",
             latest_layer
+                .filter(|_| unavailable.is_none())
                 .map(|stats| {
                     format!(
                         "{} / {} / {}",
@@ -168,5 +178,65 @@ fn format_bytes(bytes: u64) -> String {
         format!("{bytes} B")
     } else {
         format!("{:.1} KiB", bytes as f64 / KIB)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::PerformanceSource;
+    use crate::ui::theme;
+    use elaris_core::settings::Settings;
+    use elaris_ui::performance::PerformanceSnapshot;
+    use elaris_ui::{Env, Runtime};
+
+    #[test]
+    fn resources_hide_layer_allocations_when_gpu_diagnostics_disabled() {
+        let mut state = State {
+            section: inspector::Section::Resources,
+            ..State::default()
+        };
+        let mut snapshot = PerformanceSnapshot::default();
+        snapshot.gpu_diagnostics_enabled = false;
+        state.refresh_from_sources(vec![PerformanceSource {
+            browser_window_id: 1,
+            enabled: true,
+            paused: false,
+            recording: true,
+            snapshot: Some(snapshot),
+        }]);
+        fn fixture_view(state: &State, cx: &mut elaris_ui::Cx<State>) -> El {
+            let mut stats = LayerTargetStatistics::default();
+            stats.live_targets = 3;
+            stats.estimated_tracked_bytes = 4096;
+            stats.peak_live_targets = 5;
+            stats.peak_estimated_tracked_bytes = 8192;
+            stats.allocations = 4;
+            stats.releases = 2;
+            stats.reuses = 7;
+            let theme = theme::for_settings(&Settings::default(), cx.system_dark());
+            let kit = theme.kit(theme.page);
+            col()
+                .w_full()
+                .h_full()
+                .padding(space::S6)
+                .fill(theme.page)
+                .child(view_with_layer(state, Some(stats), &theme, &kit))
+        }
+
+        let mut ui = Runtime::new(state, fixture_view, (640.0, 640.0), Env::new(true, 2.0));
+        ui.set_system_reduced_motion(true);
+        ui.frame(0.016);
+        let elements = ui.elements();
+        let mut texts = elements.iter().filter_map(|el| el.text.as_deref());
+        assert!(
+            texts.any(|text| text == "Layer allocations / releases / reuses"),
+            "the layer allocations row is missing"
+        );
+        assert_eq!(
+            texts.next(),
+            Some("Disabled"),
+            "stale layer allocation counts showed while GPU diagnostics were disabled"
+        );
     }
 }

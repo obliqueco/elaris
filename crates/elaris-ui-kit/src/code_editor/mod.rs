@@ -435,7 +435,15 @@ impl CodeEditor {
     }
 
     /// Connects the editor to the app-owned [`TextEdit`].
-    pub fn on_edit<S: 'static>(mut self, f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static) -> Self {
+    pub fn on_edit<S: 'static>(self, f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static) -> Self {
+        self.try_on_edit(move |s| Some(f(s)))
+    }
+
+    /// Connects the editor to a [`TextEdit`] that may be gone when an event arrives, which is then ignored.
+    pub fn try_on_edit<S: 'static>(
+        mut self,
+        f: impl for<'a> Fn(&'a mut S) -> Option<&'a mut TextEdit> + 'static,
+    ) -> Self {
         self.bind = Some(typed::<S>());
         self.lens = Some(erase_lens(f));
         self

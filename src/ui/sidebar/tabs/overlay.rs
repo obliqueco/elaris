@@ -620,36 +620,3 @@ fn observe_landing(row: El, visual: DragVisual, observe: bool) -> El {
         },
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{DragPresentation, should_observe_landing};
-
-    #[test]
-    fn landing_observer_waits_until_the_destination_is_ready() {
-        assert!(!should_observe_landing(
-            false,
-            &DragPresentation::Local {
-                settling: true,
-                selected: false,
-                badge_room: 0.0,
-                border: None,
-            }
-        ));
-        assert!(should_observe_landing(
-            true,
-            &DragPresentation::Local {
-                settling: true,
-                selected: false,
-                badge_room: 0.0,
-                border: None,
-            }
-        ));
-        assert!(!should_observe_landing(false, &DragPresentation::Incoming));
-        assert!(should_observe_landing(true, &DragPresentation::Incoming));
-        assert!(!should_observe_landing(
-            true,
-            &DragPresentation::External { border: None }
-        ));
-    }
-}

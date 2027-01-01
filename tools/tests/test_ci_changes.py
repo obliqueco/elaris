@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 from tools.elaris_cli import version
 
-
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -29,6 +28,83 @@ class WorkspaceLockfileTests(unittest.TestCase):
                     if pinned == "1.2.3":
                         update.assert_not_called()
                 update.assert_called_once_with(["cargo", "update", "--workspace"], cwd=root, check=True)
+
+
+@unittest.skipUnless(shutil.which("bash"), "requires bash")
+class CacheWorkflowTests(unittest.TestCase):
+    def test_rust_cache_can_survive_native_failures_only_after_rust_checks(self) -> None:
+        workflow = (ROOT / ".github/workflows/ladybird-bridge-windows.yml").read_text()
+        self.assertNotIn("cache-on-failure: true", workflow)
+        enable = workflow.index("CACHE_ON_FAILURE=true")
+        self.assertLess(workflow.index("cargo test --locked --bin elaris"), enable)
+        self.assertLess(enable, workflow.index("bash .github/fetch-engine.sh ladybird"))
+
+    def test_windows_vcpkg_saves_only_useful_main_builds(self) -> None:
+        workflow = (ROOT / ".github/workflows/ladybird-bridge-windows.yml").read_text()
+        report, save = workflow.split("      - name: Report Windows caches\n")[1].split("      - name: Save vcpkg packages\n")
+        script = textwrap.dedent(report.split("        run: |\n")[1])
+        save = save.split("\n      - name:", 1)[0]
+        main = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+        self.assertIn(f"!cancelled() && {main} && steps.caches.outputs.save-key != ''", " ".join(save.split()))
+        self.assertIn("key: ${{ steps.caches.outputs.save-key }}", save)
+        self.assertIn("save-if: ${{ " + main + " }}", workflow)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            output = root / "output"
+            archives = root / "vcpkg"
+
+            def saved(**changes: str) -> str:
+                output.write_text("")
+                env = dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(root / "summary"),
+                           GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main", GITHUB_RUN_ID="7",
+                           GITHUB_RUN_ATTEMPT="1", VCPKG_ARCHIVES=str(archives), VCPKG_KEY="native",
+                           VCPKG_MATCH="fallback", RESTORED="0", BUILD="success", RUST_HIT="true")
+                subprocess.run(["bash", "-euo", "pipefail", "-c", script], env={**env, **changes}, check=True)
+                return output.read_text().strip()
+
+            self.assertEqual(saved(), "")
+            (archives / "ab").mkdir(parents=True)
+            (archives / "ab/one.zip").write_bytes(b"one")
+            self.assertEqual(saved(BUILD="failure", VCPKG_MATCH="miss"), "save-key=native-partial-7-1")
+            self.assertEqual(saved(BUILD="failure", RESTORED="1"), "")
+            self.assertEqual(saved(BUILD="failure", RESTORED=""), "")
+            (archives / "ab/two.zip").write_bytes(b"two")
+            self.assertEqual(saved(BUILD="failure", RESTORED="1", GITHUB_RUN_ATTEMPT="2"), "save-key=native-partial-7-2")
+            self.assertEqual(saved(BUILD="failure", GITHUB_RUN_ID="8"), "save-key=native-partial-8-1")
+            self.assertEqual(saved(RESTORED="2"), "save-key=native")
+            for case in ({"GITHUB_EVENT_NAME": "pull_request"}, {"GITHUB_EVENT_NAME": "workflow_dispatch"},
+                         {"GITHUB_REF": "refs/heads/topic"}, {"BUILD": "cancelled"}, {"BUILD": "skipped"},
+                         {"VCPKG_MATCH": "exact"}, {"VCPKG_KEY": ""}):
+                self.assertEqual(saved(**case), "", case)
+
+    @unittest.skipUnless(shutil.which("jq"), "requires jq")
+    def test_cache_reports_require_complete_api_responses(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for name, ids, summary in (
+            ("Record main cache IDs before builds", "ids=[2,3]", ""),
+            ("Report cache usage after builds", "", "Repository cache usage: 3 MiB. Main entries removed during CI: 1 of 2."),
+        ):
+            step = workflow.split(f"      - name: {name}\n")[1].split("\n      - ", 1)[0]
+            script = textwrap.dedent(step.split("        run: |\n")[1])
+            pages = ('{"actions_caches":[{"id":2,"size_in_bytes":1048576}]}\n'
+                     '{"actions_caches":[{"id":3,"size_in_bytes":2097152}]}')
+            for response, status in (("", 1), (pages.splitlines()[0], 1), (pages, 0)):
+                with self.subTest(name=name, status=status, response=response), tempfile.TemporaryDirectory() as folder:
+                    output = Path(folder) / "output"
+                    report = Path(folder) / "summary"
+                    output.touch()
+                    report.touch()
+                    env = dict(os.environ, GITHUB_REPOSITORY="org/repo", GITHUB_OUTPUT=str(output),
+                               GITHUB_STEP_SUMMARY=str(report), BEFORE="[1,2]", RESPONSE=response, STATUS=str(status))
+                    mock = 'gh() { echo "$RESPONSE"; return "$STATUS"; }\n'
+                    subprocess.run(["bash", "-euo", "pipefail", "-c", mock + script], env=env, check=True)
+                    self.assertEqual(output.read_text().strip(), "" if status else ids)
+                    if status:
+                        self.assertIn("unavailable", report.read_text())
+                        self.assertNotIn("MiB", report.read_text())
+                    else:
+                        self.assertEqual(report.read_text().strip(), summary)
 
 
 @unittest.skipUnless(shutil.which("bash"), "requires bash")
@@ -63,8 +139,16 @@ class ChangedPathsTests(unittest.TestCase):
                 ("src/platform/windows/mod.rs", False, False, False, True, True),
                 ("crates/elaris-ui/src/platform/win32/taskbar.rs", False, False, False, True, False),
                 ("packaging/windows/honey.ico", False, False, False, True, False),
+                ("tools/ci_rust_cache.py", False, True, False, True, False),
+                ("tools/ci_windows_link.py", False, False, False, True, True),
+                ("tools/elaris_cli/adopt_rune.py", False, True, True, True, True),
+                ("src/platform/windows/ladybird_sessions.cpp", False, False, False, True, True),
+                (".github/actions/rust-path-cache/action.yml", False, True, False, True, False),
                 ("tools/check_windows_executable.py", False, False, False, True, False),
                 (".github/workflows/ladybird-bridge-windows.yml", False, False, False, True, True),
+                ("tools/pgo/pin/linux-x86_64.zip", False, False, False, False, False),
+                ("examples/ladybird_smoke.rs", False, True, True, True, False),
+                ("tests/ladybird_forms.rs", False, True, True, True, False),
                 ("src/lib.rs", False, True, False, True, False),
                 ("unknown", False, False, False, False, False),
                 ("src/browser/history.rs", False, True, False, True, False),
@@ -94,9 +178,20 @@ class ChangedPathsTests(unittest.TestCase):
                 self.assertEqual("skip-native=true" not in output.read_text(), native, path)
                 self.assertEqual("skip-windows=true" not in output.read_text(), windows, path)
                 self.assertEqual("skip-windows-native=true" not in output.read_text(), windows_native, path)
+                if windows_native:
+                    eligible = ("src/platform/windows/mod.rs", "Cargo.lock", "src/engine/runtime.rs", "tools/elaris_cli/adopt_rune.py")
+                    self.assertEqual("windows-link-only=true" in output.read_text(), path in eligible, path)
                 git("rm", "--cached", path)
+            git("add", "src/engine/runtime.rs", "src/platform/windows/ladybird_sessions.cpp")
+            for event in ("push", "pull_request"):
+                output.write_text("")
+                subprocess.run(["bash", "-euc", script], cwd=folder, check=True,
+                               env={**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/heads/main",
+                                    "GITHUB_OUTPUT": str(output)})
+                self.assertNotIn("windows-link-only=true", output.read_text())
+                self.assertNotIn("skip-windows-native=true", output.read_text())
 
-    def test_skill_only_and_mixed_changes(self):
+    def test_cumulative_changes_on_push_and_pull_request(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         script = workflow.split("      - id: changes\n", 1)[1].split("        run: |\n", 1)[1]
         script = textwrap.dedent(script.split("\n  codeql:", 1)[0])
@@ -135,15 +230,28 @@ class ChangedPathsTests(unittest.TestCase):
                 self.assertNotIn("skip-codeql=true", outputs)
                 self.assertNotIn("skip-browser=true", outputs)
 
+            base = git("rev-parse", "HEAD")
+            for path, skip_native in (("tools/pgo/pin/SHA256SUMS", True), ("bridge/src/bridge.cpp", False)):
+                file = Path(folder) / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("fixture")
+                git("add", path)
+                git("commit", "-qm", "fixture")
+                for event in ("push", "pull_request"):
+                    outputs = skips(event)
+                    for job in ("macos", "native", "windows", "windows-native"):
+                        self.assertEqual(f"skip-{job}=true" in outputs, skip_native, (event, path, job))
+
     def test_platform_gate_only_accepts_an_intentional_skip(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        gate = textwrap.dedent(workflow.split("  gate:\n")[1].split("        run: |\n")[1])
+        gate = workflow.split("      - name: Require all applicable checks\n")[1].split("        run: |\n")[1]
+        gate = textwrap.dedent(gate.split("\n      - name:", 1)[0])
         for result, skip, passed in (("success", "", True), ("skipped", "true", True),
                                      ("skipped", "", False), ("failure", "true", False), ("cancelled", "", False)):
             env = dict.fromkeys(("CHANGES", "SOURCE", "PLATFORMS", "TESTS", "UPDATER"), "success")
             for platform in ("MACOS", "WINDOWS"):
                 results = {"MACOS": "success", "WINDOWS": "success", platform: result, f"SKIP_{platform}": skip}
-                check = subprocess.run([shutil.which("bash") or "bash", "-ec", gate], env={**os.environ, **env, **results})
+                check = subprocess.run([shutil.which("bash") or "bash", "-ec", gate], env={**os.environ, **env, **results}, check=False)
                 self.assertEqual(check.returncode == 0, passed, (platform, result))
 
     def test_shallow_comparison_and_unavailable_base(self):
@@ -172,11 +280,13 @@ class ChangedPathsTests(unittest.TestCase):
                                     "GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/heads/main", "GITHUB_OUTPUT": str(output)})
                 return set(output.read_text().splitlines())
 
-            self.assertEqual(changes(base, "."), {"skip-bridge=true", "skip-updater=true", "skip-framework=true",
-                                                  "skip-macos=true", "skip-native=true", "skip-windows=true", "skip-windows-native=true"})
-            self.assertEqual(changes(base, ".", "push"), {"skip-macos=true", "skip-native=true", "skip-windows=true", "skip-windows-native=true"})
+            platform = {"skip-macos=true", "skip-native=true", "skip-windows=true", "skip-windows-native=true",
+                        "windows-link-only=true"}
+            self.assertEqual(changes(base, "."), platform | {"skip-bridge=true", "skip-updater=true", "skip-framework=true"})
+            self.assertEqual(changes(base, ".", "push"), platform)
             self.assertEqual(changes(base, "bridge", "push"), set())
             for item in ("src/platform/macos/Gallery.swift", "elaris"):
                 self.assertNotIn("skip-framework=true", changes(base, item))
             for missing in ("0" * 40, "", "a" * 40):
-                self.assertEqual(changes(missing, "."), set())
+                for event in ("push", "pull_request"):
+                    self.assertEqual(changes(missing, "tools/pgo", event), set())

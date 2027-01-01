@@ -117,15 +117,20 @@ pub(crate) fn move_tab_drag(
     let grouped = state.tab_drag.card_members().len() > 1;
     // A selection moves within the tab lists only.
     let alone = state.tab_drag.selection().is_empty();
+    let left_source = active
+        && alone
+        && state.horizontal_tabs()
+        && !state.browser.contains_window_point(drag.window_point());
     #[cfg(target_os = "linux")]
     if active
         && alone
         && (cross_window_drag::wayland::active(state.window_id)
             || !was_active && cross_window_drag::wayland::handoff(state, drag, tx))
     {
+        let outside_changed = !was_active && state.tab_drag.set_outside(left_source);
         state.split_preview = None;
         tx.animated();
-        if result == TabDragMoveResult::PreviewChanged {
+        if outside_changed || result == TabDragMoveResult::PreviewChanged {
             tx.motion(theme::TAB_REORDER_MOTION);
         }
         return;
@@ -139,11 +144,12 @@ pub(crate) fn move_tab_drag(
             cross_window_drag::locate(state.window_id, drag),
             false,
         );
-    let outside_changed = state.tab_drag.set_outside(external);
+    let outside = external || left_source;
+    let outside_changed = state.tab_drag.set_outside(outside);
     if !active {
         crate::app::cross_window_drag::clear(state.window_id);
     }
-    let preview = (active && alone && !external)
+    let preview = (active && alone && !outside)
         .then(|| crate::ui::viewport::drop_preview(state, id, grouped, drag.window_point()))
         .flatten();
     if state.split_preview != preview {

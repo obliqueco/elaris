@@ -116,6 +116,11 @@ impl Browser {
         self.window.size
     }
 
+    pub(crate) fn contains_window_point(&self, [x, y]: [f32; 2]) -> bool {
+        let [width, height] = self.window.size;
+        (0.0..width).contains(&x) && (0.0..height).contains(&y)
+    }
+
     pub(crate) fn window_resized(&mut self, size: [f32; 2]) {
         if self.window.size != size {
             self.window.size = size;

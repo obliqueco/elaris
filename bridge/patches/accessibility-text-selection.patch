@@ -7,7 +7,7 @@
 +#include <LibWeb/Selection/Selection.h>
  #include <LibWeb/UIEvents/InputTypes.h>
  #include <LibWeb/UIEvents/MouseEvent.h>
-@@ -2352,6 +2354,34 @@
+@@ -2368,6 +2370,34 @@
          if (!node)
              return;
 

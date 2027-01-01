@@ -370,7 +370,13 @@ impl El {
     }
     /// Binds the field to a `TextEdit` in app state. `f` may capture (a row index, say); wrap
     /// a closure in [`edit_access`] so its returned borrow is tied to the state.
-    pub fn on_edit<S: 'static>(mut self, f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static) -> Self {
+    pub fn on_edit<S: 'static>(self, f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static) -> Self {
+        self.try_on_edit(move |s| Some(f(s)))
+    }
+    /// Binds the field to a `TextEdit` in app state that may disappear before a queued event runs
+    /// (for example, a modal dialog closed in the same frame). When `f` returns `None`, input
+    /// events targeting this field are ignored instead of panicking.
+    pub fn try_on_edit<S: 'static>(mut self, f: impl for<'a> Fn(&'a mut S) -> Option<&'a mut TextEdit> + 'static) -> Self {
         if let Some(i) = self.cold.get_mut_if_some().and_then(|c| c.input.as_deref_mut()) {
             i.access = Some(Rc::new(edit_fn(move |s| f(downcast::<S>(s)))));
         }

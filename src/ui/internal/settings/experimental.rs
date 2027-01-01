@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{PageContext, entry::Entry, row::preference, settings_rows};
+use super::{PageContext, entry::Entry, row::preference, section};
 use crate::app::AppState;
 use elaris_ui::El;
 
@@ -55,5 +55,5 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     let rows = EXPERIMENTS
         .iter()
         .map(|feature| preference(cx, &feature.entry, feature.enabled, feature.set));
-    vec![settings_rows(theme, rows)]
+    vec![section("Experiments", theme, rows)]
 }

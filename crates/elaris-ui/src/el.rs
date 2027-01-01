@@ -153,7 +153,7 @@ pub fn positioned_text(text: &crate::text::PositionedText) -> El {
     e
 }
 
-pub(crate) type EditFn = Rc<dyn for<'a> Fn(crate::states::States<'a>) -> &'a mut TextEdit>;
+pub(crate) type EditFn = Rc<dyn for<'a> Fn(crate::states::States<'a>) -> Option<&'a mut TextEdit>>;
 
 /// A growth stack (the session timeline): children are rows whose heights ease on `spring`
 /// with per-second speed limits; positions derive from the presented heights above. Rows an

@@ -109,7 +109,7 @@ fn undo_writes_to_the_profile_it_was_removed_from() {
     let (mut state, tab, work) = crate::app::tests::bookmarks::with_a_work_tab(&dir);
     let list = work.shared().bookmarks(true);
     let url = "https://work.example/";
-    list.change(Some(work.storage()), |list, _| {
+    list.change(Some(work.storage()), |list| {
         list.add_link(BookmarkId::OTHER, "Work", url, 5)
     })
     .unwrap();

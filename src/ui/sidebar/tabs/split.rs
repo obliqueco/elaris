@@ -12,7 +12,7 @@ use crate::ui::split_tabs::{self, SplitItem};
 use crate::ui::tab_name;
 use crate::ui::theme::{self, Theme};
 
-use super::icon::with_audio;
+use super::icon::row_leading;
 use super::row::TabLook;
 
 /// How a pane shows in its split's row.
@@ -31,7 +31,7 @@ fn pane_row(state: &AppState, tab: &Tab, look: &TabLook, pane: Pane, theme: &The
     let (id, active) = (look.id, look.active);
     let leading = if pane.folded {
         let icon = split_tabs::badged_icon(state, tab, active, theme::ICON, theme);
-        with_audio(icon, look.speaker, id, active, theme)
+        row_leading(icon, look.speaker, id, active, theme)
     } else {
         look.leading(theme)
     };

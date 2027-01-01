@@ -1,0 +1,898 @@
+--- a/Libraries/LibWebView/Rust/src/downloads/ffi.rs
++++ b/Libraries/LibWebView/Rust/src/downloads/ffi.rs
+@@ -334,6 +334,7 @@
+     pub url: RustUrl,
+     pub destination: FfiBytes,
+     pub temporary_directory: FfiBytes,
++    pub private_directory: FfiBytes,
+     pub is_private: bool,
+     pub private_session: Option<&'a u64>,
+     pub session_has_ended: bool,
+@@ -360,6 +361,8 @@
+             destination: download.destination.to_path(),
+             temporary_directory: (!download.temporary_directory.as_slice().is_empty())
+                 .then(|| download.temporary_directory.to_path()),
++            private_directory: (!download.private_directory.as_slice().is_empty())
++                .then(|| download.private_directory.to_path()),
+             is_private: download.is_private,
+             private_session: download.private_session.map(|&id| Session {
+                 id,
+--- a/Libraries/LibWebView/Rust/src/downloads/mod.rs
++++ b/Libraries/LibWebView/Rust/src/downloads/mod.rs
+@@ -7,7 +7,7 @@
+ //! The downloads of the browser, with their files. The browser gives them events, and performs the actions that these
+ //! lead to, in their order: it makes the requests, waits, keeps the records and tells its observers.
+
+-use std::collections::{HashMap, HashSet, VecDeque};
++use std::collections::{HashMap, VecDeque};
+ use std::fs::File;
+ use std::io::{Result, Seek, SeekFrom, Write};
+ use std::path::{Path, PathBuf};
+@@ -133,6 +133,8 @@
+     pub destination: PathBuf,
+     /// The downloads directory, if the destination has subdirectories supplied by an extension.
+     pub temporary_directory: Option<PathBuf>,
++    /// Elaris keeps private partials outside the download root, even for extension subfolders.
++    pub private_directory: Option<PathBuf>,
+     pub is_private: bool,
+     /// Private downloads that belong to no window have none.
+     pub private_session: Option<Session>,
+@@ -384,8 +386,9 @@
+
+ struct Entry {
+     download: Download,
+-    /// The directory of the partial file, also on retry.
++    /// The download root, also on retry. Private partials live in a separate generation.
+     temporary_directory: PathBuf,
++    private_directory: Option<PathBuf>,
+     /// Stays for a turn of the event loop once the download has ended.
+     transfer: Option<Transfer>,
+     retry: Option<Retry>,
+@@ -400,7 +403,6 @@
+     wakes: HashMap<WakeId, Wake>,
+     actions: VecDeque<Action>,
+     keeps_records: bool,
+-    directories_without_orphans: HashSet<PathBuf>,
+     /// When the event that is handled came.
+     now: Instant,
+ }
+@@ -415,7 +417,6 @@
+             wakes: HashMap::new(),
+             actions: VecDeque::new(),
+             keeps_records: false,
+-            directories_without_orphans: HashSet::new(),
+             now: Instant::now(),
+         }
+     }
+@@ -510,6 +511,7 @@
+             self.actions.push_back(Action::Added(download.clone()));
+         }
+         self.entries.push(Entry {
++            private_directory: new.private_directory,
+             temporary_directory: new
+                 .temporary_directory
+                 .unwrap_or_else(|| files::directory_of(&download.destination).to_owned()),
+@@ -540,7 +542,8 @@
+         let entry = &mut self.entries[index];
+         let format = entry.record_format();
+         let download = &mut entry.download;
+-        let opened = files::temporary_path(&entry.temporary_directory, &download.destination, id, format)
++        let directory = entry.private_directory.as_ref().unwrap_or(&entry.temporary_directory);
++        let opened = files::temporary_path(directory, &download.destination, id, format)
+             .and_then(|path| Ok((files::open(&path, MustBeNew::Yes)?, path)));
+         let (file, temporary_path) = match opened {
+             Ok(opened) => opened,
+@@ -555,15 +558,8 @@
+         let segments = vec![Segment::whole_file(self.now)];
+         let mut transfer = Transfer::new(temporary_path, segments);
+         transfer.file = Some(file);
+-        let directory = files::directory_of(&transfer.temporary_path).to_owned();
+         self.entries[index].transfer = Some(transfer);
+
+-        // NB: Reading a folder such as the user's downloads folder can make the system ask the user for permission. The
+-        //     user has just saved a file to this folder, so this is when to look for what earlier downloads left in it,
+-        //     rather than when the browser starts.
+-        if self.keeps_records {
+-            self.remove_orphans(HashSet::from([directory]));
+-        }
+         self.entries[index].transfer.as_mut()
+     }
+
+@@ -1363,7 +1359,6 @@
+         if let Some(transfer) = &mut entry.transfer {
+             // NB: Windows does not remove a file that is open.
+             transfer.file = None;
+-            // NB: A file that cannot be removed is an orphan, which is removed later.
+             std::fs::remove_file(&transfer.temporary_path).ok();
+         }
+         self.stop_all_requests(id);
+@@ -1387,6 +1382,7 @@
+         };
+         let Entry {
+             download,
++            temporary_directory,
+             transfer: Some(transfer),
+             ..
+         } = &mut self.entries[index]
+@@ -1400,9 +1396,19 @@
+         // NB: Windows does not rename a file that is open.
+         transfer.file = None;
+         let may_replace = transfer.may_replace_destination;
+-        let moved = files::move_to_destination(&transfer.temporary_path, &download.destination, |from, to| {
+-            self.host.move_file(from, to, may_replace)
+-        });
++        let moved = if download.is_private {
++            files::move_private(
++                &transfer.temporary_path,
++                temporary_directory,
++                download,
++                may_replace,
++                &*self.host,
++            )
++        } else {
++            files::move_to_destination(&transfer.temporary_path, &download.destination, |from, to| {
++                self.host.move_file(from, to, may_replace)
++            })
++        };
+         match moved {
+             Ok(destination) => download.destination = destination,
+             Err(error) => {
+@@ -1520,13 +1526,6 @@
+         self.actions.push_back(Action::Forgotten(id));
+     }
+
+-    fn remove_orphans(&mut self, mut directories: HashSet<PathBuf>) {
+-        directories.retain(|directory| self.directories_without_orphans.insert(directory.clone()));
+-        let paths_in_use = self.entries.iter().filter_map(|entry| entry.transfer.as_ref());
+-        let paths_in_use = paths_in_use.map(|transfer| transfer.temporary_path.clone()).collect();
+-        files::remove_orphans(&directories, &paths_in_use);
+-    }
+-
+     // Later
+
+     fn wake_after(&mut self, wake: Wake, delay: Duration) -> WakeId {
+--- a/Libraries/LibWebView/Rust/src/downloads/record.rs
++++ b/Libraries/LibWebView/Rust/src/downloads/record.rs
+@@ -6,7 +6,6 @@
+
+ //! The records of downloads that can go on in the next run of the browser.
+
+-use std::collections::HashSet;
+ use std::path::PathBuf;
+
+ use ak::time::UnixDateTime;
+@@ -131,7 +130,7 @@
+         let (url, effective_url) = (parse(&self.display_url)?, parse(&self.url)?);
+
+         let highest_next_offset = segments.iter().map(|&(.., next)| next).max()?;
+-        let size = std::fs::metadata(&self.temporary_path).ok()?.len();
++        let size = std::fs::symlink_metadata(&self.temporary_path).ok()?.len();
+         (size >= highest_next_offset).then_some((url, effective_url, total_size, segments))
+     }
+ }
+@@ -142,24 +141,27 @@
+         self.keeps_records = true;
+         self.next_download = self.next_download.max(highest_id.saturating_add(1));
+
+-        let mut directories = HashSet::new();
+         for record in records {
+             // NB: A record that a newer version wrote in a way that we do not know is left alone.
+             let (Ok(id), Some((segments, policy))) = (u64::try_from(record.id), parse_segments(&record.segments))
+             else {
+                 continue;
+             };
+-            directories.insert(files::directory_of(&record.temporary_path).to_owned());
++            // Other sessions share this directory. Touch only the partial named by this record.
++            if record.temporary_path == record.destination
++                || !files::is_partial_for(&record.temporary_path, DownloadId(id))
++                || !std::fs::symlink_metadata(&record.temporary_path).is_ok_and(|m| m.is_file())
++            {
++                self.actions.push_back(Action::RemoveRecord(record.id));
++                continue;
++            }
+             if let Some(checked) = record.check(segments) {
+                 self.add_restored(DownloadId(id), record, policy, checked);
+             } else {
+                 self.actions.push_back(Action::RemoveRecord(record.id));
+-                // NB: A file that cannot be removed is an orphan, which is removed later.
+                 std::fs::remove_file(&record.temporary_path).ok();
+             }
+         }
+-        // NB: These folders hold downloads that we just looked at. Other folders wait for their next download.
+-        self.remove_orphans(directories);
+     }
+
+     fn add_restored(
+@@ -175,7 +177,7 @@
+         let transfer = Transfer {
+             can_issue_own_requests: true,
+             can_restart_from_zero: record.can_restart_from_zero,
+-            may_replace_destination: record.may_replace_destination,
++            may_replace_destination: false,
+             credentials: record.credentials,
+             is_restored: true,
+             range_validator: Some(RangeValidator {
+@@ -208,12 +210,13 @@
+         };
+         self.actions.push_back(Action::Added(download.clone()));
+         self.entries.push(Entry {
++            private_directory: None,
+             temporary_directory: files::directory_of(&transfer.temporary_path).to_owned(),
+             download,
+             transfer: Some(transfer),
+             retry: record.retry_credentials.map(|credentials| Retry {
+                 credentials,
+-                may_replace_destination: record.may_replace_destination,
++                may_replace_destination: false,
+             }),
+         });
+     }
+--- a/Libraries/LibWebView/Rust/src/downloads/files.rs
++++ b/Libraries/LibWebView/Rust/src/downloads/files.rs
+@@ -6,12 +6,10 @@
+
+ //! Downloads write to temporary files, then move them to their destinations when complete.
+
+-use std::collections::HashSet;
+ use std::ffi::OsStr;
+ use std::fs::{File, OpenOptions};
+ use std::io::{Error, Result};
+ use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
+-use std::time::{Duration, SystemTime};
+
+ use libwebcommon_rust::loader::download_filename::{
+     MAXIMUM_FILENAME_LENGTH, numbered_download_filename, truncate_filename,
+@@ -20,10 +18,6 @@
+ use super::DownloadId;
+ use super::record::Format;
+ use crate::ffi_bytes::path_from_bytes;
+-
+-/// Another browser may well be downloading right now, and its partial files look exactly like ours. Only files that are
+-/// old enough that nothing could plausibly still be writing to them are taken for orphans.
+-const MINIMUM_ORPHAN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+ /// Whether a file that is opened to read and write must be a new one.
+ #[derive(Clone, Copy, Eq, PartialEq)]
+@@ -112,6 +106,11 @@
+     Ok(path_in(directory, path_from_bytes(&name).as_os_str()))
+ }
+
++pub fn is_partial_for(path: &Path, id: DownloadId) -> bool {
++    let name = name_of(path);
++    is_temporary_name(name) && name.rsplit(|&b| b == b'.').nth(2) == Some(id.0.to_string().as_bytes())
++}
++
+ fn is_temporary_name(name: &[u8]) -> bool {
+     let parts: Vec<_> = name
+         .split(|&byte| byte == b'.')
+@@ -119,24 +118,6 @@
+         .collect();
+     matches!(parts[..], [_, .., id, uuid, b"download"] if id.iter().all(u8::is_ascii_digit)
+         && (uuid.len() == 36 || (uuid.len() == 32 && uuid.iter().all(u8::is_ascii_hexdigit))))
+-}
+-
+-/// Removes what earlier runs of the browser left in the directories.
+-pub fn remove_orphans(directories: &HashSet<PathBuf>, paths_in_use: &HashSet<PathBuf>) {
+-    let now = SystemTime::now();
+-    let is_old = |path: &Path| {
+-        std::fs::metadata(path)
+-            .and_then(|metadata| metadata.modified())
+-            .is_ok_and(|modified| now.duration_since(modified).is_ok_and(|age| age >= MINIMUM_ORPHAN_AGE))
+-    };
+-    for entry in directories.iter().filter_map(|path| path.read_dir().ok()).flatten() {
+-        let Ok(entry) = entry else { break };
+-        let path = entry.path();
+-        if is_temporary_name(name_of(&path)) && !paths_in_use.contains(&path) && is_old(&path) {
+-            // NB: What cannot be removed stays for the next time.
+-            std::fs::remove_file(&path).ok();
+-        }
+-    }
+ }
+
+ // A download chosen by an extension may name subdirectories of the downloads directory.
+@@ -159,6 +140,9 @@
+     use rustix::fs::{Mode, OFlags, mkdirat, open, openat};
+     use rustix::io::Errno;
+
++    #[cfg(target_os = "linux")]
++    let flags = OFlags::PATH | OFlags::CLOEXEC | OFlags::DIRECTORY;
++    #[cfg(not(target_os = "linux"))]
+     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY;
+     let mut directory = open(root, flags, Mode::empty())?;
+     for name in subdirectories(root, destination)? {
+@@ -199,13 +183,27 @@
+
+ // Keep each directory open without sharing delete access until the move is complete.
+ #[cfg(windows)]
+-fn open_subdirectory(root: &Path, destination: &Path) -> Result<Vec<File>> {
++fn pin_directory(path: &Path) -> Result<File> {
+     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+     use windows::Win32::Storage::FileSystem::{
+         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+         FILE_SHARE_READ, FILE_SHARE_WRITE,
+     };
+
++    let directory = OpenOptions::new()
++        .access_mode(FILE_READ_ATTRIBUTES.0)
++        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
++        .custom_flags((FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS).0)
++        .open(path)?;
++    let metadata = directory.metadata()?;
++    if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
++        return Err(Error::other("Invalid download directory"));
++    }
++    Ok(directory)
++}
++
++#[cfg(windows)]
++fn open_subdirectory(root: &Path, destination: &Path) -> Result<Vec<File>> {
+     let mut handles = Vec::new();
+     let mut path = root.to_owned();
+     for name in subdirectories(root, destination)? {
+@@ -215,20 +213,219 @@
+         {
+             return Err(error);
+         }
+-        let directory = OpenOptions::new()
+-            .access_mode(FILE_READ_ATTRIBUTES.0)
+-            .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
+-            .custom_flags((FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS).0)
+-            .open(&path)?;
+-        let metadata = directory.metadata()?;
+-        if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+-            return Err(Error::other("Invalid download directory"));
+-        }
+-        handles.push(directory);
++        handles.push(pin_directory(&path)?);
+     }
+     Ok(handles)
+ }
+
++#[cfg(windows)]
++fn private_staging_directory(root: &Path) -> Result<(PathBuf, Vec<File>)> {
++    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
++    use windows::core::PCWSTR;
++
++    // Recovery accepts only ordinary local drive paths and never follows junctions.
++    let resolved = root.canonicalize()?;
++    let path = resolved
++        .to_str()
++        .and_then(|path| path.strip_prefix(r"\\?\"))
++        .filter(|path| !path.contains('\n'))
++        .ok_or_else(|| Error::other("Invalid private download directory"))?;
++    let [letter @ (b'A'..=b'Z' | b'a'..=b'z'), b':', b'\\', ..] = path.as_bytes() else {
++        return Err(Error::other("Expected a local drive"));
++    };
++    let drive = [u16::from(*letter), u16::from(b':'), u16::from(b'\\'), 0];
++    // SAFETY: The drive root is NUL-terminated and lives through the call.
++    let kind = unsafe { GetDriveTypeW(PCWSTR(drive.as_ptr())) };
++    // DRIVE_REMOVABLE, DRIVE_FIXED and DRIVE_RAMDISK. Mapped network drives also have drive letters.
++    if !matches!(kind, 2 | 3 | 6) {
++        return Err(Error::other("Expected a removable, fixed or RAM drive"));
++    }
++
++    let path = Path::new(path);
++    let mut handles = Vec::new();
++    for directory in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
++        handles.push(pin_directory(directory)?);
++    }
++    if path.canonicalize()? != resolved {
++        return Err(Error::other("Ambiguous private download directory"));
++    }
++    Ok((path.to_owned(), handles))
++}
++
++// The generation holds the partial. Only the original downloads root can authorize extension subdirectories.
++pub fn move_private(
++    from: &Path,
++    root: &Path,
++    download: &super::Download,
++    replace: bool,
++    host: &dyn super::Host,
++) -> Result<PathBuf> {
++    use std::io::{Read, Write};
++
++    let publish = |file: &Path| {
++        move_in(root, file, &download.destination, |source, target| {
++            if replace {
++                std::fs::rename(source, target)
++            } else {
++                host.move_file(source, target, false)
++            }
++        })
++    };
++    match publish(from) {
++        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {}
++        result => return result,
++    }
++
++    // Journal before copying so PrivateDownloads::recover can reclaim a staged file after a crash.
++    let generation = directory_of(from);
++    let name = generation
++        .file_name()
++        .and_then(OsStr::to_str)
++        .ok_or_else(|| Error::other("Invalid generation"))?;
++    if !root.is_absolute() || root.as_os_str().as_encoded_bytes().contains(&b'\n') {
++        return Err(Error::other("Cannot record download directory"));
++    }
++    #[cfg(windows)]
++    let (physical, pins) = private_staging_directory(root)?;
++    #[cfg(windows)]
++    let root = physical.as_path();
++    let staged = temporary_path(root, Path::new(&format!(".{name}")), download.id, Format::Original)?;
++    #[cfg(windows)]
++    {
++        use std::os::windows::ffi::OsStrExt;
++        use windows::Win32::Foundation::MAX_PATH;
++
++        // MoveFileExW and crash recovery use the unprefixed physical path, including its terminating NUL.
++        if staged.as_os_str().encode_wide().count() >= MAX_PATH as usize {
++            return Err(Error::other("Private download staging path too long"));
++        }
++    }
++
++    #[cfg(unix)]
++    let (folder, mut directory) = {
++        use std::os::unix::fs::MetadataExt;
++
++        // Record the directory we actually stage into, even if the mount changes under us.
++        let folder = File::from(open_subdirectory(root, &staged)?);
++        let info = folder.metadata()?;
++        let mut record = format!("{}:{}\t", info.dev(), info.ino()).into_bytes();
++        record.extend_from_slice(name_of(&staged));
++        record.push(b'\t');
++        (folder, record)
++    };
++    #[cfg(windows)]
++    let mut directory = {
++        use std::os::windows::io::AsRawHandle;
++        use windows::Win32::Foundation::HANDLE;
++        use windows::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
++
++        let folder = pins.last().ok_or_else(|| Error::other("Missing download directory"))?;
++        let mut info = BY_HANDLE_FILE_INFORMATION::default();
++        // SAFETY: The pinned directory owns this handle, and info is writable for the call.
++        unsafe { GetFileInformationByHandle(HANDLE(folder.as_raw_handle()), &mut info) }
++            .map_err(Error::other)?;
++        format!("{}\t", info.dwVolumeSerialNumber).into_bytes()
++    };
++    directory.extend_from_slice(root.as_os_str().as_encoded_bytes());
++    let mut journal = open(&generation.join("destinations"), MustBeNew::No)?;
++    directory.push(b'\n');
++    // The recovery reader rejects a full 64 KiB buffer and unterminated records.
++    const LIMIT: usize = 64 * 1024;
++    let mut records = Vec::new();
++    // The generation has a single writer. Reading to EOF leaves the file ready to append.
++    (&journal).take(LIMIT as u64).read_to_end(&mut records)?;
++    if records.len() == LIMIT || (!records.is_empty() && !records.ends_with(b"\n")) {
++        return Err(Error::other("Invalid private download journal"));
++    }
++    let append = !records.split_inclusive(|&b| b == b'\n').any(|line| line == directory);
++    if append && records.len() + directory.len() >= LIMIT {
++        return Err(Error::other("Private download journal full"));
++    }
++
++    // Arm cleanup before staging. A later transfer must never clear an earlier transfer's marker.
++    let mut arm_cleanup = || {
++        if append {
++            journal.write_all(&directory)?;
++        }
++        journal.sync_all()?;
++        let path = generation.join("cleanup.pending");
++        match File::create_new(&path) {
++            Ok(_) => Ok(Some(path)),
++            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
++            Err(error) => Err(error),
++        }
++    };
++    let pending = match arm_cleanup() {
++        Ok(pending) => pending,
++        Err(error) => {
++            if append {
++                journal.set_len(records.len() as u64)?;
++            }
++            return Err(error);
++        }
++    };
++    #[cfg(unix)]
++    let output = {
++        use rustix::fs::{Mode, OFlags, openat};
++
++        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
++        openat(&folder, name_of(&staged), flags, Mode::from_raw_mode(0o600)).map(File::from)
++    };
++    #[cfg(windows)]
++    let output = OpenOptions::new().write(true).create_new(true).open(&staged);
++    #[cfg(windows)]
++    let created = output.is_ok();
++    let result = (|| {
++        #[cfg(unix)]
++        let mut output = output.as_ref().map_err(|&error| Error::from(error))?;
++        #[cfg(windows)]
++        let mut output = output?;
++        std::io::copy(&mut File::open(from)?, &mut output)?;
++        output.sync_all()?;
++        #[cfg(windows)]
++        drop(output);
++        host.mark_as_downloaded(&staged, true);
++        publish(&staged)
++    })();
++    if result.is_ok() {
++        std::fs::remove_file(from).ok();
++    }
++    #[cfg(windows)]
++    if result.is_err() && created && std::fs::remove_file(&staged).is_err() {
++        return result;
++    }
++    #[cfg(unix)]
++    if let Ok(file) = output {
++        use rustix::fs::{AtFlags, fstat, statat, unlinkat};
++        use rustix::io::Errno;
++
++        // A hard-link publication can leave the stage behind. Only unlink our own file in the pinned folder.
++        let name = name_of(&staged);
++        match statat(&folder, name, AtFlags::SYMLINK_NOFOLLOW) {
++            Err(Errno::NOENT) => {}
++            Err(_) => return result,
++            Ok(entry) => {
++                let Ok(info) = fstat(&file) else { return result };
++                if entry.st_dev == info.st_dev
++                    && entry.st_ino == info.st_ino
++                    && !matches!(unlinkat(&folder, name, AtFlags::empty()), Ok(()) | Err(Errno::NOENT))
++                {
++                    return result;
++                }
++            }
++        }
++    }
++    if let Some(path) = pending
++        && std::fs::remove_file(path).is_err()
++    {
++        return result;
++    }
++    // Only this transfer appended to the journal. Keep any earlier failed copies for recovery.
++    #[cfg(unix)]
++    journal.set_len(records.len() as u64).ok();
++    result
++}
++
+ /// Gives the complete file its name. A file that appeared at the destination while the download ran is not the
+ /// download's to replace, unless the user chose so. It then takes the first free numbered name beside it. `move_file`
+ /// fails with `AlreadyExists` if there is a file that it may not replace.
+@@ -237,7 +434,15 @@
+     destination: &Path,
+     move_file: impl Fn(&Path, &Path) -> Result<()>,
+ ) -> Result<PathBuf> {
+-    let root = directory_of(temporary_path);
++    move_in(directory_of(temporary_path), temporary_path, destination, move_file)
++}
++
++fn move_in(
++    root: &Path,
++    temporary_path: &Path,
++    destination: &Path,
++    move_file: impl Fn(&Path, &Path) -> Result<()>,
++) -> Result<PathBuf> {
+     let directory = (root != directory_of(destination))
+         .then(|| open_subdirectory(root, destination))
+         .transpose()?;
+--- a/Libraries/LibWebView/Rust/src/downloads/tests.rs
++++ b/Libraries/LibWebView/Rust/src/downloads/tests.rs
+@@ -19,6 +19,10 @@
+ struct TestHost {
+     options: Cell<DownloadOptions>,
+     hsts: Cell<bool>,
++    cross_device: Cell<bool>,
++    lock_publish: Cell<bool>,
++    #[cfg(windows)]
++    staged_lock: RefCell<Option<File>>,
+     marked: RefCell<Vec<(PathBuf, bool)>>,
+ }
+
+@@ -32,6 +36,26 @@
+     }
+
+     fn move_file(&self, from: &Path, to: &Path, may_replace: bool) -> Result<()> {
++        if self.cross_device.get()
++            && files::directory_of(from).canonicalize()? != files::directory_of(to).canonicalize()?
++        {
++            return Err(std::io::ErrorKind::CrossesDevices.into());
++        }
++        #[cfg(unix)]
++        if self.lock_publish.get() {
++            // Replace the downloads root and reuse the stage name before publication fails.
++            let root = files::directory_of(from);
++            std::fs::rename(root, root.with_extension("offline"))?;
++            std::fs::create_dir(root)?;
++            std::fs::write(from, b"unrelated")?;
++            return Err(std::io::ErrorKind::PermissionDenied.into());
++        }
++        #[cfg(windows)]
++        if self.lock_publish.get() {
++            use std::os::windows::fs::OpenOptionsExt;
++            self.staged_lock
++                .replace(Some(File::options().read(true).share_mode(0).open(from)?));
++        }
+         if !may_replace && to.exists() {
+             return Err(std::io::ErrorKind::AlreadyExists.into());
+         }
+@@ -86,6 +110,10 @@
+             }),
+             marked: RefCell::default(),
+             hsts: Cell::new(false),
++            cross_device: Cell::new(false),
++            lock_publish: Cell::new(false),
++            #[cfg(windows)]
++            staged_lock: RefCell::default(),
+         });
+         Self {
+             downloads: Downloads::new(Box::new(host.clone())),
+@@ -99,6 +127,7 @@
+             url: url("http://a.test/file"),
+             destination: self.directory.join("file.bin"),
+             temporary_directory: None,
++            private_directory: None,
+             is_private: false,
+             private_session: None,
+             total_size: None,
+@@ -1093,3 +1122,260 @@
+         );
+     }
+ }
++
++#[test]
++fn elaris_private_generation_publishes_download() {
++    let mut browser = Browser::new();
++    let mut new = browser.new_download();
++    new.is_private = true;
++    let generation = browser.directory.join("Private-0123456789abcdef0123456789abcdef");
++    std::fs::create_dir(&generation).unwrap();
++    new.private_directory = Some(generation.clone());
++    let id = browser.downloads.add(new);
++    browser.downloads.did_receive_data(id, None, b"finished");
++    browser.downloads.finish(id);
++    assert_eq!(
++        browser.get(id).status,
++        DownloadStatus::Completed,
++        "{:?}",
++        browser.get(id).error
++    );
++    assert_eq!(std::fs::read(browser.directory.join("file.bin")).unwrap(), b"finished");
++    assert_eq!(std::fs::read_dir(generation).unwrap().count(), 0);
++}
++
++#[cfg(windows)]
++impl Browser {
++    fn physical_directory(&self) -> PathBuf {
++        let resolved = self.directory.canonicalize().unwrap();
++        PathBuf::from(resolved.to_str().unwrap().strip_prefix(r"\\?\").unwrap())
++    }
++
++    fn junction(&self, target: &str) -> PathBuf {
++        assert!(
++            std::process::Command::new("cmd.exe")
++                .current_dir(&self.directory)
++                .args(["/d", "/c", "mklink", "/j", "redirected", target])
++                .status()
++                .unwrap()
++                .success()
++        );
++        self.directory.join("redirected")
++    }
++}
++
++#[cfg(windows)]
++#[test]
++fn elaris_private_staging_checks_the_full_path_after_junction_expansion() {
++    use std::os::windows::ffi::OsStrExt;
++
++    for length in [259usize, 260] {
++        let mut browser = Browser::new();
++        browser.host.cross_device.set(true);
++        let name = "Private-0123456789abcdef0123456789abcdef";
++        let generation = browser.directory.join(name);
++        let stem = "\u{10400}"; // One character, two UTF-16 code units.
++        let root = browser.physical_directory().join(stem);
++        let prefix = PathBuf::from(format!(".{name}"));
++        let sample = files::temporary_path(&root, &prefix, DownloadId(0), record::Format::Original).unwrap();
++        let minimum = sample.as_os_str().encode_wide().count();
++        // A long system temporary directory may only allow the rejection case.
++        let padding = length.saturating_sub(minimum);
++        let target = format!("{stem}{}", "x".repeat(padding));
++        std::fs::create_dir(&generation).unwrap();
++        std::fs::create_dir(browser.directory.join(&target)).unwrap();
++        let mut new = browser.new_download();
++        new.is_private = true;
++        new.private_directory = Some(generation.clone());
++        new.destination = browser.junction(&target).join("a");
++        let id = browser.downloads.add(new);
++        browser.downloads.did_receive_data(id, None, b"finished");
++        browser.downloads.finish(id);
++        if minimum + padding == 259 {
++            assert_eq!(browser.get(id).status, DownloadStatus::Completed);
++        } else {
++            assert_eq!(browser.get(id).status, DownloadStatus::Failed);
++            assert_eq!(browser.host.marked.borrow().len(), 1);
++            assert_eq!(std::fs::read_dir(generation).unwrap().count(), 0);
++            assert_eq!(std::fs::read_dir(browser.directory.join(target)).unwrap().count(), 0);
++        }
++    }
++}
++
++#[test]
++fn elaris_private_cross_device_saves_keep_the_journal_bounded() {
++    let mut browser = Browser::new();
++    browser.host.cross_device.set(true);
++    let generation = browser.directory.join("Private-0123456789abcdef0123456789abcdef");
++    let nested = browser.directory.join("nested");
++    std::fs::create_dir(&generation).unwrap();
++    std::fs::create_dir(&nested).unwrap();
++
++    // On Windows the first save goes through a junction, the third goes directly to the same folder.
++    #[cfg(windows)]
++    let (first, parent) = (browser.junction("nested"), browser.physical_directory());
++    #[cfg(not(windows))]
++    let (first, parent) = (nested.clone(), browser.directory.clone());
++    let child = parent.join("nested");
++    for (root, staged_in, name) in [
++        (&first, &child, "a"),
++        (&browser.directory, &parent, "b"),
++        (&nested, &child, "c"),
++    ] {
++        let mut new = browser.new_download();
++        new.is_private = true;
++        new.private_directory = Some(generation.clone());
++        new.destination = root.join(name);
++        let id = browser.downloads.add(new);
++        browser.downloads.did_receive_data(id, None, b"finished");
++        #[cfg(target_os = "linux")]
++        let permissions = {
++            use std::os::unix::fs::PermissionsExt;
++
++            // Staging in a write-and-search-only folder must not require listing it.
++            let permissions = root.metadata().unwrap().permissions();
++            std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o300)).unwrap();
++            permissions
++        };
++        browser.downloads.finish(id);
++        #[cfg(target_os = "linux")]
++        std::fs::set_permissions(root, permissions).unwrap();
++        assert_eq!(browser.get(id).status, DownloadStatus::Completed);
++        assert_eq!(browser.get(id).destination, root.join(name));
++        assert_eq!(std::fs::read(root.join(name)).unwrap(), b"finished");
++        assert_eq!(
++            browser.host.marked.borrow().last().unwrap().0.parent(),
++            Some(staged_in.as_path())
++        );
++    }
++
++    let journal = std::fs::read(generation.join("destinations")).unwrap();
++    assert!(!generation.join("cleanup.pending").exists());
++    // Both Windows destinations are on the same volume, including the one accessed via a junction.
++    #[cfg(windows)]
++    let serial = std::str::from_utf8(journal.split(|&b| b == b'\t').next().unwrap())
++        .unwrap()
++        .parse::<u32>()
++        .unwrap();
++    #[cfg(unix)]
++    assert!(journal.is_empty());
++    #[cfg(windows)]
++    let mut expected = Vec::new();
++    #[cfg(windows)]
++    for path in [child, parent] {
++        expected.extend_from_slice(format!("{serial}\t").as_bytes());
++        expected.extend_from_slice(path.as_os_str().as_encoded_bytes());
++        expected.push(b'\n');
++    }
++    #[cfg(windows)]
++    assert_eq!(journal, expected);
++}
++
++#[cfg(unix)]
++#[test]
++fn elaris_private_marker_failure_rolls_back_the_new_record() {
++    use std::os::unix::fs::PermissionsExt;
++
++    let mut browser = Browser::new();
++    browser.host.cross_device.set(true);
++    let generation = browser.directory.join("Private-0123456789abcdef0123456789abcdef");
++    std::fs::create_dir(&generation).unwrap();
++    let journal = generation.join("destinations");
++    std::fs::write(&journal, b"/offline\n").unwrap();
++    let mut new = browser.new_download();
++    new.is_private = true;
++    new.private_directory = Some(generation.clone());
++    let id = browser.downloads.add(new);
++    browser.downloads.did_receive_data(id, None, b"private");
++
++    // The existing journal stays writable, but only privileged users can create a marker.
++    let permissions = generation.metadata().unwrap().permissions();
++    std::fs::set_permissions(&generation, std::fs::Permissions::from_mode(0o500)).unwrap();
++    let privileged = File::create_new(generation.join("probe")).is_ok();
++    browser.downloads.finish(id);
++    std::fs::set_permissions(&generation, permissions).unwrap();
++    if !privileged {
++        assert_eq!(browser.get(id).status, DownloadStatus::Failed);
++        assert_eq!(browser.host.marked.borrow().len(), 1);
++    }
++    assert!(!generation.join("cleanup.pending").exists());
++    assert_eq!(std::fs::read(journal).unwrap(), b"/offline\n");
++}
++
++#[test]
++fn elaris_private_failed_cleanup_stays_pending_after_a_later_save() {
++    let mut browser = Browser::new();
++    browser.host.cross_device.set(true);
++    let generation = browser.directory.join("Private-0123456789abcdef0123456789abcdef");
++    std::fs::create_dir(&generation).unwrap();
++    let root = browser.directory.join("dest");
++    std::fs::create_dir(&root).unwrap();
++    #[cfg(unix)]
++    let journal = generation.join("destinations");
++    for (locked, expected) in [(true, DownloadStatus::Failed), (false, DownloadStatus::Completed)] {
++        browser.host.lock_publish.set(locked);
++        let mut new = browser.new_download();
++        new.destination = root.join("file.bin");
++        new.is_private = true;
++        new.private_directory = Some(generation.clone());
++        let id = browser.downloads.add(new);
++        browser.downloads.did_receive_data(id, None, b"private");
++        browser.downloads.finish(id);
++        assert_eq!(browser.get(id).status, expected);
++        #[cfg(unix)]
++        if locked {
++            let marked = browser.host.marked.borrow();
++            assert_eq!(std::fs::read(&marked.last().unwrap().0).unwrap(), b"unrelated");
++            assert_eq!(std::fs::read_dir(root.with_extension("offline")).unwrap().count(), 0);
++            assert!(!generation.join("cleanup.pending").exists());
++            assert!(std::fs::read(&journal).unwrap().is_empty());
++
++            // An earlier unresolved copy still needs recovery after the next successful save.
++            std::fs::write(&journal, b"/offline\n").unwrap();
++            File::create_new(generation.join("cleanup.pending")).unwrap();
++        }
++        #[cfg(windows)]
++        if locked {
++            browser.host.staged_lock.borrow_mut().take().unwrap();
++            let marked = browser.host.marked.borrow();
++            assert_eq!(std::fs::read(&marked.last().unwrap().0).unwrap(), b"private");
++        }
++        assert!(generation.join("cleanup.pending").is_file());
++        #[cfg(unix)]
++        assert_eq!(std::fs::read(&journal).unwrap(), b"/offline\n");
++    }
++}
++
++#[test]
++fn elaris_session_keeps_unrelated_partials() {
++    let mut browser = Browser::new();
++    browser.downloads.restore(vec![], 0);
++    let unrelated = browser
++        .directory
++        .join("other.77.12345678-1234-1234-1234-123456789012.download");
++    File::create(&unrelated)
++        .unwrap()
++        .set_modified(std::time::SystemTime::now() - Duration::from_secs(48 * 3600))
++        .unwrap();
++    browser.downloads.add(browser.new_download());
++    assert!(unrelated.exists());
++}
++
++#[cfg(unix)]
++#[test]
++fn elaris_private_download_rejects_linked_subdirectory() {
++    let mut browser = Browser::new();
++    let mut new = browser.new_download();
++    new.is_private = true;
++    let generation = browser.directory.join("Private-0123456789abcdef0123456789abcdef");
++    std::fs::create_dir(&generation).unwrap();
++    new.private_directory = Some(generation.clone());
++    new.temporary_directory = Some(browser.directory.clone());
++    new.destination = browser.directory.join("link/file.bin");
++    std::os::unix::fs::symlink(&generation, browser.directory.join("link")).unwrap();
++    let id = browser.downloads.add(new);
++    browser.downloads.did_receive_data(id, None, b"finished");
++    browser.downloads.finish(id);
++    assert_eq!(browser.get(id).status, DownloadStatus::Failed);
++    assert_eq!(std::fs::read_dir(generation).unwrap().count(), 0);
++}

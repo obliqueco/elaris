@@ -65,8 +65,6 @@ pub(crate) struct Polled {
     pub(crate) mini_links: Vec<(TabId, String, u64)>,
     /// Clicked links to open in a new window.
     pub(crate) window_links: Vec<(TabId, String, u64)>,
-    /// What pages loaded in hidden views reported.
-    pub(crate) fetched: Vec<super::Fetched>,
     /// Bytes freed by each tab that fell asleep, zero if unknown.
     pub(crate) slept: Vec<u64>,
     /// The finished screenshots this window asked for: the profile that lists each, and whether
@@ -203,8 +201,6 @@ pub(crate) struct Browser {
     /// Loads the user asked for in any tab. Redirects and links followed inside a page don't
     /// count.
     pub(crate) navigations: u64,
-    /// Pages loading in hidden views for their title and icon.
-    pub(super) fetches: Vec<super::fetch::Fetch>,
 }
 
 /// Tabs that keep their applied viewport while the sidebar docks.
@@ -320,7 +316,6 @@ impl Default for Browser {
             session_revision: 0,
             snapshot_tabs_revision: None,
             navigations: 0,
-            fetches: Vec::new(),
         }
     }
 }

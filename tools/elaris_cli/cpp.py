@@ -141,7 +141,7 @@ def configure_command() -> list[str]:
     # Release bundles run on other machines, so they use Ladybird's common CPU baseline instead of the build host's CPU.
     # Otherwise Rust crates compile for `native`, which differs on each CI runner.
     baseline = ["-DLADYBIRD_BASELINE_CPU_TARGET=ON"] if os.environ.get("ELARIS_BASELINE_CPU") == "1" else []
-    # A release cache keys the exact mutable Chromium preload data it prepared ahead of time.
+    # Ladybird skips its own download when it finds the staged Chromium preload here.
     hsts = os.environ.get("ELARIS_RELEASE_HSTS_DIR")
     hsts_input = [f"-DHSTS_PRELOAD_PATH={hsts}"] if hsts else []
     return [

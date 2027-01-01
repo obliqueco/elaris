@@ -233,37 +233,7 @@ impl AppState {
         if self.folder_unload_targets(folder) != targets {
             return;
         }
-        let visible = self.browser.visible_tabs();
-        if targets.iter().any(|tab| visible.contains(&Some(*tab))) {
-            let next = self
-                .browser
-                .active_tab()
-                .map(|tab| tab.id())
-                .and_then(|active| {
-                    self.browser.neighbour_outside_split(active, |tab| {
-                        !tab.asleep
-                            && !tab.engine.sleep_requested
-                            && !self
-                                .browser
-                                .split_members(tab.id())
-                                .iter()
-                                .chain([&tab.id()])
-                                .any(|member| targets.contains(member))
-                    })
-                });
-            self.browser.park_split();
-            match next {
-                Some(next) => self.activate(next),
-                None => {
-                    self.browser.show_no_tab();
-                    self.sync_find_tab();
-                    self.refresh_active_page();
-                }
-            }
-        }
-        for &tab in targets {
-            self.force_sleep_off_screen(tab);
-        }
+        self.finish_sleep(targets);
         self.browser.set_folder_collapsed(folder, true);
     }
 

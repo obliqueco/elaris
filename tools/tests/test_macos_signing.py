@@ -519,6 +519,19 @@ class CredentialAndSigningTests(unittest.TestCase):
         self.assertIn("submission-123", run.call_args_list[1].args[0])
 
 
+def _release_step(marker: str, workflow: str = "release.yml") -> str:
+    source = (ROOT / ".github/workflows" / workflow).read_text()
+    step = source.split(marker, 1)[1].split("\n      - ", 1)[0]
+    return textwrap.dedent(step.split("run: |\n", 1)[1])
+
+
+def _run_step(root: Path, script: str, **env: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", script], cwd=root, capture_output=True, text=True, check=False,
+        env={"PATH": os.environ["PATH"], "RUNNER_TEMP": str(root), "GITHUB_OUTPUT": str(root / "output"), **env},
+    )
+
+
 class ArtifactPublicationTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -564,12 +577,83 @@ class ArtifactPublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(artifact_guard.ArtifactError, "checksum does not match"):
             artifact_guard.verify_release_artifacts(self.directory)
 
+    @unittest.skipUnless(shutil.which("sha256sum"), "requires the Linux publisher's sha256sum")
+    def test_publication_rejects_changed_checksums_and_metadata(self) -> None:
+        def checksums(directory: Path, workflow: str, **env: str) -> str:
+            script = _release_step("id: checksums", workflow)
+            _run_step(directory, script, ELARIS_VERSION="0.1.0", **env).check_returncode()
+            output = directory / "output"
+            lines = output.read_text().splitlines()
+            output.unlink()
+            self.assertEqual((lines[0], lines[-1]), ("checksums<<EOF", "EOF"))
+            return "\n".join(lines[1:-1])
+
+        for channel in ("canary", "stable"):
+            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as directory:
+                dist = Path(directory)
+                macos = shutil.copytree(self.directory, dist / "macos")
+                linux = dist / "linux"
+                linux.mkdir()
+                env = {"MACOS_CHECKSUMS": checksums(macos, "release.yml")}
+                for arch, variable in (("x86_64", "LINUX_CHECKSUMS"), ("aarch64", "ARM64_CHECKSUMS")):
+                    stem = f"Elaris-0.1.0-linux-{arch}"
+                    for suffix in ("AppImage.sha256", "tar.gz.sha256", "BUILD-INFO.txt"):
+                        (linux / f"{stem}.{suffix}").write_text("original")
+                    if channel != "canary":
+                        installers = linux / "installers"
+                        installers.mkdir(exist_ok=True)
+                        for suffix in ("deb.sha256", "rpm.sha256"):
+                            (installers / f"{stem}.{suffix}").write_text("original")
+                    env[variable] = checksums(linux, "release-linux.yml", ELARIS_LINUX_ARCH=arch, CHANNEL=channel)
+                for installer in linux.glob("installers/*"):
+                    installer.rename(linux / installer.name)
+
+                verify = _release_step("&verify-packages")
+                _run_step(dist, verify, **env).check_returncode()
+                for variable in env:
+                    with self.subTest(missing=variable):
+                        self.assertNotEqual(_run_step(dist, verify, **(env | {variable: ""})).returncode, 0)
+                for path in dist.glob("*/*"):
+                    if path.is_file() and path.suffix != ".dmg":
+                        with self.subTest(path=path.name):
+                            original = path.read_bytes()
+                            path.write_text("changed")
+                            self.assertNotEqual(_run_step(dist, verify, **env).returncode, 0)
+                            path.write_bytes(original)
+
 
 class ReleaseRouteTests(unittest.TestCase):
+    def test_signing_checks_the_exact_archive_before_extraction(self) -> None:
+        archive = _release_step("id: archive")
+        restore = _release_step("name: Restore the assembled app")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            build = root / "build"
+            (build / "Elaris.app").mkdir(parents=True)
+            (build / "signing-entitlements").mkdir()
+            (build / "BUILD-INFO.txt").write_text("original")
+            _run_step(root, archive).check_returncode()
+            build.rename(root / "source")
+            (root / "signing-input").mkdir()
+            tar = root / "signing-input/elaris-macos-signing-input.tar"
+            (root / tar.name).rename(tar)
+            original = tar.read_bytes()
+            digest = hashlib.sha256(original).hexdigest()
+            self.assertEqual((root / "output").read_text(), f"sha256={digest}\n")
+            for invalid in ("", "malformed", "0" * 64):
+                self.assertNotEqual(_run_step(root, restore, DIGEST=invalid).returncode, 0)
+                self.assertFalse((build / "BUILD-INFO.txt").exists())
+
+            # Extra padding changes the bytes but leaves the archive readable.
+            tar.write_bytes(original + bytes(512))
+            self.assertNotEqual(_run_step(root, restore, DIGEST=digest).returncode, 0)
+            self.assertFalse((build / "BUILD-INFO.txt").exists())
+            tar.write_bytes(original)
+            _run_step(root, restore, DIGEST=digest).check_returncode()
+            self.assertEqual((build / "BUILD-INFO.txt").read_text(), "original")
+
     def test_only_opted_in_main_manual_runs_can_sign(self):
-        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
-        route_step = workflow.split("id: route", 1)[1].split("\n      - ", 1)[0]
-        script = textwrap.dedent(route_step.split("run: |\n", 1)[1])
+        script = _release_step("id: route")
         combinations = (
             ("workflow_dispatch", "refs/heads/main", "", "release", "false", None),
             ("workflow_dispatch", "refs/heads/main", "", "release", "true", "signed-test"),

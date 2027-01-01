@@ -8,12 +8,13 @@ use elaris_ui::tok::type_;
 use elaris_ui_kit::{Button, ButtonVariant, SegmentedControl};
 
 use crate::app::AppState;
+use crate::ui::components::menu::Dropdown;
 use crate::ui::components::widgets::setting_with;
 use crate::ui::internal::PageContext;
 use elaris_core::permissions::AutoplayPolicy;
 
 use super::entry::Entry;
-use super::row::{described, marked, setting};
+use super::row::{marked, setting};
 use super::section;
 
 const ZOOM: Entry = Entry::new(
@@ -55,19 +56,23 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
 fn defaults(cx: &mut PageContext) -> El {
     const ZOOM_OPTIONS: [u16; 5] = [75, 90, 100, 125, 150];
     let current = cx.state.settings.page_zoom;
-    let selected = ZOOM_OPTIONS.iter().position(|&zoom| zoom == current);
-    let zoom = SegmentedControl::new(&["75%", "90%", "100%", "125%", "150%"], selected)
-        .fit()
-        .label(ZOOM.title)
-        .on_pick(|state: &mut AppState, index, _| state.set_page_zoom(ZOOM_OPTIONS[index]))
-        .build(&cx.kit);
+    let mut levels = ZOOM_OPTIONS.to_vec();
+    if let Err(index) = levels.binary_search(&current) {
+        levels.insert(index, current);
+    }
+    let zoom = Dropdown::setting("settings-page-zoom", ZOOM.title)
+        .width(super::shell::control_width(cx))
+        .options(levels.into_iter().map(|zoom| (zoom, format!("{zoom}%"))))
+        .current(current)
+        .on_choose(AppState::set_page_zoom)
+        .build(cx.state, cx.theme, cx.overlays);
     let autoplay = SegmentedControl::new(
         &AutoplayPolicy::ALL.map(AutoplayPolicy::label),
         AutoplayPolicy::ALL
             .iter()
             .position(|policy| *policy == cx.state.settings.autoplay),
     )
-    .fit()
+    .min_width(super::shell::control_width(cx))
     .label(AUTOPLAY.title)
     .on_pick(|state: &mut AppState, index, _| {
         state.set_autoplay_default(AutoplayPolicy::ALL[index]);
@@ -75,32 +80,17 @@ fn defaults(cx: &mut PageContext) -> El {
     .build(&cx.kit);
     section(
         "Defaults",
-        "Zoom and media playback",
         cx.theme,
-        [
-            if selected.is_some() {
-                setting(cx, &ZOOM, zoom)
-            } else {
-                described(
-                    cx,
-                    &ZOOM,
-                    &format!("Currently {current}%. {}", ZOOM.description),
-                    zoom,
-                )
-            },
-            setting(cx, &AUTOPLAY, autoplay),
-        ],
+        [setting(cx, &ZOOM, zoom), setting(cx, &AUTOPLAY, autoplay)],
     )
 }
 
 /// The sites with saved settings, filtered by host, each with a reset.
 fn saved(cx: &mut PageContext) -> El {
-    const SUMMARY: &str = "Exceptions";
     // A private window keeps no site settings of its own, and leaves the saved ones alone.
     if cx.state.browser.private {
         return section(
             EXCEPTIONS.title,
-            SUMMARY,
             cx.theme,
             [text("Open a regular window to review saved site settings.")
                 .font(type_::BODY)
@@ -116,7 +106,6 @@ fn saved(cx: &mut PageContext) -> El {
             .wrap();
         return section(
             EXCEPTIONS.title,
-            SUMMARY,
             cx.theme,
             [marked(cx, EXCEPTIONS.key(), hint)],
         );
@@ -168,5 +157,5 @@ fn saved(cx: &mut PageContext) -> El {
             |state, _| state.site_filter.clear(),
         ));
     }
-    section(EXCEPTIONS.title, SUMMARY, cx.theme, rows)
+    section(EXCEPTIONS.title, cx.theme, rows)
 }

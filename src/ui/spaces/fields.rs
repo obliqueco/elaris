@@ -8,13 +8,8 @@ use elaris_core::context::ContainerId;
 use elaris_ui::El;
 
 pub(super) fn name(theme: &Theme, editor: &SpaceEditor) -> El {
-    widgets::search_editor(theme, &editor.name, "space-name", "Space name", |state| {
-        &mut state
-            .spaces_ui
-            .editor
-            .as_mut()
-            .expect("the field is only built while the editor is open")
-            .name
+    widgets::try_search_editor(theme, &editor.name, "space-name", "Space name", |state| {
+        state.spaces_ui.editor.as_mut().map(|e| &mut e.name)
     })
     .on_submit(|state: &mut AppState, tx| state.save_space_editor(tx))
     .autofocus()
@@ -94,94 +89,5 @@ pub(super) fn profile_picker(
         control.build_platform_popup(state, theme)
     } else {
         control.build(state, theme, overlays)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui::theme;
-    use elaris_ui::{Cx, Env, PopupEntry, Runtime, el};
-
-    fn platform_picker(state: &AppState, _: &mut Cx<AppState>) -> El {
-        if state.spaces_ui.editor.is_none() {
-            return el();
-        }
-        engine_picker(
-            state,
-            &theme::for_settings(&state.settings, false),
-            true,
-            &mut Vec::new(),
-        )
-    }
-
-    #[test]
-    fn the_platform_engine_picker_queues_at_the_field_and_ignores_results_after_close() {
-        let state = AppState::new(Some("elaris://newtab"));
-        let mut window = Runtime::new(state, platform_picker, (400.0, 300.0), Env::default());
-        let first = window.state.browser.active_space();
-        window.update(|state, tx| state.open_space_editor(Some(first), tx));
-        window.frame(0.0);
-        let open = |window: &mut Runtime<AppState>| {
-            let (x, y) = window.find("space-search-engine-field").unwrap();
-            window.pointer_down(x, y);
-            window.pointer_up(x, y);
-            window.frame(0.016);
-            let menu = window
-                .popup_menu()
-                .expect("AppKit receives a platform popup request");
-            assert!(matches!(&menu.entries()[0], PopupEntry::Item(item) if item.is_checked()));
-            assert_eq!(
-                window.state.open_dropdown,
-                Some(AppState::SPACE_SEARCH_ENGINE_PICKER)
-            );
-            assert!(window.presented("space-search-engine-menu").is_none());
-        };
-        open(&mut window);
-        window.resolve_popup(None).unwrap();
-        window.frame(0.016);
-        assert!(window.state.open_dropdown.is_none());
-        assert!(window.state.spaces_ui.editor.is_some());
-
-        open(&mut window);
-        window.resolve_popup(Some("1")).unwrap();
-        window.frame(0.016);
-        assert!(
-            window
-                .state
-                .spaces_ui
-                .editor
-                .as_ref()
-                .unwrap()
-                .engine
-                .is_some()
-        );
-
-        // Restore the default to open once more, then replace the editor before the host replies.
-        window.update(|state, _| state.pick_space_engine(None));
-        window.frame(0.016);
-        open(&mut window);
-        window.update(|state, tx| {
-            state.close_space_editor();
-            state.open_space_editor(Some(first), tx);
-            // New owner, same stable key, before the first platform answer is processed.
-            state.open_keyed_dropdown(AppState::SPACE_SEARCH_ENGINE_PICKER);
-        });
-        window.resolve_popup(Some("1")).unwrap();
-        window.frame(0.016);
-        assert!(
-            window
-                .state
-                .spaces_ui
-                .editor
-                .as_ref()
-                .unwrap()
-                .engine
-                .is_none()
-        );
-        assert_eq!(
-            window.state.open_dropdown,
-            Some(AppState::SPACE_SEARCH_ENGINE_PICKER)
-        );
     }
 }

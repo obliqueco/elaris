@@ -8,7 +8,7 @@ use elaris_core::bookmarks::{Bookmark, BookmarkId, Bookmarks};
 use super::Page;
 
 impl Page {
-    pub(super) fn cached_rows(&self, revision: u64) -> Option<Rc<Rows>> {
+    fn cached_rows(&self, revision: u64) -> Option<Rc<Rows>> {
         let list = self.list.borrow();
         let rows = list.rows.as_ref()?;
         (rows.revision == revision

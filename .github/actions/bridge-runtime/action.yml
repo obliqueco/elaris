@@ -38,11 +38,11 @@ runs:
           vendor/ladybird/Build/release/vcpkg_installed/*/lib
       run: |
         engine=$(python3 -m tools.elaris_cli.release_engine prepare --bridge-tests)
+        echo "ELARIS_RELEASE_HSTS_DIR=$GITHUB_WORKSPACE/build/release-engine-inputs" >> "$GITHUB_ENV"
         if [[ "$engine" =~ ^bridge-v1-[0-9a-f]{64}-[0-9a-f]{64}$ && -n "$RECIPE" ]]; then
           python=$(python3 -c 'import hashlib, sys; print(hashlib.sha256((sys.executable + sys.version).encode()).hexdigest())')
           echo "key=bridge-tests-$RECIPE-$python-$engine" >> "$GITHUB_OUTPUT"
           echo "prefix=bridge-tests-$RECIPE-$python-${engine%-*}-" >> "$GITHUB_OUTPUT"
-          echo "ELARIS_RELEASE_HSTS_DIR=$GITHUB_WORKSPACE/build/release-engine-inputs" >> "$GITHUB_ENV"
           printf 'paths<<END\n%s\nEND\n' "$RUNTIME_PATHS" >> "$GITHUB_OUTPUT"
         fi
     - id: main

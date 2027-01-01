@@ -4,9 +4,9 @@
 
 use elaris_core::settings::{AddressBarPosition, LayoutPreset, PageStyle, SidebarSide, TabLayout};
 use elaris_ui::tok::{radius, space, type_};
-use elaris_ui::{El, col, el, icon, row, text};
+use elaris_ui::{Color, El, col, el, icon, row, text};
 
-use crate::ui::components::widgets::{preview_choice, row_title};
+use crate::ui::components::widgets::row_title;
 use crate::ui::icons;
 use crate::ui::internal::PageContext;
 use crate::ui::theme::{self, Theme};
@@ -27,9 +27,54 @@ pub(super) fn option(
     (index, count): (usize, usize),
     sketch: El,
 ) -> El {
-    preview_choice(theme, key, label, selected, (index, count), sketch)
+    let radius = theme::FIELD_RADIUS + theme::SELECTED_BORDER;
+    let frame = col()
+        .key("frame")
+        .w_full()
+        .radius(radius)
+        .continuous_corners()
+        .padding(theme::SELECTED_BORDER)
+        .border(
+            theme::SELECTED_BORDER,
+            if selected {
+                theme.accent
+            } else {
+                Color::TRANSPARENT
+            },
+        )
+        .child(sketch);
+    col()
         .w(0.0)
         .grow(1.0)
+        .key(key)
+        .role("radio")
+        .label(label)
+        .checked(selected)
+        .position_in_set(index + 1, count)
+        .focusable(true)
+        .focus_selected(selected)
+        .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
+        .radius(radius)
+        .hover(theme.hover)
+        .press(theme.press)
+        .gap(space::S1)
+        .child(frame)
+        .child(
+            row().w_full().center().child(
+                text(label)
+                    .font(type_::LABEL)
+                    .color(if selected {
+                        theme.text
+                    } else {
+                        theme.text_muted
+                    })
+                    .shrink()
+                    .min_w(0.0)
+                    .single_line()
+                    .truncate()
+                    .a11y_hidden(),
+            ),
+        )
 }
 
 /// The choices side by side, wrapping when the pane is narrow. Tab reaches the chosen one and

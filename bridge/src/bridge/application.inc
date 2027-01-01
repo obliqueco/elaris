@@ -95,6 +95,7 @@ class ElarisApplication final : public WebView::Application {
     ElarisLadybird* host{};
     bool reports_extension_bindings{};
     bool reports_extension_windows{};
+    RefPtr<Core::Timer> extension_startup_timer;
     bool ui_places_tabs_in_windows() const override {
         return reports_extension_windows;
     }

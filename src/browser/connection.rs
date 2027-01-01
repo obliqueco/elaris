@@ -204,6 +204,9 @@ impl Browser {
         self.invalidate_tab_views();
         // Whether its views are private is the browser's own, whichever handle it was given.
         let engine = engine.in_mode(self.private).for_browser();
+        if let Some(id) = self.window.id {
+            engine.register_extension_window(id);
+        }
         self.engine_error = None;
         self.engine_failure_revision = 0;
         let active = self.active_profile();
@@ -318,7 +321,7 @@ impl Browser {
         Some(engine)
     }
 
-    /// Lets go of each profile `keep` rejects that no space, tab, peek, page fetch or running
+    /// Lets go of each profile `keep` rejects that no space, tab, peek, sidebar or running
     /// download uses, with its handle and lease. The profiles let go.
     pub(crate) fn retire_unused_profiles(
         &mut self,
@@ -337,7 +340,6 @@ impl Browser {
                     .as_ref()
                     .is_some_and(|peek| peek.page.profile() == profile)
                 || self.sidebar_pages().any(|page| page.profile() == profile)
-                || self.fetches.iter().any(|fetch| fetch.profile() == profile)
                 || self
                     .downloads_of(profile)
                     .visible(false)

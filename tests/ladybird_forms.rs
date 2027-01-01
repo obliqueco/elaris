@@ -250,11 +250,14 @@ fn authentication_datalist_session_cookies_and_global_privacy_control() {
         assert_eq!(title, "selection:#part");
         // A partial word expands to a match with context. A single 301-character word
         // cannot form a range directive and must not reuse the preceding menu's link.
-        for expected in [
-            Some(format!(
-                "{origin}/selection#part:~:custom=value&mode=one%26two&text=before-,brown"
-            )),
-            None,
+        for (selection, highlight_url) in [
+            (
+                "own".to_owned(),
+                Some(format!(
+                    "{origin}/selection#part:~:custom=value&mode=one%26two&text=before-,brown"
+                )),
+            ),
+            ("x".repeat(301), None),
         ] {
             for pressed in [true, false] {
                 view.key_event(KeyEvent {
@@ -270,9 +273,9 @@ fn authentication_datalist_session_cookies_and_global_privacy_control() {
                 _ => None,
             });
             assert_eq!(menu.url, format!("{origin}/target"));
-            assert!(menu.selection.is_empty());
+            assert_eq!(menu.selection, selection);
             assert!(menu.has_highlight_range);
-            assert_eq!(menu.highlight_url, expected);
+            assert_eq!(menu.highlight_url, highlight_url);
         }
         view.load(&format!("{origin}/picker")).unwrap();
         let title_is = |expected: &str, app: &mut Ladybird| {

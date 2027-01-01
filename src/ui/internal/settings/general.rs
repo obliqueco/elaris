@@ -6,7 +6,7 @@ use std::path::Path;
 
 use elaris_ui::tok::type_;
 use elaris_ui::{El, text};
-use elaris_ui_kit::{Button, ButtonVariant};
+use elaris_ui_kit::{Button, ButtonVariant, SegmentedControl};
 
 use crate::app::AppState;
 use crate::ui::components::menu::Dropdown;
@@ -15,7 +15,7 @@ use crate::ui::internal::PageContext;
 use elaris_core::settings::{DownloadDirectory, StartupMode};
 
 use super::entry::Entry;
-use super::row::{described, page_link, preference, with_detail};
+use super::row::{described, preference, with_detail};
 use super::section;
 
 const STARTUP: Entry = Entry::new(
@@ -49,18 +49,15 @@ const DOWNLOADS: Entry = Entry::new(
     "Choose the folder where Elaris saves downloads.",
 )
 .keywords(&["download location", "directory", "save"]);
-const FEEDBACK_BAR: Entry = Entry::new(
-    "feedback-button",
-    "Show the feedback button in the sidebar",
-    "Closing “Send feedback” hides it until you restart Elaris. Turn this off to keep it hidden.",
-)
-.keywords(&["hide", "dismiss"]);
-const ASK_DOWNLOAD_LOCATION: Entry = Entry::new(
-    "ask-download-location",
-    "Ask where to save each file",
-    "Choose a name and folder for each download.",
-)
-.keywords(&["downloads", "folder", "location", "prompt", "save as"]);
+const ASK_DOWNLOAD_LOCATION: Entry =
+    Entry::new("ask-download-location", "Ask where to save each file", "").keywords(&[
+        "downloads",
+        "folder",
+        "location",
+        "prompt",
+        "save as",
+        "name",
+    ]);
 const HIDE_IDLE_DOWNLOADS: Entry = Entry::new(
     "hide-idle-downloads",
     "Show the Downloads button only after a download",
@@ -86,22 +83,12 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &super::profiles::START_IN,
     &super::profiles::SHARE_SETTINGS,
     &super::profiles::CONTAINERS,
-    &FEEDBACK_BAR,
 ];
 
 pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
-    let browser = section(
-        "Browser",
-        "Links and imports",
-        cx.theme,
-        [
-            default_browser(cx),
-            page_link(cx, "settings-bookmarks", "Import or export data"),
-        ],
-    );
+    let browser = section("Browser", cx.theme, [default_browser(cx)]);
     let launch = section(
         "Startup & quitting",
-        "Open tabs",
         cx.theme,
         [
             startup(cx),
@@ -117,17 +104,7 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     if (super::profiles::SPACES.visible)(cx.state) {
         sections.push(super::profiles::section(cx));
     }
-    sections.push(section(
-        "Help & feedback",
-        "Sidebar button",
-        cx.theme,
-        [preference(
-            cx,
-            &FEEDBACK_BAR,
-            |s| s.settings.show_feedback_bar,
-            AppState::set_show_feedback_bar,
-        )],
-    ));
+
     sections
 }
 
@@ -140,12 +117,27 @@ fn startup(cx: &mut PageContext) -> El {
             "Start with no page open. Only favourites and pinned tabs come back."
         }
     };
-    let select = Dropdown::setting("settings-startup", STARTUP.title)
-        .width(super::shell::control_width(cx))
-        .options(OPTIONS.map(|option| (option, option.label())))
-        .current(startup)
-        .on_choose(AppState::set_startup)
-        .build(cx.state, cx.theme, cx.overlays);
+    let width = super::shell::shrinking_control_width(cx);
+    if cx.narrow() {
+        let select = Dropdown::setting("settings-startup", STARTUP.title)
+            .width(width)
+            .options(OPTIONS.map(|option| (option, option.label())))
+            .current(startup)
+            .on_choose(AppState::set_startup)
+            .build(cx.state, cx.theme, cx.overlays);
+        return described(cx, &STARTUP, description, select);
+    }
+    let select = SegmentedControl::new(
+        &["Last session", "Blank window"],
+        OPTIONS.iter().position(|&mode| mode == startup),
+    )
+    .min_width(width)
+    .label(STARTUP.title)
+    .description(0, OPTIONS[0].label())
+    .description(1, OPTIONS[1].label())
+    .on_pick(|state: &mut AppState, index, _| state.set_startup(OPTIONS[index]))
+    .build(&cx.kit)
+    .key("settings-startup");
     described(cx, &STARTUP, description, select)
 }
 
@@ -153,7 +145,7 @@ fn default_browser(cx: &PageContext) -> El {
     let description = match (&cx.state.default_browser_error, cx.state.default_browser) {
         (Some(error), _) => error.as_str(),
         (None, Some(true)) => "Elaris opens web links from other apps.",
-        (None, _) => DEFAULT_BROWSER.description,
+        (None, _) => "",
     };
     let control = if cx.state.default_browser == Some(true) {
         text("Current default")
@@ -180,17 +172,24 @@ fn downloads(cx: &mut PageContext) -> El {
         .variant(ButtonVariant::Neutral)
         .on_press_tx(AppState::choose_download_directory)
         .build(&cx.kit);
-    let restore = Button::new("Restore Default")
-        .variant(ButtonVariant::GhostMuted)
-        .disabled(cx.state.settings.download_directory == DownloadDirectory::Default)
-        .on_press(|state: &mut AppState| state.set_download_directory(DownloadDirectory::Default))
-        .build(&cx.kit);
+    let restore = (cx.state.settings.download_directory != DownloadDirectory::Default).then(|| {
+        Button::new("Restore Default")
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(|state: &mut AppState| {
+                state.set_download_directory(DownloadDirectory::Default)
+            })
+            .build(&cx.kit)
+    });
     section(
         "Downloads",
-        "Save location and prompts",
         cx.theme,
         [
-            with_detail(cx, &DOWNLOADS, path, actions([change, restore]).flex_wrap()),
+            with_detail(
+                cx,
+                &DOWNLOADS,
+                path,
+                actions([change].into_iter().chain(restore)).flex_wrap(),
+            ),
             preference(
                 cx,
                 &ASK_DOWNLOAD_LOCATION,
