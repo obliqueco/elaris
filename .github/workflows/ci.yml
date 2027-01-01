@@ -66,8 +66,18 @@ jobs:
       - id: changes
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         env:
-          BASE: ${{ github.event.pull_request.base.sha || steps.baseline.outputs.sha || (github.ref != 'refs/heads/main' && github.event.before) }}
+          BASE: ${{ steps.baseline.outputs.sha || (github.ref != 'refs/heads/main' && github.event.before) }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # The event's base can predate the main commit GitHub actually merged the PR into.
+            read -r checkout BASE head extra <<< "$(git show -s --format='%H %P' HEAD)"
+            if [[ "$GITHUB_REF" != refs/pull/*/merge || "$checkout" != "$GITHUB_SHA" ||
+                  -z "$head" || "$head" != "$PR_HEAD" || -n "$extra" ]]; then
+              echo "::warning::Cannot verify the PR merge parents; running every check."
+              exit 0
+            fi
+          fi
           if [[ ! "$BASE" =~ ^[0-9a-f]{40}$ || "$BASE" =~ ^0+$ ]]; then
             exit 0
           fi
@@ -119,7 +129,8 @@ jobs:
           unchanged skip-macos "${native[@]}" src crates vendor packaging/macos \
             scripts/vendor-accesskit-macos.sh .clippy.toml clippy.toml \
             ':(glob)**/*.swift' ':(glob)**/*.metal' ':(glob)**/build.rs' ':(glob)**/Cargo.toml' \
-            tools/check_swiftui_release_link.py tools/ci_rust_cache.py .github/actions/ui-package \
+            tools/check_ui_lints.py tools/ui_lint_baseline.json tools/check_swiftui_release_link.py \
+            tools/ci_rust_cache.py .github/actions/ui-package \
             .github/actions/rust-path-cache .github/workflows/ci.yml .github/workflows/release.yml \
             ':(exclude)src/platform/linux' ':(exclude)src/platform/windows' ':(exclude,glob)crates/**/platform/linux/**' \
             ':(exclude,glob)crates/**/platform/win32/**' \
@@ -130,8 +141,8 @@ jobs:
           unchanged skip-bridge bridge vendor/ladybird .gitmodules .clang-format elaris tools/elaris_cli \
             tools/cli.py .github/fetch-engine.sh .github/workflows/ci.yml
           unchanged skip-framework crates vendor .cargo Cargo.toml Cargo.lock rust-toolchain.toml \
-            src/platform/macos/Gallery.swift src/platform/macos/DevTools.swift clippy.toml .clippy.toml elaris \
-            tools ':(exclude)tools/tests' .github/actions .github/workflows/ci.yml
+            ':(glob)**/*.swift' ':(glob)**/*.metal' clippy.toml .clippy.toml elaris \
+            tools ':(exclude)tools/tests' .github/actions .github/workflows/ci.yml .github/workflows/ladybird-bridge-macos.yml
           unchanged skip-updater crates/elaris-updater ':(glob)crates/*/Cargo.toml' packaging \
             vendor .cargo Cargo.toml Cargo.lock rust-toolchain.toml build.rs clippy.toml .clippy.toml \
             tools ':(exclude)tools/tests' .github/actions .github/workflows/ci.yml
@@ -166,6 +177,7 @@ jobs:
     uses: ./.github/workflows/ladybird-bridge-macos.yml
     with:
       native: ${{ needs.changes.outputs.skip-native != 'true' }}
+      framework: ${{ needs.changes.outputs.skip-framework != 'true' }}
 
   windows:
     needs: changes

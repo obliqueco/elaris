@@ -9,7 +9,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-DEPENDENCIES = ("crates/elaris-ui*", "crates/procwatch", "vendor", ":!vendor/ladybird", "src/platform/macos/*.swift")
+DEPENDENCIES = ("crates/elaris-ui*", "crates/procwatch", "vendor", ":!vendor/ladybird")
 SWIFTUI = Path("crates/elaris-ui/src/platform/macos/swiftui")
 PATCH_CONSUMERS = (
     "parley", "wgpu", "wgpu-core", "wgpu-core-deps-apple", "wgpu-core-deps-wasm",
@@ -32,9 +32,15 @@ def tracked(paths: tuple[str, ...]) -> list[Path]:
     return [Path(name) for name in names.split("\0") if name]
 
 
+def dependency_paths() -> tuple[str, ...]:
+    if sys.platform == "darwin":
+        return (*DEPENDENCIES, "src/platform/macos/*.swift")
+    return (*DEPENDENCIES, f":!{SWIFTUI.as_posix()}/*.swift")
+
+
 def dependency_inputs() -> list[Path]:
     """The macOS build script watches the SwiftUI directory itself for added or removed sources."""
-    files = tracked(DEPENDENCIES)
+    files = tracked(dependency_paths())
     if sys.platform == "darwin":
         files.append(SWIFTUI)
     return files
@@ -45,6 +51,9 @@ def identity(files: list[Path]) -> str:
     digest = hashlib.sha256(json.dumps(inputs).encode())
     for tool in ("rustc", "cargo"):
         digest.update(subprocess.check_output([tool, "-vV"]))
+    # Group compatible generations for retention. Restore still requires the entire digest.
+    job = "-".join(os.environ.get(name, "") for name in ("GITHUB_JOB", "RUNNER_OS", "RUNNER_ARCH"))
+    prefix = f"rust-path-v2-{job}-{digest.hexdigest()[:16]}"
     for path in files:
         if path.resolve() != path.absolute():
             raise ValueError(f"unexpected checkout path: {path}")
@@ -56,7 +65,7 @@ def identity(files: list[Path]) -> str:
             digest.update(hashlib.sha256(path.read_bytes()).digest())
         else:
             raise ValueError(f"not a regular checkout file: {path}")
-    return "rust-path-v1-" + digest.hexdigest()
+    return f"{prefix}-{digest.hexdigest()}"
 
 
 def outputs(files: list[Path]) -> Iterator[str]:
@@ -95,8 +104,11 @@ def main() -> None:
     workspace = os.environ.get("GITHUB_WORKSPACE")
     if os.environ.get("GITHUB_ACTIONS") != "true" or not workspace or Path(workspace) != Path.cwd():
         return
-    config = (*CONFIG, ".github/workflows/ladybird-bridge-windows.yml") if sys.platform == "win32" else CONFIG
-    if subprocess.check_output(["git", "status", "--porcelain", "--", *DEPENDENCIES, *config]):
+    config = CONFIG
+    if sys.platform in ("win32", "darwin"):
+        platform = "windows" if sys.platform == "win32" else "macos"
+        config = (*CONFIG, f".github/workflows/ladybird-bridge-{platform}.yml")
+    if subprocess.check_output(["git", "status", "--porcelain", "--", *dependency_paths(), *config]):
         return
     files = dependency_inputs()
     key = identity(files + tracked(config))
@@ -107,6 +119,7 @@ def main() -> None:
         print(f"key={key}\npaths<<END", *paths, "END", sep="\n")
     elif sys.argv[1:] == ["restore"]:
         restore(key, files)
+        print(f"Restored Rust path dependencies from {key}")
 
 
 if __name__ == "__main__":

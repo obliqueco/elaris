@@ -16,7 +16,12 @@ permissions:
 
 jobs:
   windows:
-    name: Windows x64
+    name: ${{ matrix.lane == 'clippy' && 'Windows x64 Clippy' || 'Windows x64' }}
+    # Main warms Clippy and build outputs together. PRs can read the same cache concurrently.
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(github.event_name == 'pull_request' && !inputs.native && '["ui","clippy"]' || '["all"]') }}
     runs-on: windows-2025
     timeout-minutes: 360
     env:
@@ -51,19 +56,19 @@ jobs:
           ALLOW_REUSE: ${{ inputs.reuse-link }}
         run: python -m tools.ci_windows_link
       - name: Check shared and Windows Rust code
-        if: ${{ !inputs.native }}
+        if: ${{ !inputs.native && matrix.lane != 'ui' }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build and smoke-test the Windows UI package
-        if: ${{ !inputs.native }}
+        if: ${{ !inputs.native && matrix.lane != 'clippy' }}
         uses: ./.github/actions/ui-package
       - name: Test profiles
-        if: ${{ !inputs.native }}
+        if: ${{ !inputs.native && matrix.lane != 'clippy' }}
         run: cargo test --locked -p elaris-core --lib profiles::tests
       - name: Test browser imports on Windows
-        if: ${{ !inputs.native }}
+        if: ${{ !inputs.native && matrix.lane != 'clippy' }}
         run: cargo test --locked -p elaris-bookmark-import
       - name: Test the browser on Windows
-        if: ${{ !inputs.native }}
+        if: ${{ !inputs.native && matrix.lane != 'clippy' }}
         env:
           RUNE_PAINT_KEEP_STRICT: "1"
         run: cargo test --locked --bin elaris -- --test-threads=2
@@ -82,6 +87,7 @@ jobs:
           $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json
           if (-not $vs.installationPath) { throw "Visual Studio C++ tools not found" }
           "vs=$($vs.installationPath)" >> $env:GITHUB_OUTPUT
+          "compiler-key=windows-ccache-v1-x64-llvm$env:LLVM_VERSION-vs$($vs.installationVersion)" >> $env:GITHUB_OUTPUT
           "prefix=windows-vcpkg-x64-windows-llvm$env:LLVM_VERSION-vs$($vs.installationVersion)-" >> $env:GITHUB_OUTPUT
           $inputs = python -c "from tools.elaris_cli.engine import dependencies_fingerprint; print(dependencies_fingerprint())"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -94,6 +100,46 @@ jobs:
           path: ${{ env.VCPKG_ARCHIVES }}
           key: ${{ steps.toolchain.outputs.prefix }}${{ steps.toolchain.outputs.inputs }}
           restore-keys: ${{ steps.toolchain.outputs.prefix }}
+      # One seed per toolchain. ccache checks preprocessed inputs across Ladybird pins.
+      - name: Restore Windows compiler cache
+        id: compiler
+        if: inputs.native && steps.link.outputs.hit != 'true' && github.run_attempt == '1' && github.event_name != 'workflow_dispatch'
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: .windows-ccache
+          key: ${{ steps.toolchain.outputs.compiler-key }}
+      - name: Set up Windows compiler cache
+        id: ccache
+        if: >-
+          steps.compiler.outputs.cache-hit == 'true' ||
+          (steps.compiler.outputs.cache-primary-key && github.event_name == 'push' && github.ref == 'refs/heads/main')
+        continue-on-error: true
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HIT: ${{ steps.compiler.outputs.cache-hit }}
+        run: |
+          if [[ "$HIT" != true ]] && ! python "$GITHUB_WORKSPACE/tools/ci_cache_retention.py" --check-compiler-cache; then
+            echo "Skipping compiler cache seed to leave room for dependency caches." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          curl -fsSL --max-time 60 -o ccache.zip https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip
+          echo "e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e  ccache.zip" | sha256sum -c -
+          unzip -q ccache.zip '*/ccache.exe'
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.windows-ccache"
+          mkdir -p "$CCACHE_DIR"
+          ./ccache-4.14.4-windows-x86_64/ccache.exe --zero-stats
+          cygpath -w "$PWD/ccache-4.14.4-windows-x86_64" >> "$GITHUB_PATH"
+          echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=512MiB" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+          echo "CCACHE_NODIRECT=true" >> "$GITHUB_ENV"
+          if [[ "$HIT" == true ]]; then
+            echo "CCACHE_READONLY=true" >> "$GITHUB_ENV"
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
       - name: Build the native engine and test session storage
         id: build
         if: inputs.native
@@ -176,6 +222,31 @@ jobs:
           cargo build --locked --bin elaris --features ladybird-bridge
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/check_windows_executable.py target/debug/elaris.exe packaging/windows/eclipse.ico
+      - name: Report Windows compiler cache and check available space
+        id: space
+        if: steps.ccache.outputs.enabled == 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HIT: ${{ steps.compiler.outputs.cache-hit }}
+        run: |
+          ccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$HIT" != true ]] || exit 0
+          ccache --cleanup
+          ccache --print-stats | grep -E '^files_in_cache[[:space:]]+[1-9]' || exit 0
+          bytes=$(du -sb .windows-ccache | cut -f1)
+          if [[ "$bytes" -gt 0 && "$bytes" -le $((512 * 1024**2)) ]] &&
+              python "$GITHUB_WORKSPACE/tools/ci_cache_retention.py" --check-compiler-cache; then
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save Windows compiler cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.space.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .windows-ccache
+          key: ${{ steps.toolchain.outputs.compiler-key }}
       - name: Share the tested Windows import library
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.link.outputs.name && steps.link.outputs.hit != 'true'
         continue-on-error: true

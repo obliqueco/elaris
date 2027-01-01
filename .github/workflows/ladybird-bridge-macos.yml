@@ -6,6 +6,9 @@ on:
       native:
         type: boolean
         required: true
+      framework:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -45,8 +48,10 @@ jobs:
         timeout-minutes: 20
         uses: ./.github/actions/ui-package
       - name: Check native UI lint ratchet
+        if: inputs.framework
         run: ./elaris check --only ui-lints
       - name: Link optimized SwiftUI
+        if: inputs.framework
         timeout-minutes: 15
         run: python3 tools/check_swiftui_release_link.py
 

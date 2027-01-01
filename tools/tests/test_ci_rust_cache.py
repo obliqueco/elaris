@@ -80,6 +80,17 @@ class RustPathCacheTests(unittest.TestCase):
         self.source.symlink_to(renamed)
         self.assertRaises(ValueError, cache.identity, self.files)
 
+    def test_retention_groups_only_matching_build_environments(self):
+        with patch.dict(os.environ, GITHUB_JOB="windows", RUNNER_OS="Windows", RUNNER_ARCH="X64"):
+            key = cache.identity(self.files)
+            self.assertRegex(key, r"^rust-path-v2-windows-Windows-X64-[0-9a-f]{16}-[0-9a-f]{64}$")
+            self.source.write_text("changed")
+            other = cache.identity(self.files)
+            self.assertNotEqual(key, other)
+            self.assertEqual(key.rsplit("-", 1)[0], other.rsplit("-", 1)[0])
+            with patch.object(cache.subprocess, "check_output", return_value=b"new toolchain"):
+                self.assertNotEqual(key.rsplit("-", 1)[0], cache.identity(self.files).rsplit("-", 1)[0])
+
     def test_invalid_snapshot_never_sets_a_timestamp(self):
         original = self.source.stat().st_mtime_ns
         for times in ([], [0], [original + 1], ["not a time"], [True], [original, original]):
