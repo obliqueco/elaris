@@ -1,0 +1,3 @@
+interface:
+  display_name: "Verify Elaris"
+  short_description: "Build, run, debug and verify Elaris changes"

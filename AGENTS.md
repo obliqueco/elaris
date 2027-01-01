@@ -29,6 +29,7 @@ Example: “Fix keyboard focus after closing the active tab. Include a regressio
 - For interface work, use `./elaris build --ui` or `./elaris run --ui`. For real pages, `./elaris build --fast` compiles against a current local or verified prebuilt Ladybird without launching. It stops if neither is available.
 - After native changes, use `./elaris build --ladybird` for the engine and bridge or `./elaris build` for both engine and browser. Preserve warm caches; don't start with a clean build.
 - Use `./elaris check --fast` while editing, then follow the acceptance table below. [CI selects jobs by changed paths](CONTRIBUTING.md#check-your-change); a skipped platform job is not a passing platform test.
+- Load [`.agents/skills/verify-elaris/SKILL.md`](.agents/skills/verify-elaris/SKILL.md) to build, debug and verify changes, and update the matching feature map file under `.agents/skills/verify-elaris/features/` when you change a feature.
 - In macOS window tests, the native Site Control Centre lives outside the browser tree. Use `site_controls::window_with_site_controls` in `src/app/tests/` to exercise its shared panel alongside the page.
 
 ## Commits, pushes and pull requests
