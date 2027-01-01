@@ -520,6 +520,41 @@ fn editing_a_space_with_its_own_profile_keeps_container_and_search() {
 }
 
 #[test]
+fn open_space_pickers_survive_a_screen_reader_change() {
+    for key in [
+        AppState::SPACE_PROFILE_PICKER,
+        AppState::SPACE_SEARCH_ENGINE_PICKER,
+    ] {
+        let mut window = window();
+        window
+            .state
+            .profile_directory
+            .push(elaris_core::profiles::ProfileInfo {
+                id: elaris_core::context::ProfileId::DEFAULT,
+                name: "Personal".into(),
+                state: elaris_core::profiles::ProfileState::Active,
+                color: None,
+                icon: None,
+            });
+        let id = window.state.browser.active_space();
+        window.update(|state, tx| state.open_space_editor(Some(id), tx));
+        settle(&mut window);
+        press_editor(&mut window, "space-more");
+        settle(&mut window);
+        press_editor(&mut window, &format!("{key}-field"));
+        settle(&mut window);
+        assert_eq!(window.state.open_dropdown, Some(key));
+        crate::ui::components::menu::with_native(|| {
+            window.update(|_, _| {});
+            settle(&mut window);
+            press_editor(&mut window, &format!("{key}-item0"));
+            settle(&mut window);
+            assert_eq!(window.state.open_dropdown, None);
+        });
+    }
+}
+
+#[test]
 fn a_new_space_keeps_the_engine_picked_after_its_profile() {
     let mut window = window();
     let other = crate::profiles::other_profile_id();

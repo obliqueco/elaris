@@ -146,7 +146,11 @@ impl Host {
         // loop's first idle turn after the first frame: it subclasses the window, which works at
         // any time (`a11y_after_frame`).
         #[cfg(target_os = "windows")]
-        let a11y_start = if crate::platform::win32::screen_reader() { native::A11yStart::Made } else { native::A11yStart::AfterFirstFrame };
+        let reader = crate::platform::win32::screen_reader();
+        #[cfg(target_os = "windows")]
+        self.app.rt_mut().set_system_screen_reader(reader);
+        #[cfg(target_os = "windows")]
+        let a11y_start = if reader { native::A11yStart::Made } else { native::A11yStart::AfterFirstFrame };
         #[cfg(target_os = "windows")]
         let mut a11y = if a11y_start == native::A11yStart::Made { self.a11y_adapter(&window) } else { None };
         #[cfg(not(target_os = "windows"))]

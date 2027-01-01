@@ -73,6 +73,7 @@ impl Answer {
 #[derive(Default)]
 pub(crate) struct NativeMenus {
     pub(crate) screen_reader: Cell<bool>,
+    pub(super) platform_picker: bool,
     pending: RefCell<Option<Request>>,
     /// The platform menu tracks the pointer until it closes, and the view draws meanwhile.
     showing: Cell<bool>,

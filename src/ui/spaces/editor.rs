@@ -296,11 +296,10 @@ fn profile_options(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
         .fill(theme.dialog_well());
     let divider = || el().w_full().h(0.5).fill(theme.separator);
     if editor.more_options {
-        let native = crate::ui::components::menu::native_menus(state);
         well = well
             .child(setting("Profile").child(fields::profile_picker(state, theme, editor, menus)))
             .child(divider())
-            .child(setting("Search").child(fields::engine_picker(state, theme, native, menus)));
+            .child(setting("Search").child(fields::engine_picker(state, theme, menus)));
     } else {
         let inset = (height - theme::SWITCH_HEIGHT) / 2.0;
         well = well.child(setting("Separate Profile").pr(inset).child(switch));

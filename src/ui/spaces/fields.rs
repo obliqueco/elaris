@@ -41,12 +41,7 @@ pub(crate) fn engine_options(state: &AppState) -> Vec<(Option<String>, String)> 
 }
 
 /// The dropdown of [`engine_options`].
-pub(super) fn engine_picker(
-    state: &AppState,
-    theme: &Theme,
-    platform_popup: bool,
-    overlays: &mut Vec<El>,
-) -> El {
+pub(super) fn engine_picker(state: &AppState, theme: &Theme, overlays: &mut Vec<El>) -> El {
     let current = state
         .spaces_ui
         .editor
@@ -59,11 +54,7 @@ pub(super) fn engine_picker(
     let control = control
         .width(theme.widen(164.0).min(188.0))
         .pill(super::editor::field_height(state) - 2.0 * elaris_ui::tok::space::S1);
-    if platform_popup {
-        control.build_platform_popup(state, theme)
-    } else {
-        control.build(state, theme, overlays)
-    }
+    control.build_picker(state, theme, overlays)
 }
 
 pub(super) fn profile_picker(
@@ -85,9 +76,5 @@ pub(super) fn profile_picker(
         .on_choose(AppState::pick_space_profile)
         .width(theme.widen(122.0))
         .pill(24.0);
-    if crate::ui::components::menu::native_menus(state) {
-        control.build_platform_popup(state, theme)
-    } else {
-        control.build(state, theme, overlays)
-    }
+    control.build_picker(state, theme, overlays)
 }

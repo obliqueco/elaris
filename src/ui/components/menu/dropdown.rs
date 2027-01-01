@@ -166,9 +166,22 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
             )
     }
 
-    /// A plain picker above independently hosted native material. AppKit tracks it in front of
-    /// the window; it is not painted into the Metal layer beneath the glass.
-    pub(crate) fn build_platform_popup(self, state: &AppState, theme: &Theme) -> El {
+    /// Keep the open picker on the same surface until dismissal, even if
+    /// the system screen reader setting changes while it is tracking input.
+    pub(crate) fn build_picker(
+        self,
+        state: &AppState,
+        theme: &Theme,
+        overlays: &mut Vec<El>,
+    ) -> El {
+        let native = if state.open_dropdown == Some(self.key) {
+            state.native_menus.platform_picker
+        } else {
+            super::native_menus(state)
+        };
+        if !native {
+            return self.build(state, theme, overlays);
+        }
         debug_assert!(
             self.search.is_none(),
             "a platform picker has no search field"
@@ -181,6 +194,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
                 return;
             }
             let generation = state.open_keyed_dropdown(key);
+            state.native_menus.platform_picker = true;
             if let Some(on_open) = self.on_open {
                 on_open(state, tx);
             }
@@ -230,6 +244,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
                 state.open_dropdown = None;
             } else {
                 state.open_keyed_dropdown(key);
+                state.native_menus.platform_picker = false;
                 if let Some(on_open) = self.on_open {
                     on_open(state, tx);
                 }

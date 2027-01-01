@@ -218,6 +218,8 @@ impl AccessibilityLink {
         }
         if inbox.settings {
             let was_dirty = rt.commit.dirty;
+            #[cfg(target_os = "windows")]
+            rt.set_system_screen_reader(crate::platform::win32::screen_reader());
             rt.set_system_reduced_motion(crate::platform::preferences::reduced_motion());
             rt.set_system_caret_blink(crate::platform::caret_blink::current());
             let contrast = crate::platform::preferences::contrast();

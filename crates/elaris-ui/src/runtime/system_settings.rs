@@ -305,7 +305,7 @@ impl window_requests::HostState {
 }
 
 impl RuntimeCore {
-    #[cfg(any(test, all(target_os = "macos", feature = "accessibility")))]
+    #[cfg(any(test, target_os = "windows", all(target_os = "macos", feature = "accessibility")))]
     pub(crate) fn set_system_screen_reader(&mut self, enabled: bool) -> bool {
         if self.host.system_screen_reader == enabled { return false; }
         self.host.system_screen_reader = enabled;
