@@ -27,7 +27,9 @@ pub(super) fn view(
         .placeholder("Username")
         .height(theme::FIELD_HEIGHT)
         .width(None)
-        .on_edit(move |state: &mut AppState| &mut current(state, id, request_id).username)
+        .try_on_edit(move |state: &mut AppState| {
+            try_current(state, id, request_id).map(|auth| &mut auth.username)
+        })
         .on_submit({
             let password_key = password_key.clone();
             move |_: &mut AppState, tx| tx.focus(password_key.clone(), false)
@@ -41,7 +43,9 @@ pub(super) fn view(
         .placeholder("Password")
         .height(theme::FIELD_HEIGHT)
         .width(None)
-        .on_edit(move |state: &mut AppState| &mut current(state, id, request_id).password)
+        .try_on_edit(move |state: &mut AppState| {
+            try_current(state, id, request_id).map(|auth| &mut auth.password)
+        })
         .on_submit(move |state: &mut AppState, _| answer(state, id, request_id, true))
         .build(&kit)
         .key(password_key);
@@ -108,13 +112,16 @@ pub(super) fn view(
         .build(&kit, layer);
 }
 
-fn current(state: &mut AppState, id: TabId, request_id: u64) -> &mut AuthenticationDialog {
+fn try_current(
+    state: &mut AppState,
+    id: TabId,
+    request_id: u64,
+) -> Option<&mut AuthenticationDialog> {
     state
         .browser
         .page_mut(id)
         .and_then(|tab| tab.authentication.as_deref_mut())
         .filter(|auth| auth.request.request_id == request_id)
-        .expect("the input belongs to the displayed authentication request")
 }
 
 fn answer(state: &mut AppState, id: TabId, request_id: u64, accepted: bool) {
@@ -178,7 +185,7 @@ mod tests {
     #[test]
     fn shows_the_challenger_and_never_exposes_password_text_or_logs_credentials() {
         let (mut state, fake, id) = setup();
-        let dialog = current(&mut state, id, 1);
+        let dialog = try_current(&mut state, id, 1).unwrap();
         dialog.username.replace_text("test-user");
         dialog.password.replace_text("test-password");
         assert!(dialog.password.is_masked());
@@ -220,12 +227,21 @@ mod tests {
     #[test]
     fn cancellation_discards_input_and_stale_replies_cannot_answer_a_retry() {
         let (mut state, fake, id) = setup();
-        current(&mut state, id, 1).password.replace_text("discard");
+        try_current(&mut state, id, 1)
+            .unwrap()
+            .password
+            .replace_text("discard");
         let tab = state.browser.page_mut(id).unwrap();
         tab.update(TabUpdate::Authentication(None));
         tab.update(challenge(2));
         answer(&mut state, id, 1, true);
-        assert!(current(&mut state, id, 2).password.text.is_empty());
+        assert!(
+            try_current(&mut state, id, 2)
+                .unwrap()
+                .password
+                .text
+                .is_empty()
+        );
         answer(&mut state, id, 2, false);
         assert_eq!(
             replies(&fake),

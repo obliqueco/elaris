@@ -7,6 +7,10 @@ use elaris_ui::{Env, Runtime};
 
 mod responsive;
 
+fn tools(state: &mut AppState, id: TabId) -> &mut State {
+    state.browser.devtools_mut(id).expect("mounted inspector")
+}
+
 #[test]
 fn background_traffic_is_recorded_without_invalidating_the_window() {
     use elaris::engine_api::devtools::Message;
@@ -413,11 +417,16 @@ fn console_recalls_inputs_not_page_logs_and_restores_the_draft() {
     assert!(!t.recall(true));
 }
 
-fn click(ui: &mut Runtime<AppState>, key: &str) {
+fn press(ui: &mut Runtime<AppState>, key: &str) -> (f32, f32) {
     let ([x, y, w, h], _) = ui.presented(key).unwrap_or_else(|| panic!("missing {key}"));
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     ui.pointer_move(x, y);
     ui.pointer_down(x, y);
+    (x, y)
+}
+
+fn click(ui: &mut Runtime<AppState>, key: &str) {
+    let (x, y) = press(ui, key);
     ui.pointer_up(x, y);
     ui.frame(0.016);
 }
@@ -575,6 +584,48 @@ fn tabs_stay_centered_when_the_refresh_action_hides() {
         };
         let middle = (center("devtools-pick") + center("devtools-close")) / 2.0;
         assert!((center("devtools-tabs") - middle).abs() < 1.0);
+    }
+}
+
+#[test]
+fn devtools_ignores_button_releases_after_the_shortcut_closes_it() {
+    for key in [
+        "devtools-pick",
+        "devtools-responsive",
+        "devtools-refresh",
+        "devtools-close",
+        "network-clear",
+        "network-reload",
+    ] {
+        let mut state = AppState::new(Some("example.com"));
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        let id = state.browser.active_tab().unwrap().id();
+        state.browser.toggle_devtools(id, false);
+        if key.starts_with("network-") {
+            switch(&mut state, id, 3);
+        }
+        let mut ui = Runtime::new(state, crate::ui::view, (1200.0, 800.0), Env::new(true, 1.0));
+        ui.set_system_reduced_motion(true);
+        for _ in 0..5 {
+            ui.frame(0.016);
+        }
+        let (x, y) = press(&mut ui, key);
+        ui.update(|s, tx| {
+            crate::shortcuts::dispatch(s, elaris_commands::Shortcut::ToggleDevTools, tx)
+        });
+        assert!(ui.state.browser.devtools_mut(id).is_none());
+        fake.commands.try_iter().for_each(drop);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        assert!(ui.state.browser.devtools_mut(id).is_none(), "{key}");
+        assert!(
+            !fake.commands.try_iter().any(|request| matches!(
+                request,
+                Request::View(_, ViewCommand::DevTools(..) | ViewCommand::Reload)
+            )),
+            "{key}"
+        );
     }
 }
 

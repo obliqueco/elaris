@@ -323,6 +323,9 @@ fn stranded_favourites_move_with_their_names_and_icons_before_the_space_goes() {
     let inbox = state.browser.tab_mut(favourites[0]).unwrap();
     inbox.set_favicon(Some(icon));
     inbox.pin_current_page();
+    // The selected tab closes, leaving only the two reopened favourites.
+    state.browser.set_separate_favourites(false);
+    state.browser.activate_tab(tab);
     assert_eq!(ask_about_favourites(state, space), 2);
     let message = answer(state, FavouriteFate::Move);
     assert!(
@@ -353,6 +356,7 @@ fn stranded_favourites_move_with_their_names_and_icons_before_the_space_goes() {
             .collect::<Vec<_>>(),
         ["Inbox", "Chat"]
     );
+    assert_eq!(state.browser.active_tab().map(Tab::id), Some(moved[0].id()));
     assert!(moved[0].favicon.is_some());
     let site = state.browser.space_site(to).unwrap();
     for tab in moved {
@@ -790,9 +794,10 @@ fn favourites_do_not_move_to_a_container_the_user_did_not_confirm() {
 #[test]
 fn separate_favourites_move_to_the_space_that_takes_them() {
     let mut desk = Desk::new();
-    let (_, space, _, _) = with_favourites(&mut desk);
+    let (_, space, favourites, _) = with_favourites(&mut desk);
     let state = &mut desk.state;
     state.browser.set_separate_favourites(true);
+    state.browser.activate_tab(favourites[1]);
     let to = state.browser.space_successor(space).unwrap();
     ask_about_favourites(state, space);
     answer(state, FavouriteFate::Move);
@@ -806,6 +811,9 @@ fn separate_favourites_move_to_the_space_that_takes_them() {
         .map(|tab| tab.favourite_space())
         .collect();
     assert_eq!(homes, [Some(to), Some(to)]);
+    let active = state.browser.active_tab().unwrap();
+    assert_eq!(active.favourite_space(), Some(to));
+    assert_eq!(active.title, "Chat");
 }
 
 #[test]
@@ -1414,4 +1422,98 @@ fn deleting_an_empty_shared_space_does_not_move_any_tabs() {
     );
     desk.state.delete_space_confirmed(tx);
     assert!(desk.state.browser.spaces().contains(last));
+}
+
+#[test]
+fn deleting_active_space_activates_moved_tab_in_empty_neighbour() {
+    // The empty Space may already be on screen when the other one goes.
+    for leave_first in [false, true] {
+        let mut state = AppState::new(Some("elaris://about"));
+        let home = state.browser.active_space();
+        let first_tab = state.browser.active_tab().unwrap().id();
+        let work = state
+            .browser
+            .create_space("Work", None, None, HOME)
+            .unwrap();
+        state.browser.focus_space(work);
+        let favourite = state.browser.open_tab("elaris://bookmarks").unwrap();
+        state
+            .browser
+            .move_tab_to(favourite, TabSection::Favourite, 0)
+            .unwrap();
+        state.browser.open_tab("elaris://about").unwrap();
+        let shown = state.browser.open_tab("elaris://history").unwrap();
+        state.browser.activate_tab(shown);
+        state.browser.close_tab(first_tab);
+        assert_eq!(state.browser.active_tab().map(Tab::id), Some(shown));
+        if leave_first {
+            state.browser.focus_space(home);
+            assert!(state.browser.active_tab().is_none());
+        }
+
+        state.browser.delete_space(work);
+        assert_eq!(
+            state.browser.active_tab().map(Tab::id),
+            Some(shown),
+            "left first: {leave_first}"
+        );
+    }
+}
+
+#[test]
+fn deleting_a_background_space_in_another_window_leaves_a_closed_pin_asleep() {
+    for (shared_favourite, move_tab) in [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let mut desk = Desk::new();
+        let state = &mut desk.state;
+        let home = state.browser.spaces().first();
+        // The deleted Space can remember a favourite already shared with Personal.
+        let remembered = shared_favourite.then(|| {
+            state.browser.set_separate_favourites(false);
+            state
+                .browser
+                .restore_tab_in_section(MAIL, "", true, TabSection::Favourite)
+                .unwrap()
+        });
+        state.browser.focus_space(home);
+        let pin = state.browser.active_tab().unwrap().id();
+        state
+            .browser
+            .move_tab_to(pin, TabSection::Pinned, 0)
+            .unwrap();
+        let incoming = move_tab.then(|| {
+            let tab = state.browser.open_tab("elaris://history").unwrap();
+            assert!(
+                state
+                    .browser
+                    .move_tabs_to_space(&[tab], desk.space)
+                    .unwrap()
+            );
+            tab
+        });
+        assert_eq!(state.browser.remembered_tab(desk.space), remembered);
+        state.close(pin);
+        let (engine, _fake) = Engine::fake();
+        state.browser.connect(engine);
+        assert!(state.browser.active_tab().is_none());
+        assert!(state.browser.tab(pin).unwrap().asleep);
+        state.persist_session();
+
+        let mut other = AppState::new_window();
+        let background = other.browser.spaces().all()[1].id;
+        other.browser.delete_space(background).unwrap();
+        other.persist_session_if_changed();
+        assert!(state.sync_space_catalog());
+        state.persist_session_if_changed();
+
+        assert!(!state.browser.spaces().contains(desk.space));
+        assert_eq!(state.browser.active_space(), home);
+        assert_eq!(state.browser.active_tab().map(Tab::id), incoming);
+        assert!(state.browser.tab(pin).unwrap().asleep);
+        assert_eq!(
+            state.last_saved_session.as_ref().unwrap().blank,
+            incoming.is_none()
+        );
+        crate::app::unregister_window(other.window_id);
+    }
 }

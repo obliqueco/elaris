@@ -439,6 +439,9 @@ impl EditActs {
     fn edit<S: 'static>(&mut self, f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static) {
         self.handlers.push(Box::new(move |e: El| e.on_edit(f)));
     }
+    fn try_edit<S: 'static>(&mut self, f: impl for<'a> Fn(&'a mut S) -> Option<&'a mut TextEdit> + 'static) {
+        self.handlers.push(Box::new(move |e: El| e.try_on_edit(f)));
+    }
     fn submit<S: 'static>(&mut self, f: impl Fn(&mut S, &mut Tx) + 'static) {
         self.handlers.push(Box::new(move |e: El| e.on_submit(f)));
     }
@@ -752,6 +755,13 @@ impl TextInput {
     crate::controls::state_setters!();
     pub fn on_edit<S: 'static>(mut self, f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static) -> Self {
         self.edits.edit(f);
+        self
+    }
+    pub fn try_on_edit<S: 'static>(
+        mut self,
+        f: impl for<'a> Fn(&'a mut S) -> Option<&'a mut TextEdit> + 'static,
+    ) -> Self {
+        self.edits.try_edit(f);
         self
     }
     pub fn on_submit<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {

@@ -355,12 +355,25 @@ fn reassigning_a_space_trims_its_shown_and_parked_splits() {
 #[test]
 fn deleting_a_space_trims_its_splits_to_its_neighbours_limit() {
     let (mut browser, work, tabs) = two_wide_splits();
-    assert_eq!(
-        browser.delete_space(work),
-        Some(browser.spaces().first()),
-        "Default's space takes the tabs"
-    );
+    let [remembered, kept, excluded, ..] = tabs;
+    let home = browser.spaces().first();
+    browser.focus_space(home);
+    assert!(browser.active_tab().is_none());
+    assert_eq!(browser.remembered_tab(work), Some(remembered));
+    for id in [kept, excluded] {
+        browser.tab_mut(id).unwrap().close_view(false);
+    }
+    let (engine, _fake) = Engine::fake();
+    browser.connect(engine);
+    assert!(browser.tab(kept).unwrap().asleep);
+    assert!(browser.tab(excluded).unwrap().asleep);
+
+    assert_eq!(browser.delete_space(work), Some(home));
     assert_splits_trimmed(&browser, &tabs);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(remembered));
+    assert_eq!(browser.visible_tabs(), [Some(remembered), Some(kept)]);
+    assert!(!browser.tab(kept).unwrap().asleep);
+    assert!(browser.tab(excluded).unwrap().asleep);
 }
 
 #[test]

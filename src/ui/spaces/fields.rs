@@ -8,13 +8,8 @@ use elaris_core::context::ContainerId;
 use elaris_ui::El;
 
 pub(super) fn name(theme: &Theme, editor: &SpaceEditor) -> El {
-    widgets::search_editor(theme, &editor.name, "space-name", "Space name", |state| {
-        &mut state
-            .spaces_ui
-            .editor
-            .as_mut()
-            .expect("the field is only built while the editor is open")
-            .name
+    widgets::try_search_editor(theme, &editor.name, "space-name", "Space name", |state| {
+        state.spaces_ui.editor.as_mut().map(|e| &mut e.name)
     })
     .on_submit(|state: &mut AppState, tx| state.save_space_editor(tx))
     .autofocus()

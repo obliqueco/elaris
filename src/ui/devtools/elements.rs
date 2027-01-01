@@ -14,9 +14,11 @@ fn editor(id: TabId, t: &State, theme: &Theme, node: &Node) -> El {
                 .height(26.0)
                 .text_style(type_::MONO_CAPTION.mono())
                 .label("Attribute name")
-                .on_edit(move |s: &mut AppState| &mut tools(s, id).name)
+                .try_on_edit(move |s: &mut AppState| Some(&mut s.browser.devtools_mut(id)?.name))
                 .on_submit(move |s: &mut AppState, tx| {
-                    let t = tools(s, id);
+                    let Some(t) = s.browser.devtools_mut(id) else {
+                        return;
+                    };
                     t.edit(&t.name.text.clone());
                     tx.focus("devtools-value", false);
                 })
@@ -34,7 +36,7 @@ fn editor(id: TabId, t: &State, theme: &Theme, node: &Node) -> El {
         } else {
             "Value"
         })
-        .on_edit(move |s: &mut AppState| &mut tools(s, id).value)
+        .try_on_edit(move |s: &mut AppState| Some(&mut s.browser.devtools_mut(id)?.value))
         .on_submit(move |s: &mut AppState, _| run(s, id, State::apply))
         .build(&kit)
         .min_w(0.0)
@@ -58,8 +60,7 @@ pub(super) fn view(id: TabId, t: &State, theme: &Theme) -> El {
         tabs = tabs.child(
             col()
                 .child(
-                    button(title, theme, active)
-                        .on_press(move |s: &mut AppState| tools(s, id).detail = i),
+                    button(title, theme, active).on_press(update_tools(id, move |t| t.detail = i)),
                 )
                 .child(el().h(2.0).w_full().radius(1.0).fill(if active {
                     theme.syntax()[0]

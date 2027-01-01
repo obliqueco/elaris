@@ -128,4 +128,5 @@ mod tabs;
 mod task_manager;
 mod themes;
 mod toolbar;
+mod ui_crash_regressions;
 mod wide_font;

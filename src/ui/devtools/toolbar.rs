@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::ui::components::controls::icon_button_style;
-use crate::ui::components::menu::{Menu, MenuItem};
+use crate::ui::components::menu::MenuItem;
 use elaris_ui_kit::SegmentedControl;
 
 const PANELS: [&str; 4] = ["Elements", "Console", "Sources", "Network"];
-const MENU: &str = "devtools-panels";
+pub(super) const MENU: &str = "devtools-panels";
 const SEGMENT: f32 = 76.0;
 const OVERFLOW: f32 = 30.0;
 const ACTIONS: f32 = 140.0;
@@ -70,21 +70,17 @@ fn panel_menu(id: TabId, app: &AppState, theme: &Theme, size: f32, overlays: &mu
         &icons::CHEVRON_DOWN,
         size,
         theme,
-    )
-    .on_press(|s: &mut AppState| {
-        s.open_keyed_dropdown(MENU);
-    });
-    let mut menu = Menu::new(MENU)
-        .trigger(trigger)
-        .open(app.open_dropdown == Some(MENU))
-        .on_close(|s| s.open_dropdown = None);
+    );
+    let mut menu = dropdown(id, MENU, trigger, app);
     for (i, label) in PANELS.into_iter().enumerate() {
         menu = menu.item(
             MenuItem::new(label)
                 .checked(active == i)
                 .on_select(move |s| {
-                    s.open_dropdown = None;
-                    switch(s, id, i);
+                    if s.browser.devtools_mut(id).is_some() {
+                        s.open_dropdown = None;
+                        switch(s, id, i);
+                    }
                 }),
         );
     }
@@ -128,7 +124,9 @@ pub(super) fn header(
     })
     .on_press_tx(move |s: &mut AppState, tx| {
         switch(s, id, 0);
-        let t = tools(s, id);
+        let Some(t) = s.browser.devtools_mut(id) else {
+            return;
+        };
         t.picking = !t.picking;
         t.hover = 0;
         s.browser.inspect(id, Command::Clear);
@@ -143,7 +141,9 @@ pub(super) fn header(
             theme.overlay_panel
         })
         .on_press_tx(move |s: &mut AppState, tx| {
-            let t = tools(s, id);
+            let Some(t) = s.browser.devtools_mut(id) else {
+                return;
+            };
             t.responsive.enabled = !t.responsive.enabled;
             t.hover = 0;
             s.browser.inspect(id, Command::Clear);
@@ -153,20 +153,23 @@ pub(super) fn header(
         });
     let refresh = action("devtools-refresh", "Refresh inspector", &icons::RELOAD).on_press(
         move |s: &mut AppState| {
-            let t = tools(s, id);
-            t.error = None;
-            let command = match (t.document, t.panel) {
-                (0, _) => Command::Open { context: false },
-                (_, Panel::Sources) => Command::Sources,
-                _ => Command::Refresh,
-            };
-            s.browser.inspect(id, command);
+            run(s, id, |t| {
+                t.error = None;
+                Some(match (t.document, t.panel) {
+                    (0, _) => Command::Open { context: false },
+                    (_, Panel::Sources) => Command::Sources,
+                    _ => Command::Refresh,
+                })
+            });
         },
     );
     let close = action("devtools-close", "Close developer tools", &icons::CLOSE).on_press_tx(
         move |s: &mut AppState, tx| {
+            if s.browser.devtools_mut(id).is_none() {
+                return;
+            }
             tx.instant();
-            s.browser.toggle_devtools(id, false);
+            super::toggle(s, id);
             tx.focus(viewport::page_focus_key(&s.browser), false);
         },
     );

@@ -653,7 +653,9 @@ pub(crate) fn dispatch_with_repeat(
             if !state.is_mini() && state.browser.engine_ready() {
                 tx.instant();
                 state.cancel_shields_picker();
-                state.with_active_tab(|browser, id| browser.toggle_devtools(id, false));
+                if let Some(id) = active {
+                    ui::devtools::toggle(state, id);
+                }
                 tx.focus(ui::viewport::page_focus_key(&state.browser), false);
             }
         }

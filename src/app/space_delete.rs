@@ -568,6 +568,7 @@ impl AppState {
         let name = &delete.space.name;
         let destination = &delete.destination;
         let mut count = delete.tabs.len();
+        let mut moved_favourites = Vec::new();
         let mut closing = Vec::new();
         match delete.fate {
             Some(FavouriteFate::Move) => {
@@ -576,7 +577,12 @@ impl AppState {
                     return;
                 };
                 self.rebind_reloaded_tabs(&copies);
-                count += delete.favourites.len();
+                moved_favourites = delete
+                    .favourites
+                    .into_iter()
+                    .filter_map(|id| copies.get(&id).copied())
+                    .collect();
+                count += moved_favourites.len();
             }
             Some(FavouriteFate::Remove) => closing.extend(delete.favourites),
             None => {}
@@ -587,7 +593,11 @@ impl AppState {
         if !closing.is_empty() {
             self.close_approved(closing, Instant::now());
         }
-        if self.browser.delete_space(delete.space.id).is_none() {
+        if self
+            .browser
+            .delete_space_after_moves(delete.space.id, &moved_favourites)
+            .is_none()
+        {
             return;
         }
         self.close_hidden_space_menus();

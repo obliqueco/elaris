@@ -29,12 +29,12 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
     } else {
         theme::FIELD_HEIGHT + space::S1
     };
-    let field = widgets::search_editor(
+    let field = widgets::try_search_editor(
         theme,
         &editor.name,
         "container-name",
         "Container name",
-        |state| &mut state.container_editor.as_mut().unwrap().name,
+        |state| state.container_editor.as_mut().map(|e| &mut e.name),
     )
     .on_input_change(|state: &mut AppState, _| state.profile_error = None)
     .on_submit(AppState::save_container)

@@ -1263,8 +1263,11 @@ fn a_change_of_page_closes_what_the_last_one_left_open() {
             .browser
             .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
             .unwrap();
-        state.browser.open_tab("elaris://history").unwrap();
+        let target = state.browser.space_successor(first).unwrap();
+        state.browser.focus_space(target);
+        state.open_tab_in_front("elaris://bookmarks").unwrap();
         state.browser.focus_space(first);
+        state.browser.open_tab("elaris://history").unwrap();
         state.browser.open_tab("elaris://bookmarks").unwrap();
         let mut window = elaris_ui::Runtime::new(
             state,

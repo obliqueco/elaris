@@ -41,8 +41,10 @@ pub(super) fn rules(id: TabId, t: &State, theme: &Theme, query: &str) -> El {
             let name = name.to_owned();
             attributes = attributes.child(button(label, theme, t.name.text == name).on_press_tx(
                 move |s: &mut AppState, tx| {
-                    tools(s, id).edit(&name);
-                    tx.focus("devtools-value", false);
+                    if let Some(t) = s.browser.devtools_mut(id) {
+                        t.edit(&name);
+                        tx.focus("devtools-value", false);
+                    }
                 },
             ));
         }
@@ -82,8 +84,10 @@ pub(super) fn rules(id: TabId, t: &State, theme: &Theme, query: &str) -> El {
                     .help("Edit as an inline override")
                     .child(property(&name, &value, theme).selectable(false))
                     .on_press_tx(move |s: &mut AppState, tx| {
-                        tools(s, id).override_style(&name, &value);
-                        tx.focus("devtools-value", false);
+                        if let Some(t) = s.browser.devtools_mut(id) {
+                            t.override_style(&name, &value);
+                            tx.focus("devtools-value", false);
+                        }
                     }),
             );
             visible = true;

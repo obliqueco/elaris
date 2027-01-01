@@ -351,7 +351,7 @@ impl RuntimeCore {
                 // the composition in place.
                 self.finish_field_composition(app, one);
                 let changed_sel = {
-                    let e = access(app.states());
+                    let Some(e) = access(app.states()) else { return false };
                     e.set_single_line(single);
                     e.break_history_group();
                     e.clear_typing_style();
@@ -416,7 +416,10 @@ impl RuntimeCore {
                     return false;
                 }
                 let changed_sel = {
-                    let e = access(app.states());
+                    let Some(e) = access(app.states()) else {
+                        self.edit.drop_input_drag();
+                        return false;
+                    };
                     e.set_single_line(single);
                     if e.preedit().is_some() {
                         self.edit.clear_input_click();

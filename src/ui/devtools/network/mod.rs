@@ -50,7 +50,7 @@ fn bar(id: TabId, t: &State, theme: &Theme) -> El {
         .child(
             button("Clear", theme, false)
                 .key("network-clear")
-                .on_press(move |s: &mut AppState| tools(s, id).network.clear()),
+                .on_press(update_tools(id, |t| t.network.clear())),
         )
         .child(filter(id, t, theme, "Filter requests"))
         .child(
@@ -60,14 +60,17 @@ fn bar(id: TabId, t: &State, theme: &Theme) -> El {
                 .checked(t.network.failed_only)
                 .label("Show only failed requests")
                 .help("Show network errors and HTTP status codes of 400 or higher")
-                .on_press(move |s: &mut AppState| {
-                    let log = &mut tools(s, id).network;
-                    log.failed_only = !log.failed_only;
-                }),
+                .on_press(update_tools(id, |t| {
+                    t.network.failed_only = !t.network.failed_only;
+                })),
         )
         .child(
             icon_button_style("network-reload", "Reload page", &icons::RELOAD, 26.0, theme)
-                .on_press(move |s: &mut AppState| s.browser.reload(id)),
+                .on_press(move |s: &mut AppState| {
+                    if s.browser.devtools_mut(id).is_some() {
+                        s.browser.reload(id);
+                    }
+                }),
         )
 }
 
@@ -209,7 +212,7 @@ fn requests(id: TabId, t: &State, theme: &Theme, width: f32, indices: Rows) -> E
                     .fill(fill)
                     .hover(look.hover)
                     .help(&entry.request.url)
-                    .on_press(move |s: &mut AppState| tools(s, id).network.selected = Some(key))
+                    .on_press(update_tools(id, move |t| t.network.selected = Some(key)))
             },
         )
         .virtual_rows_version((

@@ -110,8 +110,9 @@ pub(in crate::ui) fn backdrop(theme: &Theme) -> El {
                 return;
             }
             let side = drag.data as usize - 1;
-            if let Some(id) = state.browser.visible_tabs()[side] {
-                let [x, y, _, _] = pane_rects(state)[side];
+            if let Some(Some(id)) = state.browser.visible_tabs().get(side).copied()
+                && let Some(&[x, y, _, _]) = pane_rects(state).get(side)
+            {
                 state.browser.drag_page(
                     id,
                     viewport::mouse_kind(

@@ -245,6 +245,19 @@ pub(crate) fn editor(
     placeholder: &str,
     edit: impl Fn(&mut AppState) -> &mut TextEdit + 'static,
 ) -> El {
+    try_editor(theme, input, key, label, placeholder, move |state| {
+        Some(edit(state))
+    })
+}
+
+pub(crate) fn try_editor(
+    theme: &Theme,
+    input: &TextEdit,
+    key: &str,
+    label: &str,
+    placeholder: &str,
+    edit: impl Fn(&mut AppState) -> Option<&mut TextEdit> + 'static,
+) -> El {
     text_input(input, type_::BODY)
         .key(key)
         .single_line()
@@ -255,7 +268,7 @@ pub(crate) fn editor(
         .no_focus_ring()
         .placeholder(placeholder, theme.text_muted)
         .label(label)
-        .on_edit(edit)
+        .try_on_edit(edit)
 }
 
 /// Search pages own their navigation and filtering. The field owns labelling,
@@ -268,6 +281,16 @@ pub(crate) fn search_editor(
     edit: fn(&mut AppState) -> &mut TextEdit,
 ) -> El {
     editor(theme, input, key, label, label, edit)
+}
+
+pub(crate) fn try_search_editor(
+    theme: &Theme,
+    input: &TextEdit,
+    key: &str,
+    label: &str,
+    edit: fn(&mut AppState) -> Option<&mut TextEdit>,
+) -> El {
+    try_editor(theme, input, key, label, label, edit)
 }
 
 pub(crate) fn search_field(

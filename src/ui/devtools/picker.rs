@@ -2,12 +2,14 @@
 
 use super::*;
 
-fn cancel(s: &mut AppState, id: TabId) {
-    if let Some(t) = s.browser.devtools_mut(id) {
-        t.picking = false;
-        t.hover = 0;
-        s.browser.inspect(id, Command::Clear);
-    }
+fn cancel(s: &mut AppState, id: TabId) -> bool {
+    let Some(t) = s.browser.devtools_mut(id) else {
+        return false;
+    };
+    t.picking = false;
+    t.hover = 0;
+    s.browser.inspect(id, Command::Clear);
+    true
 }
 
 pub(in crate::ui) fn highlight(t: &State, zoom: f32, theme: &Theme) -> Option<El> {
@@ -141,7 +143,9 @@ pub(in crate::ui) fn picker(
             tx.live_only();
         })
         .on_pointer_move_local(move |s: &mut AppState, p, tx| {
-            let t = tools(s, id);
+            let Some(t) = s.browser.devtools_mut(id) else {
+                return;
+            };
             let before = hint_placement(t, zoom);
             t.pointer = [p.x, p.y, p.w, p.h];
             if hint_placement(t, zoom) == before {
@@ -156,13 +160,11 @@ pub(in crate::ui) fn picker(
                 s.browser.inspect(id, Command::Clear);
             }
         })
-        .on_secondary_press_local(move |s: &mut AppState, _, _| cancel(s, id))
+        .on_secondary_press_local(move |s: &mut AppState, _, _| {
+            cancel(s, id);
+        })
         .on_key(move |s: &mut AppState, event, _| {
-            if event.key == elaris_ui::Key::Escape {
-                cancel(s, id);
-                return true;
-            }
-            false
+            event.key == elaris_ui::Key::Escape && cancel(s, id)
         })
         .on_press_tx(move |s: &mut AppState, tx| {
             if let Some(p) = tx.press_point() {

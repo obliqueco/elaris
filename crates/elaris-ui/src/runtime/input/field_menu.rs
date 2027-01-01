@@ -99,7 +99,7 @@ impl RuntimeCore {
         let keep = std::iter::successors(Some(i), |&j| self.tree.nodes[j].parent)
             .find_map(|j| self.tree.nodes[j].handlers.on_spellcheck_languages.clone());
         let (a, b, caret, word, suggestions, has_selection) = {
-            let e = access(app.states());
+            let e = access(app.states())?;
             let (a, b) = e.range();
             let word = spell
                 .then(|| crate::spell::misspelled(&e.text, None))
@@ -191,7 +191,7 @@ impl RuntimeCore {
             self.set_focus(app, Some(path.clone()), false);
         }
         let (changed_sel, hit_offset) = {
-            let e = access(app.states());
+            let Some(e) = access(app.states()) else { return false };
             e.set_single_line(single);
             let before = (e.anchor, e.focus);
             let mut hit_offset = None;

@@ -112,7 +112,7 @@ pub(super) fn view(id: TabId, entry: &Entry, index: usize, theme: &Theme) -> El 
         bar = bar.child(
             button(label, theme, index == i)
                 .key(format!("network-detail-{i}"))
-                .on_press(move |s: &mut AppState| tools(s, id).network.detail = i),
+                .on_press(update_tools(id, move |t| t.network.detail = i)),
         );
     }
     bar = bar.child(el().grow(1.0)).child(
@@ -123,7 +123,7 @@ pub(super) fn view(id: TabId, entry: &Entry, index: usize, theme: &Theme) -> El 
             26.0,
             theme,
         )
-        .on_press(move |s: &mut AppState| tools(s, id).network.selected = None),
+        .on_press(update_tools(id, |t| t.network.selected = None)),
     );
     let body = scroll("network-details")
         .key(format!("request-{}-details-{index}", entry.request.id))
