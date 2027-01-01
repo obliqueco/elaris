@@ -36,6 +36,17 @@ impl AnchoredPanel {
             + 2.0 * (theme::OMNIBOX_ROW_HEIGHT + theme::OMNIBOX_PADDING);
         let top = (height - theme::FIELD_PADDING - minimum)
             .clamp(theme::FIELD_PADDING, theme::OMNIBOX_TOP_OFFSET);
+        Self::at_top(state, cx, key, frontmost, top)
+    }
+
+    pub(in crate::ui) fn at_top(
+        state: &AppState,
+        cx: &Cx<AppState>,
+        key: &'static str,
+        frontmost: bool,
+        top: f32,
+    ) -> Self {
+        let height = cx.window_size().1;
         Self {
             key,
             top,
@@ -188,7 +199,7 @@ impl AnchoredPanel {
     }
 
     /// Hosts the panel in Liquid Glass where the platform has it.
-    fn host(&self, cx: &mut Cx<AppState>, theme: &Theme, panel: El) -> El {
+    pub(in crate::ui) fn host(&self, cx: &mut Cx<AppState>, theme: &Theme, panel: El) -> El {
         #[cfg(target_os = "macos")]
         if self.native_glass() {
             return cx.native_glass_overlay(

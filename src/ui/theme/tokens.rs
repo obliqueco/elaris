@@ -3,7 +3,7 @@
 //! Shared measurements, typography and motion for browser controls.
 
 use elaris_ui::tok::{motion, radius, space};
-use elaris_ui::{Anim, Color, Curve, Easing, Side, Spring, SpringPair, Transition};
+use elaris_ui::{Anim, Beat, Color, Curve, Easing, Side, Spring, SpringPair, Transition};
 
 pub(crate) const SIDEBAR_WIDTH: f32 = 260.0;
 /// Faster than `SIDEBAR_TOGGLE` so the floating sidebar responds briskly on hover.
@@ -74,6 +74,12 @@ pub(crate) const HORIZONTAL_STRIP_INSET: f32 = if cfg!(target_os = "windows") {
 };
 pub(crate) const HORIZONTAL_VIEWPORT_RADIUS: f32 = ICON_BUTTON_RADIUS;
 pub(crate) const COMPACT_TOOLBAR_WIDTH: f32 = 480.0;
+pub(crate) const COMPACT_OMNIBOX_REVEAL: &[Beat] = &[
+    Beat::new(0.0).opacity(0.0),
+    Beat::new(0.045).opacity(0.0),
+    Beat::new(0.15).easing(Easing::EASE_OUT),
+];
+pub(crate) const COMPACT_OMNIBOX_WIDTH: f32 = 560.0;
 pub(crate) const COMPACT_FIELD_HEIGHT: f32 = 34.0;
 pub(crate) const COMPACT_PILL_WIDTH: f32 = 148.0;
 pub(crate) const COMPACT_PILL_HEIGHT: f32 = 22.0;

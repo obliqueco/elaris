@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The centred omnibox panel.
+//! The omnibox panel, centred or expanding from the compact toolbar.
 
 use super::editor::{editor, leading};
-use super::results::{PANEL_RADIUS, results};
+use super::results::{DROPDOWN_RADIUS, PANEL_RADIUS, results};
 use crate::app::AppState;
 use crate::omnibox::Scope;
 use crate::ui::components::anchored_panel::{AnchoredPanel, place};
@@ -11,17 +11,31 @@ use crate::ui::theme::{self, Theme};
 use elaris_ui::tok::type_;
 use elaris_ui::{Cx, El, col, el, icon, row, text};
 
+pub(in crate::ui) fn compact_editor(state: &AppState) -> bool {
+    state.compact_toolbar()
+        && state.browser.fullscreen_tab().is_none()
+        && state.omnibox.open
+        && state.omnibox.mode == crate::omnibox::Mode::Current
+}
+
 impl AppState {
     fn omnibox_header(&self, scope: Scope, count: usize) -> (f32, Option<&str>) {
+        let height = if compact_editor(self) {
+            theme::COMPACT_FIELD_HEIGHT
+        } else if count == 0 {
+            theme::OMNIBOX_COMPACT_INPUT_HEIGHT
+        } else {
+            theme::OMNIBOX_INPUT_HEIGHT
+        };
         if count > 0 {
-            return (theme::OMNIBOX_INPUT_HEIGHT, None);
+            return (height, None);
         }
         let status = match scope {
             Scope::Bookmarks => Some("No matching bookmarks"),
             Scope::Commands => Some("No matching commands"),
             Scope::All | Scope::Engine => self.address_error.as_deref(),
         };
-        (theme::OMNIBOX_COMPACT_INPUT_HEIGHT, status)
+        (height, status)
     }
 
     pub(crate) fn omnibox_panel_height(&self, scope: Scope, count: usize) -> f32 {
@@ -29,7 +43,7 @@ impl AppState {
         if count == 0 {
             return input + status.map_or(0.0, |_| theme::OMNIBOX_ROW_HEIGHT);
         }
-        let pitch = theme::OMNIBOX_ROW_HEIGHT + theme::OMNIBOX_ROW_GAP;
+        let pitch = super::results::row_height(self) + theme::OMNIBOX_ROW_GAP;
         let rows = count as f32 * pitch - theme::OMNIBOX_ROW_GAP;
         input + rows.min(self.omnibox.results_limit.get())
     }
@@ -70,9 +84,33 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme, front
             .center_y()
             .child(text(message).font(type_::LABEL).color(theme.text_muted))
     });
-    let anchor =
-        AnchoredPanel::new(state, cx, "omnibox-panel", frontmost).with_radius(PANEL_RADIUS);
-    let results_limit = anchor.list_limit(theme::OMNIBOX_INPUT_HEIGHT);
+    let compact = compact_editor(state);
+    let (anchor, place) = if compact {
+        let width = cx.window_size().0;
+        let [left, y, room, _] = cx
+            .window_layout("compact-toolbar-slot")
+            .unwrap_or([0.0, 0.0, width, 0.0]);
+        let top = y
+            + state.page_inset()
+            + (theme::COMPACT_TOOLBAR_HEIGHT - theme::COMPACT_FIELD_HEIGHT) / 2.0;
+        let anchor = AnchoredPanel::at_top(state, cx, "omnibox-panel", frontmost, top)
+            .with_radius(DROPDOWN_RADIUS);
+        let place = place
+            .pt(top)
+            .pl(left + theme::ROW_PADDING)
+            .pr((width - left - room).max(0.0) + theme::ROW_PADDING);
+        (anchor, place)
+    } else {
+        (
+            AnchoredPanel::new(state, cx, "omnibox-panel", frontmost).with_radius(PANEL_RADIUS),
+            place,
+        )
+    };
+    let results_limit = anchor.list_limit(if compact {
+        input_height
+    } else {
+        theme::OMNIBOX_INPUT_HEIGHT
+    });
     let results = results(state, &suggestions, theme, results_limit, reduced_motion);
 
     // Rows change at once while the panel's height eases around them.
@@ -83,6 +121,12 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme, front
         .child(input)
         .child(results.instant_changes())
         .children(status);
+    // A matched crop centres the contents vertically until the surface reaches full height.
+    let contents = if compact && !reduced_motion {
+        contents.sequence(elaris_ui::Sequence::new(theme::COMPACT_OMNIBOX_REVEAL))
+    } else {
+        contents
+    };
     let panel = anchor
         .raised_surface(theme)
         .preserve_focus_on_press(true)
@@ -100,5 +144,9 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme, front
             Scope::Engine => "Search with one engine",
         })
         .child(contents);
+    if compact {
+        let panel = super::compact_morph(panel.max_w(theme::COMPACT_OMNIBOX_WIDTH));
+        return place.child(anchor.host(cx, theme, panel));
+    }
     anchor.float(cx, theme, "omnibox-dim", state.omnibox.mode, place, panel)
 }

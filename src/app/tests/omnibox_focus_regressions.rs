@@ -222,3 +222,85 @@ fn empty_bookmarks_scope_enter_does_not_web_search() {
     assert_eq!(runtime.state.browser.tabs().len(), initial);
     assert_eq!(active_url(&runtime.state), "https://example.com");
 }
+
+fn compact_window(reduced: bool, size: (f32, f32)) -> Runtime<AppState> {
+    let mut state = AppState::new(Some("https://example.com/article"));
+    state.settings.tab_layout = TabLayout::Vertical;
+    state.settings.address_bar = elaris_core::settings::AddressBarPosition::CompactToolbar;
+    let mut ui = Runtime::new(
+        state,
+        crate::ui::view,
+        size,
+        elaris_ui::Env::new(false, 1.5),
+    );
+    ui.poll = Some(crate::app::poll);
+    ui.set_system_reduced_motion(reduced);
+    settle_frames(&mut ui);
+    ui
+}
+
+fn click_address(ui: &mut Runtime<AppState>) -> [f32; 4] {
+    let (rect, _) = ui.presented("toolbar-address-bar").unwrap();
+    let [x, y, w, h] = rect;
+    ui.pointer_move(x + w / 2.0, y + h / 2.0);
+    ui.pointer_down(x + w / 2.0, y + h / 2.0);
+    ui.pointer_up(x + w / 2.0, y + h / 2.0);
+    ui.frame(0.016);
+    rect
+}
+
+#[test]
+fn compact_address_expands_in_place_and_edits_the_current_url() {
+    for size in [(1280.0, 720.0), crate::ui::WINDOW_MIN_SIZE] {
+        let mut ui = compact_window(true, size);
+        let [x, y, w, _] = click_address(&mut ui);
+        let ([left, top, width, height], _) = ui.presented("omnibox-panel").unwrap();
+        assert!((top - y).abs() < 1.0, "panel top {top}, field top {y}");
+        assert!(left >= 0.0 && left + width <= size.0 && top + height <= size.1);
+        if size.0 >= 1280.0 {
+            assert!(width > w);
+            assert!((left + width / 2.0 - x - w / 2.0).abs() < 1.0);
+        }
+        assert!(ui.presented("omnibox-dim").is_none());
+        assert_eq!(focused(&mut ui).as_deref(), Some("omnibox-input"));
+        let input = &ui.state.omnibox.input;
+        assert_eq!(input.text, "https://example.com/article");
+        assert_eq!(input.range(), (0, input.text.len()));
+        ui.key(KeyEvent {
+            key: Key::Text("z".into()),
+            mods: Mods::default(),
+        });
+        ui.frame(0.016);
+        assert_eq!(ui.state.omnibox.input.text, "z");
+        assert!(ui.presented("omnibox-result-0").is_some());
+        ui.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        settle_frames(&mut ui);
+        assert!(!ui.state.omnibox.open);
+        assert!(ui.presented("toolbar-address-bar").is_some());
+    }
+}
+
+#[test]
+fn compact_address_reverses_when_dismissed_during_expansion() {
+    let mut ui = compact_window(false, (1100.0, 640.0));
+    let original = click_address(&mut ui);
+    ui.frame(0.032);
+    let (opening, _) = ui.presented("omnibox-panel").unwrap();
+    assert!(
+        opening[2] > original[2] && opening[2] < crate::ui::theme::COMPACT_OMNIBOX_WIDTH,
+        "{opening:?}"
+    );
+    ui.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    ui.frame(0.016);
+    let (closing, _) = ui.presented("toolbar-address-bar").unwrap();
+    assert!(closing[2] > original[2], "{closing:?}");
+    settle_frames(&mut ui);
+    assert_eq!(ui.presented("toolbar-address-bar").unwrap().0, original);
+    assert!(ui.presented("omnibox-panel").is_none());
+}

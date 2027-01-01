@@ -79,7 +79,7 @@ pub(super) fn editor(
     theme: &Theme,
     placeholder_color: Color,
 ) -> El {
-    let style = if state.inline_omnibox() {
+    let style = if state.inline_omnibox() || super::compact_editor(state) {
         type_::BODY
     } else {
         theme::OMNIBOX_INPUT_TEXT

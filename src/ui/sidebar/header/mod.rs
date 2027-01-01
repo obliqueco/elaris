@@ -374,18 +374,20 @@ fn header_content(
             inset
         };
         let floating = crate::ui::viewport::floating_toolbar(state);
-        let field =
+        let field = (!crate::ui::omnibox::compact_editor(state)).then(|| {
             crate::ui::omnibox::address_bar(state, cx, theme, reduced, f32::INFINITY, overlays)
-                .max_w(crate::ui::viewport::field_width(state));
+                .max_w(crate::ui::viewport::field_width(state))
+        });
         // Expand around the address so it stays under the pointer.
         let bar = row()
+            .key("compact-toolbar-slot")
             .grow(1.0)
             .min_w(0.0)
             .h_full()
             .px(theme::ROW_PADDING)
             .pt(inset)
             .center()
-            .child(field);
+            .children(field);
         // Only the page column gets the taller drag region. The first sidebar tab
         // begins immediately below the standard window controls.
         header = header

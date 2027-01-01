@@ -50,6 +50,16 @@ fn list_height(available: f32, row: f32) -> f32 {
     }
 }
 
+pub(super) fn row_height(state: &AppState) -> f32 {
+    if state.horizontal_bar() {
+        theme::HORIZONTAL_FIELD_HEIGHT
+    } else if state.inline_omnibox() || super::compact_editor(state) {
+        theme::ROW_HEIGHT
+    } else {
+        theme::OMNIBOX_ROW_HEIGHT
+    }
+}
+
 pub(super) fn results(
     state: &AppState,
     suggestions: &[Suggestion],
@@ -57,13 +67,7 @@ pub(super) fn results(
     results_limit: f32,
     reduced_motion: bool,
 ) -> El {
-    let height = if state.horizontal_bar() {
-        theme::HORIZONTAL_FIELD_HEIGHT
-    } else if state.inline_omnibox() {
-        theme::ROW_HEIGHT
-    } else {
-        theme::OMNIBOX_ROW_HEIGHT
-    };
+    let height = row_height(state);
     let bottom = if state.horizontal_bar() {
         row_radius(state)
     } else {
@@ -217,16 +221,19 @@ fn result_row(
     };
     result = result.child(el().size(width, theme::ICON).center().child(glyph));
     let mut content = row().grow(1.0).min_w(0.0).gap(theme::ROW_GAP).center_y();
+    let compact = super::compact_editor(state);
     let stacked = panel
+        && !compact
         && matches!(
             suggestion.action,
             Action::VisitRecent(_) | Action::Navigate(_) | Action::SwitchTab(_) | Action::Search(_)
         );
-    let (title, detail) = if stacked {
-        destination_labels(suggestion, state.omnibox.query().trim())
-    } else {
-        (suggestion.title.as_str(), suggestion.detail.as_str())
-    };
+    let (title, detail) =
+        if stacked || (compact && matches!(suggestion.action, Action::Navigate(_))) {
+            destination_labels(suggestion, state.omnibox.query().trim())
+        } else {
+            (suggestion.title.as_str(), suggestion.detail.as_str())
+        };
     let primary = text(title)
         .font(theme::row_type(selected && !state.horizontal_bar()))
         .color(theme.text)
@@ -268,8 +275,8 @@ fn result_row(
     }
     if !stacked && !detail.is_empty() && (!command || selected) {
         let detail = secondary().grow(1.0).min_w(0.0);
-        content = content.child(if command {
-            // The category yields its room before the command's own name is cut.
+        content = content.child(if command || compact {
+            // Give the title priority over the trailing detail.
             detail.w(0.0).align(elaris_ui::Align::End)
         } else {
             detail

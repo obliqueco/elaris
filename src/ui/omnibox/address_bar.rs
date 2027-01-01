@@ -151,7 +151,7 @@ pub(in crate::ui) fn address_bar(
             _ => theme.address_field,
         };
         let bar = launcher(
-            bar.fill(field).hover(theme.hover),
+            super::compact_morph(bar.fill(field).hover(theme.hover)),
             state,
             theme,
             reduced,
