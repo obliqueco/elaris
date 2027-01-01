@@ -12,7 +12,13 @@ use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::profiles::ProfileLease;
 use elaris_session::spaces::SpaceId;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::sync::Arc;
+
+thread_local! {
+    // Extensions can script a different tab in any window on the UI thread.
+    static EXTENSION_ACTIONS: Cell<u64> = const { Cell::new(0) };
+}
 
 /// Window policy captured before borrowing the tab list. Every new or reopened page
 /// receives the same initial commands, before its first viewport and load.
@@ -476,14 +482,23 @@ impl Browser {
         }
     }
 
+    pub(crate) fn extension_action_generation() -> u64 {
+        EXTENSION_ACTIONS.get()
+    }
+
     /// Sends `command` to the tab's view, if the tab is open and there is an engine.
     pub(crate) fn send(&self, id: TabId, command: ViewCommand) {
         if let Some(tab) = self.page(id)
             && let Some(engine) = tab.handle(&self.engines)
         {
-            if tab.move_preflight_intact.get()
-                && command.invalidates_move_preflight(tab.awaiting_close)
-            {
+            if matches!(
+                command,
+                ViewCommand::ExtensionShortcut(_)
+                    | ViewCommand::ExtensionMenuItem(_)
+                    | ViewCommand::Extension(elaris::ladybird::ExtensionCommand::Click(_))
+            ) {
+                EXTENSION_ACTIONS.set(EXTENSION_ACTIONS.get().wrapping_add(1));
+            } else if tab.move_preflight_intact.get() && command.invalidates_move_preflight() {
                 tab.move_preflight_intact.set(false);
             }
             if command.invalidates_preview()

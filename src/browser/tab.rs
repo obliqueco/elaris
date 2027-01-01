@@ -1091,6 +1091,12 @@ impl Tab {
             TabUpdate::PageCover(covered) => self.page_covered = covered,
             TabUpdate::PageDialog(dialog) => {
                 self.page_dialog = dialog.map(|request| {
+                    // The reply takes the dialog out of the tab before sending its command.
+                    if !self.awaiting_close
+                        || request.kind != elaris::engine_api::PageDialogKind::BeforeUnload
+                    {
+                        self.move_preflight_intact.set(false);
+                    }
                     let mut response = elaris_ui::TextEdit::default();
                     response.replace_text(request.default_text);
                     Box::new(PageDialog {

@@ -429,13 +429,11 @@ pub(crate) enum ViewCommand {
 }
 
 impl ViewCommand {
-    pub(crate) fn invalidates_move_preflight(&self, awaiting_close: bool) -> bool {
+    pub(crate) fn invalidates_move_preflight(&self) -> bool {
         use elaris::engine_api::MouseKind;
         use elaris::engine_api::devtools::Command::{Attribute, Evaluate, Text};
 
         match self {
-            // Answering the unload prompt itself must still let the move finish.
-            Self::ReplyToDialog { .. } => !awaiting_close,
             Self::Mouse(event) => {
                 event.buttons != 0
                     || matches!(
@@ -445,9 +443,6 @@ impl ViewCommand {
             }
             Self::Key(_)
             | Self::Edit(_)
-            | Self::ExtensionShortcut(_)
-            | Self::ExtensionMenuItem(_)
-            | Self::Extension(elaris::ladybird::ExtensionCommand::Click(_))
             | Self::DevTools(_, Evaluate { .. } | Text { .. } | Attribute { .. })
             | Self::Pinch(_)
             | Self::FileDrag { .. }

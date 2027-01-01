@@ -1698,6 +1698,145 @@ fn reselecting_no_container_keeps_local_and_extension_pages_in_their_profile() {
     crate::app::unregister_window(state.window_id);
 }
 
+fn tabs_to_reload(work: ContainerId) -> (AppState, crate::engine::FakeEngine, TabId, TabId) {
+    let mut state = AppState::new(Some(MAIL));
+    let first = state.browser.active_tab().unwrap().id();
+    let second = state.browser.open_tab("https://other.example/").unwrap();
+    let space = state.browser.active_space();
+    state.browser.set_space_container(space, Some(work.raw()));
+    state.publish_spaces();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    for id in [first, second] {
+        state.browser.tab_mut(id).unwrap().engine.pending_load = None;
+    }
+
+    (state, fake, first, second)
+}
+
+fn reselect_container(state: &mut AppState, work: ContainerId) {
+    let mut tx = Tx::default();
+    state.open_space_editor(Some(state.browser.active_space()), &mut tx);
+    state.pick_space_container(work);
+    state.save_space_editor(&mut tx);
+    state.answer_space_reload(true, &mut tx);
+}
+
+fn accept_page_dialog(state: &mut AppState, tab: TabId) {
+    let mut dialog = state
+        .browser
+        .tab_mut(tab)
+        .unwrap()
+        .page_dialog
+        .take()
+        .unwrap();
+    state.page_prompt_answered(tab, false);
+    state.browser.send(
+        tab,
+        ViewCommand::ReplyToDialog {
+            request_id: dialog.request_id,
+            response: Some(std::mem::take(&mut dialog.response.text)),
+        },
+    );
+}
+
+#[test]
+fn reselecting_the_container_preserves_open_page_dialogs() {
+    use super::pinned_tabs::{approve_close, show_leave_prompt};
+    use crate::engine::TabUpdate;
+    use elaris::engine_api::{PageDialog, PageDialogKind};
+
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
+    let work = lease.create_container("Work", "blue").unwrap();
+    let (mut state, fake, first, second) = tabs_to_reload(work);
+    let prompt = |state: &mut AppState, tab| {
+        state
+            .browser
+            .tab_mut(tab)
+            .unwrap()
+            .update(TabUpdate::PageDialog(Some(PageDialog {
+                request_id: 7,
+                kind: PageDialogKind::Prompt,
+                message: "Name".into(),
+                default_text: "Draft".into(),
+            })));
+    };
+    prompt(&mut state, second);
+    reselect_container(&mut state, work);
+    assert!(state.closing_tabs.is_empty());
+    assert!(
+        !fake
+            .commands
+            .try_iter()
+            .any(|cmd| matches!(cmd, Command::PreflightClose(_)))
+    );
+    accept_page_dialog(&mut state, second);
+
+    reselect_container(&mut state, work);
+    prompt(&mut state, first);
+    accept_page_dialog(&mut state, first);
+    approve_close(&mut state, &fake, first);
+    assert!(state.closing_tabs.is_empty());
+    assert!(state.browser.tab(first).is_some());
+
+    reselect_container(&mut state, work);
+    approve_close(&mut state, &fake, first);
+    prompt(&mut state, first);
+    approve_close(&mut state, &fake, second);
+    assert!(state.closing_tabs.is_empty());
+    accept_page_dialog(&mut state, first);
+
+    reselect_container(&mut state, work);
+    approve_close(&mut state, &fake, first);
+    show_leave_prompt(&mut state, &fake, second);
+    accept_page_dialog(&mut state, second);
+    approve_close(&mut state, &fake, second);
+    assert_eq!(state.browser.active_tab().unwrap().container_id(), work);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn reselecting_the_container_cancels_after_another_windows_extension_action() {
+    use super::pinned_tabs::{approve_close, show_leave_prompt};
+    use elaris::ladybird::ExtensionCommand;
+
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
+    let work = lease.create_container("Work", "blue").unwrap();
+    let (mut state, fake, first, second) = tabs_to_reload(work);
+    let mut other = crate::browser::Browser::default();
+    let source = other.open_tab(MAIL).unwrap();
+    let (engine, _other_fake) = Engine::fake();
+    other.connect(engine);
+    for action in [
+        ViewCommand::ExtensionShortcut("Alt+Shift+Y".into()),
+        ViewCommand::ExtensionMenuItem(41),
+        ViewCommand::Extension(ExtensionCommand::Click(7)),
+    ] {
+        reselect_container(&mut state, work);
+        approve_close(&mut state, &fake, first);
+        show_leave_prompt(&mut state, &fake, second);
+        other.send(source, action);
+        accept_page_dialog(&mut state, second);
+        approve_close(&mut state, &fake, second);
+        assert!(state.closing_tabs.is_empty());
+        assert!(state.browser.tab(first).is_some());
+        assert!(state.browser.tab(second).is_some());
+    }
+    reselect_container(&mut state, work);
+    approve_close(&mut state, &fake, first);
+    other.send(
+        source,
+        ViewCommand::Extension(ExtensionCommand::Answer(42, true)),
+    );
+    approve_close(&mut state, &fake, second);
+    assert_eq!(state.browser.active_tab().unwrap().container_id(), work);
+    crate::app::unregister_window(state.window_id);
+}
+
 #[test]
 fn reselecting_the_container_keeps_a_page_edited_while_another_prompts() {
     use super::pinned_tabs::{approve_close, show_leave_prompt};
@@ -1713,25 +1852,7 @@ fn reselecting_the_container_keeps_a_page_edited_while_another_prompts() {
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
     let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
     let work = lease.create_container("Work", "blue").unwrap();
-    let mut state = AppState::new(Some(MAIL));
-    let first = state.browser.active_tab().unwrap().id();
-    let second = state.browser.open_tab("https://other.example/").unwrap();
-    let space = state.browser.active_space();
-    state.browser.set_space_container(space, Some(work.raw()));
-    state.publish_spaces();
-    let (engine, fake) = Engine::fake();
-    state.browser.connect(engine);
-    for id in [first, second] {
-        state.browser.tab_mut(id).unwrap().engine.pending_load = None;
-    }
-
-    let mut tx = Tx::default();
-    let mut reload = |state: &mut AppState| {
-        state.open_space_editor(Some(space), &mut tx);
-        state.pick_space_container(work);
-        state.save_space_editor(&mut tx);
-        state.answer_space_reload(true, &mut tx);
-    };
+    let (mut state, fake, first, second) = tabs_to_reload(work);
     state.browser.toggle_devtools(first, false);
     state
         .browser
@@ -1744,7 +1865,7 @@ fn reselecting_the_container_keeps_a_page_edited_while_another_prompts() {
         (second, first, Edit::DevTools),
         (second, first, Edit::Shortcut),
     ] {
-        reload(&mut state);
+        reselect_container(&mut state, work);
         if asking == second {
             approve_close(&mut state, &fake, first);
         }
@@ -1770,21 +1891,7 @@ fn reselecting_the_container_keeps_a_page_edited_while_another_prompts() {
                 .send(edited, ViewCommand::ExtensionShortcut("Alt+Shift+Y".into())),
         }
         state.activate(asking);
-        let dialog = state
-            .browser
-            .tab_mut(asking)
-            .unwrap()
-            .page_dialog
-            .take()
-            .unwrap();
-        state.page_prompt_answered(asking, false);
-        state.browser.send(
-            asking,
-            ViewCommand::ReplyToDialog {
-                request_id: dialog.request_id,
-                response: Some(String::new()),
-            },
-        );
+        accept_page_dialog(&mut state, asking);
         approve_close(&mut state, &fake, asking);
         assert!(state.closing_tabs.is_empty());
         for id in [first, second] {
@@ -1794,7 +1901,7 @@ fn reselecting_the_container_keeps_a_page_edited_while_another_prompts() {
             );
         }
     }
-    reload(&mut state);
+    reselect_container(&mut state, work);
     approve_close(&mut state, &fake, first);
     state.browser.inspect(first, DevTools::Inspect { node: 5 });
     approve_close(&mut state, &fake, second);

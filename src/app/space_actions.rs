@@ -588,12 +588,6 @@ impl AppState {
                     return Ok(());
                 }
                 if reload == Some(true) && !tabs.is_empty() {
-                    // Every other page stays editable while an unload prompt is open.
-                    for &id in &tabs {
-                        if let Some(tab) = self.browser.tab(id) {
-                            tab.move_preflight_intact.set(true);
-                        }
-                    }
                     self.begin_close(
                         tabs,
                         CloseAction::SpaceProfile {
