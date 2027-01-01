@@ -131,6 +131,8 @@ fn registry_batch_deduplicates_and_skips_invalid_faces() {
 #[test]
 fn swap_faces_resolves_named_family_and_keeps_rtl_text_shaping() {
     let mut ts = TextSystem::new(&[FULL[0]], ("Inter", "Inter"));
+    // Model a completed lookup with no installed copy, even on hosts with Plex.
+    ts.installed.insert("ibm plex mono".into());
     let style = TextStyle::new(14.0, 400.0).family(Family::Named("IBM Plex Mono"));
     assert_eq!(ts.resolved_family(Family::Named("IBM Plex Mono")).as_deref(), Some("Inter"));
     let before_w = ts.layout_rich("iiiiiiiiii", &[], style, 1.0, None).full_width();
