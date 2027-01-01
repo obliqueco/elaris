@@ -37,34 +37,36 @@ jobs:
         id: rust-cache
         with:
           key: windows-x64
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ !inputs.native && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Refresh workspace lockfile version
         run: python -c "from tools.elaris_cli.version import sync_workspace_lockfile; sync_workspace_lockfile()"
       - uses: ./.github/actions/rust-path-cache
+        with:
+          restore-only: ${{ inputs.native }}
       - name: Look up a verified Windows import library
         id: link
         if: inputs.native && github.run_attempt == '1' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
         env:
           GH_TOKEN: ${{ github.token }}
-          ALLOW_REUSE: ${{ inputs.reuse-link && github.event_name == 'pull_request' }}
+          ALLOW_REUSE: ${{ inputs.reuse-link }}
         run: python -m tools.ci_windows_link
       - name: Check shared and Windows Rust code
+        if: ${{ !inputs.native }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build and smoke-test the Windows UI package
+        if: ${{ !inputs.native }}
         uses: ./.github/actions/ui-package
       - name: Test profiles
+        if: ${{ !inputs.native }}
         run: cargo test --locked -p elaris-core --lib profiles::tests
       - name: Test browser imports on Windows
+        if: ${{ !inputs.native }}
         run: cargo test --locked -p elaris-bookmark-import
       - name: Test the browser on Windows
+        if: ${{ !inputs.native }}
         env:
           RUNE_PAINT_KEEP_STRICT: "1"
         run: cargo test --locked --bin elaris -- --test-threads=2
-      # The pinned action checks this flag in post-if. An earlier failure must leave the immutable Rust key free.
-      - name: Preserve Rust dependencies if native validation fails
-        if: inputs.native && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: bash
-        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: Fetch pinned Ladybird
         if: inputs.native
         shell: bash
@@ -86,7 +88,7 @@ jobs:
           "inputs=$inputs" >> $env:GITHUB_OUTPUT
       - name: Restore vcpkg packages
         id: vcpkg
-        if: inputs.native
+        if: inputs.native && steps.link.outputs.hit != 'true'
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.VCPKG_ARCHIVES }}
@@ -175,7 +177,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/check_windows_executable.py target/debug/elaris.exe packaging/windows/eclipse.ico
       - name: Share the tested Windows import library
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.link.outputs.name
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.link.outputs.name && steps.link.outputs.hit != 'true'
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

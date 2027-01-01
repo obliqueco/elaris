@@ -159,8 +159,9 @@ jobs:
       - name: Test feedback relay
         run: node --test services/feedback/worker.test.mjs
 
+  # Run the fast source and tooling checks before allocating native builders.
   macos:
-    needs: changes
+    needs: [changes, ui-source]
     if: needs.changes.outputs.skip-macos != 'true'
     uses: ./.github/workflows/ladybird-bridge-macos.yml
     with:
@@ -174,7 +175,17 @@ jobs:
       actions: read
     uses: ./.github/workflows/ladybird-bridge-windows.yml
     with:
-      native: ${{ needs.changes.outputs.skip-windows-native != 'true' }}
+      native: false
+
+  windows-native:
+    needs: [changes, ui-source]
+    if: needs.changes.outputs.skip-windows-native != 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ladybird-bridge-windows.yml
+    with:
+      native: true
       reuse-link: ${{ needs.changes.outputs.windows-link-only == 'true' }}
 
   check:
@@ -326,7 +337,7 @@ jobs:
     if: always()
     permissions:
       actions: read
-    needs: [changes, ui-source, macos, windows, check, browser-tests, linux-updater]
+    needs: [changes, ui-source, macos, windows, windows-native, check, browser-tests, linux-updater]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -338,6 +349,8 @@ jobs:
           SKIP_MACOS: ${{ needs.changes.outputs.skip-macos }}
           WINDOWS: ${{ needs.windows.result }}
           SKIP_WINDOWS: ${{ needs.changes.outputs.skip-windows }}
+          WINDOWS_NATIVE: ${{ needs.windows-native.result }}
+          SKIP_WINDOWS_NATIVE: ${{ needs.changes.outputs.skip-windows-native }}
           PLATFORMS: ${{ needs.check.result }}
           TESTS: ${{ needs.browser-tests.result }}
           SKIP_BROWSER: ${{ needs.changes.outputs.skip-browser }}
@@ -351,6 +364,7 @@ jobs:
           }
           require_check "$MACOS" "$SKIP_MACOS"
           require_check "$WINDOWS" "$SKIP_WINDOWS"
+          require_check "$WINDOWS_NATIVE" "$SKIP_WINDOWS_NATIVE"
           require_check "$PLATFORMS" "$SKIP_BROWSER"
           require_check "$TESTS" "$SKIP_BROWSER"
           require_check "$UPDATER" "$SKIP_UPDATER"

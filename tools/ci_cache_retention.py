@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Report older Linux Rust caches only after a successful main build used their replacement."""
+"""Report older Rust dependency caches only after a successful main build used their replacement."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from datetime import datetime
 REPOSITORY = "obliqueco/elaris"
 GIB = 1024**3
 JOBS = {
+    "windows / Windows x64": "windows-x64-windows-Windows_NT-x64",
+    "macos / macOS validation": "bridge-macos-macos-Darwin-arm64",
     "Check (ubuntu-26.04)": "check-Linux-x64",
     "Check (ubuntu-26.04-arm)": "check-Linux-arm64",
     "Browser tests": "browser-tests-Linux-x64",

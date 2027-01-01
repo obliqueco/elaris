@@ -136,8 +136,8 @@ class RustPathCacheTests(unittest.TestCase):
         github = Path(__file__).resolve().parents[2] / ".github"
         action = (github / "actions/rust-path-cache/action.yml").read_text()
         self.assertIn("github.event_name != 'workflow_dispatch' && github.run_attempt == '1'", action)
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'\n      uses: actions/cache@", action)
-        self.assertIn("github.event_name == 'pull_request'\n      uses: actions/cache/restore@", action)
+        self.assertIn("inputs.restore-only != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'\n      uses: actions/cache@", action)
+        self.assertIn("github.event_name == 'pull_request' || inputs.restore-only == 'true')\n      uses: actions/cache/restore@", action)
         self.assertNotIn("restore-keys:", action)
         workflow = (github / "workflows/ci.yml").read_text()
         for job, command in (("check", "cargo check --locked"), ("browser-tests", "cargo test --locked")):

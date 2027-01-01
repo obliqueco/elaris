@@ -1,5 +1,9 @@
 name: Reuse checked-in Rust dependencies
 description: Supplement rust-cache's registry dependencies with exact builds of the UI framework and path patches.
+inputs:
+  restore-only:
+    description: Leave cache publication to the parallel UI job
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -8,13 +12,13 @@ runs:
       shell: bash
       run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/ci_rust_cache.py prepare >> "$GITHUB_OUTPUT"
     - id: main
-      if: steps.inputs.outputs.key && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      if: steps.inputs.outputs.key && inputs.restore-only != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
       uses: actions/cache@v4
       with:
         key: ${{ steps.inputs.outputs.key }}
         path: ${{ steps.inputs.outputs.paths }}
     - id: pr
-      if: steps.inputs.outputs.key && github.event_name == 'pull_request'
+      if: steps.inputs.outputs.key && (github.event_name == 'pull_request' || inputs.restore-only == 'true')
       uses: actions/cache/restore@v4
       with:
         key: ${{ steps.inputs.outputs.key }}

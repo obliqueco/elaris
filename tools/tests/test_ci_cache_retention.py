@@ -23,6 +23,18 @@ HIT = f'2027-01-01T03:00:15.223Z Restored from cache key "{NEW["key"]}" full mat
 
 
 class CacheRetentionTests(unittest.TestCase):
+    def test_each_platform_prunes_only_its_own_verified_dependencies(self) -> None:
+        for job, family in (("windows / Windows x64", "windows-x64-windows-Windows_NT-x64"),
+                            ("macos / macOS validation", "bridge-macos-macos-Darwin-arm64")):
+            prefix = f"v0-rust-{family}-12345678-"
+            old = {**OLD, "key": prefix + "00000000"}
+            new = {**NEW, "key": prefix + "11111111"}
+            caches = [old, new, {**OLD, "id": 15}, {**NEW, "id": 16}]
+            with patch.object(retention, "api", return_value=HIT.replace(NEW["key"].encode(), new["key"].encode())):
+                self.assertEqual(retention.candidates(caches, {**JOB, "name": job}), [(old, new)])
+                self.assertEqual(retention.candidates(caches, {**JOB, "name": "windows-native / Windows x64"}), [])
+                self.assertEqual(retention.candidates(caches, JOB), [])
+
     def test_only_older_matching_main_entries_are_candidates(self) -> None:
         others = [
             {**OLD, "id": 12, "version": "other"},
