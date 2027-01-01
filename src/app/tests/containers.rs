@@ -1749,8 +1749,9 @@ fn reselecting_the_container_preserves_open_page_dialogs() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
     let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
+    let personal = lease.create_container("Personal", "green").unwrap();
     let work = lease.create_container("Work", "blue").unwrap();
-    let (mut state, fake, first, second) = tabs_to_reload(work);
+    let (mut state, fake, first, second) = tabs_to_reload(personal);
     let prompt = |state: &mut AppState, tab| {
         state
             .browser
@@ -1760,12 +1761,46 @@ fn reselecting_the_container_preserves_open_page_dialogs() {
                 request_id: 7,
                 kind: PageDialogKind::Prompt,
                 message: "Name".into(),
-                default_text: "Draft".into(),
+                default_text: String::new(),
             })));
     };
     prompt(&mut state, second);
-    reselect_container(&mut state, work);
+    let tab = state.browser.tab_mut(second).unwrap();
+    let dialog = tab.page_dialog.as_mut().unwrap();
+    dialog.response.replace_text("Draft");
+    let mut tx = Tx::default();
+    let space = state.browser.active_space();
+    state.open_space_editor(Some(space), &mut tx);
+    let editor = state.spaces_ui.editor.as_mut().unwrap();
+    editor.name.replace_text("Office");
+    state.pick_space_icon(Some("folder"));
+    state.pick_space_container(work);
+    state.save_space_editor(&mut tx);
+    state.answer_space_reload(true, &mut tx);
+    let editor = state.spaces_ui.editor.as_ref().unwrap();
+    assert_eq!(
+        editor.error.as_deref(),
+        Some("Could not reload the tabs in this Space.")
+    );
+    assert!(editor.confirm.is_none());
+    assert_eq!(editor.name.text, "Office");
+    assert_eq!(editor.icon.as_deref(), Some("folder"));
+    assert_eq!(editor.container, work);
+    assert_eq!(state.browser.space_container(), Some(personal));
+    assert_ne!(state.browser.spaces().get(space).unwrap().name, "Office");
     assert!(state.closing_tabs.is_empty());
+
+    state.save_space_editor(&mut tx);
+    assert!(state.spaces_ui.editor.as_ref().unwrap().error.is_none());
+    state.answer_space_reload(false, &mut tx);
+    assert!(state.spaces_ui.editor.is_none());
+    assert_eq!(state.browser.space_container(), Some(work));
+    let saved = state.browser.spaces().get(space).unwrap();
+    assert_eq!(saved.name, "Office");
+    assert_eq!(saved.icon.as_deref(), Some("folder"));
+    let tab = state.browser.tab(second).unwrap();
+    let dialog = tab.page_dialog.as_ref().unwrap();
+    assert_eq!(dialog.response.text, "Draft");
     assert!(
         !fake
             .commands

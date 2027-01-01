@@ -20,6 +20,7 @@ use crate::tab::{Tab, TabSection};
 use crate::ui::theme;
 
 const CANNOT_OPEN: &str = "This profile is unavailable. Choose another Space.";
+const CANNOT_RELOAD: &str = "Could not reload the tabs in this Space.";
 
 /// What the Space editor asks before it acts.
 pub(crate) enum SpaceConfirm {
@@ -584,18 +585,22 @@ impl AppState {
                 }
                 if !tabs.is_empty() && reload.is_none() {
                     self.dismiss_space_picker();
-                    self.spaces_ui.editor.as_mut().unwrap().confirm = Some(SpaceConfirm::Reload);
+                    let editor = self.spaces_ui.editor.as_mut().unwrap();
+                    editor.error = None;
+                    editor.confirm = Some(SpaceConfirm::Reload);
                     return Ok(());
                 }
                 if reload == Some(true) && !tabs.is_empty() {
-                    self.begin_close(
+                    self.begin_close_in(
                         tabs,
                         CloseAction::SpaceProfile {
                             edit: Box::new(edit),
                             target,
                             source,
                         },
-                    );
+                        None,
+                    )
+                    .ok_or(CANNOT_RELOAD)?;
                 } else {
                     self.commit_space_edit(edit, target, None)?;
                 }
@@ -784,7 +789,7 @@ impl AppState {
         if let Some(approved) = approved {
             let Some(copies) = self.browser.reopen_space_tabs(edit.id, site, approved) else {
                 self.rollback_space_site(target, profile)?;
-                return Err("Could not reload the tabs in this Space.".into());
+                return Err(CANNOT_RELOAD.into());
             };
             self.rebind_reloaded_tabs(&copies);
         } else {
