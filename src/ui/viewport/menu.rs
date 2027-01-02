@@ -352,7 +352,7 @@ fn nav_button(
         .role("button")
         .label(label)
         .command_hint(command)
-        .w(width)
+        .min_w(width)
         .grow(1.0)
         .h(theme::MENU_NAV_HEIGHT)
         .gap(theme::MENU_ICON_GAP)
