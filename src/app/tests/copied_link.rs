@@ -74,7 +74,8 @@ fn a_copied_link_is_first_in_an_empty_field_and_second_on_a_page() {
 
 #[test]
 fn the_clipboard_is_only_used_where_it_may_be_and_has_something_to_offer() {
-    let cases: [(&str, fn(&mut AppState)); 4] = [
+    type Change = fn(&mut AppState);
+    let cases: [(&str, Change); 4] = [
         (COPIED, |state| state.settings.suggest_copied_links = false),
         (COPIED, |state| state.browser.private = true),
         (PAGE, |_| {}),
