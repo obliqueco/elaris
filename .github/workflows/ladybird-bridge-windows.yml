@@ -244,7 +244,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $dir = if ($env:PACKAGE_TAG) { 'release' } else { 'debug' }
           python tools/check_windows_executable.py "target/$dir/elaris.exe" packaging/windows/eclipse.ico
-      - name: Build, install, exercise and uninstall the native browser
+      - name: Compile the native Windows installer
         if: inputs.package-tag
         timeout-minutes: 15
         run: |

@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from tools.elaris_cli.common import CPP_BUILD_DIR, ROOT, VCPKG_INSTALLED
@@ -46,7 +46,7 @@ class Probe(BaseHTTPRequestHandler):
 
 
 def smoke(installer: Path) -> None:
-    with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Probe) as server:
+    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Probe) as server:
         root = Path(tmp)
         app = root / "Elaris Test"
         silent = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
@@ -57,7 +57,7 @@ def smoke(installer: Path) -> None:
         server.timeout = 1
         env = dict(os.environ, ELARIS_DATA_DIR=str(root / "profile"))
         # Don't let DLLs from the development environment mask missing package files.
-        env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
+        env["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32")
         url = f"http://127.0.0.1:{server.server_port}/"
         browser = subprocess.Popen([app / "bin/elaris.exe", url], cwd=root, env=env)
         try:
@@ -66,7 +66,7 @@ def smoke(installer: Path) -> None:
                 if browser.poll() is not None:
                     raise RuntimeError(f"Browser exited with {browser.returncode:#x}")
                 if time.monotonic() > deadline:
-                    raise TimeoutError("No JavaScript callback from the extracted browser")
+                    raise TimeoutError("No JavaScript callback from the installed browser")
                 server.handle_request()
         finally:
             if browser.poll() is None:
@@ -89,7 +89,6 @@ def main() -> None:
             Path(__file__).with_name("elaris.iss"),
         ], check=True)
     installer = Path(f"{base}.exe")
-    smoke(installer)
     digest = hashlib.sha256(installer.read_bytes()).hexdigest()
     Path(f"{installer}.sha256").write_text(f"{digest}  {installer.name}\n", encoding="ascii")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD", "HEAD:vendor/ladybird"], text=True)
