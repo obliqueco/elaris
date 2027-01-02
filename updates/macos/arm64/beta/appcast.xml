@@ -5,16 +5,16 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Elaris</title>
         <sparkle:bundleIdentifier>org.elarisbrowser.Elaris</sparkle:bundleIdentifier>
         <item>
-            <title>0.4.0</title>
-            <pubDate>Mon, 28 Dec 2026 19:55:09 +0000</pubDate>
-            <sparkle:version>5.0.99</sparkle:version>
-            <sparkle:shortVersionString>0.4.0</sparkle:shortVersionString>
+            <title>0.5.0</title>
+            <pubDate>Sat, 02 Jan 2027 10:15:21 +0000</pubDate>
+            <sparkle:version>6.0.99</sparkle:version>
+            <sparkle:shortVersionString>0.5.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/obliqueco/elaris/releases/download/v0.4.0/Elaris-0.4.0-macos-arm64.dmg" length="124662739" type="application/octet-stream" sparkle:edSignature="ZaQINLoGss7lpJpSAjX8LKNxWZtoY/4jpHA0j+U7RVjpdhPXZbw00HaG/AoKME0vfFmnC0JE6utVpAB47B3CBQ=="></enclosure>
+            <enclosure url="https://github.com/obliqueco/elaris/releases/download/v0.5.0/Elaris-0.5.0-macos-arm64.dmg" length="131079251" type="application/octet-stream" sparkle:edSignature="wrn7yfX/6WvmxNBZcJZ0KNWbbX0Gmxgw8HhSyqtyV/ZoHFcwS45txfhx6GnOVKDpXEejcqmTGvPRO4/wECINBQ=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: lO+73fSYrd9/m8/no1FXRmJ2dBZIUnEeOEx0TAutGbaVgmDRe91qQJsK8vHr+QrVdlisYeIpqtJ4nEtyDOYEDg==
+edSignature: ke7PgpmzzZESJM/iixwkJsG4mnV55lmwFS5wgUnPt/KXTalIRwkQ/HXpsEnvYfti2vzXI6/NTPBf/HIs2wsyCQ==
 length: 1220
 -->
