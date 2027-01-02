@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::bookmarks::MAX_BOOKMARK_SCOPE_RESULTS;
+use super::copied_link::copied_link;
 use super::*;
 use elaris_core::context::ProfileId;
 
@@ -722,6 +723,16 @@ fn only_a_single_plain_web_address_counts_as_a_copied_link() {
     ] {
         assert_eq!(copied_link(text), None, "{text:?}");
     }
+}
+
+#[test]
+fn a_failed_clipboard_read_is_tried_again_except_on_macos() {
+    let mut copied = CopiedLink::default();
+    assert_eq!(copied.finish_read(Some(1), Some("notes")), Some(None));
+    assert_eq!(copied.answer_unchanged(Some(1)), Some(None));
+    assert_eq!(copied.finish_read(Some(1), None), Some(None));
+    let remembered = cfg!(target_os = "macos").then_some(None);
+    assert_eq!(copied.answer_unchanged(Some(1)), remembered);
 }
 
 #[test]

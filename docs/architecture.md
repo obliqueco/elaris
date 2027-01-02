@@ -290,7 +290,8 @@ bookmarked or opened, and no server is asked.
 With `suggest_copied_links` on, `app::poll` reads the clipboard once each time the omnibox opens or
 its window regains focus, outside private windows. Only an `http` or `https` link is kept, and it is
 offered below the row Enter opens until something is typed. Where the system counts clipboard
-changes, an unchanged clipboard is not read again.
+changes, an unchanged clipboard is not read again. A failed read is tried again the next time, except
+on macOS, where the user may have refused it.
 
 An all-time history clear resets automatic suggestions for that profile. Bookmarks saved
 before the clear remain available in Bookmarks and explicit bookmark search, but no longer

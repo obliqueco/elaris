@@ -491,13 +491,13 @@ impl super::AppState {
         tx.read_clipboard_format(
             "text/plain;charset=utf-8",
             move |state: &mut Self, data, tx| {
-                let url = data
-                    .and_then(|data| String::from_utf8(data).ok())
-                    .and_then(|text| omnibox::copied_link(&text));
-                if !state.omnibox.copied.finish_read(revision, url.as_deref()) {
+                let text = data.and_then(|data| String::from_utf8(data).ok());
+                let Some(url) = state.omnibox.copied.finish_read(revision, text.as_deref()) else {
                     tx.live_only();
                     tx.request_poll();
-                } else if !state.take_copied_link(url, tx) {
+                    return;
+                };
+                if !state.take_copied_link(url, tx) {
                     tx.live_only();
                 }
             },

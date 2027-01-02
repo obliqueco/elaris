@@ -52,17 +52,26 @@ impl CopiedLink {
         self.reading = true;
     }
 
-    /// Ends the read started at `revision` and reports whether its answer is still the one wanted.
-    pub(crate) fn finish_read(&mut self, revision: Option<u64>, url: Option<&str>) -> bool {
+    /// Ends the read started at `revision` and answers from its `text`, unless another is wanted.
+    /// A failed read is not remembered, so the next one tries again. On macOS it is: the user may
+    /// have refused it, and trying again would ask them again.
+    pub(crate) fn finish_read(
+        &mut self,
+        revision: Option<u64>,
+        text: Option<&str>,
+    ) -> Option<Option<String>> {
         self.reading = false;
-        self.last = revision.map(|revision| (revision, url.map(str::to_owned)));
-        !self.wanted
+        let url = text.and_then(copied_link);
+        self.last = revision
+            .filter(|_| text.is_some() || cfg!(target_os = "macos"))
+            .map(|revision| (revision, url.clone()));
+        (!self.wanted).then_some(url)
     }
 }
 
 /// The address in `text` when it is one web link and nothing else. A link that carries a user name
 /// or password is left out, as its row would show them.
-pub(crate) fn copied_link(text: &str) -> Option<String> {
+pub(super) fn copied_link(text: &str) -> Option<String> {
     let text = text.trim();
     if text.len() > MAX_LENGTH || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;

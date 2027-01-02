@@ -10,7 +10,7 @@ mod copied_link;
 mod editor;
 pub(crate) use addresses::{Navigation, compact_address, destination_for_input, editing_address};
 pub(crate) use bookmarks::{BookmarkHint, BookmarkPath, bookmark_suggestions};
-pub(crate) use copied_link::{CopiedLink, add_copied_link, copied_link};
+pub(crate) use copied_link::{CopiedLink, add_copied_link};
 pub(crate) use editor::{Completion, Mode, Scope, State};
 
 use crate::shortcuts::{self, Shortcut};
