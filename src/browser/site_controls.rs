@@ -230,14 +230,9 @@ impl SiteControlPresentation {
                                 .collect::<Vec<_>>()
                         })
                         .or_else(|| {
-                            // An Elaris page has no web view whose buttons to show, so it names the
-                            // installed extensions, which a website runs, and the manager is always
-                            // there to add one.
-                            let internal = state
-                                .browser
-                                .active_tab()
-                                .is_some_and(|tab| tab.is_internal());
-                            (internal && state.extensions_manageable()).then(|| {
+                            // Native pages and websites awaiting their first button list can
+                            // show installed extensions, but cannot dispatch a view action yet.
+                            state.extensions_manageable().then(|| {
                                 state
                                     .extensions_page
                                     .list
