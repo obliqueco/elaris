@@ -66,6 +66,11 @@ pub(crate) fn dock(
     } else {
         cell_width(spaces.len(), room)
     };
+    let height = if cfg!(elaris_ui = "macos") {
+        theme::COMPACT_PILL_HEIGHT
+    } else {
+        theme::ICON_BUTTON
+    };
     let accent = theme.window_accent_ink();
     let ui = &state.spaces_ui;
     let motion = if ui.swiping() || reduced {
@@ -98,9 +103,8 @@ pub(crate) fn dock(
                 .position_in_set(at + 1, spaces.len())
                 .focusable(true)
                 .hover_group()
-                .w(width)
-                .h(theme::ICON_BUTTON)
-                .radius(width.min(theme::ICON_BUTTON) / 2.0)
+                .size(width, height)
+                .radius(width.min(height) / 2.0)
                 .center()
                 .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
                 .continuous_corners()
@@ -117,7 +121,6 @@ pub(crate) fn dock(
         );
     }
     let content = if cfg!(elaris_ui = "macos") {
-        let height = theme::ICON_BUTTON;
         let pill_width = (width * spaces.len() as f32 + 16.0).min(room);
         let pill = el()
             .key("space-pill")

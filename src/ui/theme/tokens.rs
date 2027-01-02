@@ -726,6 +726,11 @@ pub(crate) const VIEWPORT_RADIUS: f32 = (WINDOW_RADIUS - VIEWPORT_INSET).max(0.0
 pub(crate) const VIEWPORT_BADGE_INSET: f32 = space::S3;
 
 pub(crate) const SIDEBAR_FOOT_PADDING: f32 = space::S1;
+pub(crate) const SPACE_CELL_MAX: f32 = if cfg!(elaris_ui = "macos") {
+    24.0
+} else {
+    ICON_BUTTON
+};
 pub(crate) const SPACE_DOT_SQUEEZED: f32 = 6.0;
 pub(crate) const SPACE_DOT_OPEN: f32 = 8.0;
 pub(crate) const SPACE_DOT_PITCH: f32 = 14.0;
