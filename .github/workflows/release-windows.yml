@@ -1,0 +1,38 @@
+name: Experimental Windows package
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing Elaris version tag (vX.Y.Z)
+        required: true
+        type: string
+  push:
+    branches: ['build/windows-v*']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package:
+    uses: ./.github/workflows/ladybird-bridge-windows.yml
+    with:
+      native: true
+      package-tag: ${{ inputs.tag || github.ref_name }}
+
+  verify:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: Elaris-windows-x64
+          path: dist
+      - name: Install Elaris, load a local page and uninstall
+        run: |
+          python -c "from pathlib import Path; from tools.package_windows import smoke; installer, = Path('dist').glob('*.exe'); smoke(installer.resolve())"
