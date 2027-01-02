@@ -6,7 +6,9 @@ use super::*;
 use crate::omnibox::{Action, Glyph, Mode};
 use crate::ui::theme::WINDOW_MIN_SIZE;
 use elaris_core::settings::TabLayout;
-use elaris_ui::{Runtime, clipboard::MemoryClipboard};
+use elaris_ui::{ClipboardOffer, Runtime, clipboard::MemoryClipboard};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const PAGE: &str = "https://example.com/article";
 const COPIED: &str = "https://copied.example/post";
@@ -76,18 +78,35 @@ fn a_copied_link_is_first_in_an_empty_field_and_second_on_a_page() {
 fn the_clipboard_is_only_used_where_it_may_be_and_has_something_to_offer() {
     type Change = fn(&mut AppState);
     let bare = "http://example.com";
-    let cases: [(&str, &str, Change); 5] = [
-        (PAGE, COPIED, |state| state.set_suggest_copied_links(false)),
-        (PAGE, COPIED, |state| state.browser.private = true),
-        (PAGE, PAGE, |_| {}),
-        (bare, bare, |_| {}),
-        (PAGE, "hunter2", |_| {}),
+    let cases: [(&str, &str, Change, bool); 5] = [
+        (
+            PAGE,
+            COPIED,
+            |state| state.set_suggest_copied_links(false),
+            false,
+        ),
+        (PAGE, COPIED, |state| state.browser.private = true, false),
+        (PAGE, PAGE, |_| {}, true),
+        (bare, bare, |_| {}, true),
+        (PAGE, "hunter2", |_| {}, true),
     ];
-    for (index, (page, text, change)) in cases.into_iter().enumerate() {
-        let (mut runtime, _) = window(AppState::new(Some(page)), text, (960.0, 540.0));
+    for (index, (page, text, change, may_read)) in cases.into_iter().enumerate() {
+        let (mut runtime, clipboard) = window(AppState::new(Some(page)), "", (960.0, 540.0));
         change(&mut runtime.state);
+        let read = Arc::new(AtomicBool::new(false));
+        let reading = Arc::clone(&read);
+        clipboard.set_offer(ClipboardOffer::new().mime_lazy(
+            "text/plain;charset=utf-8",
+            move || {
+                reading.store(true, Ordering::Relaxed);
+                Some(text.into())
+            },
+        ));
+        // Putting the text there reads it too.
+        read.store(false, Ordering::Relaxed);
         open(&mut runtime, Mode::Current);
         assert_eq!(offered(&runtime), None, "case {index}");
+        assert_eq!(read.load(Ordering::Relaxed), may_read, "case {index}");
     }
 }
 
