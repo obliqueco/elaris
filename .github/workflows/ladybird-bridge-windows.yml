@@ -6,6 +6,9 @@ on:
       native:
         type: boolean
         required: true
+      package-tag:
+        type: string
+        default: ''
       reuse-link:
         type: boolean
         default: false
@@ -34,6 +37,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check out the requested release sources
+        if: inputs.package-tag
+        shell: bash
+        env:
+          TAG: ${{ inputs.package-tag }}
+        run: |
+          tag=${TAG#build/windows-}
+          [[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          cp tools/package_windows.py packaging/windows/elaris.iss "$RUNNER_TEMP/"
+          git fetch --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+          git checkout --detach "refs/tags/$tag"
+          test "$tag" = "v$(python -c 'from tools.elaris_cli.version import application_version; print(application_version())')"
+          python -c 'from tools.elaris_cli.release_engine import _prepare_preload; _prepare_preload()'
+          mkdir -p build/cpp-ladybird
+          printf 'LADYBIRD_BASELINE_CPU_TARGET:BOOL=ON\nHSTS_PRELOAD_PATH:PATH=%s/build/release-engine-inputs\n' \
+            "$(cygpath -m "$GITHUB_WORKSPACE")" > build/cpp-ladybird/CMakeCache.txt
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.98.0
@@ -216,12 +235,32 @@ jobs:
       - name: Link Elaris with Ladybird and verify the release icon
         if: inputs.native
         env:
+          PACKAGE_TAG: ${{ inputs.package-tag }}
           ELARIS_CHANNEL: stable
           ELARIS_LADYBIRD_LIB_DIR: ${{ github.workspace }}\build\cpp-ladybird\lib
         run: |
-          cargo build --locked --bin elaris --features ladybird-bridge
+          $cargoProfile = if ($env:PACKAGE_TAG) { 'release' } else { 'dev' }
+          cargo build --locked --profile $cargoProfile --bin elaris --features ladybird-bridge
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python tools/check_windows_executable.py target/debug/elaris.exe packaging/windows/eclipse.ico
+          $dir = if ($env:PACKAGE_TAG) { 'release' } else { 'debug' }
+          python tools/check_windows_executable.py "target/$dir/elaris.exe" packaging/windows/eclipse.ico
+      - name: Build, install, exercise and uninstall the native browser
+        if: inputs.package-tag
+        timeout-minutes: 15
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.4.3 -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $env:PYTHONPATH = $env:GITHUB_WORKSPACE
+          python "$env:RUNNER_TEMP/package_windows.py"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.package-tag
+        with:
+          name: Elaris-windows-x64
+          path: dist/Elaris-*-windows-x64.*
+          if-no-files-found: error
+          retention-days: 14
       - name: Report Windows compiler cache and check available space
         id: space
         if: steps.ccache.outputs.enabled == 'true'

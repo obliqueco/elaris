@@ -1,0 +1,22 @@
+name: Experimental Windows package
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing Elaris version tag (vX.Y.Z)
+        required: true
+        type: string
+  push:
+    branches: ['build/windows-v*']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package:
+    uses: ./.github/workflows/ladybird-bridge-windows.yml
+    with:
+      native: true
+      package-tag: ${{ inputs.tag || github.ref_name }}
