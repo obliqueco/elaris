@@ -680,6 +680,21 @@ fn link_settings_keep_the_old_behaviour_by_default_and_round_trip() {
 }
 
 #[test]
+fn copied_links_are_not_suggested_by_default_and_the_choice_round_trips() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    for text in ["", DEFAULT_CONFIG] {
+        assert!(!parse(text).unwrap().settings.suggest_copied_links);
+    }
+    for enabled in [true, false] {
+        write_change(&path, &SettingsChange::SuggestCopiedLinks(enabled)).unwrap();
+        let result = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(result.issues.is_empty(), "{:?}", result.issues);
+        assert_eq!(result.settings.suggest_copied_links, enabled);
+    }
+}
+
+#[test]
 fn pinned_tab_settings_default_like_zen_and_round_trip() {
     let directory = std::env::temp_dir().join(format!(
         "elaris-config-pinned-{}-{}",

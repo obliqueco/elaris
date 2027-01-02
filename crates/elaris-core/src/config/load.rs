@@ -750,6 +750,9 @@ fn read(document: &DocumentMut) -> ConfigLoad {
     }
     settings.custom_search_engines = parse_search_engines(document, &mut issues);
     load_search_keywords(document, &mut settings, &mut issues);
+    if let Some(value) = bool_value(document, "search", "suggest_copied_links", &mut issues) {
+        settings.suggest_copied_links = value;
+    }
     if let Some(value) = string_value(document, "search", "engine", &mut issues) {
         let custom = &settings.custom_search_engines;
         settings.search_engine =

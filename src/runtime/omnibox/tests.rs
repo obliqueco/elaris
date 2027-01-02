@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::bookmarks::MAX_BOOKMARK_SCOPE_RESULTS;
+use super::copied_link::copied_link;
 use super::*;
 use elaris_core::context::ProfileId;
 
@@ -695,4 +696,70 @@ fn ui_bookmark_timings() {
             samples[50], samples[95]
         );
     }
+}
+
+#[test]
+fn only_a_single_plain_web_address_counts_as_a_copied_link() {
+    for (text, url) in [
+        ("https://example.com/a?b=c#d", "https://example.com/a?b=c#d"),
+        ("  http://example.com\n", "http://example.com/"),
+        ("http://localhost:3000/", "http://localhost:3000/"),
+    ] {
+        assert_eq!(copied_link(text).as_deref(), Some(url), "{text:?}");
+    }
+    let long = format!("https://example.com/{}", "a".repeat(2048));
+    for text in [
+        "",
+        "hunter2",
+        "example.com",
+        "see https://example.com",
+        "https://example.com https://example.org",
+        "https://example.com/a\nb",
+        "https://user:secret@example.com/",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "elaris://settings",
+        long.as_str(),
+    ] {
+        assert_eq!(copied_link(text), None, "{text:?}");
+    }
+}
+
+#[test]
+fn a_failed_clipboard_read_is_tried_again_except_on_macos() {
+    let mut copied = CopiedLink::default();
+    assert_eq!(copied.finish_read(Some(1), Some("notes")), Some(None));
+    assert_eq!(copied.answer_unchanged(Some(1)), Some(None));
+    assert_eq!(copied.finish_read(Some(1), None), Some(None));
+    let remembered = cfg!(target_os = "macos").then_some(None);
+    assert_eq!(copied.answer_unchanged(Some(1)), remembered);
+}
+
+#[test]
+fn a_copied_link_follows_the_row_enter_opens_and_replaces_its_duplicate() {
+    let row = |url: &str| Suggestion {
+        section: Section::Navigate,
+        title: format!("Open {url}"),
+        detail: String::new(),
+        glyph: Glyph::Page,
+        action: Action::Navigate(url.to_owned()),
+    };
+    let mut rows = Vec::new();
+    add_copied_link(&mut rows, "https://copied.example/");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].title, "Open copied link");
+    assert_eq!(
+        rows[0].action,
+        Action::Navigate("https://copied.example/".into())
+    );
+
+    let mut rows: Vec<_> = (0..MAX_SUGGESTIONS)
+        .map(|index| row(&format!("https://{index}.example/")))
+        .collect();
+    add_copied_link(&mut rows, "https://3.example/");
+    assert_eq!(rows.len(), MAX_SUGGESTIONS);
+    assert_eq!(rows[0].title, "Open https://0.example/");
+    assert_eq!(rows[1].glyph, Glyph::Link);
+    let opens = Action::Navigate("https://3.example/".into());
+    assert_eq!(rows.iter().filter(|row| row.action == opens).count(), 1);
 }

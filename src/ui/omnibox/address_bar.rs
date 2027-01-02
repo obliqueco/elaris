@@ -305,11 +305,16 @@ pub(in crate::ui) fn address_bar(
                     .active_tab()
                     .and_then(crate::tab::Tab::display_address)
                     .is_some_and(|url| crate::omnibox::editing_address(url) == input.text)));
-    let suggestions = if initial {
-        &[][..]
+    // Until something is typed, only a copied link shows, with what Enter opens above it.
+    let shown = if initial {
+        suggestions
+            .iter()
+            .position(|entry| entry.glyph == crate::omnibox::Glyph::Link)
+            .map_or(0, |index| index + 1)
     } else {
-        suggestions.as_ref()
+        suggestions.len()
     };
+    let suggestions = &suggestions[..shown];
     let bounds = cx.window_layout("toolbar-address-bar");
     let hangs = bounds.is_some() && (!suggestions.is_empty() || state.address_error.is_some());
     let prefix = leading(state, theme, reduced).or_else(|| {
@@ -317,12 +322,14 @@ pub(in crate::ui) fn address_bar(
             let glyph = suggestions
                 .first()
                 .filter(|entry| {
-                    matches!(
-                        entry.action,
-                        crate::omnibox::Action::SwitchTab(_)
-                            | crate::omnibox::Action::Navigate(_)
-                            | crate::omnibox::Action::VisitRecent(_)
-                    )
+                    !initial
+                        && entry.glyph != crate::omnibox::Glyph::Link
+                        && matches!(
+                            entry.action,
+                            crate::omnibox::Action::SwitchTab(_)
+                                | crate::omnibox::Action::Navigate(_)
+                                | crate::omnibox::Action::VisitRecent(_)
+                        )
                 })
                 .map_or_else(
                     || elaris_ui::icon(&crate::ui::icons::SEARCH, theme::ICON).color(theme.icon),

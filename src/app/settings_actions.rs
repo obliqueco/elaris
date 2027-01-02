@@ -538,6 +538,13 @@ impl super::AppState {
         }
     }
 
+    pub(crate) fn set_suggest_copied_links(&mut self, enabled: bool) {
+        if self.settings.suggest_copied_links != enabled {
+            self.settings.suggest_copied_links = enabled;
+            self.save_setting(SettingsChange::SuggestCopiedLinks(enabled));
+        }
+    }
+
     pub(crate) fn set_switch_to_link_tabs(&mut self, enabled: bool) {
         if self.settings.switch_to_link_tabs != enabled {
             self.settings.switch_to_link_tabs = enabled;

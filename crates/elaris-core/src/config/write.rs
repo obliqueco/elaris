@@ -648,6 +648,9 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
             ("split_view", "max_panes", (*value).clamp(2, 64).to_string())
         }
         SettingsChange::SearchEngine(key) => ("search", "engine", key.clone()),
+        SettingsChange::SuggestCopiedLinks(value) => {
+            ("search", "suggest_copied_links", value.to_string())
+        }
         SettingsChange::DownloadDirectory(value) => (
             "downloads",
             "directory",
@@ -731,6 +734,7 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         || key == "confirm_folder_delete"
         || key == "show_space_name"
         || key == "switch_to_link_tabs"
+        || key == "suggest_copied_links"
     {
         Value::from(value == "true")
     } else if matches!(

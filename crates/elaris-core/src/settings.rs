@@ -983,6 +983,8 @@ pub struct Settings {
     /// Keywords the user gave the built-in providers, by config key, from `[search.keywords]`.
     /// `None` turns one off; providers not listed keep their defaults.
     pub built_in_keywords: BTreeMap<String, Option<String>>,
+    /// The address bar and new-tab search offer to open a web link the user copied.
+    pub suggest_copied_links: bool,
     pub download_directory: DownloadDirectory,
     pub ask_download_location: bool,
     pub hide_idle_downloads_button: bool,
@@ -1072,6 +1074,7 @@ impl Default for Settings {
             search_engine: SearchEngine::Google,
             custom_search_engines: Vec::new(),
             built_in_keywords: BTreeMap::new(),
+            suggest_copied_links: false,
             download_directory: DownloadDirectory::Default,
             ask_download_location: false,
             hide_idle_downloads_button: false,
@@ -1403,6 +1406,7 @@ pub enum SettingsChange {
     SearchEngines(Vec<CustomSearchEngine>),
     /// The keyword of the provider with this config key, or `None` to turn it off.
     SearchKeyword(String, Option<String>),
+    SuggestCopiedLinks(bool),
     /// The whole `[keybindings]` table.
     KeyBindings(crate::keybindings::KeyBindings),
     DownloadDirectory(DownloadDirectory),

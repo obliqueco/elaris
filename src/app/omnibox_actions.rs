@@ -24,9 +24,9 @@ mod search_tests;
 const HISTORY_SEARCH_LIMIT: usize = 100;
 
 /// Everything the omnibox suggestions were computed from. Building it is cheap: mostly
-/// revision counters and booleans, with only the query, the inline completion and the search
-/// engine label as small strings. The cache in [`AppState::suggestions`] compares these, so
-/// a frame that changed none of them reuses its result.
+/// revision counters and booleans, with only the query, the inline completion, the search
+/// engine label and the copied link as small strings. The cache in [`AppState::suggestions`]
+/// compares these, so a frame that changed none of them reuses its result.
 #[derive(PartialEq, Eq)]
 pub(crate) struct SuggestionCacheKey {
     query: String,
@@ -40,6 +40,7 @@ pub(crate) struct SuggestionCacheKey {
     sidebar_collapsed: bool,
     horizontal: bool,
     search_engine: String,
+    copied_link: Option<String>,
 }
 
 impl SuggestionCacheKey {
@@ -55,6 +56,7 @@ impl SuggestionCacheKey {
             profile: state.omnibox_profile(),
             sidebar_collapsed: false,
             search_engine: String::new(),
+            copied_link: None,
         };
         if matches!(key.scope, Scope::All | Scope::Engine) {
             key.search_engine = state.omnibox_engine_name();
@@ -62,6 +64,7 @@ impl SuggestionCacheKey {
         if key.scope == Scope::All {
             key.completion = state.omnibox.site().cloned();
             key.sidebar_collapsed = state.sidebar.collapsed;
+            key.copied_link = state.copied_link().map(str::to_owned);
         }
         if key.scope.searches_sites() {
             key.history_revision = state
@@ -441,7 +444,7 @@ impl super::AppState {
         if key.scope == Scope::Bookmarks {
             return omnibox::bookmark_suggestions(query, &tabs, &bookmarks, &history);
         }
-        omnibox::suggestions(
+        let mut suggestions = omnibox::suggestions(
             query,
             &tabs,
             &bookmarks,
@@ -449,7 +452,77 @@ impl super::AppState {
             key.completion.as_ref(),
             key.sidebar_collapsed,
             &key.search_engine,
-        )
+        );
+        if let Some(url) = &key.copied_link {
+            omnibox::add_copied_link(&mut suggestions, url);
+        }
+        suggestions
+    }
+
+    /// Whether the omnibox may look at the clipboard. A private window never does.
+    fn suggests_copied_links(&self) -> bool {
+        !self.browser.private
+            && self
+                .settings_of(self.omnibox_profile())
+                .suggest_copied_links
+    }
+
+    /// The copied link the suggestions offer. An address error takes its place.
+    fn copied_link(&self) -> Option<&str> {
+        self.omnibox
+            .copied_link()
+            .filter(|_| self.address_error.is_none() && self.suggests_copied_links())
+    }
+
+    /// Reads the clipboard once each time the omnibox opens or its window comes back. The answer
+    /// arrives on a later frame.
+    pub(super) fn poll_copied_link(&mut self, tx: &mut Tx) -> bool {
+        if !self.omnibox.wants_copied_link() || !self.suggests_copied_links() {
+            return false;
+        }
+        // Only a real window reads the system clipboard, which is the one this counts.
+        let revision = (self.workers_started && !elaris_ui::is_headless())
+            .then(elaris_ui::clipboard::revision)
+            .flatten();
+        if let Some(url) = self.omnibox.copied.answer_unchanged(revision) {
+            return self.take_copied_link(url, tx);
+        }
+        self.omnibox.copied.start_read();
+        tx.read_clipboard_format(
+            "text/plain;charset=utf-8",
+            move |state: &mut Self, data, tx| {
+                let text = data.and_then(|data| String::from_utf8(data).ok());
+                let Some(url) = state.omnibox.copied.finish_read(revision, text.as_deref()) else {
+                    tx.live_only();
+                    tx.request_poll();
+                    return;
+                };
+                if !state.take_copied_link(url, tx) {
+                    tx.live_only();
+                }
+            },
+        );
+        false
+    }
+
+    /// Offers `url` in place of the last copied link. A picked result stays picked wherever its row
+    /// ends up, and is let go if it was the link replaced.
+    fn take_copied_link(&mut self, url: Option<String>, tx: &mut Tx) -> bool {
+        let rows = self.suggestions();
+        if !self.omnibox.set_copied_link(url) {
+            return false;
+        }
+        if self.omnibox.selection_moved {
+            let row = rows.get(self.omnibox.selected).and_then(|picked| {
+                self.suggestions()
+                    .iter()
+                    .position(|row| row.action == picked.action)
+            });
+            self.omnibox.selected = row.unwrap_or(0);
+            self.omnibox.selection_moved = row.is_some();
+        }
+        tx.animated();
+        true
     }
 
     fn bookmark_hints(&self) -> Rc<[omnibox::BookmarkHint]> {
