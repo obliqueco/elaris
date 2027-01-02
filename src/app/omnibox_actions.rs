@@ -505,12 +505,24 @@ impl super::AppState {
         false
     }
 
+    /// Offers `url` in place of the last copied link. A picked result stays picked wherever its row
+    /// ends up, and is let go if it was the link replaced.
     fn take_copied_link(&mut self, url: Option<String>, tx: &mut Tx) -> bool {
-        let changed = self.omnibox.set_copied_link(url);
-        if changed {
-            tx.animated();
+        let rows = self.suggestions();
+        if !self.omnibox.set_copied_link(url) {
+            return false;
         }
-        changed
+        if self.omnibox.selection_moved {
+            let row = rows.get(self.omnibox.selected).and_then(|picked| {
+                self.suggestions()
+                    .iter()
+                    .position(|row| row.action == picked.action)
+            });
+            self.omnibox.selected = row.unwrap_or(0);
+            self.omnibox.selection_moved = row.is_some();
+        }
+        tx.animated();
+        true
     }
 
     fn bookmark_hints(&self) -> Rc<[omnibox::BookmarkHint]> {

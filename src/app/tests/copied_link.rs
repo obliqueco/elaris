@@ -5,6 +5,7 @@
 use super::*;
 use crate::omnibox::{Action, Glyph, Mode};
 use crate::ui::theme::WINDOW_MIN_SIZE;
+use elaris_core::bookmarks::BookmarkId;
 use elaris_core::settings::TabLayout;
 use elaris_ui::{ClipboardOffer, Runtime, clipboard::MemoryClipboard};
 use std::sync::Arc;
@@ -120,6 +121,41 @@ fn coming_back_to_the_window_offers_what_was_copied_meanwhile() {
     runtime.update(|state, tx| crate::app::on_window_focus(state, true, tx));
     settle_frames(&mut runtime);
     assert_eq!(offered(&runtime), Some((0, COPIED.to_owned())));
+}
+
+#[test]
+fn a_picked_result_stays_picked_unless_it_was_the_link_replaced() {
+    let saved = format!("{PAGE}/next");
+    // The row picked, what is copied next, and the row picked after that.
+    for (picked, text, kept) in [
+        (2, "https://other.example/", Some(2)),
+        (2, "notes", Some(1)),
+        (1, "https://other.example/", None),
+    ] {
+        let state = AppState::new(Some(PAGE));
+        state
+            .bookmarks()
+            .add_link(BookmarkId::BAR, "Next", &saved, 0)
+            .unwrap();
+        let (mut runtime, clipboard) = window(state, COPIED, (960.0, 540.0));
+        open(&mut runtime, Mode::Current);
+        let rows = runtime.state.suggestions();
+        assert_eq!(rows[1].glyph, Glyph::Link);
+        assert_eq!(rows[2].action, Action::VisitRecent(saved.clone()));
+        runtime.state.omnibox.move_selection(rows.len(), picked);
+
+        runtime.update(|state, tx| crate::app::on_window_focus(state, false, tx));
+        clipboard.set_text(text);
+        runtime.update(|state, tx| crate::app::on_window_focus(state, true, tx));
+        settle_frames(&mut runtime);
+
+        let omnibox = &runtime.state.omnibox;
+        assert_eq!(omnibox.selection_moved, kept.is_some(), "{picked} {text}");
+        assert_eq!(omnibox.selected, kept.unwrap_or(0), "{picked} {text}");
+        if let Some(row) = kept {
+            assert_eq!(runtime.state.suggestions()[row].action, rows[2].action);
+        }
+    }
 }
 
 #[test]

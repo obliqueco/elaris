@@ -161,18 +161,11 @@ impl State {
     }
 
     /// Takes what the clipboard held and reports whether that changed the link. A new row never
-    /// moves the ones under a result already picked, and a picked result is let go when the link
-    /// it may be is replaced.
+    /// moves the ones under a result already picked.
     pub(crate) fn set_copied_link(&mut self, url: Option<String>) -> bool {
-        if !self.open || self.copied.url == url {
+        let moves_picked = self.untouched() && self.selection_moved && self.copied.url.is_none();
+        if !self.open || self.copied.url == url || moves_picked {
             return false;
-        }
-        if self.untouched() && self.selection_moved {
-            if self.copied.url.is_none() {
-                return false;
-            }
-            self.selected = 0;
-            self.selection_moved = false;
         }
         self.copied.url = url;
         true
