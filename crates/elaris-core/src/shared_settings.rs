@@ -205,6 +205,7 @@ groups! {
         ; apart { sidebar_width, }
     }
     Search {
+        SuggestCopiedLinks => suggest_copied_links,
         ; apart { search_engine, custom_search_engines, built_in_keywords, }
     }
     Performance {

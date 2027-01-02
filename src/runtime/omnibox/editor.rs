@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Editing, scope changes, selection and inline completion lifetimes.
+use super::{CopiedLink, editing_address};
 use elaris_core::address::SearchEngineRef;
 use elaris_core::context::ProfileId;
 use elaris_ui::TextEdit;
@@ -64,6 +65,9 @@ pub(crate) struct State {
     pub(crate) selected: usize,
     pub(crate) selection_moved: bool,
     pub(crate) local_offer: Option<(crate::tab::TabId, u64, u64)>,
+    pub(crate) copied: CopiedLink,
+    /// The text the omnibox opened with: the page's address, or nothing.
+    opened: String,
     /// The keyword that led to [`Scope::Engine`], as it was typed.
     keyword: String,
     /// That keyword's engine, which stays the one searched if the keyword moves.
@@ -91,6 +95,8 @@ impl State {
             selected: 0,
             selection_moved: false,
             local_offer: None,
+            copied: CopiedLink::default(),
+            opened: String::new(),
             keyword: String::new(),
             engine: SearchEngineRef::default(),
             typed: String::new(),
@@ -114,6 +120,9 @@ impl State {
         self.completion = None;
         self.accepted = None;
         self.completion_pending = false;
+        self.opened = query.to_owned();
+        self.copied.clear();
+        self.copied.refresh();
     }
 
     pub(crate) fn close(&mut self) {
@@ -121,6 +130,49 @@ impl State {
         self.completion = None;
         self.accepted = None;
         self.completion_pending = false;
+        self.copied.clear();
+    }
+
+    /// Whether the field searches everything and reads as it did when it opened.
+    fn untouched(&self) -> bool {
+        self.open && self.scope == Scope::All && self.input.text == self.opened
+    }
+
+    /// The copied link to offer: until something is typed, and never the page already open.
+    pub(crate) fn copied_link(&self) -> Option<&str> {
+        self.copied
+            .url
+            .as_deref()
+            .filter(|url| self.untouched() && editing_address(url) != self.opened)
+    }
+
+    pub(crate) fn wants_copied_link(&self) -> bool {
+        self.copied.wanted() && self.untouched()
+    }
+
+    /// Looks for a copied link again, as the user may have copied one in another app.
+    pub(crate) fn refresh_copied_link(&mut self) {
+        if self.open {
+            self.copied.refresh();
+        }
+    }
+
+    /// Takes what the clipboard held and reports whether that changed the link. A new row never
+    /// moves the ones under a result already picked, and a picked result is let go when the link
+    /// it may be is replaced.
+    pub(crate) fn set_copied_link(&mut self, url: Option<String>) -> bool {
+        if !self.open || self.copied.url == url {
+            return false;
+        }
+        if self.untouched() && self.selection_moved {
+            if self.copied.url.is_none() {
+                return false;
+            }
+            self.selected = 0;
+            self.selection_moved = false;
+        }
+        self.copied.url = url;
+        true
     }
 
     /// Switches what is searched, from the top result. Bookmarks are searched for what was typed,

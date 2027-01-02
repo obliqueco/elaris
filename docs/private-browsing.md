@@ -11,6 +11,7 @@ Only private windows show private downloads. Closing the last window in a privat
 clears its list and cancels its unfinished downloads. Files already saved to disk remain.
 **Save Image As…** and **Retry** are only available in ordinary windows. Private pages do not
 automatically fill in details on your saved bookmarks. Bookmarks you choose to save still persist.
+The address bar never suggests copied links in a private window.
 
 Private browsing does not hide network activity from websites, the network operator, or your
 internet provider.

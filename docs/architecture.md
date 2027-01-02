@@ -287,6 +287,11 @@ The completed site leads the suggestions, so Enter opens it; Tab, → or End acc
 Completion reads only the in-memory snapshots, so a site completes once it has been visited,
 bookmarked or opened, and no server is asked.
 
+With `suggest_copied_links` on, `app::poll` reads the clipboard once each time the omnibox opens or
+its window regains focus, outside private windows. Only an `http` or `https` link is kept, and it is
+offered below the row Enter opens until something is typed. Where the system counts clipboard
+changes, an unchanged clipboard is not read again.
+
 An all-time history clear resets automatic suggestions for that profile. Bookmarks saved
 before the clear remain available in Bookmarks and explicit bookmark search, but no longer
 seed ordinary address-bar results or inline completions. A new visit can suggest the site

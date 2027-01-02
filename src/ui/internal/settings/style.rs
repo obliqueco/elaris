@@ -22,7 +22,7 @@ pub(super) fn section_icon(title: &str) -> &'static Icon {
         "Developer" => &icons::INSPECT,
         "Pinned tabs" => &icons::PIN,
         "Split view" => &icons::SPLIT_VIEW,
-        "Links" => &icons::LINK,
+        "Links" | "Address bar" => &icons::LINK,
         "Search engines" => &icons::SEARCH,
         "Browsing data" => &icons::HISTORY,
         "Website privacy" => &icons::LOCK,

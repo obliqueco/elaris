@@ -6,9 +6,11 @@ use std::collections::{HashMap, HashSet};
 
 mod addresses;
 mod bookmarks;
+mod copied_link;
 mod editor;
 pub(crate) use addresses::{Navigation, compact_address, destination_for_input, editing_address};
 pub(crate) use bookmarks::{BookmarkHint, BookmarkPath, bookmark_suggestions};
+pub(crate) use copied_link::{CopiedLink, add_copied_link, copied_link};
 pub(crate) use editor::{Completion, Mode, Scope, State};
 
 use crate::shortcuts::{self, Shortcut};
@@ -16,6 +18,7 @@ use crate::tab::{Tab, TabId};
 use elaris_core::address::{self, Destination};
 use elaris_core::history::Entry as HistoryEntry;
 
+const MAX_SUGGESTIONS: usize = 8;
 const MAX_HISTORY_SUGGESTIONS: usize = 3;
 /// How much must be typed before a bookmarked site becomes the top hit, so one letter never
 /// takes over Enter.
@@ -35,6 +38,7 @@ pub(crate) enum Glyph {
     Page,
     History,
     Bookmark,
+    Link,
     NewTab,
     Reload,
     Close,
@@ -231,7 +235,7 @@ pub(crate) fn suggestions(
             },
         );
     }
-    suggestions.truncate(8);
+    suggestions.truncate(MAX_SUGGESTIONS);
     suggestions
 }
 

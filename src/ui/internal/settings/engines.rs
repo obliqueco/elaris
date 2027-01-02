@@ -50,8 +50,14 @@ const ADD_ENGINE: Entry = Entry::new(
     "remove",
     "website",
 ]);
+const COPIED_LINKS: Entry = Entry::new(
+    "suggest-copied-links",
+    "Suggest copied links",
+    "Offer to open a web link you copied when you use the address bar. Never in private windows.",
+)
+.keywords(&["clipboard", "paste", "url", "omnibox"]);
 
-pub(super) const ENTRIES: &[&Entry] = &[&ADD_ENGINE, &ENGINE, &KEYWORDS];
+pub(super) const ENTRIES: &[&Entry] = &[&ADD_ENGINE, &ENGINE, &KEYWORDS, &COPIED_LINKS];
 
 pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     let settings = &cx.state.settings;
@@ -85,12 +91,22 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
         rows.push(marked(cx, KEYWORDS.key(), first.help(KEYWORDS.description)));
     }
     rows.extend(engines);
-    vec![super::section_content(
+    let engines = super::section_content(
         "Search engines",
         cx.theme,
         Some(super::row::target(cx, &ADD_ENGINE, toggle)),
         super::settings_rows(cx.theme, rows),
-    )]
+    );
+    let copied_links = super::row::preference(
+        cx,
+        &COPIED_LINKS,
+        |state| state.settings.suggest_copied_links,
+        AppState::set_suggest_copied_links,
+    );
+    vec![
+        engines,
+        super::section("Address bar", cx.theme, [copied_links]),
+    ]
 }
 
 /// An engine's keyword, with a button that swaps it for a field to change it.

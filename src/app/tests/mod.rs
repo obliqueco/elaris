@@ -54,6 +54,7 @@ mod accessibility;
 pub(super) mod bookmarks;
 mod compact_layout;
 mod containers;
+mod copied_link;
 mod extensions;
 mod file_drop;
 mod folder_close;

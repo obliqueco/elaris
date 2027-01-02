@@ -420,6 +420,9 @@ pub(crate) fn on_window_focus(state: &mut AppState, focused: bool, tx: &mut Tx) 
     {
         tx.animated();
     }
+    if focused && !state.browser.window_focused() {
+        state.omnibox.refresh_copied_link();
+    }
     state.browser.set_window_focus(focused);
     state.follow_keybindings();
     state.poll_idle(tx);

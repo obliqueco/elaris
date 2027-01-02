@@ -533,6 +533,21 @@ engines can share one: in a hand-edited file the first is kept, custom engines b
 and Settings reports the other. In this file, a keyword you set also takes over the same built-in
 default. Settings refuses one a built-in engine still has, so clear that engine's keyword first.
 
+## Copied links
+
+Elaris can offer to open a web link you copied when you use the address bar. This is off by default.
+Turn it on in **Settings → Search → Suggest copied links**, or here:
+
+```toml
+[search]
+suggest_copied_links = true
+```
+
+**Open copied link** appears until you type, and nothing opens until you choose it. Elaris reads the
+clipboard when you open the address bar or come back to its window, and offers only an `http` or
+`https` link. What you copied stays on your device, and private windows never look at it. macOS may
+ask whether Elaris can read the clipboard.
+
 ## Linux page rendering
 
 On Wayland, Elaris presents each page in a separate compositor layer. With see-through chrome

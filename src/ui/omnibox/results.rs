@@ -278,6 +278,9 @@ fn result_row(
         content = content.child(if command || compact {
             // Give the title priority over the trailing detail.
             detail.w(0.0).align(elaris_ui::Align::End)
+        } else if suggestion.glyph == Glyph::Link {
+            // What the row does matters more than a long address.
+            detail.w(0.0)
         } else {
             detail
         });
@@ -340,6 +343,7 @@ pub(super) fn glyph_for(state: &AppState, suggestion: &Suggestion, theme: &Theme
         Glyph::Page => &crate::ui::icons::PAGE,
         Glyph::History => &crate::ui::icons::HISTORY,
         Glyph::Bookmark => &crate::ui::icons::STAR,
+        Glyph::Link => &crate::ui::icons::LINK,
         Glyph::NewTab => &crate::ui::icons::PLUS,
         Glyph::Reload => &crate::ui::icons::RELOAD,
         Glyph::Close => &crate::ui::icons::CLOSE,
