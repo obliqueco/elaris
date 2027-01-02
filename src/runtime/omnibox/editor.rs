@@ -5,6 +5,7 @@ use super::{CopiedLink, editing_address};
 use elaris_core::address::SearchEngineRef;
 use elaris_core::context::ProfileId;
 use elaris_ui::TextEdit;
+use reqwest::Url;
 use std::cell::Cell;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -140,10 +141,12 @@ impl State {
 
     /// The copied link to offer: until something is typed, and never the page already open.
     pub(crate) fn copied_link(&self) -> Option<&str> {
+        // The page's address may not be written as the parser writes it, as in `http://example.com`.
+        let page = |address: &str| Url::parse(address).ok();
         self.copied
             .url
             .as_deref()
-            .filter(|url| self.untouched() && editing_address(url) != self.opened)
+            .filter(|url| self.untouched() && page(&editing_address(url)) != page(&self.opened))
     }
 
     pub(crate) fn wants_copied_link(&self) -> bool {
