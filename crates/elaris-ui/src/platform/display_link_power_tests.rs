@@ -319,3 +319,29 @@ fn caps_compose_monotonically_across_ambient_unfocused_low_power_and_thermal() {
     let (draws, _) = drive_ticks(&mut unfocused_lowest, t0, period_120, frame_work, 120, |_, _, _| {});
     assert_eq!(draws, 15, "unfocused_fps(15.0) must win over thermal 30 Hz and Low Power 60 Hz");
 }
+
+#[test]
+fn on_time_animation_frames_use_the_whole_refresh_budget() {
+    for hz in [60, 120, 144] {
+        let period = Duration::from_nanos(1_000_000_000 / hz);
+        let mut core = DisplayLinkCore::new(period);
+        let (draws, waits) = drive_ticks(
+            &mut core, crate::time::now(), period, period * 9 / 10, hz as u32, |_, _, _| {},
+        );
+        assert_eq!((draws, waits), (hz as u32, 0), "{hz} Hz");
+    }
+}
+
+#[test]
+fn late_submissions_and_early_callbacks_still_wait() {
+    let start = crate::time::now();
+    let ms = Duration::from_millis;
+    for (work, callback) in [(17, 18), (10, 11)] {
+        let mut core = DisplayLinkCore::new(ms(16));
+        let _ = core.start();
+        let target = start + ms(24);
+        assert_eq!(core.claim(Some(target), start), Opportunity::Tick(target));
+        core.presented(start + ms(work));
+        assert_eq!(core.claim(Some(target + ms(16)), start + ms(callback)), Opportunity::Wait);
+    }
+}
